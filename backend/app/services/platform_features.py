@@ -81,7 +81,7 @@ FEATURE_TREE: list[dict[str, Any]] = [
                         "name": "外部仓库更新",
                         "kind": "job",
                         "job_id": "arknights_repo_sync",
-                        "schedule": "cron",
+                        "schedule": "interval",
                     },
                     {
                         "id": "skland.arknights.box_sync",

@@ -12122,10 +12122,76 @@ export interface components {
             /** Matches */
             matches: number;
             /**
+             * Count
+             * @description Number of distinct role views with this covenant active in the diary scope.
+             */
+            count: number;
+            /** Contributors */
+            contributors: components["schemas"]["StrongholdStrategyMemberOut"][];
+            /**
+             * Unattributed Count
+             * @description Role views shared by multiple site members, counted only once.
+             */
+            unattributed_count: number;
+            /**
              * Layers
              * @description Recorded role-view layer sum; null if active without a usable value.
              */
             layers: number | null;
+            effect_history?: components["schemas"]["StrongholdDiaryEffectHistoryOut"] | null;
+        };
+        /** StrongholdDiaryEffectHistoryOut */
+        StrongholdDiaryEffectHistoryOut: {
+            /**
+             * Versions
+             * @description Up to three newest runs of identical content.
+             */
+            versions: components["schemas"]["StrongholdDiaryEffectVersionOut"][];
+            /**
+             * Older Count
+             * @description Number of older content runs omitted from versions.
+             */
+            older_count: number;
+            /**
+             * Has Gap
+             * @description Part of the applicable date range lacks catalog or roster evidence.
+             */
+            has_gap: boolean;
+            /**
+             * Reference
+             * @description The selected native version opened after the queried date range.
+             */
+            reference: boolean;
+        };
+        /** StrongholdDiaryEffectVersionOut */
+        StrongholdDiaryEffectVersionOut: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Version Id */
+            version_id: string;
+            resource_revision?: components["schemas"]["StrongholdResourceRevisionOut"] | null;
+            /**
+             * Revision At
+             * @description Revision timestamp in Beijing time, when known.
+             */
+            revision_at?: string | null;
+            /**
+             * Partial
+             * @description At least one expected resource source is unverified for this revision.
+             */
+            partial: boolean;
+            /** Operators */
+            operators?: components["schemas"]["StrongholdBondOperatorOut"][] | null;
+            /** Show Operators */
+            show_operators?: boolean | null;
+            /** Added Operators */
+            added_operators?: components["schemas"]["StrongholdBondOperatorOut"][];
+            /** Removed Operators */
+            removed_operators?: components["schemas"]["StrongholdBondOperatorOut"][];
         };
         /** StrongholdDiaryStrategyOut */
         StrongholdDiaryStrategyOut: {
@@ -12146,6 +12212,14 @@ export interface components {
              * @description Number of distinct role views with this strategy in the diary scope.
              */
             count: number;
+            /** Contributors */
+            contributors: components["schemas"]["StrongholdStrategyMemberOut"][];
+            /**
+             * Unattributed Count
+             * @description Role views shared by multiple site members, counted only once.
+             */
+            unattributed_count: number;
+            effect_history?: components["schemas"]["StrongholdDiaryEffectHistoryOut"] | null;
         };
         /** StrongholdEquipmentOut */
         StrongholdEquipmentOut: {
@@ -12414,6 +12488,7 @@ export interface components {
             version_key?: string | null;
             /** Id */
             id: string;
+            resource_revision?: components["schemas"]["StrongholdResourceRevisionOut"] | null;
             /** Match Id */
             match_id: string;
             /**
@@ -12483,6 +12558,7 @@ export interface components {
             version_key?: string | null;
             /** Id */
             id: string;
+            resource_revision?: components["schemas"]["StrongholdResourceRevisionOut"] | null;
             /** Match Id */
             match_id: string;
             /**
@@ -12502,6 +12578,20 @@ export interface components {
             strategy_icon_url?: string | null;
             /** Strategy Description */
             strategy_description?: string | null;
+        };
+        /** StrongholdResourceRevisionOut */
+        StrongholdResourceRevisionOut: {
+            /**
+             * Day
+             * Format: date
+             * @description Beijing calendar day of the display resource revision.
+             */
+            day: string;
+            /**
+             * Observed
+             * @description The start is based on first observation rather than a known effective time.
+             */
+            observed: boolean;
         };
         /** StrongholdRoleOut */
         StrongholdRoleOut: {
@@ -12536,6 +12626,15 @@ export interface components {
             mode_type?: ("single" | "multi" | "local") | null;
             /** Version Key */
             version_key?: string | null;
+        };
+        /** StrongholdStrategyMemberOut */
+        StrongholdStrategyMemberOut: {
+            member: components["schemas"]["StrongholdMemberOut"];
+            /**
+             * Count
+             * @description Number of distinct role views attributed to this site member.
+             */
+            count: number;
         };
         /** StrongholdSyncIn */
         StrongholdSyncIn: {
@@ -12582,6 +12681,7 @@ export interface components {
             key: string;
             /** Label */
             label: string;
+            resource_revision?: components["schemas"]["StrongholdResourceRevisionOut"] | null;
             /** Banner Url */
             banner_url?: string | null;
             /** Emblem Url */

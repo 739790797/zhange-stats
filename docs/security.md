@@ -115,7 +115,7 @@ Minecraft 页（Pelican 面板 + RCON）：状态、在线与性能须登录；�
 
 ## 上游资源仓与终末地干员信息 / 客栈求解
 
-EndfieldData、ArknightsGameResource、Tarkov overlay 与 Tarkov SVG 浅克隆保存在安装根 `data/repos/`，由任务管理各游戏下的「外部仓库更新」任务每日 03:50 更新；首次克隆与更新都由对应同步任务执行。资源 API 只解析登记仓库中的相对路径；缺文件返回 404，仓库尚未同步返回带 `UPSTREAM_REPO_NOT_SYNCED` 的 503，前端统一提示并引导管理员前往任务配置手动同步；其他仓库错误返回 503。`data/repos/` 在管理端文件管理中属于普通目录，允许常规浏览和管理；备份不包含这些可重建副本。
+EndfieldData、ArknightsGameResource、Tarkov overlay 与 Tarkov SVG 浅克隆保存在安装根 `data/repos/`，由任务管理各游戏下的「外部仓库更新」维护。同步周期见[部署文档](deploy.md#上游数据仓)。资源 API 只解析登记仓库中的相对路径；缺文件返回 404，仓库尚未同步返回带 `UPSTREAM_REPO_NOT_SYNCED` 的 503，前端统一提示并引导管理员前往任务配置手动同步；其他仓库错误返回 503。`data/repos/` 在管理端文件管理中属于普通目录，允许常规浏览和管理；备份不包含这些可重建副本。
 
 “烟火生缘”从本地 EndfieldData 读取客栈主题、菜单、厨师与五星目标数据，只受 `skland.endfield` 功能开关控制，不读取森空岛绑定凭证或养成盒数据。
 

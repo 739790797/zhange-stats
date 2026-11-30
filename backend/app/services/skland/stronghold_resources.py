@@ -18,11 +18,29 @@ from app.core.http_client import HttpRequestError, http_request
 from app.core.paths import resolve_install_dir
 from app.core.timeutil import to_naive
 from app.models.arknights_stronghold import StrongholdVersion
-from app.schemas.stronghold import StrongholdVersionOut
+from app.schemas.stronghold import StrongholdResourceRevisionOut, StrongholdVersionOut
 from app.services.skland.arknights_catalog import CHARACTER_TABLE_REL
+from app.services.skland.stronghold_catalog_archive import (
+    CatalogRevision,
+    CatalogSnapshot,
+    catalog_for_battle,
+    current_catalog_revision,
+    remember_catalog,
+    source_catalog,
+)
 from app.services.skland.stronghold_operator_assets import list_values, module_reference, skill_reference
-from app.services.skland.stronghold_source import _description, _flag, _icon, _key, _label, _number, _obj, _scope
-from app.services.upstream_repos import REPO_ARKNIGHTS, RepoError, read_repo_text
+from app.services.skland.stronghold_source import (
+    BattleCatalog,
+    _description,
+    _flag,
+    _icon,
+    _key,
+    _label,
+    _number,
+    _obj,
+    _scope,
+)
+from app.services.upstream_repos import REPO_ARKNIGHTS, RepoError, read_repo_text, repo_read_lock
 
 _ASSET_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 _ASSET_BYTES = 4 * 1024 * 1024
@@ -206,17 +224,18 @@ def _optional_game_table(path: str) -> dict:
 
 
 def discover_activity_versions() -> list[tuple[str, str, dict, dict]]:
-    data = _obj(json.loads(read_repo_text(REPO_ARKNIGHTS, "gamedata/excel/activity_table.json")))
+    with repo_read_lock(REPO_ARKNIGHTS):
+        data = _obj(json.loads(read_repo_text(REPO_ARKNIGHTS, "gamedata/excel/activity_table.json")))
+        activities = _obj(_obj(data.get("activity")).get("AUTOCHESS"))
+        if not activities:
+            return []
+        characters = _optional_game_table(CHARACTER_TABLE_REL)
+        skills = _optional_game_table("gamedata/excel/skill_table.json")
+        equipment = _optional_game_table("gamedata/excel/uniequip_table.json")
+        effects = _optional_game_table("gamedata/excel/battle_equip_table.json")
+        enemies = _obj(_optional_game_table("gamedata/excel/enemy_handbook_table.json").get("enemyData"))
     shared = _obj(data.get("autoChessData"))
     versions = _obj(shared.get("versionInfoDict"))
-    activities = _obj(_obj(data.get("activity")).get("AUTOCHESS"))
-    if not activities:
-        return []
-    characters = _optional_game_table(CHARACTER_TABLE_REL)
-    skills = _optional_game_table("gamedata/excel/skill_table.json")
-    equipment = _optional_game_table("gamedata/excel/uniequip_table.json")
-    effects = _optional_game_table("gamedata/excel/battle_equip_table.json")
-    enemies = _obj(_optional_game_table("gamedata/excel/enemy_handbook_table.json").get("enemyData"))
     entries = []
     for entry in versions.values():
         entry = _obj(entry)
@@ -229,7 +248,7 @@ def discover_activity_versions() -> list[tuple[str, str, dict, dict]]:
                     activity,
                     version,
                     entry,
-                    _game_catalog(shared, content, characters, skills, equipment, effects, enemies),
+                    _game_catalog(shared, content, characters, skills, equipment, effects, enemies) if content else {},
                 )
             )
     return entries
@@ -256,7 +275,7 @@ def ensure_version(db: Session, activity: str, version: str, metadata: dict | No
     meta = metadata or {}
     if label := _label(meta.get("seasonName")):
         row.label = label
-    if starts := resource_time(meta.get("startTime")):
+    if (starts := resource_time(meta.get("startTime"))) and (row.starts_at is None or starts < row.starts_at):
         row.starts_at = starts
     if ends := resource_time(meta.get("endTime")):
         row.ends_at = ends
@@ -279,7 +298,7 @@ def _display_entry(row: dict, *, trait: bool = False) -> dict:
     }
 
 
-def save_game_catalog(row: StrongholdVersion, catalog: dict, now: datetime) -> None:
+def save_game_catalog(row: StrongholdVersion, catalog: dict, now: datetime, metadata: dict | None = None) -> None:
     if not catalog:
         return
     previous = row.catalog.get("game", {})
@@ -304,9 +323,14 @@ def save_game_catalog(row: StrongholdVersion, catalog: dict, now: datetime) -> N
             else:
                 merged[group] = entries
     else:
-        merged = merge(previous, catalog)
-    if merged != previous:
-        row.catalog = {**row.catalog, "game": merged}
+        # Full game-table projections have authoritative membership lists, including removals.
+        # Optional source tables can be temporarily missing. Wait for a complete replacement of an established catalog.
+        if any(group in previous and group not in catalog for group in ("bond", "operator", "skill", "module")):
+            return
+        merged = catalog
+    starts = resource_time((metadata or {}).get("startTime"))
+    period_start = starts if row.starts_at and starts and row.starts_at < starts else None
+    remember_catalog(row, "game", merged, now, period_start=period_start, frozen=frozen)
 
 
 def _catalog_entry(catalog: dict, group: str, key: str) -> dict:
@@ -335,10 +359,11 @@ def save_resources(db: Session, activity: str, versions: dict[str, dict], now: d
         if _scope(meta.get("activityId")) not in (None, activity):
             continue
         row = ensure_version(db, activity, version)
-        if any(key != "game" for key in row.catalog) and row.ends_at is not None and row.ends_at <= now:
+        previous = source_catalog(row.catalog, "official")
+        if previous and row.ends_at is not None and row.ends_at <= now:
             continue
         row = ensure_version(db, activity, version, meta)
-        catalog = dict(row.catalog)
+        catalog = dict(previous)
         for field, group in (
             ("bandInfo", "strategy"),
             ("bondInfo", "bond"),
@@ -387,52 +412,73 @@ def save_resources(db: Session, activity: str, versions: dict[str, dict], now: d
                 ),
                 None,
             )
-        row.catalog = catalog
-        # CDN failures get another attempt at the next successful catalog refresh.
-        row.assets = {url: digest for url, digest in row.assets.items() if digest}
-
-
-def cached_source_versions(db: Session, activity: str) -> dict[str, dict]:
-    result = {}
-    for version in db.scalars(select(StrongholdVersion).where(StrongholdVersion.season_id == activity)):
-        catalog = version.catalog
-        if not catalog:
+        if not any(catalog.values()):
             continue
-        payload = {
-            "versionInfo": {"activityId": activity, "seasonName": version.label},
-            "chessInfo": catalog.get("chess", {}),
-        }
-        for group, field in (("strategy", "bandInfo"), ("bond", "bondInfo"), ("equipment", "equipInfo")):
-            payload[field] = {
-                key: {
-                    "name": value.get("name"),
-                    "desc": value.get("description"),
-                    "icon": value.get("icon_url"),
-                    "itemLevel": value.get("tier"),
-                }
-                for key, value in _catalog_entries(catalog, group).items()
-            }
-        payload["garrisonInfo"] = {
+        starts = resource_time(meta.get("startTime"))
+        period_start = starts if row.starts_at and starts and row.starts_at < starts else None
+        if remember_catalog(row, "official", catalog, now, period_start=period_start):
+            # CDN failures get another attempt at the next successful catalog refresh.
+            row.assets = {url: digest for url, digest in row.assets.items() if digest}
+
+
+def _source_payload(version: StrongholdVersion, catalog: dict) -> dict:
+    if not catalog:
+        return {}
+    payload = {
+        "versionInfo": {"activityId": version.season_id, "seasonName": version.label},
+        "chessInfo": catalog.get("chess", {}),
+    }
+    for group, field in (("strategy", "bandInfo"), ("bond", "bondInfo"), ("equipment", "equipInfo")):
+        payload[field] = {
             key: {
-                "eventTypeDesc": value.get("name"),
-                "description": value.get("description"),
-                "eventTypeSmallIcon": value.get("icon_url"),
+                "name": value.get("name"),
+                "desc": value.get("description"),
+                "icon": value.get("icon_url"),
+                "itemLevel": value.get("tier"),
             }
-            for key, value in _catalog_entries(catalog, "trait").items()
+            for key, value in _catalog_entries(catalog, group).items()
         }
-        payload["bossInfo"] = {
-            **{
-                key: {"enemyId": value.get("enemy_id")}
-                for key, value in _catalog_entries(catalog, "boss_display").items()
-            },
-            **{key: {"enemyId": value} for key, value in catalog.get("boss", {}).items()},
+    payload["garrisonInfo"] = {
+        key: {
+            "eventTypeDesc": value.get("name"),
+            "description": value.get("description"),
+            "eventTypeSmallIcon": value.get("icon_url"),
         }
-        payload["titleInfo"] = {
-            **{key: {"name": value.get("name")} for key, value in _catalog_entries(catalog, "title_display").items()},
-            **{key: {"name": value} for key, value in catalog.get("title", {}).items()},
-        }
-        result[version.version_id] = payload
-    return result
+        for key, value in _catalog_entries(catalog, "trait").items()
+    }
+    payload["bossInfo"] = {
+        **{key: {"enemyId": value.get("enemy_id")} for key, value in _catalog_entries(catalog, "boss_display").items()},
+        **{key: {"enemyId": value} for key, value in catalog.get("boss", {}).items()},
+    }
+    payload["titleInfo"] = {
+        **{key: {"name": value.get("name")} for key, value in _catalog_entries(catalog, "title_display").items()},
+        **{key: {"name": value} for key, value in catalog.get("title", {}).items()},
+    }
+    return payload
+
+
+def _source_for_battles(version: StrongholdVersion) -> BattleCatalog:
+    # Adjacent battles usually use the same resource revision. Reuse its full projection for this sync batch.
+    last_catalog: dict | None = None
+    payload: dict = {}
+
+    def source(started: datetime | None, ended: datetime) -> dict:
+        nonlocal last_catalog, payload
+        catalog = catalog_for_battle(version, started, ended)
+        if catalog != last_catalog:
+            payload = _source_payload(version, catalog)
+            last_catalog = catalog
+        return payload
+
+    return source
+
+
+def cached_source_versions(db: Session, activity: str) -> dict[str, BattleCatalog]:
+    return {
+        version.version_id: _source_for_battles(version)
+        for version in db.scalars(select(StrongholdVersion).where(StrongholdVersion.season_id == activity))
+        if version.catalog
+    }
 
 
 def _asset_dir() -> Path:
@@ -519,20 +565,33 @@ def display_url(version: StrongholdVersion | None, url: str | None) -> str | Non
     return url
 
 
-def version_out(version: StrongholdVersion, last_played: datetime | None = None) -> StrongholdVersionOut:
+def revision_out(revision: CatalogRevision | None) -> StrongholdResourceRevisionOut | None:
+    if revision is None:
+        return None
+    return StrongholdResourceRevisionOut(day=revision.starts_at.date(), observed=revision.observed)
+
+
+def version_out(
+    version: StrongholdVersion, last_played: datetime | None = None, *, snapshot: CatalogSnapshot | None = None
+) -> StrongholdVersionOut:
+    catalog = snapshot.catalog if snapshot is not None else version.catalog
+    revision = snapshot.revision if snapshot is not None else current_catalog_revision(version)
     return StrongholdVersionOut(
         key=version_key(version.season_id, version.version_id),
         label=version.label,
-        banner_url=display_url(version, version.catalog.get("banner_url")),
-        emblem_url=display_url(version, version.catalog.get("emblem_url")),
+        resource_revision=revision_out(revision),
+        banner_url=display_url(version, catalog.get("banner_url")),
+        emblem_url=display_url(version, catalog.get("emblem_url")),
         last_played_date=to_naive(last_played).date() if last_played else None,
     )
 
 
-def display_entry(version: StrongholdVersion | None, group: str, key: str | None) -> dict:
+def display_entry(
+    version: StrongholdVersion | None, group: str, key: str | None, *, catalog: dict | None = None
+) -> dict:
     if version is None or key is None:
         return {}
-    entry = _catalog_entry(version.catalog, group, key)
+    entry = _catalog_entry(version.catalog if catalog is None else catalog, group, key)
     if url := entry.get("icon_url"):
         entry["icon_url"] = display_url(version, url)
     return entry

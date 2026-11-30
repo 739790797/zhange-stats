@@ -33,7 +33,7 @@ from app.services.job_runner import scheduled_sync_job
 
 # from app.services.minecraft.presence import poll_job_wrapper as minecraft_presence_job
 from app.services.platform_features import JOB_FEATURE_IDS, is_feature_enabled
-from app.services.scheduler_config import JOB_IDS, STRONGHOLD_SYNC_JOB_ID, load_scheduler_config
+from app.services.scheduler_config import ARKNIGHTS_REPO_JOB_ID, JOB_IDS, STRONGHOLD_SYNC_JOB_ID, load_scheduler_config
 from app.services.steam.poller import poll_job_wrapper
 from app.services.articles.texteller import model_sync_job as texteller_model_sync_job
 from app.services.skland.stronghold_sync import stronghold_sync_job_wrapper
@@ -243,13 +243,18 @@ def register_scheduler_jobs(
             # 维护任务默认可跑；scheduler_jobs.job_runs_prune.enabled=false 可关闭
             if job_id == "job_runs_prune" and job_cfg.get("enabled") is False:
                 continue
-            hour = max(0, min(23, int(job_cfg.get("hour", 0))))
-            minute = max(0, min(59, int(job_cfg.get("minute", 0))))
+            if job_id == ARKNIGHTS_REPO_JOB_ID:
+                interval = max(1, int(job_cfg.get("interval_minutes") or 60))
+                trigger, timing = "interval", {"minutes": interval}
+                func = partial(upstream_repo_sync_job, REPO_ARKNIGHTS, check_remote=True)
+            else:
+                hour = max(0, min(23, int(job_cfg.get("hour", 0))))
+                minute = max(0, min(59, int(job_cfg.get("minute", 0))))
+                trigger, timing = "cron", {"hour": hour, "minute": minute}
             scheduler.add_job(
                 _scheduled_job_entrypoint(job_id, func),
-                "cron",
-                hour=hour,
-                minute=minute,
+                trigger,
+                **timing,
                 timezone=BEIJING,
                 id=job_id,
                 replace_existing=True,

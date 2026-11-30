@@ -2,7 +2,9 @@ import { FlagOutlined } from "@ant-design/icons";
 import type { ReactNode } from "react";
 import type { StrongholdRecordDetail } from "@/features/platforms/skland/api/strongholdApi";
 import { GAME_RES } from "./constants";
-import { BattleIcon, EffectPopup, ResultMark } from "./StrongholdBattleUI";
+import { BattleIcon, ResultMark } from "./StrongholdBattleUI";
+import { EffectPopup } from "./StrongholdEffectPopup";
+import { recordVersionLabel } from "./strongholdVersion";
 import { ReportBondEffect, ReportBondIcon } from "./StrongholdReportEffects";
 import { bondStatus, reportBondBars, reportDuration } from "./strongholdReportModel";
 import styles from "./StrongholdReport.module.css";
@@ -120,6 +122,7 @@ function MatchFacts({
 
 function ReportBonds({ record }: { record: StrongholdRecordDetail }) {
   const rows = reportBondBars(record.bonds ?? []);
+  const version = recordVersionLabel(record);
   return (
     <section aria-label="盟约">
       <header className={`${styles.sectionHeading} ${styles.bondHeading}`}>
@@ -135,8 +138,8 @@ function ReportBonds({ record }: { record: StrongholdRecordDetail }) {
             return (
               <li key={bond.bond_id}>
                 <EffectPopup
-                  tone="paper"
                   className={styles.bondRow}
+                  version={version}
                   label={`${name}，${bond.layer == null ? "叠层未记录" : `${bond.layer} 层`}，${bondStatus(bond.active)}`}
                   content={<ReportBondEffect bond={bond} roster={record.roster} />}
                 >

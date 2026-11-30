@@ -11,7 +11,7 @@ const OVERFLOW_EPS = 2;
 const BASE_Z = 30;
 const SCROLLABLE = new Set(["auto", "scroll", "overlay"]);
 const STOP_KEY = "__zhangeOverlayScrollStop";
-const HIDE_SELECTOR = `.${TARKOV_SCROLLBAR_HIDE_CLASS}`;
+const HIDE_SELECTOR = `.${TARKOV_SCROLLBAR_HIDE_CLASS}, [data-overlay-scrollbar="hidden"]`;
 
 export type Box = { top: number; left: number; right: number; bottom: number };
 

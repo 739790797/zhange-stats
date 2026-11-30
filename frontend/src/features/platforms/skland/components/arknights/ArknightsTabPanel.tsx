@@ -7,6 +7,7 @@ import type { SklandStatus } from "@/features/platforms/skland/api/types";
 import { SklandGameEventsPanel } from "@/features/platforms/skland/components/skland/SklandGameEventsPanel";
 import { ArknightsBoxCompare } from "./ArknightsBoxCompare";
 import { ArknightsStrongholdPanel } from "./ArknightsStrongholdPanel";
+import { EffectPopupGroup } from "./StrongholdEffectPopup";
 import styles from "./Arknights.module.css";
 
 const panes = [
@@ -23,6 +24,11 @@ const arknightsTheme = {
     colorTextSecondary: "#575e65",
     colorBorder: "#c8cbcf",
     borderRadius: 2,
+  },
+  components: {
+    DatePicker: {
+      cellActiveWithRangeBg: "color-mix(in srgb, var(--ark-ink) 10%, var(--ark-panel))",
+    },
   },
 };
 
@@ -71,12 +77,14 @@ export function ArknightsTabPanel({
             </header>
           ) : null}
           {current.key === "protocol" ? (
-            <ArknightsStrongholdPanel
-              title={current.label}
-              bound={bound}
-              roles={roles}
-              bindFallback={bindFallback}
-            />
+            <EffectPopupGroup>
+              <ArknightsStrongholdPanel
+                title={current.label}
+                bound={bound}
+                roles={roles}
+                bindFallback={bindFallback}
+              />
+            </EffectPopupGroup>
           ) : !bound ? (
             bindFallback
           ) : current.key === "compare" ? (

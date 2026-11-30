@@ -1,0 +1,130 @@
+.changelog {
+  display: grid;
+  grid-template-columns: clamp(140px, 19cqi, 200px) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(16px, 3cqi, 32px);
+  max-inline-size: 1120px;
+  margin-inline: auto;
+  padding-block: 8px 32px;
+}
+
+.entries {
+  display: grid;
+  gap: 6px;
+}
+
+.entries button {
+  display: grid;
+  gap: 2px;
+  inline-size: 100%;
+  min-block-size: 52px;
+  padding: 6px 12px;
+  border: 1px solid var(--sh-line);
+  border-inline-start-width: 3px;
+  background: var(--sh-base);
+  color: var(--sh-ink);
+  font: inherit;
+  font-weight: 700;
+  text-align: start;
+  cursor: pointer;
+}
+
+.entries button:hover {
+  background: color-mix(in srgb, var(--sh-ink) 5%, transparent);
+}
+
+.entries button[aria-pressed="true"] {
+  border-inline-start-color: var(--sh-signal);
+  background: color-mix(in srgb, var(--sh-signal) 7%, transparent);
+  color: var(--sh-signal);
+}
+
+.detail {
+  min-inline-size: 0;
+  padding-block-start: 10px;
+  border-block-start: 2px solid var(--sh-ink);
+}
+
+.detailHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.heading {
+  display: grid;
+  gap: 2px;
+}
+
+.detailHeader .heading h3 {
+  font-size: clamp(20px, 3cqi, 26px);
+}
+
+.detailHeader a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 44px;
+  color: var(--sh-signal);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.detail .source {
+  margin-block: 8px 18px;
+  color: var(--sh-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.maintenance {
+  display: inline-block;
+}
+
+.group + .group {
+  margin-block-start: 20px;
+}
+
+.group h4 {
+  padding-inline-start: 8px;
+  border-inline-start: 3px solid var(--sh-signal);
+}
+
+.group dl {
+  margin-block: 8px 0;
+  border-block-start: 1px solid var(--sh-line);
+}
+
+.change {
+  display: grid;
+  grid-template-columns: 105px minmax(0, 1fr);
+  gap: 2px 14px;
+  padding-block: 9px;
+  border-block-end: 1px solid var(--sh-line);
+  line-height: 1.65;
+}
+
+.change dt {
+  font-weight: 700;
+}
+
+@container stronghold (max-width: 580px) {
+  .changelog {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .entries {
+    grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr));
+  }
+
+  .entries button {
+    padding-inline: 6px;
+  }
+
+  .change {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

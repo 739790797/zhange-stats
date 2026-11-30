@@ -88,8 +88,8 @@ JOB_CATALOG: list[dict[str, Any]] = [
         "id": "arknights_repo_sync",
         "sync_category": SYNC_JOB_CATEGORIES["arknights_repo_sync"],
         "name": "外部仓库更新",
-        "description": "同步 yuanyan3060/ArknightsGameResource 到 data/repos/arknights-game-resource",
-        "kind": "cron",
+        "description": "定期检查 ArknightsGameResource 的默认分支，有新提交时同步本地资源仓",
+        "kind": "interval",
         "platform": "arknights_repo",
     },
     {

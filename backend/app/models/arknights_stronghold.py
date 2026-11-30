@@ -132,6 +132,8 @@ class StrongholdVersion(Base):
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Only projected display resources. Never stores credentials or personal history.
     catalog: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Time ranges and content hashes for previous display catalogs, indexed by source.
+    catalog_history: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     assets: Mapped[dict] = mapped_column(JSON, default=dict)
 
 

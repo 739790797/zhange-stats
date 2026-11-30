@@ -12,6 +12,7 @@ from app.schemas.stronghold import (
     StrongholdMemberOut,
     StrongholdPopularBondOut,
     StrongholdRankOut,
+    StrongholdStrategyMemberOut,
 )
 from app.services.skland.arknights_identity import RoleKey
 
@@ -19,9 +20,11 @@ from app.services.skland.arknights_identity import RoleKey
 def aggregate_diary(
     views: Iterable,
     bonds: Iterable,
-    match_count: int,
     display_entry,
+    *,
+    entry_history,
     catalog_bonds: set[tuple[str, str, str]],
+    catalog_strategies: set[tuple[str, str, str]],
     selected_member: int | None,
     names: dict[RoleKey, str | None],
 ):
@@ -29,6 +32,7 @@ def aggregate_diary(
     role_names = defaultdict(set)
     member_names = defaultdict(set)
     member_matches = defaultdict(set)
+    match_ids = set()
     selected_names = set()
     owners = defaultdict(set)
     roles_with_bonds = set()
@@ -47,6 +51,7 @@ def aggregate_diary(
         )
         owners[identity].add(row.member_id)
         member_matches[row.member_id].add(row.match_id)
+        match_ids.add(row.match_id)
         name = names.get((row.member_id, row.channel_id, row.uid))
         if name:
             role_names[identity].add(name)
@@ -67,6 +72,9 @@ def aggregate_diary(
             if previous is None or (row.pass_round is not None and row.pass_round > previous):
                 wins[row.member_id][row.match_id] = row.pass_round
 
+    for member_id, member in members.items():
+        member.role_names = sorted(member_names[member_id])
+
     ranked_members = sorted(member_matches, key=lambda member_id: (-len(member_matches[member_id]), member_id))
     ranking = []
     for index, member_id in enumerate(ranked_members[:3], 1):
@@ -74,7 +82,7 @@ def aggregate_diary(
         ranking.append(
             StrongholdRankOut(
                 rank=index,
-                member=members[member_id].model_copy(update={"role_names": sorted(member_names[member_id])}),
+                member=members[member_id],
                 matches=len(member_matches[member_id]),
                 wins=len(rounds),
                 rounds=sum(rounds.values()) if rounds and None not in rounds.values() else None,
@@ -84,20 +92,46 @@ def aggregate_diary(
     def order(entry):
         return entry[0], entry[1] or "", entry[2]
 
-    # As with layers, duplicate snapshots of one role in the same match do not add counts.
-    strategy_counts = Counter(next(iter(ids)) for ids in strategy_views.values() if len(ids) == 1)
+    def view_counts(roles):
+        member_counts = Counter()
+        unattributed_count = 0
+        for role in roles:
+            # Several site members may sync the same role view. Count the view once without assigning an owner.
+            if len(owners[role]) == 1:
+                (member_id,) = owners[role]
+                member_counts[member_id] += 1
+            else:
+                unattributed_count += 1
+        return {
+            "count": len(roles),
+            "contributors": [
+                StrongholdStrategyMemberOut(member=members[member_id], count=count)
+                for member_id, count in sorted(member_counts.items(), key=lambda item: (-item[1], item[0]))
+            ],
+            "unattributed_count": unattributed_count,
+        }
+
+    strategy_roles = defaultdict(set)
+    for role, ids in strategy_views.items():
+        if len(ids) == 1:
+            (strategy,) = ids
+            strategy_roles[strategy].add(role)
     strategies = [
         StrongholdDiaryStrategyOut(
             strategy_id=strategy[-1],
-            count=strategy_counts[strategy],
+            effect_history=entry_history(strategy, "strategy"),
+            **view_counts(strategy_roles.get(strategy, ())),
             **{**strategy_fallbacks[strategy], **display_entry(strategy, "strategy")},
         )
-        for strategy in sorted(strategy_counts, key=lambda item: (-strategy_counts[item], order(item)))
+        for strategy in sorted(
+            catalog_strategies | strategy_roles.keys(),
+            key=lambda item: (-len(strategy_roles.get(item, ())), order(item)),
+        )
     ]
 
     bond_names = {}
     icons = {}
-    uses = defaultdict(set)
+    bond_roles = defaultdict(set)
     role_layers = defaultdict(set)
     team_layers = defaultdict(set)
     unknown_layers = set()
@@ -109,10 +143,10 @@ def aggregate_diary(
             icons[bond] = min(icons.get(bond, row.icon_url), row.icon_url)
         if row.active is not True:
             continue
-        uses[bond].add(row.match_id)
+        role = (row.match_id, row.channel_id, row.uid)
+        bond_roles[bond].add(role)
         if row.layer is None:
             continue
-        role = (row.match_id, row.channel_id, row.uid)
         if row.layer_scope == "team":
             team_layers[(row.match_id, bond)].add(row.layer)
         else:
@@ -129,11 +163,12 @@ def aggregate_diary(
             **display_entry(bond, "bond"),
         }
 
-    most_used = max(map(len, uses.values()), default=0)
+    matches_by_bond = {bond: len({role[0] for role in roles}) for bond, roles in bond_roles.items()}
+    most_used = max(matches_by_bond.values(), default=0)
     popular = [
-        StrongholdPopularBondOut(**display(bond), matches=len(uses[bond]))
-        for bond in sorted(uses, key=order)
-        if len(uses[bond]) == most_used
+        StrongholdPopularBondOut(**display(bond), matches=matches_by_bond[bond])
+        for bond in sorted(matches_by_bond, key=order)
+        if matches_by_bond[bond] == most_used
     ]
     layers = Counter()
     unattributed = Counter()
@@ -182,10 +217,12 @@ def aggregate_diary(
     covenants = [
         StrongholdDiaryBondOut(
             **display(bond),
-            matches=len(uses.get(bond, ())),
-            layers=layers.get(bond) if bond in uses else 0,
+            matches=matches_by_bond.get(bond, 0),
+            layers=layers.get(bond) if bond in bond_roles else 0,
+            effect_history=entry_history(bond, "bond"),
+            **view_counts(bond_roles.get(bond, ())),
         )
-        for bond in sorted(catalog_bonds | uses.keys(), key=lambda bond: (-layers[bond], order(bond)))
+        for bond in sorted(catalog_bonds | bond_roles.keys(), key=lambda bond: (-layers[bond], order(bond)))
     ]
     return {
         "ranking": ranking,
@@ -197,7 +234,7 @@ def aggregate_diary(
             records=len(owners),
             roles_with_bonds=len(roles_with_bonds),
             roles_with_layers=len(roles_with_layers),
-            matches=match_count,
+            matches=len(match_ids),
             records_with_unknown_layers=len(unknown_layers),
             roles_with_conflicting_layers=len(conflicting_roles),
         ),

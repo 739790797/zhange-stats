@@ -274,7 +274,7 @@ def _refresh_activity_catalog(db, control, now, cfg):
     grouped = {}
     for activity, version, meta, catalog in versions:
         row = ensure_version(db, activity, version, meta)
-        save_game_catalog(row, catalog, now)
+        save_game_catalog(row, catalog, now, meta)
         grouped.setdefault(activity, []).append(row)
     for activity, entries in grouped.items():
         row = _activity(db, activity, now)

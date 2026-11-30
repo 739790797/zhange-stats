@@ -11,6 +11,7 @@ from app.core.file_config import read_json, write_json
 from app.services.upstream_repos import (
     DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
     MAX_REPO_SYNC_TIMEOUT_MINUTES,
+    REPO_ARKNIGHTS,
     REPO_SYNC_JOB_IDS,
 )
 
@@ -39,7 +40,8 @@ JOB_IDS = (
 UPSTREAM_REPO_JOB_IDS = tuple(REPO_SYNC_JOB_IDS.values())
 _RETIRED_ROR2_SCHEDULER_KEYS = frozenset({"ror2_wiki_sync", "ror2_weblate_sync", "ror2_lang_sync"})
 
-INTERVAL_JOB_IDS = frozenset({"steam_presence", STRONGHOLD_SYNC_JOB_ID})
+ARKNIGHTS_REPO_JOB_ID = REPO_SYNC_JOB_IDS[REPO_ARKNIGHTS]
+INTERVAL_JOB_IDS = frozenset({"steam_presence", STRONGHOLD_SYNC_JOB_ID, ARKNIGHTS_REPO_JOB_ID})
 
 
 def _clamp_hour(value: Any) -> int:
@@ -92,7 +94,13 @@ def _code_defaults() -> dict[str, dict[str, Any]]:
                 "minute": 50,
                 "timeout_minutes": DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
             }
-            for job_id in REPO_SYNC_JOB_IDS.values()
+            for job_id in UPSTREAM_REPO_JOB_IDS
+            if job_id != ARKNIGHTS_REPO_JOB_ID
+        },
+        ARKNIGHTS_REPO_JOB_ID: {
+            "enabled": True,
+            "interval_minutes": 60,
+            "timeout_minutes": DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
         },
         "tarkov_full_sync": {"enabled": True, "hour": 4, "minute": 25},
         "texteller_model_sync": {"enabled": True, "hour": 4, "minute": 50},
@@ -131,7 +139,7 @@ def _normalize_job(job_id: str, raw: dict[str, Any], fallback: dict[str, Any]) -
             else []
         )
     elif job_id in INTERVAL_JOB_IDS:
-        default = 3 if job_id == "steam_presence" else 1
+        default = int(fallback.get("interval_minutes", 1))
         out["interval_minutes"] = _clamp_interval(
             raw.get("interval_minutes", fallback.get("interval_minutes", default)),
             default,

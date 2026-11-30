@@ -102,6 +102,129 @@ def test_arknights_clone_checks_out_full_tree_and_updates_incrementally(
     ]
 
 
+@pytest.mark.parametrize("remote_state", ["unchanged", "changed", "unavailable", "invalid_ref"])
+def test_hourly_arknights_repo_sync_only_fetches_changed_remote_head(repo_home: Path, remote_state: str) -> None:
+    spec = repos.get_repo(repos.REPO_ARKNIGHTS)
+    checkout = repo_home / spec.repo_id
+    (checkout / ".git").mkdir(parents=True)
+    payload = checkout / "payload.json"
+    payload.write_text("old", encoding="utf-8")
+    old_head = local_head = "a" * 40
+    new_head = "b" * 40
+    operations = []
+
+    def git(args: list[str]) -> repos.GitResult:
+        nonlocal local_head
+        if args[1] == "ls-remote":
+            operations.append("ls-remote")
+            ref = f"refs/heads/{spec.branch}"
+            assert args[2:] == ["--exit-code", "--refs", spec.url, ref]
+            if remote_state == "unavailable":
+                return repos.GitResult(1, "", "network unavailable")
+            if remote_state == "invalid_ref":
+                return repos.GitResult(0, f"{new_head}\trefs/heads/another\n", "")
+            commit = old_head if remote_state == "unchanged" else new_head
+            return repos.GitResult(0, f"{commit}\t{ref}\n", "")
+        assert args[1:3] == ["-C", str(checkout)]
+        operation = args[3]
+        operations.append(operation)
+        if operation == "rev-parse":
+            return repos.GitResult(0, local_head, "")
+        if operation == "fetch":
+            return repos.GitResult(0, "", "")
+        if operation == "reset":
+            assert args[4:] == ["--hard", f"origin/{spec.branch}"]
+            local_head = new_head
+            payload.write_text("new", encoding="utf-8")
+            return repos.GitResult(0, "", "")
+        raise AssertionError(f"unexpected Git command: {args}")
+
+    result = repos.sync_repo(spec.repo_id, run=git, check_remote=True)
+
+    assert operations[:2] == ["rev-parse", "ls-remote"]
+    if remote_state == "changed":
+        assert operations[2:] == ["fetch", "reset", "rev-parse"]
+        assert result["ok"] is result["updated"] is True
+        assert result["commit"] == new_head
+        assert payload.read_text(encoding="utf-8") == "new"
+    else:
+        assert all(operation == "rev-parse" for operation in operations[2:])
+        assert result["ok"] is (remote_state == "unchanged")
+        if result["ok"]:
+            assert result["updated"] is False
+        assert result["commit"] == old_head
+        assert payload.read_text(encoding="utf-8") == "old"
+
+
+def test_local_arknights_resources_remain_readable_during_remote_probe(repo_home: Path) -> None:
+    checkout = repo_home / repos.REPO_ARKNIGHTS
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / "payload.json").write_text("local resource", encoding="utf-8")
+    commit = "a" * 40
+    probing, release, read_done = threading.Event(), threading.Event(), threading.Event()
+    sync_rows, resources = [], []
+
+    def git(args: list[str]) -> repos.GitResult:
+        if args[1] == "ls-remote":
+            probing.set()
+            assert release.wait(timeout=3)
+            return repos.GitResult(0, f"{commit}\t{args[-1]}\n", "")
+        assert args[3] == "rev-parse"
+        return repos.GitResult(0, commit, "")
+
+    def sync() -> None:
+        sync_rows.append(repos.sync_repo(repos.REPO_ARKNIGHTS, run=git, check_remote=True))
+
+    def read() -> None:
+        resources.append(repos.read_repo_text(repos.REPO_ARKNIGHTS, "payload.json"))
+        read_done.set()
+
+    sync_thread = threading.Thread(target=sync, daemon=True)
+    reader = threading.Thread(target=read, daemon=True)
+    sync_thread.start()
+    try:
+        assert probing.wait(timeout=2)
+        reader.start()
+        assert read_done.wait(timeout=1)
+        assert resources == ["local resource"]
+    finally:
+        release.set()
+        sync_thread.join(timeout=3)
+        if reader.ident is not None:
+            reader.join(timeout=3)
+    assert sync_rows[0]["updated"] is False
+
+
+def test_repo_read_snapshot_keeps_one_checkout_and_allows_fetch(repo_home: Path) -> None:
+    run, _ = _fake_git()
+    repo_id = repos.REPO_ARKNIGHTS
+    assert repos.sync_repo(repo_id, run=run)["ok"]
+    fetched, reset = threading.Event(), threading.Event()
+    result = []
+
+    def git(args: list[str]) -> repos.GitResult:
+        if args[3] == "fetch":
+            fetched.set()
+        if args[3] == "reset":
+            reset.set()
+        return run(args)
+
+    worker = threading.Thread(target=lambda: result.append(repos.sync_repo(repo_id, run=git)), daemon=True)
+    try:
+        with repos.repo_read_lock(repo_id):
+            assert repos.read_repo_text(repo_id, "payload.json") == "old"
+            worker.start()
+            assert fetched.wait(timeout=2)
+            assert not reset.is_set()
+            assert repos.read_repo_text(repo_id, "payload.json") == "old"
+    finally:
+        if worker.ident is not None:
+            worker.join(timeout=3)
+
+    assert result[0]["ok"] and reset.is_set()
+    assert repos.read_repo_text(repo_id, "payload.json") == "new"
+
+
 def test_git_command_runner_defaults_to_thirty_minutes_and_accepts_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -366,7 +489,9 @@ def test_manual_repo_sync_reuses_queued_run_and_records_repository_result(
         *,
         run=None,
         timeout_seconds: float,
+        check_remote: bool,
     ) -> dict[str, object]:
+        assert check_remote is False
         timeout_values.append(timeout_seconds)
         return original_sync_repo(
             repo_id,

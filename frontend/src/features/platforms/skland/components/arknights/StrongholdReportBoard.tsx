@@ -6,12 +6,13 @@ import type {
   StrongholdRecordDetail,
 } from "@/features/platforms/skland/api/strongholdApi";
 import { formatBeijing } from "@/shared/lib/time";
-import { BattleIcon, BattleScope, EffectPopup } from "./StrongholdBattleUI";
+import { BattleIcon, BattleScope, VersionBadge } from "./StrongholdBattleUI";
+import { EffectCaption, EffectContent, EffectPopup } from "./StrongholdEffectPopup";
 import { ReportOverview } from "./StrongholdReportData";
-import { ReportEffect } from "./StrongholdReportEffects";
 import { ReportRoster } from "./StrongholdReportRoster";
 import { roleLabel } from "./strongholdLabels";
 import { groupReportPlayers, initialReportView, isOwnView } from "./strongholdReportModel";
+import { recordVersionLabel, versionLabel } from "./strongholdVersion";
 import styles from "./StrongholdReport.module.css";
 
 const jointSeats = 4;
@@ -36,20 +37,25 @@ function Strategy({ record }: { record: StrongholdRecordDetail }) {
   return (
     <EffectPopup
       className={styles.seatStrategy}
+      version={recordVersionLabel(record)}
       label={`${roleLabel(record.role_name)}的策略：${name ?? "名称未记录"}`}
-      placement="right"
-      tone="paper"
       content={
-        <ReportEffect
-          icon={icon}
+        <EffectContent
+          icon={
+            <BattleIcon
+              kind="strategy"
+              src={record.strategy_icon_url}
+              fallback={<FlagOutlined />}
+            />
+          }
           name={name ?? "策略名称未记录"}
           eyebrow={record.strategy_promoter ? `发起 · ${record.strategy_promoter}` : null}
           description={record.strategy_description || "同版本策略效果未收录"}
         >
           {record.strategy_initial_hp != null ? (
-            <p className={styles.paperCaption}>初始生命值 {record.strategy_initial_hp}</p>
+            <EffectCaption>初始生命值 {record.strategy_initial_hp}</EffectCaption>
           ) : null}
-        </ReportEffect>
+        </EffectContent>
       }
     >
       {icon}
@@ -75,17 +81,27 @@ function ReportMeta({
   );
   return (
     <div className={styles.matchMeta}>
-      <BattleScope scope={match} version={match.version?.label} />
-      <div className={styles.matchClock}>
-        <span>{date}</span>
-        <div>
-          {started && startClock !== "—" ? (
-            <>
-              <time dateTime={started}>{startClock}</time> –{" "}
-            </>
-          ) : null}
-          <time dateTime={ended}>{endClock}</time> <small>UTC+8</small>
+      <BattleScope scope={match} />
+      <div className={styles.matchAside}>
+        <div className={styles.matchClock}>
+          <span>{date}</span>
+          <div>
+            {started && startClock !== "—" ? (
+              <>
+                <time dateTime={started}>{startClock}</time> –{" "}
+              </>
+            ) : null}
+            <time dateTime={ended}>{endClock}</time> <small>UTC+8</small>
+          </div>
         </div>
+        <VersionBadge
+          name={match.version?.label ?? match.season_label}
+          label={
+            record
+              ? recordVersionLabel(record)
+              : versionLabel(match.version_key, match.version?.resource_revision)
+          }
+        />
       </div>
     </div>
   );

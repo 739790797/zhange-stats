@@ -180,10 +180,18 @@ def test_diary_upgrade_keeps_pending_records_and_survives_unbind(tmp_path, monke
                 names = {i["name"] for i in sa.inspect(conn).get_indexes("arknights_stronghold_record_aliases")}
                 assert "ix_arknights_stronghold_record_aliases_record_id" not in names
         command.upgrade(cfg, "20261124_0133")
-        command.upgrade(cfg, "20261124_0133")
+        with engine.begin() as conn:
+            versions = sa.Table("arknights_stronghold_versions", sa.MetaData(), autoload_with=conn)
+            conn.execute(
+                versions.insert().values(
+                    season_id="s1", version_id="V3_1", label="规程", catalog={"game": {}}, assets={}
+                )
+            )
+        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "head")
         with engine.begin() as conn:
             ctx = MigrationContext.configure(conn)
-            assert ctx.get_current_revision() == "20261124_0133"
+            assert ctx.get_current_revision() == "20261130_0134"
             assert compare_metadata(ctx, Base.metadata) == []
             assert conn.execute(sa.text("SELECT member_id FROM arknights_stronghold_roles")).scalar_one() == 1
             assert conn.execute(sa.text("SELECT COUNT(*) FROM arknights_stronghold_matches")).scalar_one() == 2
@@ -208,7 +216,9 @@ def test_diary_upgrade_keeps_pending_records_and_survives_unbind(tmp_path, monke
                 ).scalar_one()
                 == 2
             )
-            assert sa.inspect(conn).has_table("arknights_stronghold_versions")
+            versions = sa.Table("arknights_stronghold_versions", sa.MetaData(), autoload_with=conn)
+            assert conn.execute(sa.select(versions.c.version_id, versions.c.catalog)).one() == ("V3_1", {"game": {}})
+            assert conn.execute(sa.select(versions.c.catalog_history)).scalar_one() is None
             conn.execute(SklandBind.__table__.delete().where(SklandBind.id == 1))
             assert conn.execute(sa.text("SELECT COUNT(*) FROM arknights_stronghold_records")).scalar_one() == 2
             assert conn.execute(sa.text("SELECT COUNT(*) FROM arknights_stronghold_view_bonds")).scalar_one() == 2

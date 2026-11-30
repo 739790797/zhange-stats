@@ -1,0 +1,2778 @@
+{
+  "upstream_commit": "18e73996a5a16f78a0af7773a2d2a0f4991ac6ba",
+  "catalog": {
+    "bond": {
+      "arcaneShip": {
+        "name": "奥术",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_09_a",
+            "char_id": "char_328_cammou",
+            "name": "卡达",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_09_a",
+            "char_id": "char_4198_christ",
+            "name": "Miss.Christine",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_18_a",
+            "char_id": "char_355_ethan",
+            "name": "伊桑",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_02_a",
+            "char_id": "char_180_amgoat",
+            "name": "艾雅法拉",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_04_a",
+            "char_id": "char_4226_veen",
+            "name": "维伊",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_18_a",
+            "char_id": "char_4027_heyak",
+            "name": "霍尔海雅",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_24_a",
+            "char_id": "char_472_pasngr",
+            "name": "异客",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_04_a",
+            "char_id": "char_293_thorns",
+            "name": "棘刺",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_07_a",
+            "char_id": "char_1046_sbell2",
+            "name": "圣聆初雪",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_11_a",
+            "char_id": "char_4098_vvana",
+            "name": "薇薇安娜",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_18_a",
+            "char_id": "char_1047_halo2",
+            "name": "溯光星源",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_08_a",
+            "char_id": "char_4133_logos",
+            "name": "逻各斯",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_16_a",
+            "char_id": "char_4247_oxi",
+            "name": "塔露拉",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_17_a",
+            "char_id": "char_2015_dusk",
+            "name": "夕",
+            "tier": 6
+          }
+        ]
+      },
+      "deputShip": {
+        "name": "助力",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_04_a",
+            "char_id": "char_496_wildmn",
+            "name": "野鬃",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_1_11_a",
+            "char_id": "char_492_quercu",
+            "name": "夏栎",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_23_a",
+            "char_id": "char_135_halo",
+            "name": "星源",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_24_a",
+            "char_id": "char_218_cuttle",
+            "name": "安哲拉",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_19_a",
+            "char_id": "char_484_robrta",
+            "name": "罗比菈塔",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_15_a",
+            "char_id": "char_4072_ironmn",
+            "name": "白铁",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_20_a",
+            "char_id": "char_1031_slent2",
+            "name": "淬羽赫默",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_15_a",
+            "char_id": "char_391_rosmon",
+            "name": "迷迭香",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_20_a",
+            "char_id": "char_485_pallas",
+            "name": "帕拉斯",
+            "tier": 6
+          }
+        ]
+      },
+      "docShip": {
+        "name": "聚合",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_15_a",
+            "char_id": "char_4041_chnut",
+            "name": "褐果",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_04_a",
+            "char_id": "char_4139_papyrs",
+            "name": "莎草",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_13_a",
+            "char_id": "char_258_podego",
+            "name": "波登可",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_20_a",
+            "char_id": "char_4163_rosesa",
+            "name": "瑰盐",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_03_a",
+            "char_id": "char_4224_turdus",
+            "name": "乌啾",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_06_a",
+            "char_id": "char_4222_taraxa",
+            "name": "风絮",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_06_a",
+            "char_id": "char_4042_lumen",
+            "name": "流明",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_22_a",
+            "char_id": "char_179_cgbird",
+            "name": "夜莺",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_26_a",
+            "char_id": "char_171_bldsk",
+            "name": "华法琳",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_01_a",
+            "char_id": "char_1016_agoat2",
+            "name": "纯烬艾雅法拉",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_03_a",
+            "char_id": "char_1012_skadi2",
+            "name": "浊心斯卡蒂",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_11_a",
+            "char_id": "char_4202_haruka",
+            "name": "遥",
+            "tier": 6
+          }
+        ]
+      },
+      "egirShip": {
+        "name": "阿戈尔",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_03_a",
+            "char_id": "char_143_ghost",
+            "name": "幽灵鲨",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_24_a",
+            "char_id": "char_218_cuttle",
+            "name": "安哲拉",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_10_a",
+            "char_id": "char_4137_udflow",
+            "name": "深巡",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_11_a",
+            "char_id": "char_263_skadi",
+            "name": "斯卡蒂",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_10_a",
+            "char_id": "char_1023_ghost2",
+            "name": "归溟幽灵鲨",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_11_a",
+            "char_id": "char_437_mizuki",
+            "name": "水月",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_09_a",
+            "char_id": "char_474_glady",
+            "name": "歌蕾蒂娅",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_10_a",
+            "char_id": "char_4145_ulpia",
+            "name": "乌尔比安",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_03_a",
+            "char_id": "char_1012_skadi2",
+            "name": "浊心斯卡蒂",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_04_a",
+            "char_id": "char_4231_clemnt",
+            "name": "克莱门莎",
+            "tier": 6
+          }
+        ]
+      },
+      "emptyShip": {
+        "name": "协防干员",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_3_09_a",
+            "char_id": "char_174_slbell",
+            "name": "初雪",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_22_a",
+            "char_id": "char_179_cgbird",
+            "name": "夜莺",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_17_a",
+            "char_id": "char_202_demkni",
+            "name": "塞雷娅",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_20_a",
+            "char_id": "char_4179_monstr",
+            "name": "Mon3tr",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_22_a",
+            "char_id": "char_618_acrbot",
+            "name": "“暴躁铁皮”",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_15_a",
+            "char_id": "char_4230_mcnist",
+            "name": "机械师",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_16_a",
+            "char_id": "char_4247_oxi",
+            "name": "塔露拉",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_19_a",
+            "char_id": "char_249_mlyss",
+            "name": "缪尔赛思",
+            "tier": 6
+          }
+        ]
+      },
+      "iberiaShip": {
+        "name": "伊比利亚",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_08_a",
+            "char_id": "char_469_indigo",
+            "name": "深靛",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_02_a",
+            "char_id": "char_129_bluep",
+            "name": "蓝毒",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_20_a",
+            "char_id": "char_4163_rosesa",
+            "name": "瑰盐",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_04_a",
+            "char_id": "char_4066_highmo",
+            "name": "海沫",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_05_a",
+            "char_id": "char_4232_hbound",
+            "name": "旅骨",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_05_a",
+            "char_id": "char_400_weedy",
+            "name": "温蒂",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_06_a",
+            "char_id": "char_4042_lumen",
+            "name": "流明",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_03_a",
+            "char_id": "char_4009_irene",
+            "name": "艾丽妮",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_04_a",
+            "char_id": "char_293_thorns",
+            "name": "棘刺",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_01_a",
+            "char_id": "char_1039_thorn2",
+            "name": "引星棘刺",
+            "tier": 6
+          }
+        ]
+      },
+      "indomShip": {
+        "name": "不屈",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_01_a",
+            "char_id": "char_4207_branch",
+            "name": "折桠",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_1_10_a",
+            "char_id": "char_4166_varkis",
+            "name": "摆渡人",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_06_a",
+            "char_id": "char_237_gravel",
+            "name": "砾",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_16_a",
+            "char_id": "char_337_utage",
+            "name": "宴",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_04_a",
+            "char_id": "char_4066_highmo",
+            "name": "海沫",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_24_a",
+            "char_id": "char_4016_kazema",
+            "name": "风丸",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_08_a",
+            "char_id": "char_416_zumama",
+            "name": "森蚺",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_10_a",
+            "char_id": "char_1023_ghost2",
+            "name": "归溟幽灵鲨",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_16_a",
+            "char_id": "char_4065_judge",
+            "name": "斥罪",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_16_a",
+            "char_id": "char_4010_etlchi",
+            "name": "隐德来希",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_13_a",
+            "char_id": "char_350_surtr",
+            "name": "史尔特尔",
+            "tier": 6
+          }
+        ]
+      },
+      "investShip": {
+        "name": "投资人",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_2_15_a",
+            "char_id": "char_4151_tinman",
+            "name": "锡人",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_4_19_a",
+            "char_id": "char_264_f12yin",
+            "name": "山",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_08_a",
+            "char_id": "char_1045_svash2",
+            "name": "凛御银灰",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_19_a",
+            "char_id": "char_322_lmlee",
+            "name": "老鲤",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_21_a",
+            "char_id": "char_4228_closur",
+            "name": "可露希尔",
+            "tier": 5
+          }
+        ]
+      },
+      "kazimierzShip": {
+        "name": "卡西米尔",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_04_a",
+            "char_id": "char_496_wildmn",
+            "name": "野鬃",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_06_a",
+            "char_id": "char_237_gravel",
+            "name": "砾",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_12_a",
+            "char_id": "char_423_blemsh",
+            "name": "瑕光",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_21_a",
+            "char_id": "char_1036_fang2",
+            "name": "历阵锐枪芬",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_12_a",
+            "char_id": "char_430_fartth",
+            "name": "远牙",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_13_a",
+            "char_id": "char_4064_mlynar",
+            "name": "玛恩纳",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_11_a",
+            "char_id": "char_4098_vvana",
+            "name": "薇薇安娜",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_24_a",
+            "char_id": "char_420_flamtl",
+            "name": "焰尾",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_05_a",
+            "char_id": "char_1014_nearl2",
+            "name": "耀骑士临光",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_14_a",
+            "char_id": "char_4116_blkkgt",
+            "name": "锏",
+            "tier": 6
+          }
+        ]
+      },
+      "kjeragShip": {
+        "name": "谢拉格",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_06_a",
+            "char_id": "char_199_yak",
+            "name": "角峰",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_05_a",
+            "char_id": "char_4211_snhunt",
+            "name": "雪猎",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_10_a",
+            "char_id": "char_4114_harold",
+            "name": "哈洛德",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_07_a",
+            "char_id": "char_422_aurora",
+            "name": "极光",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_08_a",
+            "char_id": "char_4013_kjera",
+            "name": "耶拉",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_09_a",
+            "char_id": "char_174_slbell",
+            "name": "初雪",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_09_a",
+            "char_id": "char_206_gnosis",
+            "name": "灵知",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_07_a",
+            "char_id": "char_1046_sbell2",
+            "name": "圣聆初雪",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_08_a",
+            "char_id": "char_1045_svash2",
+            "name": "凛御银灰",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_14_a",
+            "char_id": "char_4116_blkkgt",
+            "name": "锏",
+            "tier": 6
+          }
+        ]
+      },
+      "lethaniaShip": {
+        "name": "莱塔尼亚",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_19_a",
+            "char_id": "char_183_skgoat",
+            "name": "地灵",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_01_a",
+            "char_id": "char_499_kaitou",
+            "name": "折光",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_07_a",
+            "char_id": "char_4031_liesel",
+            "name": "复奏",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_01_a",
+            "char_id": "char_4047_pianst",
+            "name": "车尔尼",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_02_a",
+            "char_id": "char_426_billro",
+            "name": "卡涅利安",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_01_a",
+            "char_id": "char_4046_ebnhlz",
+            "name": "黑键",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_02_a",
+            "char_id": "char_180_amgoat",
+            "name": "艾雅法拉",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_01_a",
+            "char_id": "char_1016_agoat2",
+            "name": "纯烬艾雅法拉",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_11_a",
+            "char_id": "char_4098_vvana",
+            "name": "薇薇安娜",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_14_a",
+            "char_id": "char_4116_blkkgt",
+            "name": "锏",
+            "tier": 6
+          }
+        ]
+      },
+      "maniShip": {
+        "name": "调和",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 1,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_3_23_a",
+            "char_id": "char_616_pithst",
+            "name": "盟约·辅助干员",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_6_12_a",
+            "char_id": "char_4134_cetsyr",
+            "name": "魔王",
+            "tier": 6
+          }
+        ]
+      },
+      "miraShip": {
+        "name": "奇迹",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_2_07_a",
+            "char_id": "char_4031_liesel",
+            "name": "复奏",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_11_a",
+            "char_id": "char_4165_ctrail",
+            "name": "云迹",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_19_a",
+            "char_id": "char_274_astesi",
+            "name": "星极",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_08_a",
+            "char_id": "char_4013_kjera",
+            "name": "耶拉",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_17_a",
+            "char_id": "char_4203_kichi",
+            "name": "吉星",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_25_a",
+            "char_id": "char_291_aglina",
+            "name": "安洁莉娜",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_02_a",
+            "char_id": "char_1051_headb2",
+            "name": "怒潮凛冬",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_14_a",
+            "char_id": "char_1019_siege2",
+            "name": "维娜·维多利亚",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_26_a",
+            "char_id": "char_002_amiya",
+            "name": "阿米娅",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_11_a",
+            "char_id": "char_4202_haruka",
+            "name": "遥",
+            "tier": 6
+          }
+        ]
+      },
+      "preciShip": {
+        "name": "精准",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_07_a",
+            "char_id": "char_367_swllow",
+            "name": "灰喉",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_05_a",
+            "char_id": "char_4211_snhunt",
+            "name": "雪猎",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_14_a",
+            "char_id": "char_1027_greyy2",
+            "name": "承曦格雷伊",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_05_a",
+            "char_id": "char_4232_hbound",
+            "name": "旅骨",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_14_a",
+            "char_id": "char_427_vigil",
+            "name": "伺夜",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_16_a",
+            "char_id": "char_332_archet",
+            "name": "空弦",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_01_a",
+            "char_id": "char_4046_ebnhlz",
+            "name": "黑键",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_12_a",
+            "char_id": "char_430_fartth",
+            "name": "远牙",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_18_a",
+            "char_id": "char_4027_heyak",
+            "name": "霍尔海雅",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_15_a",
+            "char_id": "char_391_rosmon",
+            "name": "迷迭香",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_23_a",
+            "char_id": "char_4055_bgsnow",
+            "name": "鸿雪",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_18_a",
+            "char_id": "char_4193_lemuen",
+            "name": "蕾缪安",
+            "tier": 6
+          }
+        ]
+      },
+      "raidShip": {
+        "name": "突袭",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_12_a",
+            "char_id": "char_347_jaksel",
+            "name": "杰克",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_22_a",
+            "char_id": "char_333_sidero",
+            "name": "铸铁",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_11_a",
+            "char_id": "char_263_skadi",
+            "name": "斯卡蒂",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_12_a",
+            "char_id": "char_423_blemsh",
+            "name": "瑕光",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_18_a",
+            "char_id": "char_355_ethan",
+            "name": "伊桑",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_03_a",
+            "char_id": "char_188_helage",
+            "name": "赫拉格",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_21_a",
+            "char_id": "char_4088_hodrer",
+            "name": "赫德雷",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_13_a",
+            "char_id": "char_4037_demetr",
+            "name": "贝洛内",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_05_a",
+            "char_id": "char_1014_nearl2",
+            "name": "耀骑士临光",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_13_a",
+            "char_id": "char_350_surtr",
+            "name": "史尔特尔",
+            "tier": 6
+          }
+        ]
+      },
+      "sargonShip": {
+        "name": "萨尔贡",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_02_a",
+            "char_id": "char_127_estell",
+            "name": "艾丝黛尔",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_03_a",
+            "char_id": "char_381_bubble",
+            "name": "泡泡",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_04_a",
+            "char_id": "char_4139_papyrs",
+            "name": "莎草",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_02_a",
+            "char_id": "char_426_billro",
+            "name": "卡涅利安",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_25_a",
+            "char_id": "char_4054_malist",
+            "name": "至简",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_08_a",
+            "char_id": "char_416_zumama",
+            "name": "森蚺",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_24_a",
+            "char_id": "char_472_pasngr",
+            "name": "异客",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_06_a",
+            "char_id": "char_4058_pepe",
+            "name": "佩佩",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_23_a",
+            "char_id": "char_4055_bgsnow",
+            "name": "鸿雪",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_09_a",
+            "char_id": "char_4204_mantra",
+            "name": "真言",
+            "tier": 6
+          }
+        ]
+      },
+      "siracusaShip": {
+        "name": "叙拉古",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_18_a",
+            "char_id": "char_140_whitew",
+            "name": "拉普兰德",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_07_a",
+            "char_id": "char_4031_liesel",
+            "name": "复奏",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_08_a",
+            "char_id": "char_346_aosta",
+            "name": "奥斯塔",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_13_a",
+            "char_id": "char_4026_vulpis",
+            "name": "忍冬",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_14_a",
+            "char_id": "char_427_vigil",
+            "name": "伺夜",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_16_a",
+            "char_id": "char_4065_judge",
+            "name": "斥罪",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_25_a",
+            "char_id": "char_291_aglina",
+            "name": "安洁莉娜",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_12_a",
+            "char_id": "char_358_lisa",
+            "name": "铃兰",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_13_a",
+            "char_id": "char_4037_demetr",
+            "name": "贝洛内",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_06_a",
+            "char_id": "char_1038_whitw2",
+            "name": "荒芜拉普兰德",
+            "tier": 6
+          }
+        ]
+      },
+      "skillfulShip": {
+        "name": "灵巧",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_13_a",
+            "char_id": "char_193_frostl",
+            "name": "霜叶",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_11_a",
+            "char_id": "char_4165_ctrail",
+            "name": "云迹",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_14_a",
+            "char_id": "char_1027_greyy2",
+            "name": "承曦格雷伊",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_15_a",
+            "char_id": "char_4177_brigid",
+            "name": "水灯心",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_26_a",
+            "char_id": "char_4245_alga",
+            "name": "奥尔佳",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_11_a",
+            "char_id": "char_437_mizuki",
+            "name": "水月",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_23_a",
+            "char_id": "char_4082_qiubai",
+            "name": "仇白",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_26_a",
+            "char_id": "char_171_bldsk",
+            "name": "华法琳",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_06_a",
+            "char_id": "char_4058_pepe",
+            "name": "佩佩",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_08_a",
+            "char_id": "char_1045_svash2",
+            "name": "凛御银灰",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_16_a",
+            "char_id": "char_4010_etlchi",
+            "name": "隐德来希",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_20_a",
+            "char_id": "char_485_pallas",
+            "name": "帕拉斯",
+            "tier": 6
+          }
+        ]
+      },
+      "soloShip": {
+        "name": "独行",
+        "is_core": false,
+        "activation_rule": "at_most",
+        "activation_count": 1,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_02_a",
+            "char_id": "char_127_estell",
+            "name": "艾丝黛尔",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_1_19_a",
+            "char_id": "char_183_skgoat",
+            "name": "地灵",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_3_15_a",
+            "char_id": "char_4177_brigid",
+            "name": "水灯心",
+            "tier": 3
+          }
+        ]
+      },
+      "steadShip": {
+        "name": "坚守",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_06_a",
+            "char_id": "char_199_yak",
+            "name": "角峰",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_1_10_a",
+            "char_id": "char_4166_varkis",
+            "name": "摆渡人",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_03_a",
+            "char_id": "char_381_bubble",
+            "name": "泡泡",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_12_a",
+            "char_id": "char_150_snakek",
+            "name": "蛇屠箱",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_01_a",
+            "char_id": "char_4047_pianst",
+            "name": "车尔尼",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_10_a",
+            "char_id": "char_4137_udflow",
+            "name": "深巡",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_19_a",
+            "char_id": "char_484_robrta",
+            "name": "罗比菈塔",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_27_a",
+            "char_id": "char_488_buildr",
+            "name": "青枳",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_05_a",
+            "char_id": "char_400_weedy",
+            "name": "温蒂",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_07_a",
+            "char_id": "char_2026_yu",
+            "name": "余",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_14_a",
+            "char_id": "char_1034_jesca2",
+            "name": "涤火杰西卡",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_17_a",
+            "char_id": "char_202_demkni",
+            "name": "塞雷娅",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_15_a",
+            "char_id": "char_4230_mcnist",
+            "name": "机械师",
+            "tier": 6
+          }
+        ]
+      },
+      "suntShip": {
+        "name": "绝技",
+        "is_core": false,
+        "activation_rule": "golden",
+        "activation_count": 2,
+        "show_operators": false
+      },
+      "swiftShip": {
+        "name": "迅捷",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_17_a",
+            "char_id": "char_219_meteo",
+            "name": "陨星",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_13_a",
+            "char_id": "char_258_podego",
+            "name": "波登可",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_02_a",
+            "char_id": "char_426_billro",
+            "name": "卡涅利安",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_13_a",
+            "char_id": "char_4026_vulpis",
+            "name": "忍冬",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_27_a",
+            "char_id": "char_488_buildr",
+            "name": "青枳",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_09_a",
+            "char_id": "char_206_gnosis",
+            "name": "灵知",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_17_a",
+            "char_id": "char_113_cqbw",
+            "name": "W",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_24_a",
+            "char_id": "char_420_flamtl",
+            "name": "焰尾",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_25_a",
+            "char_id": "char_4244_tocka",
+            "name": "冻河",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_01_a",
+            "char_id": "char_1039_thorn2",
+            "name": "引星棘刺",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_02_a",
+            "char_id": "char_1040_blaze2",
+            "name": "烛煌",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_10_a",
+            "char_id": "char_4146_nymph",
+            "name": "妮芙",
+            "tier": 6
+          }
+        ]
+      },
+      "ursusShip": {
+        "name": "乌萨斯",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_01_a",
+            "char_id": "char_4207_branch",
+            "name": "折桠",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_1_16_a",
+            "char_id": "char_194_leto",
+            "name": "烈夏",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_21_a",
+            "char_id": "char_195_glassb",
+            "name": "真理",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_03_a",
+            "char_id": "char_4224_turdus",
+            "name": "乌啾",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_26_a",
+            "char_id": "char_4245_alga",
+            "name": "奥尔佳",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_03_a",
+            "char_id": "char_188_helage",
+            "name": "赫拉格",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_04_a",
+            "char_id": "char_4226_veen",
+            "name": "维伊",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_02_a",
+            "char_id": "char_1051_headb2",
+            "name": "怒潮凛冬",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_25_a",
+            "char_id": "char_4244_tocka",
+            "name": "冻河",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_16_a",
+            "char_id": "char_4247_oxi",
+            "name": "塔露拉",
+            "tier": 6
+          }
+        ]
+      },
+      "victoriaShip": {
+        "name": "维多利亚",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_05_a",
+            "char_id": "char_185_frncat",
+            "name": "慕斯",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_09_a",
+            "char_id": "char_4198_christ",
+            "name": "Miss.Christine",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_2_10_a",
+            "char_id": "char_4114_harold",
+            "name": "哈洛德",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_15_a",
+            "char_id": "char_4177_brigid",
+            "name": "水灯心",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_22_a",
+            "char_id": "char_4162_cathy",
+            "name": "凯瑟琳",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_14_a",
+            "char_id": "char_1034_jesca2",
+            "name": "涤火杰西卡",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_15_a",
+            "char_id": "char_4072_ironmn",
+            "name": "白铁",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_14_a",
+            "char_id": "char_1019_siege2",
+            "name": "维娜·维多利亚",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_02_a",
+            "char_id": "char_1040_blaze2",
+            "name": "烛煌",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_07_a",
+            "char_id": "char_1042_phatm2",
+            "name": "酒神",
+            "tier": 6
+          }
+        ]
+      },
+      "visiShip": {
+        "name": "远见",
+        "is_core": false,
+        "activation_rule": "at_least",
+        "activation_count": 2,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_2_17_a",
+            "char_id": "char_4147_mitm",
+            "name": "渡桥",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_16_a",
+            "char_id": "char_332_archet",
+            "name": "空弦",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_21_a",
+            "char_id": "char_1036_fang2",
+            "name": "历阵锐枪芬",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_22_a",
+            "char_id": "char_4162_cathy",
+            "name": "凯瑟琳",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_27_a",
+            "char_id": "char_341_sntlla",
+            "name": "寒檀",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_01_a",
+            "char_id": "char_1016_agoat2",
+            "name": "纯烬艾雅法拉",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_05_a",
+            "char_id": "char_2025_shu",
+            "name": "黍",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_08_a",
+            "char_id": "char_4133_logos",
+            "name": "逻各斯",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_10_a",
+            "char_id": "char_4146_nymph",
+            "name": "妮芙",
+            "tier": 6
+          }
+        ]
+      },
+      "yanShip": {
+        "name": "炎",
+        "is_core": true,
+        "activation_rule": "at_least",
+        "activation_count": 3,
+        "show_operators": true,
+        "operators": [
+          {
+            "id": "chess_char_1_14_a",
+            "char_id": "char_325_bison",
+            "name": "拜松",
+            "tier": 1
+          },
+          {
+            "id": "chess_char_2_18_a",
+            "char_id": "char_4221_ju",
+            "name": "矩",
+            "tier": 2
+          },
+          {
+            "id": "chess_char_3_06_a",
+            "char_id": "char_4222_taraxa",
+            "name": "风絮",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_3_20_a",
+            "char_id": "char_455_nothin",
+            "name": "乌有",
+            "tier": 3
+          },
+          {
+            "id": "chess_char_4_07_a",
+            "char_id": "char_2026_yu",
+            "name": "余",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_4_23_a",
+            "char_id": "char_4082_qiubai",
+            "name": "仇白",
+            "tier": 4
+          },
+          {
+            "id": "chess_char_5_05_a",
+            "char_id": "char_2025_shu",
+            "name": "黍",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_5_19_a",
+            "char_id": "char_322_lmlee",
+            "name": "老鲤",
+            "tier": 5
+          },
+          {
+            "id": "chess_char_6_02_a",
+            "char_id": "char_1040_blaze2",
+            "name": "烛煌",
+            "tier": 6
+          },
+          {
+            "id": "chess_char_6_17_a",
+            "char_id": "char_2015_dusk",
+            "name": "夕",
+            "tier": 6
+          }
+        ]
+      }
+    },
+    "operator": {
+      "chess_char_1_01_a": {
+        "is_elite": false
+      },
+      "chess_char_1_01_b": {
+        "normal_chess_id": "chess_char_1_01_a",
+        "is_elite": true
+      },
+      "chess_char_1_02_a": {
+        "is_elite": false
+      },
+      "chess_char_1_02_b": {
+        "normal_chess_id": "chess_char_1_02_a",
+        "is_elite": true
+      },
+      "chess_char_1_03_a": {
+        "is_elite": false
+      },
+      "chess_char_1_03_b": {
+        "normal_chess_id": "chess_char_1_03_a",
+        "is_elite": true
+      },
+      "chess_char_1_04_a": {
+        "is_elite": false
+      },
+      "chess_char_1_04_b": {
+        "normal_chess_id": "chess_char_1_04_a",
+        "is_elite": true
+      },
+      "chess_char_1_05_a": {
+        "is_elite": false
+      },
+      "chess_char_1_05_b": {
+        "normal_chess_id": "chess_char_1_05_a",
+        "is_elite": true
+      },
+      "chess_char_1_06_a": {
+        "is_elite": false
+      },
+      "chess_char_1_06_b": {
+        "normal_chess_id": "chess_char_1_06_a",
+        "is_elite": true
+      },
+      "chess_char_1_07_a": {
+        "is_elite": false
+      },
+      "chess_char_1_07_b": {
+        "normal_chess_id": "chess_char_1_07_a",
+        "is_elite": true
+      },
+      "chess_char_1_08_a": {
+        "is_elite": false
+      },
+      "chess_char_1_08_b": {
+        "normal_chess_id": "chess_char_1_08_a",
+        "is_elite": true
+      },
+      "chess_char_1_09_a": {
+        "is_elite": false
+      },
+      "chess_char_1_09_b": {
+        "normal_chess_id": "chess_char_1_09_a",
+        "is_elite": true
+      },
+      "chess_char_1_10_a": {
+        "is_elite": false
+      },
+      "chess_char_1_10_b": {
+        "normal_chess_id": "chess_char_1_10_a",
+        "is_elite": true
+      },
+      "chess_char_1_11_a": {
+        "is_elite": false
+      },
+      "chess_char_1_11_b": {
+        "normal_chess_id": "chess_char_1_11_a",
+        "is_elite": true
+      },
+      "chess_char_1_12_a": {
+        "is_elite": false
+      },
+      "chess_char_1_12_b": {
+        "normal_chess_id": "chess_char_1_12_a",
+        "is_elite": true
+      },
+      "chess_char_1_13_a": {
+        "is_elite": false
+      },
+      "chess_char_1_13_b": {
+        "normal_chess_id": "chess_char_1_13_a",
+        "is_elite": true
+      },
+      "chess_char_1_14_a": {
+        "is_elite": false
+      },
+      "chess_char_1_14_b": {
+        "normal_chess_id": "chess_char_1_14_a",
+        "is_elite": true
+      },
+      "chess_char_1_15_a": {
+        "is_elite": false
+      },
+      "chess_char_1_15_b": {
+        "normal_chess_id": "chess_char_1_15_a",
+        "is_elite": true
+      },
+      "chess_char_1_16_a": {
+        "is_elite": false
+      },
+      "chess_char_1_16_b": {
+        "normal_chess_id": "chess_char_1_16_a",
+        "is_elite": true
+      },
+      "chess_char_1_17_a": {
+        "is_elite": false
+      },
+      "chess_char_1_17_b": {
+        "normal_chess_id": "chess_char_1_17_a",
+        "is_elite": true
+      },
+      "chess_char_1_18_a": {
+        "is_elite": false
+      },
+      "chess_char_1_18_b": {
+        "normal_chess_id": "chess_char_1_18_a",
+        "is_elite": true
+      },
+      "chess_char_1_19_a": {
+        "is_elite": false
+      },
+      "chess_char_1_19_b": {
+        "normal_chess_id": "chess_char_1_19_a",
+        "is_elite": true
+      },
+      "chess_char_2_01_a": {
+        "is_elite": false
+      },
+      "chess_char_2_01_b": {
+        "normal_chess_id": "chess_char_2_01_a",
+        "is_elite": true
+      },
+      "chess_char_2_02_a": {
+        "is_elite": false
+      },
+      "chess_char_2_02_b": {
+        "normal_chess_id": "chess_char_2_02_a",
+        "is_elite": true
+      },
+      "chess_char_2_03_a": {
+        "is_elite": false
+      },
+      "chess_char_2_03_b": {
+        "normal_chess_id": "chess_char_2_03_a",
+        "is_elite": true
+      },
+      "chess_char_2_04_a": {
+        "is_elite": false
+      },
+      "chess_char_2_04_b": {
+        "normal_chess_id": "chess_char_2_04_a",
+        "is_elite": true
+      },
+      "chess_char_2_05_a": {
+        "is_elite": false
+      },
+      "chess_char_2_05_b": {
+        "normal_chess_id": "chess_char_2_05_a",
+        "is_elite": true
+      },
+      "chess_char_2_06_a": {
+        "is_elite": false
+      },
+      "chess_char_2_06_b": {
+        "normal_chess_id": "chess_char_2_06_a",
+        "is_elite": true
+      },
+      "chess_char_2_07_a": {
+        "is_elite": false
+      },
+      "chess_char_2_07_b": {
+        "normal_chess_id": "chess_char_2_07_a",
+        "is_elite": true
+      },
+      "chess_char_2_08_a": {
+        "is_elite": false
+      },
+      "chess_char_2_08_b": {
+        "normal_chess_id": "chess_char_2_08_a",
+        "is_elite": true
+      },
+      "chess_char_2_09_a": {
+        "is_elite": false
+      },
+      "chess_char_2_09_b": {
+        "normal_chess_id": "chess_char_2_09_a",
+        "is_elite": true
+      },
+      "chess_char_2_10_a": {
+        "is_elite": false
+      },
+      "chess_char_2_10_b": {
+        "normal_chess_id": "chess_char_2_10_a",
+        "is_elite": true
+      },
+      "chess_char_2_11_a": {
+        "is_elite": false
+      },
+      "chess_char_2_11_b": {
+        "normal_chess_id": "chess_char_2_11_a",
+        "is_elite": true
+      },
+      "chess_char_2_12_a": {
+        "is_elite": false
+      },
+      "chess_char_2_12_b": {
+        "normal_chess_id": "chess_char_2_12_a",
+        "is_elite": true
+      },
+      "chess_char_2_13_a": {
+        "is_elite": false
+      },
+      "chess_char_2_13_b": {
+        "normal_chess_id": "chess_char_2_13_a",
+        "is_elite": true
+      },
+      "chess_char_2_14_a": {
+        "is_elite": false
+      },
+      "chess_char_2_14_b": {
+        "normal_chess_id": "chess_char_2_14_a",
+        "is_elite": true
+      },
+      "chess_char_2_15_a": {
+        "is_elite": false
+      },
+      "chess_char_2_15_b": {
+        "normal_chess_id": "chess_char_2_15_a",
+        "is_elite": true
+      },
+      "chess_char_2_16_a": {
+        "is_elite": false
+      },
+      "chess_char_2_16_b": {
+        "normal_chess_id": "chess_char_2_16_a",
+        "is_elite": true
+      },
+      "chess_char_2_17_a": {
+        "is_elite": false
+      },
+      "chess_char_2_17_b": {
+        "normal_chess_id": "chess_char_2_17_a",
+        "is_elite": true
+      },
+      "chess_char_2_18_a": {
+        "is_elite": false
+      },
+      "chess_char_2_18_b": {
+        "normal_chess_id": "chess_char_2_18_a",
+        "is_elite": true
+      },
+      "chess_char_2_19_a": {
+        "is_elite": false
+      },
+      "chess_char_2_19_b": {
+        "normal_chess_id": "chess_char_2_19_a",
+        "is_elite": true
+      },
+      "chess_char_2_20_a": {
+        "is_elite": false
+      },
+      "chess_char_2_20_b": {
+        "normal_chess_id": "chess_char_2_20_a",
+        "is_elite": true
+      },
+      "chess_char_2_21_a": {
+        "is_elite": false
+      },
+      "chess_char_2_21_b": {
+        "normal_chess_id": "chess_char_2_21_a",
+        "is_elite": true
+      },
+      "chess_char_2_22_a": {
+        "is_elite": false
+      },
+      "chess_char_2_22_b": {
+        "normal_chess_id": "chess_char_2_22_a",
+        "is_elite": true
+      },
+      "chess_char_2_23_a": {
+        "is_elite": false
+      },
+      "chess_char_2_23_b": {
+        "normal_chess_id": "chess_char_2_23_a",
+        "is_elite": true
+      },
+      "chess_char_2_24_a": {
+        "is_elite": false
+      },
+      "chess_char_2_24_b": {
+        "normal_chess_id": "chess_char_2_24_a",
+        "is_elite": true
+      },
+      "chess_char_3_01_a": {
+        "is_elite": false
+      },
+      "chess_char_3_01_b": {
+        "normal_chess_id": "chess_char_3_01_a",
+        "is_elite": true
+      },
+      "chess_char_3_02_a": {
+        "is_elite": false
+      },
+      "chess_char_3_02_b": {
+        "normal_chess_id": "chess_char_3_02_a",
+        "is_elite": true
+      },
+      "chess_char_3_03_a": {
+        "is_elite": false
+      },
+      "chess_char_3_03_b": {
+        "normal_chess_id": "chess_char_3_03_a",
+        "is_elite": true
+      },
+      "chess_char_3_04_a": {
+        "is_elite": false
+      },
+      "chess_char_3_04_b": {
+        "normal_chess_id": "chess_char_3_04_a",
+        "is_elite": true
+      },
+      "chess_char_3_05_a": {
+        "is_elite": false
+      },
+      "chess_char_3_05_b": {
+        "normal_chess_id": "chess_char_3_05_a",
+        "is_elite": true
+      },
+      "chess_char_3_06_a": {
+        "is_elite": false
+      },
+      "chess_char_3_06_b": {
+        "normal_chess_id": "chess_char_3_06_a",
+        "is_elite": true
+      },
+      "chess_char_3_07_a": {
+        "is_elite": false
+      },
+      "chess_char_3_07_b": {
+        "normal_chess_id": "chess_char_3_07_a",
+        "is_elite": true
+      },
+      "chess_char_3_08_a": {
+        "is_elite": false
+      },
+      "chess_char_3_08_b": {
+        "normal_chess_id": "chess_char_3_08_a",
+        "is_elite": true
+      },
+      "chess_char_3_09_a": {
+        "is_elite": false
+      },
+      "chess_char_3_09_b": {
+        "normal_chess_id": "chess_char_3_09_a",
+        "is_elite": true
+      },
+      "chess_char_3_10_a": {
+        "is_elite": false
+      },
+      "chess_char_3_10_b": {
+        "normal_chess_id": "chess_char_3_10_a",
+        "is_elite": true
+      },
+      "chess_char_3_11_a": {
+        "is_elite": false
+      },
+      "chess_char_3_11_b": {
+        "normal_chess_id": "chess_char_3_11_a",
+        "is_elite": true
+      },
+      "chess_char_3_12_a": {
+        "is_elite": false
+      },
+      "chess_char_3_12_b": {
+        "normal_chess_id": "chess_char_3_12_a",
+        "is_elite": true
+      },
+      "chess_char_3_13_a": {
+        "is_elite": false
+      },
+      "chess_char_3_13_b": {
+        "normal_chess_id": "chess_char_3_13_a",
+        "is_elite": true
+      },
+      "chess_char_3_14_a": {
+        "is_elite": false
+      },
+      "chess_char_3_14_b": {
+        "normal_chess_id": "chess_char_3_14_a",
+        "is_elite": true
+      },
+      "chess_char_3_15_a": {
+        "is_elite": false
+      },
+      "chess_char_3_15_b": {
+        "normal_chess_id": "chess_char_3_15_a",
+        "is_elite": true
+      },
+      "chess_char_3_16_a": {
+        "is_elite": false
+      },
+      "chess_char_3_16_b": {
+        "normal_chess_id": "chess_char_3_16_a",
+        "is_elite": true
+      },
+      "chess_char_3_17_a": {
+        "is_elite": false
+      },
+      "chess_char_3_17_b": {
+        "normal_chess_id": "chess_char_3_17_a",
+        "is_elite": true
+      },
+      "chess_char_3_18_a": {
+        "is_elite": false
+      },
+      "chess_char_3_18_b": {
+        "normal_chess_id": "chess_char_3_18_a",
+        "is_elite": true
+      },
+      "chess_char_3_19_a": {
+        "is_elite": false
+      },
+      "chess_char_3_19_b": {
+        "normal_chess_id": "chess_char_3_19_a",
+        "is_elite": true
+      },
+      "chess_char_3_20_a": {
+        "is_elite": false
+      },
+      "chess_char_3_20_b": {
+        "normal_chess_id": "chess_char_3_20_a",
+        "is_elite": true
+      },
+      "chess_char_3_21_a": {
+        "is_elite": false
+      },
+      "chess_char_3_21_b": {
+        "normal_chess_id": "chess_char_3_21_a",
+        "is_elite": true
+      },
+      "chess_char_3_22_a": {
+        "is_elite": false
+      },
+      "chess_char_3_22_b": {
+        "normal_chess_id": "chess_char_3_22_a",
+        "is_elite": true
+      },
+      "chess_char_3_23_a": {
+        "is_elite": false
+      },
+      "chess_char_3_23_b": {
+        "normal_chess_id": "chess_char_3_23_a",
+        "is_elite": true
+      },
+      "chess_char_3_24_a": {
+        "is_elite": false
+      },
+      "chess_char_3_24_b": {
+        "normal_chess_id": "chess_char_3_24_a",
+        "is_elite": true
+      },
+      "chess_char_3_25_a": {
+        "is_elite": false
+      },
+      "chess_char_3_25_b": {
+        "normal_chess_id": "chess_char_3_25_a",
+        "is_elite": true
+      },
+      "chess_char_3_26_a": {
+        "is_elite": false
+      },
+      "chess_char_3_26_b": {
+        "normal_chess_id": "chess_char_3_26_a",
+        "is_elite": true
+      },
+      "chess_char_3_27_a": {
+        "is_elite": false
+      },
+      "chess_char_3_27_b": {
+        "normal_chess_id": "chess_char_3_27_a",
+        "is_elite": true
+      },
+      "chess_char_4_01_a": {
+        "is_elite": false
+      },
+      "chess_char_4_01_b": {
+        "normal_chess_id": "chess_char_4_01_a",
+        "is_elite": true
+      },
+      "chess_char_4_02_a": {
+        "is_elite": false
+      },
+      "chess_char_4_02_b": {
+        "normal_chess_id": "chess_char_4_02_a",
+        "is_elite": true
+      },
+      "chess_char_4_03_a": {
+        "is_elite": false
+      },
+      "chess_char_4_03_b": {
+        "normal_chess_id": "chess_char_4_03_a",
+        "is_elite": true
+      },
+      "chess_char_4_04_a": {
+        "is_elite": false
+      },
+      "chess_char_4_04_b": {
+        "normal_chess_id": "chess_char_4_04_a",
+        "is_elite": true
+      },
+      "chess_char_4_05_a": {
+        "is_elite": false
+      },
+      "chess_char_4_05_b": {
+        "normal_chess_id": "chess_char_4_05_a",
+        "is_elite": true
+      },
+      "chess_char_4_06_a": {
+        "is_elite": false
+      },
+      "chess_char_4_06_b": {
+        "normal_chess_id": "chess_char_4_06_a",
+        "is_elite": true
+      },
+      "chess_char_4_07_a": {
+        "is_elite": false
+      },
+      "chess_char_4_07_b": {
+        "normal_chess_id": "chess_char_4_07_a",
+        "is_elite": true
+      },
+      "chess_char_4_08_a": {
+        "is_elite": false
+      },
+      "chess_char_4_08_b": {
+        "normal_chess_id": "chess_char_4_08_a",
+        "is_elite": true
+      },
+      "chess_char_4_09_a": {
+        "is_elite": false
+      },
+      "chess_char_4_09_b": {
+        "normal_chess_id": "chess_char_4_09_a",
+        "is_elite": true
+      },
+      "chess_char_4_10_a": {
+        "is_elite": false
+      },
+      "chess_char_4_10_b": {
+        "normal_chess_id": "chess_char_4_10_a",
+        "is_elite": true
+      },
+      "chess_char_4_11_a": {
+        "is_elite": false
+      },
+      "chess_char_4_11_b": {
+        "normal_chess_id": "chess_char_4_11_a",
+        "is_elite": true
+      },
+      "chess_char_4_12_a": {
+        "is_elite": false
+      },
+      "chess_char_4_12_b": {
+        "normal_chess_id": "chess_char_4_12_a",
+        "is_elite": true
+      },
+      "chess_char_4_13_a": {
+        "is_elite": false
+      },
+      "chess_char_4_13_b": {
+        "normal_chess_id": "chess_char_4_13_a",
+        "is_elite": true
+      },
+      "chess_char_4_14_a": {
+        "is_elite": false
+      },
+      "chess_char_4_14_b": {
+        "normal_chess_id": "chess_char_4_14_a",
+        "is_elite": true
+      },
+      "chess_char_4_15_a": {
+        "is_elite": false
+      },
+      "chess_char_4_15_b": {
+        "normal_chess_id": "chess_char_4_15_a",
+        "is_elite": true
+      },
+      "chess_char_4_16_a": {
+        "is_elite": false
+      },
+      "chess_char_4_16_b": {
+        "normal_chess_id": "chess_char_4_16_a",
+        "is_elite": true
+      },
+      "chess_char_4_17_a": {
+        "is_elite": false
+      },
+      "chess_char_4_17_b": {
+        "normal_chess_id": "chess_char_4_17_a",
+        "is_elite": true
+      },
+      "chess_char_4_18_a": {
+        "is_elite": false
+      },
+      "chess_char_4_18_b": {
+        "normal_chess_id": "chess_char_4_18_a",
+        "is_elite": true
+      },
+      "chess_char_4_19_a": {
+        "is_elite": false
+      },
+      "chess_char_4_19_b": {
+        "normal_chess_id": "chess_char_4_19_a",
+        "is_elite": true
+      },
+      "chess_char_4_20_a": {
+        "is_elite": false
+      },
+      "chess_char_4_20_b": {
+        "normal_chess_id": "chess_char_4_20_a",
+        "is_elite": true
+      },
+      "chess_char_4_21_a": {
+        "is_elite": false
+      },
+      "chess_char_4_21_b": {
+        "normal_chess_id": "chess_char_4_21_a",
+        "is_elite": true
+      },
+      "chess_char_4_22_a": {
+        "is_elite": false
+      },
+      "chess_char_4_22_b": {
+        "normal_chess_id": "chess_char_4_22_a",
+        "is_elite": true
+      },
+      "chess_char_4_23_a": {
+        "is_elite": false
+      },
+      "chess_char_4_23_b": {
+        "normal_chess_id": "chess_char_4_23_a",
+        "is_elite": true
+      },
+      "chess_char_4_24_a": {
+        "is_elite": false
+      },
+      "chess_char_4_24_b": {
+        "normal_chess_id": "chess_char_4_24_a",
+        "is_elite": true
+      },
+      "chess_char_4_25_a": {
+        "is_elite": false
+      },
+      "chess_char_4_25_b": {
+        "normal_chess_id": "chess_char_4_25_a",
+        "is_elite": true
+      },
+      "chess_char_4_26_a": {
+        "is_elite": false
+      },
+      "chess_char_4_26_b": {
+        "normal_chess_id": "chess_char_4_26_a",
+        "is_elite": true
+      },
+      "chess_char_4_27_a": {
+        "is_elite": false
+      },
+      "chess_char_4_27_b": {
+        "normal_chess_id": "chess_char_4_27_a",
+        "is_elite": true
+      },
+      "chess_char_5_01_a": {
+        "is_elite": false
+      },
+      "chess_char_5_01_b": {
+        "normal_chess_id": "chess_char_5_01_a",
+        "is_elite": true
+      },
+      "chess_char_5_02_a": {
+        "is_elite": false
+      },
+      "chess_char_5_02_b": {
+        "normal_chess_id": "chess_char_5_02_a",
+        "is_elite": true
+      },
+      "chess_char_5_03_a": {
+        "is_elite": false
+      },
+      "chess_char_5_03_b": {
+        "normal_chess_id": "chess_char_5_03_a",
+        "is_elite": true
+      },
+      "chess_char_5_04_a": {
+        "is_elite": false
+      },
+      "chess_char_5_04_b": {
+        "normal_chess_id": "chess_char_5_04_a",
+        "is_elite": true
+      },
+      "chess_char_5_05_a": {
+        "is_elite": false
+      },
+      "chess_char_5_05_b": {
+        "normal_chess_id": "chess_char_5_05_a",
+        "is_elite": true
+      },
+      "chess_char_5_06_a": {
+        "is_elite": false
+      },
+      "chess_char_5_06_b": {
+        "normal_chess_id": "chess_char_5_06_a",
+        "is_elite": true
+      },
+      "chess_char_5_07_a": {
+        "is_elite": false
+      },
+      "chess_char_5_07_b": {
+        "normal_chess_id": "chess_char_5_07_a",
+        "is_elite": true
+      },
+      "chess_char_5_08_a": {
+        "is_elite": false
+      },
+      "chess_char_5_08_b": {
+        "normal_chess_id": "chess_char_5_08_a",
+        "is_elite": true
+      },
+      "chess_char_5_09_a": {
+        "is_elite": false
+      },
+      "chess_char_5_09_b": {
+        "normal_chess_id": "chess_char_5_09_a",
+        "is_elite": true
+      },
+      "chess_char_5_10_a": {
+        "is_elite": false
+      },
+      "chess_char_5_10_b": {
+        "normal_chess_id": "chess_char_5_10_a",
+        "is_elite": true
+      },
+      "chess_char_5_11_a": {
+        "is_elite": false
+      },
+      "chess_char_5_11_b": {
+        "normal_chess_id": "chess_char_5_11_a",
+        "is_elite": true
+      },
+      "chess_char_5_12_a": {
+        "is_elite": false
+      },
+      "chess_char_5_12_b": {
+        "normal_chess_id": "chess_char_5_12_a",
+        "is_elite": true
+      },
+      "chess_char_5_13_a": {
+        "is_elite": false
+      },
+      "chess_char_5_13_b": {
+        "normal_chess_id": "chess_char_5_13_a",
+        "is_elite": true
+      },
+      "chess_char_5_14_a": {
+        "is_elite": false
+      },
+      "chess_char_5_14_b": {
+        "normal_chess_id": "chess_char_5_14_a",
+        "is_elite": true
+      },
+      "chess_char_5_15_a": {
+        "is_elite": false
+      },
+      "chess_char_5_15_b": {
+        "normal_chess_id": "chess_char_5_15_a",
+        "is_elite": true
+      },
+      "chess_char_5_16_a": {
+        "is_elite": false
+      },
+      "chess_char_5_16_b": {
+        "normal_chess_id": "chess_char_5_16_a",
+        "is_elite": true
+      },
+      "chess_char_5_17_a": {
+        "is_elite": false
+      },
+      "chess_char_5_17_b": {
+        "normal_chess_id": "chess_char_5_17_a",
+        "is_elite": true
+      },
+      "chess_char_5_18_a": {
+        "is_elite": false
+      },
+      "chess_char_5_18_b": {
+        "normal_chess_id": "chess_char_5_18_a",
+        "is_elite": true
+      },
+      "chess_char_5_19_a": {
+        "is_elite": false
+      },
+      "chess_char_5_19_b": {
+        "normal_chess_id": "chess_char_5_19_a",
+        "is_elite": true
+      },
+      "chess_char_5_20_a": {
+        "is_elite": false
+      },
+      "chess_char_5_20_b": {
+        "normal_chess_id": "chess_char_5_20_a",
+        "is_elite": true
+      },
+      "chess_char_5_21_a": {
+        "is_elite": false
+      },
+      "chess_char_5_21_b": {
+        "normal_chess_id": "chess_char_5_21_a",
+        "is_elite": true
+      },
+      "chess_char_5_22_a": {
+        "is_elite": false
+      },
+      "chess_char_5_22_b": {
+        "normal_chess_id": "chess_char_5_22_a",
+        "is_elite": true
+      },
+      "chess_char_5_23_a": {
+        "is_elite": false
+      },
+      "chess_char_5_23_b": {
+        "normal_chess_id": "chess_char_5_23_a",
+        "is_elite": true
+      },
+      "chess_char_5_24_a": {
+        "is_elite": false
+      },
+      "chess_char_5_24_b": {
+        "normal_chess_id": "chess_char_5_24_a",
+        "is_elite": true
+      },
+      "chess_char_5_25_a": {
+        "is_elite": false
+      },
+      "chess_char_5_25_b": {
+        "normal_chess_id": "chess_char_5_25_a",
+        "is_elite": true
+      },
+      "chess_char_5_26_a": {
+        "is_elite": false
+      },
+      "chess_char_5_26_b": {
+        "normal_chess_id": "chess_char_5_26_a",
+        "is_elite": true
+      },
+      "chess_char_5_diy1_a": {
+        "is_elite": false
+      },
+      "chess_char_5_diy1_b": {
+        "normal_chess_id": "chess_char_5_diy1_a",
+        "is_elite": true
+      },
+      "chess_char_5_diy2_a": {
+        "is_elite": false
+      },
+      "chess_char_5_diy2_b": {
+        "normal_chess_id": "chess_char_5_diy2_a",
+        "is_elite": true
+      },
+      "chess_char_5_diy3_a": {
+        "is_elite": false
+      },
+      "chess_char_5_diy3_b": {
+        "normal_chess_id": "chess_char_5_diy3_a",
+        "is_elite": true
+      },
+      "chess_char_5_diy4_a": {
+        "is_elite": false
+      },
+      "chess_char_5_diy4_b": {
+        "normal_chess_id": "chess_char_5_diy4_a",
+        "is_elite": true
+      },
+      "chess_char_5_diy5_a": {
+        "is_elite": false
+      },
+      "chess_char_5_diy5_b": {
+        "normal_chess_id": "chess_char_5_diy5_a",
+        "is_elite": true
+      },
+      "chess_char_5_diy6_a": {
+        "is_elite": false
+      },
+      "chess_char_5_diy6_b": {
+        "normal_chess_id": "chess_char_5_diy6_a",
+        "is_elite": true
+      },
+      "chess_char_6_01_a": {
+        "is_elite": false
+      },
+      "chess_char_6_01_b": {
+        "normal_chess_id": "chess_char_6_01_a",
+        "is_elite": true
+      },
+      "chess_char_6_02_a": {
+        "is_elite": false
+      },
+      "chess_char_6_02_b": {
+        "normal_chess_id": "chess_char_6_02_a",
+        "is_elite": true
+      },
+      "chess_char_6_03_a": {
+        "is_elite": false
+      },
+      "chess_char_6_03_b": {
+        "normal_chess_id": "chess_char_6_03_a",
+        "is_elite": true
+      },
+      "chess_char_6_04_a": {
+        "is_elite": false
+      },
+      "chess_char_6_04_b": {
+        "normal_chess_id": "chess_char_6_04_a",
+        "is_elite": true
+      },
+      "chess_char_6_05_a": {
+        "is_elite": false
+      },
+      "chess_char_6_05_b": {
+        "normal_chess_id": "chess_char_6_05_a",
+        "is_elite": true
+      },
+      "chess_char_6_06_a": {
+        "is_elite": false
+      },
+      "chess_char_6_06_b": {
+        "normal_chess_id": "chess_char_6_06_a",
+        "is_elite": true
+      },
+      "chess_char_6_07_a": {
+        "is_elite": false
+      },
+      "chess_char_6_07_b": {
+        "normal_chess_id": "chess_char_6_07_a",
+        "is_elite": true
+      },
+      "chess_char_6_08_a": {
+        "is_elite": false
+      },
+      "chess_char_6_08_b": {
+        "normal_chess_id": "chess_char_6_08_a",
+        "is_elite": true
+      },
+      "chess_char_6_09_a": {
+        "is_elite": false
+      },
+      "chess_char_6_09_b": {
+        "normal_chess_id": "chess_char_6_09_a",
+        "is_elite": true
+      },
+      "chess_char_6_10_a": {
+        "is_elite": false
+      },
+      "chess_char_6_10_b": {
+        "normal_chess_id": "chess_char_6_10_a",
+        "is_elite": true
+      },
+      "chess_char_6_11_a": {
+        "is_elite": false
+      },
+      "chess_char_6_11_b": {
+        "normal_chess_id": "chess_char_6_11_a",
+        "is_elite": true
+      },
+      "chess_char_6_12_a": {
+        "is_elite": false
+      },
+      "chess_char_6_12_b": {
+        "normal_chess_id": "chess_char_6_12_a",
+        "is_elite": true
+      },
+      "chess_char_6_13_a": {
+        "is_elite": false
+      },
+      "chess_char_6_13_b": {
+        "normal_chess_id": "chess_char_6_13_a",
+        "is_elite": true
+      },
+      "chess_char_6_14_a": {
+        "is_elite": false
+      },
+      "chess_char_6_14_b": {
+        "normal_chess_id": "chess_char_6_14_a",
+        "is_elite": true
+      },
+      "chess_char_6_15_a": {
+        "is_elite": false
+      },
+      "chess_char_6_15_b": {
+        "normal_chess_id": "chess_char_6_15_a",
+        "is_elite": true
+      },
+      "chess_char_6_16_a": {
+        "is_elite": false
+      },
+      "chess_char_6_16_b": {
+        "normal_chess_id": "chess_char_6_16_a",
+        "is_elite": true
+      },
+      "chess_char_6_17_a": {
+        "is_elite": false
+      },
+      "chess_char_6_17_b": {
+        "normal_chess_id": "chess_char_6_17_a",
+        "is_elite": true
+      },
+      "chess_char_6_18_a": {
+        "is_elite": false
+      },
+      "chess_char_6_18_b": {
+        "normal_chess_id": "chess_char_6_18_a",
+        "is_elite": true
+      },
+      "chess_char_6_19_a": {
+        "is_elite": false
+      },
+      "chess_char_6_19_b": {
+        "normal_chess_id": "chess_char_6_19_a",
+        "is_elite": true
+      },
+      "chess_char_6_20_a": {
+        "is_elite": false
+      },
+      "chess_char_6_20_b": {
+        "normal_chess_id": "chess_char_6_20_a",
+        "is_elite": true
+      },
+      "chess_char_6_diy1_a": {
+        "is_elite": false
+      },
+      "chess_char_6_diy1_b": {
+        "normal_chess_id": "chess_char_6_diy1_a",
+        "is_elite": true
+      },
+      "chess_char_6_diy2_a": {
+        "is_elite": false
+      },
+      "chess_char_6_diy2_b": {
+        "normal_chess_id": "chess_char_6_diy2_a",
+        "is_elite": true
+      },
+      "chess_char_6_diy3_a": {
+        "is_elite": false
+      },
+      "chess_char_6_diy3_b": {
+        "normal_chess_id": "chess_char_6_diy3_a",
+        "is_elite": true
+      },
+      "chess_char_6_diy4_a": {
+        "is_elite": false
+      },
+      "chess_char_6_diy4_b": {
+        "normal_chess_id": "chess_char_6_diy4_a",
+        "is_elite": true
+      },
+      "chess_char_6_diy5_a": {
+        "is_elite": false
+      },
+      "chess_char_6_diy5_b": {
+        "normal_chess_id": "chess_char_6_diy5_a",
+        "is_elite": true
+      },
+      "chess_char_6_diy6_a": {
+        "is_elite": false
+      },
+      "chess_char_6_diy6_b": {
+        "normal_chess_id": "chess_char_6_diy6_a",
+        "is_elite": true
+      }
+    }
+  }
+}

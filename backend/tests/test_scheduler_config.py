@@ -19,6 +19,19 @@ def test_git_repo_sync_timeouts_default_to_thirty_minutes_and_are_independent(
     assert {config[job_id]["timeout_minutes"] for job_id in REPO_SYNC_JOB_IDS.values()} == {30}
 
 
+def test_arknights_repo_uses_interval_on_existing_daily_config(monkeypatch) -> None:
+    monkeypatch.setattr(
+        scheduler_config,
+        "read_json",
+        lambda _name: {"scheduler": {"arknights_repo_sync": {"hour": 3, "minute": 50, "timeout_minutes": 95}}},
+    )
+
+    jobs = scheduler_config.load_scheduler_config()
+
+    assert jobs["arknights_repo_sync"] == {"enabled": True, "interval_minutes": 60, "timeout_minutes": 95}
+    assert (jobs["endfield_repo_sync"]["hour"], jobs["endfield_repo_sync"]["minute"]) == (3, 50)
+
+
 def test_git_repo_sync_timeout_can_be_configured_per_job(monkeypatch) -> None:
     monkeypatch.setattr(
         scheduler_config,

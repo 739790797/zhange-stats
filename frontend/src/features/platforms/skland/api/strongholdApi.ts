@@ -26,39 +26,30 @@ export type StrongholdRecordDetail = Schema["StrongholdRecordDetailOut"];
 export type StrongholdMode = NonNullable<StrongholdScope["mode_type"]>;
 export type StrongholdOwn = Schema["StrongholdOwnOut"];
 export type StrongholdCommunity = Schema["StrongholdCommunityOut"];
+export type StrongholdDiaryEffectHistory = Schema["StrongholdDiaryEffectHistoryOut"];
+export type StrongholdDiaryEffectVersion = Schema["StrongholdDiaryEffectVersionOut"];
 export type StrongholdHistory = Schema["StrongholdHistoryOut"];
 export type StrongholdHistoryResult = NonNullable<HistoryQuery["result"]>;
-export type StrongholdCommunityResult = NonNullable<CommunityQuery["result"]>;
 export type StrongholdRoleSelection = Schema["StrongholdSyncIn"];
-export type StrongholdFilters = {
-  season?: string;
-  version?: string;
-  difficulty?: string;
-  mode?: StrongholdMode;
-  offset: number;
-  limit: number;
-};
 
-export async function fetchStrongholdCommunity(
-  params: StrongholdFilters & Pick<CommunityQuery, "date" | "start_date" | "end_date" | "result">,
-) {
-  return (await client.get<StrongholdCommunity>(`${path}/community`, { params })).data;
+export async function fetchStrongholdCommunity(params: CommunityQuery, signal?: AbortSignal) {
+  return (await client.get<StrongholdCommunity>(`${path}/community`, { params, signal })).data;
 }
 
-export async function fetchStrongholdHistory(params: HistoryQuery) {
-  return (await client.get<StrongholdHistory>(`${path}/history`, { params })).data;
+export async function fetchStrongholdHistory(params: HistoryQuery, signal?: AbortSignal) {
+  return (await client.get<StrongholdHistory>(`${path}/history`, { params, signal })).data;
 }
 
-export async function fetchStrongholdOwn(params: OwnQuery) {
-  return (await client.get<StrongholdOwn>(`${path}/me`, { params })).data;
+export async function fetchStrongholdOwn(params: OwnQuery, signal?: AbortSignal) {
+  return (await client.get<StrongholdOwn>(`${path}/me`, { params, signal })).data;
 }
 
-export async function fetchStrongholdReport(id: string) {
-  return (await client.get<StrongholdMatch>(`${path}/reports/${id}`)).data;
+export async function fetchStrongholdReport(id: string, signal?: AbortSignal) {
+  return (await client.get<StrongholdMatch>(`${path}/reports/${id}`, { signal })).data;
 }
 
-export async function fetchStrongholdRecord(id: string) {
-  return (await client.get<StrongholdRecordDetail>(`${path}/views/${id}`)).data;
+export async function fetchStrongholdRecord(id: string, signal?: AbortSignal) {
+  return (await client.get<StrongholdRecordDetail>(`${path}/views/${id}`, { signal })).data;
 }
 
 export async function syncStrongholdRole(body: StrongholdRoleSelection) {

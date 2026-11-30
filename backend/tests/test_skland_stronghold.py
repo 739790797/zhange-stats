@@ -846,7 +846,7 @@ def test_diary_ranks_members_by_distinct_matches_across_pages(env):
         assert (leader["rank"], leader["member"]["id"], leader["matches"]) == (1, member, 1)
 
 
-def test_diary_strategy_pie_counts_all_matches_and_each_distinct_role_view(env):
+def test_diary_strategy_counts_and_attributes_distinct_views_across_pages(env):
     env.enable()
     env.rows[A] = [
         _battle(A, strategy_id="frequent"),
@@ -855,39 +855,56 @@ def test_diary_strategy_pie_counts_all_matches_and_each_distinct_role_view(env):
         _battle(A, "missing", scene="missing", mode="single"),
     ]
     env.persist(1, *A)
-    env.rows[B] = [_battle(B, strategy_id="rare"), _battle(B, "conflict", scene="conflict", strategy_id="rare")]
+    shared = _battle(B, strategy_id="rare")
+    env.rows[B] = [
+        shared,
+        _battle(B, "conflict", scene="conflict", strategy_id="rare"),
+        _battle(B, "other-solo", scene="other-solo", mode="single", strategy_id="frequent"),
+    ]
     env.persist(2, *B)
-    env.rows[B][1] = _battle(B, "conflict", scene="conflict", strategy_id="frequent")
+    env.rows[B] = [shared, _battle(B, "conflict", scene="conflict", strategy_id="frequent")]
     env.persist(5, *B)
     label = "游戏内策略名"
     with Session(env.engine) as db:
         version = db.get(StrongholdVersion, ("s1", "V3_1"))
         version.catalog = {
-            "game": {"strategy": {"frequent": {"name": label}}},
+            "game": {"strategy": {"frequent": {"name": label}, "unused": {"name": "未使用策略"}}},
             "strategy": {"frequent": {"name": "发起者", "description": "版本效果说明", "icon_url": ICON}},
         }
         db.get(Member, 1).avatar_url = "/site-avatar.png"
         db.commit()
 
     diary = env.get(4, params={"limit": 1})
-    assert len(diary["matches"]) == 1 and diary["coverage"]["matches"] == 17
+    assert len(diary["matches"]) == 1 and diary["coverage"]["matches"] == 18
     assert diary["ranking"][0]["member"]["avatar_url"] == "/site-avatar.png"
+    main, duplicated, old, unused = diary["strategies"]
     assert [(row["version_key"], row["strategy_id"], row["count"]) for row in diary["strategies"]] == [
-        ("s1:V3_1", "frequent", 14),
+        ("s1:V3_1", "frequent", 15),
         ("s1:V3_1", "rare", 1),
         ("s1:old", "frequent", 1),
+        ("s1:V3_1", "unused", 0),
     ]
-    main = diary["strategies"][0]
     assert (main["name"], main["description"], main["icon_url"]) == (label, "版本效果说明", ICON)
+    assert [(item["member"]["id"], item["count"]) for item in main["contributors"]] == [(1, 14), (2, 1)]
+    assert main["unattributed_count"] == 0
+    assert duplicated["contributors"] == [] and duplicated["unattributed_count"] == 1
+    assert old["contributors"][0]["member"]["id"] == 1
+    assert unused["name"] == "未使用策略" and unused["contributors"] == []
+    assert all(
+        row["count"] == sum(item["count"] for item in row["contributors"]) + row["unattributed_count"]
+        for row in diary["strategies"]
+    )
+
     params = {"version": "s1:V3_1", "mode": "single", "result": "complete"}
     filtered = env.get(4, params=params)
-    assert len(filtered["matches"]) == 12 and filtered["total"] == filtered["coverage"]["matches"] == 14
-    assert [(row["strategy_id"], row["count"]) for row in filtered["strategies"]] == [("frequent", 13)]
+    assert len(filtered["matches"]) == 12 and filtered["total"] == filtered["coverage"]["matches"] == 15
+    assert [(row["strategy_id"], row["count"]) for row in filtered["strategies"]] == [("frequent", 14), ("unused", 0)]
     next_page = env.get(4, params={**params, "offset": 12})
-    assert len(next_page["matches"]) == 2
+    assert len(next_page["matches"]) == 3
     assert not {row["id"] for row in filtered["matches"]} & {row["id"] for row in next_page["matches"]}
     assert {**next_page, "matches": filtered["matches"]} == filtered
-    assert env.get(4, params={"date": "2026-11-22"})["strategies"] == []
+    empty_day = env.get(4, params={"version": "s1:V3_1", "date": "2026-11-22"})
+    assert [(row["strategy_id"], row["count"]) for row in empty_day["strategies"]] == [("frequent", 0), ("unused", 0)]
 
 
 def test_diary_covenants_include_version_catalog_and_distinguish_zero_from_missing(env):
@@ -922,6 +939,14 @@ def test_diary_covenants_include_version_catalog_and_distinguish_zero_from_missi
     ]
     assert diary["covenants"][0]["description"] == "版本盟约效果"
     assert diary["covenants"][1]["icon_url"] == ICON
+    assert {row["bond_id"]: row["count"] for row in diary["covenants"]} == {
+        "active": 2,
+        "catalog-only": 0,
+        "inactive": 0,
+        "missing": 1,
+        "team": 1,
+        "zero": 1,
+    }
     assert next(row for row in diary["layers"] if row["bond_id"] == "team")["team_layers"] == 12
     empty_day = env.get(4, params={"date": "2026-11-22"})
     assert empty_day["coverage"]["matches"] == 0
@@ -931,6 +956,41 @@ def test_diary_covenants_include_version_catalog_and_distinguish_zero_from_missi
         ("inactive", 0),
         ("archived", 0),
     ]
+    assert all(row["count"] == 0 and row["contributors"] == [] for row in empty_day["covenants"])
+
+
+def test_diary_covenant_counts_attribute_activated_views_across_pages_and_keep_versions_separate(env):
+    env.enable()
+    env.rows[A] = [
+        _battle(A, bonds=[_bond("active", 20), _bond("high-layers", 500)]),
+        _battle(A, "solo", scene="solo", mode="single", bonds=[_bond("active", None)]),
+        _battle(A, "old", scene="old", version="old", bonds=[_bond("active")]),
+    ]
+    env.rows[B] = [_battle(B, bonds=[_bond("active", 10)])]
+    env.rows[C] = [_battle(C, bonds=[_bond("active", 30)])]
+    for member, role in ((1, A), (2, B), (3, C)):
+        env.persist(member, *role)
+    env.rows[B] = [_battle(B, bonds=[_bond("active", 35)])]
+    env.persist(5, *B)
+
+    initial = env.get(4, params={"limit": 1})
+    next_page = env.get(4, params={"limit": 1, "offset": 1})
+    assert initial["total"] == 3
+    assert len(initial["matches"]) == len(next_page["matches"]) == 1
+    assert initial["matches"] != next_page["matches"]
+    assert initial["covenants"] == next_page["covenants"]
+    covenants = {(row["version_key"], row["bond_id"]): row for row in initial["covenants"]}
+    active = covenants["s1:V3_1", "active"]
+    assert (active["count"], active["matches"], active["layers"], active["unattributed_count"]) == (4, 2, 50, 1)
+    assert [(item["member"]["id"], item["count"]) for item in active["contributors"]] == [(1, 2), (3, 1)]
+    assert covenants["s1:V3_1", "high-layers"]["count"] == covenants["s1:old", "active"]["count"] == 1
+    assert all(
+        row["count"] == sum(item["count"] for item in row["contributors"]) + row["unattributed_count"]
+        for row in covenants.values()
+    )
+
+    (solo,) = env.get(4, params={"mode": "single"})["covenants"]
+    assert (solo["count"], solo["layers"], solo["matches"]) == (1, None, 1)
 
 
 def test_known_team_layers_are_separate_and_duplicate_game_role_is_unattributed(env):
@@ -1112,6 +1172,8 @@ def test_latest_version_follows_opening_time_not_selected_date_or_matching_resul
         assert current_day["selected_version_key"] == "s1:A_open"
         assert current_day["total"] == current_day["coverage"]["matches"] == 0
         assert [(row["bond_id"], row["layers"]) for row in current_day["covenants"]] == [("new-only", 0)]
+        selected = next(row for row in current_day["versions"] if row["key"] == "s1:A_open")
+        assert selected["resource_revision"] == {"day": "2026-11-22", "observed": False}
     assert env.get(4, params={"version": "s1:Z_older"})["total"] == 1
     all_versions = env.get(4)
     assert all_versions["selected_version_key"] is None and all_versions["total"] == 2
@@ -1751,3 +1813,202 @@ def test_archived_image_retains_digest_and_mime_when_upstream_is_unavailable(env
     assert local.headers["content-type"] == "image/png"
     assert local.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert env.request(1, "GET", "/assets/" + "0" * 64).status_code == 404
+
+
+def test_history_uses_the_same_version_catalog_at_battle_start(env, monkeypatch, tmp_path):
+    from app.core.timeutil import BEIJING
+    from app.services.skland import stronghold_catalog_archive
+    from app.services.skland.stronghold_resources import cached_source_versions, ensure_version, save_game_catalog
+
+    env.enable()
+    monkeypatch.setattr(stronghold_catalog_archive, "_directory", lambda: tmp_path)
+    catalog_seen = datetime(2026, 11, 23, 19)
+    new_catalog_seen = datetime(2026, 11, 23, 21)
+    unit = {"id": "rook", "char_id": "char_002_amiya"}
+    old = {"bond": {"old_bond": {"operators": [unit], "name": "旧盟约", "description": "旧盟约效果"}}}
+    new = {"bond": {"new_bond": {"operators": [unit], "name": "新盟约", "description": "新盟约效果"}}}
+    actual_bond = "official_bond"
+    monkeypatch.setattr(stronghold, "now_naive", lambda: datetime(2026, 11, 24, 12))
+
+    with Session(env.engine) as db:
+        row = ensure_version(db, "s1", "V3_1", {"startTime": "2026-11-01T16:00:00+08:00"})
+        save_game_catalog(row, old, catalog_seen)
+        for now, desc in [(catalog_seen, "旧战报说明"), (new_catalog_seen, "新战报说明")]:
+            stronghold_resources.save_resources(db, "s1", {"V3_1": {"bondInfo": {actual_bond: {"desc": desc}}}}, now)
+        save_game_catalog(row, new, new_catalog_seen)
+        db.commit()
+        # A history pull can contain old and new battles even when both report the same version ID.
+        items = [
+            ("old", datetime(2026, 11, 23, 18), datetime(2026, 11, 23, 21, 15)),
+            ("gap", datetime(2026, 11, 23, 20), datetime(2026, 11, 23, 21, 30)),
+            ("new", datetime(2026, 11, 23, 22), datetime(2026, 11, 23, 23)),
+            ("missing-start", None, datetime(2026, 11, 23, 23, 15)),
+        ]
+        history = {
+            "history": {
+                "records": [
+                    {
+                        "id": f"{A[1]}-{key}",
+                        "sceneId": key,
+                        "activityId": "s1",
+                        "versionId": "V3_1",
+                        "gameStartTs": int(start.replace(tzinfo=BEIJING).timestamp()) if start else None,
+                        "gameEndTs": int(end.replace(tzinfo=BEIJING).timestamp()),
+                        "modeType": "SINGLE",
+                        "chessSquad": [{"chessId": "rook", "chessInfo": {"charId": unit["char_id"]}}],
+                        "bondInfo": [{"bondId": actual_bond, "activate": True, "layer": 9}],
+                    }
+                    for key, start, end in items
+                ]
+            }
+        }
+        env.rows[A] = stronghold_source.parse_history(history, _role(A), cached_source_versions(db, "s1"))
+    env.persist(1, *A)
+
+    matches = list(reversed(env.get(1, "/history")["matches"]))
+    reports = [env.get(1, f"/reports/{match['id']}") for match in matches]
+    views = [report["views"][0] for report in reports]
+    revisions = [{"day": "2026-11-01", "observed": False}, None, {"day": "2026-11-23", "observed": True}, None]
+    assert [match["preview"]["resource_revision"] for match in matches] == revisions
+    assert [report["version"]["resource_revision"] for report in reports] == revisions
+    assert [view["resource_revision"] for view in views] == revisions
+    assert [view["bonds"][0]["description"] for view in views] == ["旧战报说明", None, "新战报说明", None]
+    assert all((view["bonds"][0]["active"], view["bonds"][0]["layer"]) == (True, 9) for view in views)
+    assert [view["available_bonds"][0]["bond_id"] if view["available_bonds"] else None for view in views] == [
+        "old_bond",
+        None,
+        "new_bond",
+        None,
+    ]
+
+    old_diary = env.get(1, params={"date": "2026-11-22"})
+    new_diary = env.get(1, params={"date": "2026-11-23"})
+    assert old_diary["versions"][0]["resource_revision"] == revisions[0]
+    assert new_diary["versions"][0]["resource_revision"] == revisions[2]
+    assert {bond["bond_id"] for bond in old_diary["covenants"]} == {"old_bond", actual_bond}
+    assert {bond["bond_id"] for bond in new_diary["covenants"]} == {"old_bond", "new_bond", actual_bond}
+    effects = next(bond["effect_history"] for bond in new_diary["covenants"] if bond["bond_id"] == actual_bond)
+    assert effects["has_gap"] is True
+    assert effects["older_count"] == 0
+    assert [item["description"] for item in effects["versions"]] == ["新战报说明", "旧战报说明"]
+    assert effects["versions"][0]["resource_revision"] == {"day": "2026-11-23", "observed": True}
+
+
+def test_diary_effect_history_follows_the_date_range_and_preserves_range_totals(env, tmp_path, monkeypatch):
+    from app.services.skland import stronghold_catalog_archive
+
+    env.enable()
+    monkeypatch.setattr(stronghold_catalog_archive, "_directory", lambda: tmp_path)
+    monkeypatch.setattr(stronghold, "now_naive", lambda: datetime(2026, 11, 25, 12))
+    opening = datetime(2026, 11, 22, 8)
+    first = {"id": "rook", "char_id": "char_first", "name": "甲干员", "tier": 1}
+    second = {"id": "bishop", "char_id": "char_second", "name": "乙干员"}
+    third = {"id": "knight", "char_id": "char_third", "name": "丙干员"}
+    unchanged_operator = {"id": "queen", "char_id": "char_queen"}
+    with Session(env.engine) as db:
+        row = stronghold_resources.ensure_version(db, "s1", "range", {"startTime": opening.isoformat()})
+        for time, description, operator in (
+            (opening, "首版效果", first),
+            (datetime(2026, 11, 23, 8), "首版效果", {**first, "id": "new_shop_id", "tier": 3}),
+            (datetime(2026, 11, 23, 10), "调整效果", second),
+            (datetime(2026, 11, 23, 18, 30), "首版效果", first),
+            (datetime(2026, 11, 24, 9), "新效果", third),
+            (datetime(2026, 11, 25), "区间外效果", second),
+        ):
+            strategy = {"main": {"description": description}, "stable": {"description": "相同效果"}}
+            if time == opening:
+                strategy["retired"] = {"description": "仅早期出现"}
+            operators = [operator, unchanged_operator] if time == opening else [unchanged_operator, operator]
+            catalog = {
+                "strategy": strategy,
+                "bond": {"a": {"description": "文本未变", "operators": operators, "show_operators": True}},
+            }
+            stronghold_resources.save_game_catalog(row, catalog, time, {"startTime": time.isoformat()})
+        db.commit()
+
+    env.rows[A] = [
+        _battle(
+            A, "before", scene="before", version="range", mode="single", strategy_id="main", bonds=[_bond(layer=2)]
+        ),
+        _battle(
+            A,
+            "after",
+            scene="after",
+            version="range",
+            mode="single",
+            start="2026-11-24T01:30:00+08:00",
+            end="2026-11-24T02:00:00+08:00",
+            strategy_id="main",
+            bonds=[_bond(layer=3)],
+        ),
+    ]
+    env.persist(1, *A)
+    params = {"start_date": "2026-11-23", "end_date": "2026-11-24", "version": "s1:range", "limit": 1}
+    first_page = env.get(4, params=params)
+    second_page = env.get(4, params={**params, "offset": 1})
+    assert first_page["total"] == second_page["total"] == 2
+    assert first_page["strategies"] == second_page["strategies"]
+    assert first_page["covenants"] == second_page["covenants"]
+
+    def histories(response, group, id_field):
+        return {entry[id_field]: entry["effect_history"] for entry in response[group]}
+
+    strategies = histories(first_page, "strategies", "strategy_id")
+    main = strategies["main"]
+    assert main["older_count"] == 1 and main["has_gap"] is False
+    assert [row["description"] for row in main["versions"]] == ["新效果", "首版效果", "调整效果"]
+    assert [row["revision_at"] for row in main["versions"]] == [
+        "2026-11-24T09:00:00+08:00",
+        "2026-11-23T18:30:00+08:00",
+        "2026-11-23T10:00:00+08:00",
+    ]
+    assert [row["revision_at"] for row in strategies["stable"]["versions"]] == ["2026-11-24T09:00:00+08:00"]
+    assert strategies["retired"]["versions"][0]["revision_at"] == "2026-11-22T08:00:00+08:00"
+    assert {row["strategy_id"]: row["count"] for row in first_page["strategies"]} == {
+        "main": 2,
+        "stable": 0,
+        "retired": 0,
+    }
+    assert first_page["covenants"][0]["layers"] == 5
+
+    covenant = histories(first_page, "covenants", "bond_id")["a"]
+    assert covenant["older_count"] == 1 and covenant["has_gap"] is False
+    assert [row["description"] for row in covenant["versions"]] == ["文本未变"] * 3
+    assert [row["added_operators"][0]["char_id"] for row in covenant["versions"]] == [
+        "char_third",
+        "char_first",
+        "char_second",
+    ]
+    assert [row["removed_operators"][0]["char_id"] for row in covenant["versions"]] == [
+        "char_first",
+        "char_second",
+        "char_first",
+    ]
+
+    empty = env.get(4, params={**params, "difficulty": "other", "mode": "multi", "result": "interrupted", "member": 3})
+    assert empty["total"] == 0 and not empty["matches"]
+    assert histories(empty, "strategies", "strategy_id") == strategies
+    assert histories(empty, "covenants", "bond_id")["a"] == covenant
+    assert all(row["count"] == 0 for row in empty["strategies"])
+    assert empty["covenants"][0]["layers"] == 0
+
+    day = env.get(4, params={"date": "2026-11-23", "version": "s1:range"})
+    same_day = histories(day, "strategies", "strategy_id")["main"]
+    assert same_day["older_count"] == 0
+    assert [row["description"] for row in same_day["versions"]] == ["首版效果", "调整效果", "首版效果"]
+    assert same_day["versions"][-1]["revision_at"] == "2026-11-23T08:00:00+08:00"
+    assert (
+        histories(day, "covenants", "bond_id")["a"]["versions"][-1]["revision_at"]
+        == same_day["versions"][-1]["revision_at"]
+    )
+    all_versions = env.get(4, params={"start_date": "2026-11-22", "end_date": "2026-11-23"})
+    retired = next(row for row in all_versions["strategies"] if row["strategy_id"] == "retired")
+    assert retired["count"] == 0 and retired["effect_history"]["versions"][0]["description"] == "仅早期出现"
+    later_day = env.get(4, params={"date": "2026-11-24", "version": "s1:range"})
+    assert "retired" not in histories(later_day, "strategies", "strategy_id")
+
+    reference = env.get(4, params={"date": "2026-11-21", "version": "s1:range"})
+    assert reference["total"] == 0
+    reference_main = histories(reference, "strategies", "strategy_id")["main"]
+    assert reference_main["reference"] is True
+    assert [row["description"] for row in reference_main["versions"]] == ["区间外效果"]

@@ -1,0 +1,107 @@
+/* Portaled outside the Arknights shell so cards and charts cannot clip the bubble. */
+.popup {
+  --sh-line: var(--ark-line);
+  --sh-muted: var(--ark-muted);
+  --sh-win: #266453;
+  position: fixed;
+  z-index: 1000;
+  inset: 0 auto auto 0;
+  inline-size: max-content;
+  min-inline-size: min(256px, var(--effect-available-width));
+  max-inline-size: min(520px, var(--effect-available-width));
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid #b7b8ad;
+  border-top: 2px solid var(--ark-signal);
+  border-radius: 3px;
+  background: #fffdf7;
+  box-shadow: 0 7px 24px #17232630;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.popup[data-stronghold-effect="pinned"] {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  pointer-events: auto;
+}
+.popup::-webkit-scrollbar {
+  display: none;
+}
+.popup[data-stronghold-effect="pinned"][data-scrollable-preview] {
+  scrollbar-width: thin;
+}
+.popup:focus-visible {
+  outline: 2px solid var(--ark-signal);
+  outline-offset: -3px;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.heading > div {
+  min-inline-size: 0;
+}
+.icon {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  flex: none;
+  font-size: 20px;
+}
+.icon > span {
+  inline-size: 100%;
+  block-size: 100%;
+}
+.heading strong {
+  display: block;
+  font-size: 16px;
+  font-weight: 750;
+  line-height: 1.25;
+}
+.heading small {
+  display: block;
+  margin-bottom: 3px;
+  color: #8f3c1e;
+  font-size: 11px;
+  font-weight: 680;
+}
+.description {
+  margin: 9px 0 0;
+  white-space: pre-line;
+}
+.caption {
+  margin: 7px 0 0;
+  color: var(--sh-muted);
+  font-size: 12px;
+}
+.content {
+  padding: 12px 12px 0;
+}
+.content[data-standalone] {
+  padding-bottom: 12px;
+}
+.scrollHint {
+  display: none;
+  position: absolute;
+  inset: auto 0 0;
+  padding: 4px 10px;
+  border-top: 1px solid var(--sh-line);
+  background: #fffdf7;
+  color: var(--sh-muted);
+  font-size: 11px;
+  text-align: end;
+}
+.popup[data-effect-clipped] .scrollHint {
+  display: block;
+}
+.version {
+  position: sticky;
+  inset-block-end: 0;
+  padding: 8px 12px 12px;
+  background: inherit;
+}

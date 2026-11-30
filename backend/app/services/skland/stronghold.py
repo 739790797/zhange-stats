@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from uuid import uuid4
 
@@ -30,6 +30,7 @@ from app.schemas.stronghold import (
     StrongholdBondOut,
     StrongholdCommunityOut,
     StrongholdCommunityResult,
+    StrongholdDiaryEffectHistoryOut,
     StrongholdHistoryEntryOut,
     StrongholdHistoryOut,
     StrongholdMatchOut,
@@ -37,6 +38,7 @@ from app.schemas.stronghold import (
     StrongholdOwnOut,
     StrongholdRecordDetailOut,
     StrongholdRecordOut,
+    StrongholdResult,
     StrongholdRoleOut,
     StrongholdScopeOut,
     StrongholdSyncOut,
@@ -49,12 +51,16 @@ from app.services.skland.arknights_identity import (
     resolve_game_role_names,
 )
 from app.services.skland.client import SklandRole
+from app.services.skland.stronghold_catalog_archive import CatalogSnapshot, catalog_periods, snapshot_for_battle
 from app.services.skland.stronghold_diary import aggregate_diary
+from app.services.skland.stronghold_diary_effects import diary_effects
 from app.services.skland.stronghold_resources import (
     catalog_entry_ids,
     display_entry,
     ensure_version,
     operator_effect,
+    resource_time,
+    revision_out,
     version_key,
     version_out,
 )
@@ -464,14 +470,37 @@ def _version(db, activity: str, version_id: str | None):
     return db.get(StrongholdVersion, (activity, version_id)) if version_id else None
 
 
-def _record_out(db, row, *, strategy: dict | None = None) -> StrongholdRecordOut:
+def _with_catalog(version: StrongholdVersion, snapshot: CatalogSnapshot) -> StrongholdVersion:
+    return StrongholdVersion(
+        season_id=version.season_id,
+        version_id=version.version_id,
+        label=version.label,
+        catalog=snapshot.catalog,
+        assets=version.assets,
+    )
+
+
+def _battle_version(db: Session, record: StrongholdRecord) -> tuple[StrongholdVersion | None, CatalogSnapshot]:
+    version = _version(db, record.season_id, record.version_id)
+    if version is None:
+        return None, CatalogSnapshot({})
+    started_at = resource_time((record.details or {}).get("started_at"))
+    snapshot = snapshot_for_battle(version, started_at, record.ended_at)
+    return _with_catalog(version, snapshot), snapshot
+
+
+def _record_out(
+    db, row, *, strategy: dict | None = None, snapshot: CatalogSnapshot | None = None
+) -> StrongholdRecordOut:
     if strategy is None:
-        strategy = display_entry(_version(db, row.season_id, row.version_id), "strategy", row.strategy_id)
+        version, snapshot = _battle_version(db, row)
+        strategy = display_entry(version, "strategy", row.strategy_id)
     detail = row.details or {}
     return StrongholdRecordOut(
         **_scope_out(row).model_dump(),
         id=row.id,
         match_id=row.match_id,
+        resource_revision=revision_out(snapshot.revision if snapshot else None),
         ended_at=ensure(row.ended_at),
         completed=row.complete_state,
         pass_round=row.pass_round,
@@ -519,7 +548,7 @@ def _available_roster_bonds(
 
 
 def _record_detail(db, record, bonds, *, role_name=None, author=None, player_group_id=None, is_own=False):
-    version = _version(db, record.season_id, record.version_id)
+    version, snapshot = _battle_version(db, record)
     strategy = display_entry(version, "strategy", record.strategy_id)
     result = []
     for bond in bonds.get(record.id, []) if record.bonds_known else []:
@@ -564,7 +593,7 @@ def _record_detail(db, record, bonds, *, role_name=None, author=None, player_gro
         for field, group in (("equipment", "equipment"), ("traits", "trait")):
             if operator.get(field) is not None:
                 operator[field] = [{**item, **display_entry(version, group, item["id"])} for item in operator[field]]
-    summary = _record_out(db, record, strategy=strategy)
+    summary = _record_out(db, record, strategy=strategy, snapshot=snapshot)
     facts = dict(record.details or {})
     if facts.get("bosses") is not None:
         facts["bosses"] = [{**display_entry(version, "boss_display", item["id"]), **item} for item in facts["bosses"]]
@@ -587,15 +616,23 @@ def _record_detail(db, record, bonds, *, role_name=None, author=None, player_gro
                 "strategy_description": summary.strategy_description,
             }
         ),
-        version=version_out(version) if version else None,
+        version=version_out(version, snapshot=snapshot) if version else None,
     )
 
 
-def _matches_out(db, matches, member_id, *, detail=False, role_names=None):
+def _matches_out(db, matches, member_id, *, detail=False, role_names=None, result_filter=None):
     if not matches:
         return []
     ids = [match.id for match in matches]
-    columns = (StrongholdRecord,) if detail else (StrongholdRecord.id, StrongholdRecord.match_id)
+    columns = (
+        (StrongholdRecord,)
+        if detail
+        else (
+            StrongholdRecord.id,
+            StrongholdRecord.match_id,
+            StrongholdRecord.details["started_at"].as_string().label("started_at"),
+        )
+    )
     rows = db.execute(
         _visible_views(
             *columns,
@@ -615,6 +652,7 @@ def _matches_out(db, matches, member_id, *, detail=False, role_names=None):
         )
     bond_map = _record_bonds(db, [row[0].id for row in rows]) if detail else {}
     participants, views, own = defaultdict(dict), defaultdict(list), {}
+    starts_by_match: dict[str, datetime] = {}
     player_groups = {}
     participant_names = defaultdict(set)
     for row in rows:
@@ -630,6 +668,9 @@ def _matches_out(db, matches, member_id, *, detail=False, role_names=None):
         if person_id == member_id:
             own.setdefault(record.match_id, record.id)
         match_id = record.match_id
+        start_value = (record.details or {}).get("started_at") if detail else record.started_at
+        if started_at := resource_time(start_value):
+            starts_by_match[match_id] = min(starts_by_match.get(match_id, started_at), started_at)
         if detail:
             group = player_groups.setdefault((match_id, channel, uid), record.id)
             views[match_id].append(
@@ -643,18 +684,21 @@ def _matches_out(db, matches, member_id, *, detail=False, role_names=None):
                     is_own=person_id == member_id,
                 )
             )
-    candidates = select(StrongholdMatch).where(StrongholdMatch.id.in_(ids)).cte()
-    outcomes = {match_id: success for match_id, success in db.execute(_match_outcomes(candidates))}
+    outcomes = _page_outcomes(db, ids, result_filter)
     result = []
     for match in matches:
         version = _version(db, match.season_id, match.version_id)
+        match_version = None
+        if version is not None:
+            snapshot = snapshot_for_battle(version, starts_by_match.get(match.id), match.ended_at)
+            match_version = version_out(version, snapshot=snapshot)
         result.append(
             StrongholdMatchOut(
                 **_scope_out(match).model_dump(),
                 id=match.id,
                 ended_at=ensure(match.ended_at),
                 success=outcomes.get(match.id),
-                version=version_out(version) if version else None,
+                version=match_version,
                 participants=[
                     person.model_copy(update={"role_names": sorted(participant_names[match.id, person.id])})
                     for person in participants[match.id].values()
@@ -732,7 +776,25 @@ def _match_outcomes(candidates):
     )
 
 
-def _diary_metrics(db, scoped, contributor, versions):
+def _matching_matches(conditions, result: StrongholdResult | None):
+    candidates = select(StrongholdMatch).where(*conditions)
+    if result is None:
+        return candidates
+    outcomes = _match_outcomes(candidates.cte()).subquery()
+    success = outcomes.c.success
+    condition = success.is_(None) if result == "unknown" else success == int(result == "complete")
+    return select(StrongholdMatch).join(outcomes, outcomes.c.id == StrongholdMatch.id).where(condition)
+
+
+def _page_outcomes(db, match_ids, result: StrongholdResult | None = None):
+    if result is not None:
+        # A filtered page already used the outcome query to select every match.
+        return dict.fromkeys(match_ids, None if result == "unknown" else result == "complete")
+    candidates = select(StrongholdMatch).where(StrongholdMatch.id.in_(match_ids)).cte()
+    return {match_id: success for match_id, success in db.execute(_match_outcomes(candidates))}
+
+
+def _diary_metrics(db, scoped, contributor, version_labels, effects):
     records = (
         _visible_views(
             StrongholdRecord.id,
@@ -771,20 +833,33 @@ def _diary_metrics(db, scoped, contributor, versions):
             StrongholdRecordBond.layer_scope,
         ).join(records, records.c.id == StrongholdRecordBond.view_id)
     )
-    catalog_bonds = {
-        (activity, version_id, bond_id)
-        for (activity, version_id), version in versions.items()
-        for bond_id in catalog_entry_ids(version.catalog, "bond")
-    }
+
+    def catalog_entries(group):
+        return {
+            (activity, version_id, entry_id)
+            for (activity, version_id), histories in effects.items()
+            for entry_id in histories[group]
+        }
+
+    unavailable = StrongholdDiaryEffectHistoryOut(versions=[], older_count=0, has_gap=True, reference=False)
+
+    def entry_history(identity, group):
+        activity, version_id, entry_id = identity
+        histories = effects.get((activity, version_id))
+        return histories[group].get(entry_id, unavailable) if histories else unavailable
 
     def entry_display(identity, group):
         activity, version_id, entry_id = identity
-        version = versions.get((activity, version_id))
-        entry = display_entry(version, group, entry_id)
+        history = entry_history(identity, group)
+        entry = (
+            history.versions[0].model_dump(include={"name", "icon_url", "description"}, exclude_none=True)
+            if history.versions
+            else {}
+        )
         return {
-            **{field: entry[field] for field in ("name", "icon_url", "description") if field in entry},
+            **entry,
             "version_key": version_key(activity, version_id),
-            "version_label": version.label if version else version_id,
+            "version_label": version_labels.get((activity, version_id), version_id),
         }
 
     views = db.execute(select(records)).all()
@@ -792,11 +867,12 @@ def _diary_metrics(db, scoped, contributor, versions):
     metrics = aggregate_diary(
         views,
         bonds,
-        db.scalar(select(func.count()).select_from(scoped)) or 0,
         entry_display,
-        catalog_bonds,
-        contributor,
-        names,
+        entry_history=entry_history,
+        catalog_bonds=catalog_entries("bond"),
+        catalog_strategies=catalog_entries("strategy"),
+        selected_member=contributor,
+        names=names,
     )
     return metrics, names
 
@@ -833,6 +909,13 @@ def _latest_version_key(versions):
     return max(undated)[1] if undated else None
 
 
+def _match_version_scope(visible, versions, version):
+    selected_version = _latest_version_key(versions) if version == "latest" else version
+    if version == "latest" and selected_version is None:
+        return selected_version, (visible, false())
+    return selected_version, (visible, *_filters(StrongholdMatch, None, None, None, selected_version))
+
+
 def _match_end_date_filters(start_date: date, end_date: date):
     start, _ = day_bounds(start_date)
     _, end = day_bounds(end_date)
@@ -857,11 +940,8 @@ def community(
     start_date, end_date = date_range or (current, current)
     visible = _has_record()
     versions = _version_rows(db, StrongholdMatch, (visible,))
-    selected_version = _latest_version_key(versions) if version == "latest" else version
+    selected_version, version_scope = _match_version_scope(visible, versions, version)
     no_latest = version == "latest" and selected_version is None
-    version_scope = (visible, *_filters(StrongholdMatch, None, None, None, selected_version))
-    if no_latest:
-        version_scope = (*version_scope, false())
     filters = (
         *version_scope,
         *_match_end_date_filters(start_date, end_date),
@@ -869,31 +949,49 @@ def community(
     )
     if contributor is not None:
         filters = (*filters, _has_record(contributor))
-    matching = select(StrongholdMatch).where(*filters)
-    if result is not None:
-        outcomes = _match_outcomes(matching.cte()).subquery()
-        matching = (
-            select(StrongholdMatch)
-            .join(outcomes, outcomes.c.id == StrongholdMatch.id)
-            .where(outcomes.c.success == int(result == "complete"))
-        )
+    matching = _matching_matches(filters, result)
     scoped = matching.with_only_columns(StrongholdMatch.id, StrongholdMatch.season_id, StrongholdMatch.version_id)
-    catalog = {
-        (row.season_id, row.version_id): row
-        for row, _ in versions
-        if not no_latest and (not selected_version or version_key(row.season_id, row.version_id) == selected_version)
-    }
-    metrics, names = _diary_metrics(db, scoped.subquery(), contributor, catalog)
+    start_boundary, _ = day_bounds(start_date)
+    _, end_boundary = day_bounds(end_date)
+    now = now_naive()
+    tick = timedelta(microseconds=1)
+    range_start, range_end = to_naive(start_boundary), min(to_naive(end_boundary), now + tick)
+    as_of = range_end - tick
+    snapshots = {}
+    version_labels = {}
+    effects = {}
+    for row, _ in versions:
+        if no_latest or (selected_version and version_key(row.season_id, row.version_id) != selected_version):
+            continue
+        starts = to_naive(row.starts_at) if row.starts_at else None
+        # Keep selected-version reference entries available even for a date before that version opened.
+        reference = bool(selected_version and starts and as_of < starts <= now)
+        cutoff = as_of
+        if reference:
+            cutoff = min(now, to_naive(row.ends_at) - tick) if row.ends_at else now
+        identity = (row.season_id, row.version_id)
+        snapshots[identity] = snapshot_for_battle(row, cutoff, cutoff)
+        version_labels[identity] = row.label
+        if season and row.season_id != season:
+            continue
+        periods = (
+            catalog_periods(row, cutoff, cutoff + tick) if reference else catalog_periods(row, range_start, range_end)
+        )
+        effects[identity] = diary_effects(row, periods, reference=reference)
+    metrics, names = _diary_metrics(db, scoped.subquery(), contributor, version_labels, effects)
     matches = list(
         db.scalars(
             matching.order_by(StrongholdMatch.ended_at.desc(), StrongholdMatch.id.desc()).offset(offset).limit(limit)
         )
     )
     return StrongholdCommunityOut(
-        matches=_matches_out(db, matches, member_id, role_names=names),
+        matches=_matches_out(db, matches, member_id, role_names=names, result_filter=result),
         total=metrics["coverage"].matches,
         scopes=_scopes(db, StrongholdMatch, *version_scope),
-        versions=[version_out(row, last_played) for row, last_played in versions],
+        versions=[
+            version_out(row, last_played, snapshot=snapshots.get((row.season_id, row.version_id)))
+            for row, last_played in versions
+        ],
         selected_version_key=selected_version,
         date=start_date,
         start_date=start_date,
@@ -947,24 +1045,14 @@ def history(
 ):
     visible = _has_record()
     versions = _version_rows(db, StrongholdMatch, (visible,))
-    selected_version = _latest_version_key(versions) if version == "latest" else version
-    scope = (visible, *_filters(StrongholdMatch, None, None, None, selected_version))
-    if version == "latest" and selected_version is None:
-        scope = (*scope, false())
+    selected_version, scope = _match_version_scope(visible, versions, version)
     filters = (*scope, *_filters(StrongholdMatch, season, difficulty, mode, None))
     if related:
         filters = (*filters, _has_record(member_id, role_id) if member_id is not None else false())
     if date_range is not None:
         filters = (*filters, *_match_end_date_filters(*date_range))
 
-    candidates = select(StrongholdMatch).where(*filters)
-    matching = candidates
-    if result is not None:
-        outcomes = _match_outcomes(candidates.cte()).subquery()
-        condition = (
-            outcomes.c.success.is_(None) if result == "unknown" else outcomes.c.success == int(result == "complete")
-        )
-        matching = select(StrongholdMatch).join(outcomes, outcomes.c.id == StrongholdMatch.id).where(condition)
+    matching = _matching_matches(filters, result)
     total = db.scalar(select(func.count()).select_from(matching.with_only_columns(StrongholdMatch.id).subquery()))
     matches = db.scalars(
         matching.order_by(StrongholdMatch.ended_at.desc(), StrongholdMatch.id.desc()).offset(offset).limit(limit)
@@ -973,12 +1061,7 @@ def history(
     if matches:
         match_ids = [match.id for match in matches]
         previews = _history_previews(db, match_ids, member_id, role_id if related else None)
-        if result is None:
-            on_page = select(StrongholdMatch).where(StrongholdMatch.id.in_(match_ids)).cte()
-            successes = dict(db.execute(_match_outcomes(on_page)).all())
-        else:
-            filtered_success = None if result == "unknown" else result == "complete"
-            successes = dict.fromkeys(match_ids, filtered_success)
+        successes = _page_outcomes(db, match_ids, result)
         matches_out = [
             StrongholdHistoryEntryOut(
                 **_scope_out(match).model_dump(),
@@ -1042,8 +1125,10 @@ def own_matches(
         "unknown": StrongholdRecord.complete_state.is_(None),
     }
     where = (*scoped, result_filter[result]) if result else scoped
+    total = db.scalar(select(func.count()).select_from(StrongholdRecord).where(*where)) if result else scoped_total
     records = db.scalars(
         select(StrongholdRecord)
+        .options(defer(StrongholdRecord.roster))
         .where(*where)
         .order_by(StrongholdRecord.ended_at.desc(), StrongholdRecord.id.desc())
         .offset(offset)
@@ -1064,7 +1149,7 @@ def own_matches(
     names = resolve_game_role_names(db, candidates)
     return StrongholdOwnOut(
         records=[_record_out(db, row) for row in records],
-        total=db.scalar(select(func.count()).select_from(StrongholdRecord).where(*where)) or 0,
+        total=total or 0,
         scopes=_scopes(db, StrongholdRecord, *role_scope, *_filters(StrongholdRecord, None, None, None, version)),
         versions=[version_out(row, last_played) for row, last_played in _version_rows(db, StrongholdRecord, (own,))],
         roles=[

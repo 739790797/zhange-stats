@@ -33473,6 +33473,23 @@
             "type": "integer",
             "title": "Matches"
           },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Number of distinct role views with this covenant active in the diary scope."
+          },
+          "contributors": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdStrategyMemberOut"
+            },
+            "type": "array",
+            "title": "Contributors"
+          },
+          "unattributed_count": {
+            "type": "integer",
+            "title": "Unattributed Count",
+            "description": "Role views shared by multiple site members, counted only once."
+          },
           "layers": {
             "anyOf": [
               {
@@ -33484,6 +33501,16 @@
             ],
             "title": "Layers",
             "description": "Recorded role-view layer sum; null if active without a usable value."
+          },
+          "effect_history": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdDiaryEffectHistoryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -33491,9 +33518,161 @@
           "bond_id",
           "name",
           "matches",
+          "count",
+          "contributors",
+          "unattributed_count",
           "layers"
         ],
         "title": "StrongholdDiaryBondOut"
+      },
+      "StrongholdDiaryEffectHistoryOut": {
+        "properties": {
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdDiaryEffectVersionOut"
+            },
+            "type": "array",
+            "title": "Versions",
+            "description": "Up to three newest runs of identical content."
+          },
+          "older_count": {
+            "type": "integer",
+            "title": "Older Count",
+            "description": "Number of older content runs omitted from versions."
+          },
+          "has_gap": {
+            "type": "boolean",
+            "title": "Has Gap",
+            "description": "Part of the applicable date range lacks catalog or roster evidence."
+          },
+          "reference": {
+            "type": "boolean",
+            "title": "Reference",
+            "description": "The selected native version opened after the queried date range."
+          }
+        },
+        "type": "object",
+        "required": [
+          "versions",
+          "older_count",
+          "has_gap",
+          "reference"
+        ],
+        "title": "StrongholdDiaryEffectHistoryOut"
+      },
+      "StrongholdDiaryEffectVersionOut": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "resource_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdResourceRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision At",
+            "description": "Revision timestamp in Beijing time, when known."
+          },
+          "partial": {
+            "type": "boolean",
+            "title": "Partial",
+            "description": "At least one expected resource source is unverified for this revision."
+          },
+          "operators": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StrongholdBondOperatorOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operators"
+          },
+          "show_operators": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Operators"
+          },
+          "added_operators": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdBondOperatorOut"
+            },
+            "type": "array",
+            "title": "Added Operators"
+          },
+          "removed_operators": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdBondOperatorOut"
+            },
+            "type": "array",
+            "title": "Removed Operators"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version_id",
+          "partial"
+        ],
+        "title": "StrongholdDiaryEffectVersionOut"
       },
       "StrongholdDiaryStrategyOut": {
         "properties": {
@@ -33560,12 +33739,36 @@
             "type": "integer",
             "title": "Count",
             "description": "Number of distinct role views with this strategy in the diary scope."
+          },
+          "contributors": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdStrategyMemberOut"
+            },
+            "type": "array",
+            "title": "Contributors"
+          },
+          "unattributed_count": {
+            "type": "integer",
+            "title": "Unattributed Count",
+            "description": "Role views shared by multiple site members, counted only once."
+          },
+          "effect_history": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdDiaryEffectHistoryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "strategy_id",
-          "count"
+          "count",
+          "contributors",
+          "unattributed_count"
         ],
         "title": "StrongholdDiaryStrategyOut"
       },
@@ -34543,6 +34746,16 @@
             "type": "string",
             "title": "Id"
           },
+          "resource_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdResourceRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "match_id": {
             "type": "string",
             "title": "Match Id"
@@ -34815,6 +35028,16 @@
             "type": "string",
             "title": "Id"
           },
+          "resource_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdResourceRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "match_id": {
             "type": "string",
             "title": "Match Id"
@@ -34906,6 +35129,27 @@
           "strategy_name"
         ],
         "title": "StrongholdRecordOut"
+      },
+      "StrongholdResourceRevisionOut": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "Beijing calendar day of the display resource revision."
+          },
+          "observed": {
+            "type": "boolean",
+            "title": "Observed",
+            "description": "The start is based on first observation rather than a known effective time."
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "observed"
+        ],
+        "title": "StrongholdResourceRevisionOut"
       },
       "StrongholdRoleOut": {
         "properties": {
@@ -34999,6 +35243,24 @@
           "difficulty_label"
         ],
         "title": "StrongholdScopeOut"
+      },
+      "StrongholdStrategyMemberOut": {
+        "properties": {
+          "member": {
+            "$ref": "#/components/schemas/StrongholdMemberOut"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Number of distinct role views attributed to this site member."
+          }
+        },
+        "type": "object",
+        "required": [
+          "member",
+          "count"
+        ],
+        "title": "StrongholdStrategyMemberOut"
       },
       "StrongholdSyncIn": {
         "properties": {
@@ -35160,6 +35422,16 @@
           "label": {
             "type": "string",
             "title": "Label"
+          },
+          "resource_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdResourceRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "banner_url": {
             "anyOf": [

@@ -138,174 +138,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.strategyLayout {
-  display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
-  align-items: center;
-  gap: clamp(16px, 5cqi, 64px);
-  max-inline-size: 820px;
-  margin-inline: auto;
-  padding: 12px clamp(14px, 2.8cqi, 32px);
-}
-
-.strategyPie {
-  position: relative;
-  justify-self: center;
-  inline-size: min(100%, 236px);
-  aspect-ratio: 1;
-}
-
-.pieSlice {
-  position: absolute;
-  inset: 0;
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  pointer-events: none;
-}
-
-.pieSlice svg {
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-}
-
-/* Only the painted wedge, not the full square of its button, takes the pointer. */
-.pieSlice path {
-  stroke: #f8faf9;
-  stroke-width: 1.25px;
-  pointer-events: visibleFill;
-  cursor: help;
-}
-
-.strategyPie > .pieSlice:focus-visible {
-  outline: 0;
-  z-index: 1;
-}
-
-.pieSlice:is(:hover, :focus-visible, [aria-expanded="true"]) path {
-  filter: brightness(1.2);
-}
-
-.pieSlice:focus-visible path {
-  stroke: var(--sh-ink);
-  stroke-width: 2px;
-}
-
-.strategyRank {
-  min-width: 0;
-}
-
-.strategyRank > li + li {
-  border-top: 1px solid var(--sh-line);
-}
-
-.strategyEntry,
-.covenantEntry {
-  inline-size: 100%;
-  min-width: 0;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: var(--sh-ink);
-  font: inherit;
-  cursor: help;
-}
-
-.strategyEntry {
-  display: grid;
-  grid-template-columns: 25px 50px minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-  min-block-size: 54px;
-  padding: 2px 3px;
-  text-align: start;
-}
-
-.strategyEntry:is(:hover, [aria-expanded="true"]) .strategyName strong,
-.covenantEntry:is(:hover, [aria-expanded="true"]) strong {
-  text-decoration: underline;
-}
-
-.strategyPlace {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--sh-muted);
-  font: 650 13px/1 var(--ark-mono, monospace);
-}
-
-.strategyPlace > span {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.strategyName {
-  display: grid;
-  gap: 1px;
-  overflow-wrap: anywhere;
-  font-size: 14px;
-  line-height: 1.35;
-}
-
-.strategyCount,
-.layerTotal {
-  color: var(--sh-win);
-  font-size: 14px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.strategyCount {
-  text-align: end;
-}
-
-.metrics .covenantGrid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 18px 10px;
-  max-inline-size: 920px;
-  margin-inline: auto;
-  padding: 18px clamp(10px, 2cqi, 22px);
-}
-
-.covenantEntry {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  block-size: 100%;
-  padding: 2px;
-  text-align: center;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.covenantGrid .covenantEntry > [data-kind="bond"] {
-  inline-size: clamp(54px, 9cqi, 66px);
-  block-size: clamp(54px, 9cqi, 66px);
-  margin-block-end: 3px;
-}
-
-.covenantEntry strong,
-.covenantVersion {
-  max-inline-size: 100%;
-}
-
-.covenantEntry strong {
-  margin-block-end: auto;
-}
-
-.detailMeta {
-  margin: 7px 0 0;
-  color: var(--sh-muted);
-  font-size: 12px;
-}
-
 .contributions {
   list-style: none;
   margin: 8px 0 0;
@@ -325,18 +157,53 @@
   white-space: nowrap;
 }
 
-@container stronghold (max-width: 550px) {
-  .strategyLayout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-  }
+.effectHistory {
+  display: grid;
+  gap: 7px;
+  margin-block-start: 6px;
+}
 
-  .strategyPie {
-    inline-size: min(100%, 205px);
-  }
+.effectCard {
+  min-inline-size: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--sh-line);
+  border-radius: 4px;
+  background: #fcf9ef;
+}
 
-  .metrics .covenantGrid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px 8px;
-  }
+.effectCardVersion {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  align-items: center;
+  gap: 4px 8px;
+  margin-block-end: 4px;
+  color: var(--sh-muted);
+}
+
+.effectRoster {
+  margin-block-start: 6px;
+  color: var(--sh-muted);
+  font-size: 12px;
+}
+
+.effectRoster strong {
+  margin-inline-end: 3px;
+  color: var(--ark-ink);
+}
+
+.effectOmitted {
+  justify-self: start;
+  padding: 3px 8px;
+  border: 1px dashed var(--sh-line);
+  border-radius: 4px;
+  color: var(--sh-muted);
+  font-size: 12px;
+}
+
+.effectTotals {
+  margin-block-start: 10px;
+  padding-block-start: 7px;
+  border-top: 1px solid var(--sh-line);
+  font-size: 12px;
 }

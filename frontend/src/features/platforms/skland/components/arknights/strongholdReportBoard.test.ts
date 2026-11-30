@@ -6,6 +6,7 @@ import type {
   StrongholdMatch,
   StrongholdRecordDetail,
 } from "@/features/platforms/skland/api/strongholdApi";
+import { EffectPopupGroup } from "./StrongholdEffectPopup";
 import { StrongholdReportBoard } from "./StrongholdReportBoard";
 
 const scope = {
@@ -116,7 +117,13 @@ afterEach(() => {
 
 function mount(value = match) {
   act(() =>
-    root.render(createElement(StrongholdReportBoard, { match: value, requestedView: null })),
+    root.render(
+      createElement(
+        EffectPopupGroup,
+        null,
+        createElement(StrongholdReportBoard, { match: value, requestedView: null }),
+      ),
+    ),
   );
 }
 
@@ -176,11 +183,11 @@ describe("Stronghold report detail", () => {
     );
     const trigger = button("查看干员甲的出战详情");
     const drawer = document.getElementById(trigger.getAttribute("aria-controls")!)!;
-    expect(drawer.getAttribute("aria-hidden")).toBe("true");
-    expect(drawer.inert).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(drawer.hidden).toBe(true);
     act(() => trigger.click());
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(drawer.inert).toBe(false);
+    expect(drawer.hidden).toBe(false);
     expect([...drawer.querySelectorAll("dt")].map((element) => element.textContent)).toEqual([
       "特质",
       "技能",
@@ -196,9 +203,25 @@ describe("Stronghold report detail", () => {
     const bubble = document.getElementById(equipment.getAttribute("aria-controls")!)!;
     expect(bubble.textContent).toContain("示例装备的详情");
     expect(bubble.querySelector('img[src="/example-item.png"]')).not.toBeNull();
-    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+
+    const neighbor = button("装备：装备乙", drawer);
+    pointerOver(neighbor);
+    expect(document.body.querySelectorAll('[data-stronghold-effect="hover"]')).toHaveLength(1);
     expect(equipment.getAttribute("aria-expanded")).toBe("false");
+    act(() => neighbor.click());
+    const pinned = document.getElementById(neighbor.getAttribute("aria-controls")!);
+    expect(pinned?.getAttribute("role")).toBe("region");
+    expect(document.activeElement).toBe(pinned);
+    pointerOver(equipment);
+    expect(equipment.getAttribute("aria-expanded")).toBe("false");
+
+    act(() =>
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })),
+    );
+    expect(document.activeElement).toBe(neighbor);
+    expect(neighbor.getAttribute("aria-expanded")).toBe("false");
+    expect(drawer.hidden).toBe(false);
     act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
-    expect(drawer.inert).toBe(true);
+    expect(drawer.hidden).toBe(true);
   });
 });

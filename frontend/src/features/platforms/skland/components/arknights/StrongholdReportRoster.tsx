@@ -6,23 +6,17 @@ import {
   ThunderboltOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type {
   StrongholdBond,
   StrongholdRecordDetail,
 } from "@/features/platforms/skland/api/strongholdApi";
 import { professionIconSrc } from "./assets";
 import { GAME_RES, PROFESSION_CLASS_FILE } from "./constants";
-import { BattleIcon, EffectPopup } from "./StrongholdBattleUI";
-import { ReportBondEffect, ReportBondIcon, ReportEffect } from "./StrongholdReportEffects";
+import { BattleIcon, VersionBadge } from "./StrongholdBattleUI";
+import { EffectContent, EffectPopup } from "./StrongholdEffectPopup";
+import { recordVersionLabel } from "./strongholdVersion";
+import { ReportBondEffect, ReportBondIcon } from "./StrongholdReportEffects";
 import { belongsToBond, bondStatus, reportPortraits } from "./strongholdReportModel";
 import styles from "./StrongholdReport.module.css";
 import tile from "./StrongholdReportRoster.module.css";
@@ -107,7 +101,8 @@ function KitItem({
   description,
   caption,
   fallback,
-  onOpenChange,
+  version,
+  onPinnedChange,
 }: {
   kind: "特质" | "技能" | "模组" | "装备";
   icon?: string | null;
@@ -115,17 +110,18 @@ function KitItem({
   description?: string | null;
   caption?: string;
   fallback: ReactNode;
-  onOpenChange: PopupChange;
+  version: string;
+  onPinnedChange: PopupChange;
 }) {
   const mark = <BattleIcon className={styles.reportIcon} src={icon} fallback={fallback} />;
   return (
     <EffectPopup
-      tone="paper"
       className={tile.kitItem}
+      version={version}
       label={`${kind}：${name}`}
-      onOpenChange={onOpenChange}
+      onPinnedChange={onPinnedChange}
       content={
-        <ReportEffect
+        <EffectContent
           icon={mark}
           name={name}
           eyebrow={caption ? `${kind} · ${caption}` : kind}
@@ -157,10 +153,12 @@ function effectLevel(effect?: Operator["skill"]) {
 
 function OperatorKit({
   operator,
-  onOpenChange,
+  version,
+  onPinnedChange,
 }: {
   operator: Operator;
-  onOpenChange: PopupChange;
+  version: string;
+  onPinnedChange: PopupChange;
 }) {
   const {
     traits,
@@ -177,12 +175,13 @@ function OperatorKit({
           traits.map((trait, i) => (
             <KitItem
               kind="特质"
+              version={version}
               key={`${trait.id}-${i}`}
               name={trait.name ?? "特质名称未收录"}
               icon={trait.icon_url}
               description={trait.description}
               fallback={<LinkOutlined />}
-              onOpenChange={onOpenChange}
+              onPinnedChange={onPinnedChange}
             />
           ))
         ) : (
@@ -193,6 +192,7 @@ function OperatorKit({
         {skillId ? (
           <KitItem
             kind="技能"
+            version={version}
             name={skill?.name ?? "技能名称未收录"}
             icon={
               skill?.icon_url ?? `${GAME_RES}/skill/skill_icon_${encodeURIComponent(skillId)}.png`
@@ -200,7 +200,7 @@ function OperatorKit({
             description={skill?.description}
             caption={effectLevel(skill)}
             fallback={<ThunderboltOutlined />}
-            onOpenChange={onOpenChange}
+            onPinnedChange={onPinnedChange}
           />
         ) : (
           <span className={tile.unavailable}>未记录</span>
@@ -210,6 +210,7 @@ function OperatorKit({
         {moduleId ? (
           <KitItem
             kind="模组"
+            version={version}
             name={mod?.name ?? "模组名称未收录"}
             icon={mod?.icon_url}
             description={
@@ -217,7 +218,7 @@ function OperatorKit({
             }
             caption={effectLevel(mod)}
             fallback={<AppstoreOutlined />}
-            onOpenChange={onOpenChange}
+            onPinnedChange={onPinnedChange}
           />
         ) : (
           <span className={tile.unavailable}>未装备</span>
@@ -229,13 +230,14 @@ function OperatorKit({
             {equipment.map((item, i) => (
               <KitItem
                 kind="装备"
+                version={version}
                 key={`${item.id}-${i}`}
                 name={item.name ?? "装备名称未收录"}
                 icon={item.icon_url}
                 description={item.description}
                 caption={item.tier ? `${item.tier} 阶` : undefined}
                 fallback={<AppstoreOutlined />}
-                onOpenChange={onOpenChange}
+                onPinnedChange={onPinnedChange}
               />
             ))}
           </div>
@@ -251,10 +253,12 @@ function OperatorCard({
   operator,
   bonds,
   roster,
+  version,
 }: {
   operator: Operator;
   bonds: StrongholdBond[];
   roster: Roster;
+  version: string;
 }) {
   const card = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -264,19 +268,12 @@ function OperatorCard({
   const [focused, setFocused] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [openPopups, setOpenPopups] = useState(0);
-  const trackPopup = useCallback(
-    (open: boolean) => setOpenPopups((count) => count + (open ? 1 : -1)),
-    [],
-  );
-  const open = !dismissed && (hovered || focused || pinned || openPopups > 0);
+  const [hasPinnedPopup, setHasPinnedPopup] = useState(false);
+  const open = !dismissed && (hovered || focused || pinned || hasPinnedPopup);
   const dismiss = useCallback(() => {
     setPinned(false);
     setDismissed(true);
   }, []);
-  useLayoutEffect(() => {
-    if (drawer.current) drawer.current.inert = !open;
-  }, [open]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -284,12 +281,12 @@ function OperatorCard({
         pinned &&
         event.target instanceof Element &&
         !card.current?.contains(event.target) &&
-        !event.target.closest(`.${styles.paperPopover}`)
+        !(hasPinnedPopup && event.target.closest('[data-stronghold-effect="pinned"]'))
       )
         dismiss();
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || openPopups) return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       if (drawer.current?.contains(document.activeElement))
         trigger.current?.focus({ preventScroll: true });
       dismiss();
@@ -300,7 +297,7 @@ function OperatorCard({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, openPopups, pinned, dismiss]);
+  }, [open, hasPinnedPopup, pinned, dismiss]);
 
   const name = operator.name ?? "干员名未收录";
   const profession =
@@ -318,7 +315,6 @@ function OperatorCard({
       <article
         ref={card}
         className={tile.card}
-        data-open={open}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse" || !event.currentTarget.contains(event.target as Node))
             return;
@@ -341,47 +337,49 @@ function OperatorCard({
           if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
         }}
       >
-        <Portrait key={`${operator.char_id}-${operator.phase}`} operator={operator} />
-        <button
-          ref={trigger}
-          className={tile.trigger}
-          type="button"
-          aria-label={`查看${name}的出战详情`}
-          aria-expanded={open}
-          aria-controls={drawerId}
-          onClick={() => {
-            if (pinned) dismiss();
-            else {
-              setDismissed(false);
-              setPinned(true);
-            }
-          }}
-        >
-          <span className={tile.namePlate}>
-            <span className={tile.ellipsis}>{name}</span>
-            {profession ? (
-              <img src={profession} className={tile.profession} alt={occupation ?? ""} />
-            ) : null}
-          </span>
-        </button>
-        <Insignia operator={operator} />
-        {operatorBonds.length ? (
-          <div className={tile.bonds} aria-label={`${name}的盟约`}>
-            {operatorBonds.map((bond) => (
-              <EffectPopup
-                key={bond.bond_id}
-                tone="paper"
-                className={tile.bondButton}
-                label={`${bond.name ?? bond.bond_id}，${bondStatus(bond.active)}`}
-                content={<ReportBondEffect bond={bond} roster={roster} />}
-                onOpenChange={trackPopup}
-              >
-                <ReportBondIcon bond={bond} />
-              </EffectPopup>
-            ))}
-          </div>
-        ) : null}
-        <div id={drawerId} ref={drawer} className={tile.drawer} aria-hidden={!open}>
+        <div className={tile.portrait}>
+          <Portrait key={`${operator.char_id}-${operator.phase}`} operator={operator} />
+          <button
+            ref={trigger}
+            className={tile.trigger}
+            type="button"
+            aria-label={`查看${name}的出战详情`}
+            aria-expanded={open}
+            aria-controls={drawerId}
+            onClick={() => {
+              if (pinned) dismiss();
+              else {
+                setDismissed(false);
+                setPinned(true);
+              }
+            }}
+          >
+            <span className={tile.namePlate}>
+              <span className={tile.ellipsis}>{name}</span>
+              {profession ? (
+                <img src={profession} className={tile.profession} alt={occupation ?? ""} />
+              ) : null}
+            </span>
+          </button>
+          <Insignia operator={operator} />
+          {operatorBonds.length ? (
+            <div className={tile.bonds} aria-label={`${name}的盟约`}>
+              {operatorBonds.map((bond) => (
+                <EffectPopup
+                  key={bond.bond_id}
+                  className={tile.bondButton}
+                  version={version}
+                  label={`${bond.name ?? bond.bond_id}，${bondStatus(bond.active)}`}
+                  content={<ReportBondEffect bond={bond} roster={roster} />}
+                  onPinnedChange={setHasPinnedPopup}
+                >
+                  <ReportBondIcon bond={bond} />
+                </EffectPopup>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <div id={drawerId} ref={drawer} className={tile.drawer} hidden={!open}>
           <div className={tile.bio}>
             <strong className={tile.ellipsis}>{name}</strong>
             {branch || profession || operator.branch_name || occupation ? (
@@ -397,7 +395,10 @@ function OperatorCard({
               {operator.level != null ? ` Lv.${operator.level}` : null}
             </p>
           ) : null}
-          <OperatorKit operator={operator} onOpenChange={trackPopup} />
+          <OperatorKit operator={operator} version={version} onPinnedChange={setHasPinnedPopup} />
+          <div className={tile.drawerVersion}>
+            <VersionBadge label={version} />
+          </div>
         </div>
       </article>
     </li>
@@ -415,6 +416,7 @@ export function ReportRoster({
 }) {
   const [page, setPage] = useState(0);
   const roster = record.roster;
+  const version = recordVersionLabel(record);
   const bonds = [...(record.bonds ?? []), ...(record.available_bonds ?? [])];
   const pages = Math.max(1, Math.ceil((roster?.length ?? 0) / pageSize));
   const current = Math.min(page, pages - 1);
@@ -461,26 +463,24 @@ export function ReportRoster({
               ) : null}
             </div>
           ) : null}
-          <p className={tile.scrollHint}>横滑查看干员</p>
-          <div className={tile.scroll}>
-            <ul className={tile.grid}>
-              {Array.from({ length: pageSize }, (_, i) => {
-                const operator = operators[i];
-                return operator ? (
-                  <OperatorCard
-                    key={`${current}-${operator.id}-${i}`}
-                    operator={operator}
-                    roster={roster}
-                    bonds={bonds}
-                  />
-                ) : (
-                  <li key={`empty-${i}`} className={tile.empty}>
-                    <span>空位</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+          <ul className={tile.grid}>
+            {Array.from({ length: pageSize }, (_, i) => {
+              const operator = operators[i];
+              return operator ? (
+                <OperatorCard
+                  key={`${current}-${operator.id}-${i}`}
+                  operator={operator}
+                  version={version}
+                  roster={roster}
+                  bonds={bonds}
+                />
+              ) : (
+                <li key={`empty-${i}`} className={tile.empty}>
+                  <span>空位</span>
+                </li>
+              );
+            })}
+          </ul>
         </>
       ) : (
         <p className={styles.emptyLine}>{roster ? "该视角没有出战干员" : "阵容数据暂不可用"}</p>

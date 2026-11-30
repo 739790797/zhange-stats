@@ -4,7 +4,7 @@
   --report-rule: #e7e7df;
   --report-green: #266453;
   --report-muted-ink: #575e65;
-  /* Five native-width cards, four gaps, and the scroller's inline padding. */
+  /* Five native-width cards, four gaps, and the grid padding. */
   --report-roster-width: 934px;
   min-width: 0;
   container: stronghold-report / inline-size;
@@ -12,9 +12,18 @@
   color: var(--ark-ink);
 }
 .reportHeader {
-  display: grid;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
   padding-bottom: 6px;
+}
+.reportProgress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--report-muted-ink);
+  font-size: 12px;
 }
 .report .reportTitle {
   display: flex;
@@ -60,6 +69,12 @@
 .matchMeta [data-abyss="true"] {
   border-color: #e3c3b1;
   background: #fbefe7;
+}
+.matchAside {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+  margin-inline-start: auto;
 }
 .matchClock {
   color: var(--report-muted-ink);
@@ -458,59 +473,6 @@ button.seatStrategy:hover {
   }
 }
 
-/* Popovers are portaled outside the report's theme scope. */
-.paperPopover {
-  --sh-win: #266453;
-  --sh-ink: #17191c;
-  --sh-line: #d3d3cd;
-  --sh-muted: #575e65;
-}
-.paperPopover :global(.ant-popover-inner) {
-  padding: 0;
-  border: 1px solid #b7b8ad;
-  border-top: 2px solid #b8461b;
-  border-radius: 3px;
-  box-shadow: 0 7px 24px #17232630;
-}
-.paperPopover .effectContent {
-  padding: 14px;
-  background: #fffdf7;
-}
-.paperHeading {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.paperHeading > div {
-  min-width: 0;
-}
-.paperHeading > :is(.reportIcon, .bondEmblem) {
-  width: 58px;
-  height: 58px;
-  font-size: 25px;
-}
-.paperHeading strong {
-  display: block;
-  font-size: 19px;
-  font-weight: 780;
-  line-height: 1.25;
-}
-.paperHeading small {
-  display: block;
-  margin-bottom: 3px;
-  color: #8f3c1e;
-  font-size: 11px;
-  font-weight: 680;
-}
-.paperText {
-  margin: 10px 0 0;
-  white-space: pre-line;
-}
-.paperCaption {
-  margin: 8px 0 0;
-  color: var(--sh-muted);
-  font-size: 12px;
-}
 .bondMembers {
   margin-top: 11px;
   padding-top: 8px;
@@ -553,84 +515,4 @@ button.seatStrategy:hover {
 .memberGroup .reportIcon {
   width: 24px;
   height: 24px;
-}
-
-.effectPopover {
-  --sh-line: #496566;
-  --sh-ink: #edf1f0;
-  --sh-muted: #b2c1c0;
-  --sh-win: #75e1bc;
-  --sh-amber: #efc997;
-}
-.effectPopover :global(.ant-popover-inner) {
-  padding: 0;
-  border-radius: 4px;
-  border: 1px solid var(--sh-line);
-}
-/* Let the bubble grow with its content. Keep only the viewport-sized fallback scrollable. */
-.effectViewport {
-  max-block-size: calc(100dvh - 28px);
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  scrollbar-width: none;
-}
-.effectViewport::-webkit-scrollbar {
-  display: none;
-}
-.effectContent {
-  inline-size: max-content;
-  min-inline-size: min(256px, calc(100vw - 32px));
-  max-inline-size: min(var(--effect-max-width), calc(100vw - 32px));
-  padding: 8px 10px;
-  background: #152326;
-  color: var(--sh-ink);
-  font-size: 13px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.effectViewport:focus-visible {
-  outline: 2px solid var(--sh-win);
-  outline-offset: -2px;
-}
-.effectHeading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-block-end: 5px;
-}
-.effectHeading > span:not([data-kind]) {
-  width: 37px;
-  height: 37px;
-  border-color: #528f87;
-  background: #173b3f;
-}
-.effectHeading strong {
-  font-size: 15px;
-}
-.effectHeading small {
-  display: block;
-  color: var(--sh-muted);
-  line-height: 1.35;
-  font-size: 12px;
-}
-.effectHeading small:empty {
-  display: none;
-}
-.effectStats {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  padding-block: 4px;
-  border-top: 1px solid var(--sh-line);
-  font-size: 12px;
-  color: var(--sh-muted);
-}
-.effectStats strong,
-.effectStats [data-active="true"] {
-  color: var(--sh-win);
-}
-.effectText {
-  margin: 3px 0 0;
-  white-space: pre-line;
 }

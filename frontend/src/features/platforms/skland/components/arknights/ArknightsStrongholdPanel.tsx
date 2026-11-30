@@ -8,17 +8,19 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import {
+  forwardRef,
   useEffect,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
+  type ComponentPropsWithoutRef,
   type MouseEvent,
   type ReactNode,
   type RefObject,
 } from "react";
+import type { Dayjs } from "dayjs";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   fetchStrongholdCommunity,
@@ -40,7 +42,8 @@ import {
 import type { SklandStatus } from "@/features/platforms/skland/api/types";
 import { apiError, apiStatus } from "@/shared/api/apiError";
 import { formatBeijing, nowBeijing, parseBeijing } from "@/shared/lib/time";
-import { BattleScope, ResultMark } from "./StrongholdBattleUI";
+import { BattleScope, ResultMark, VersionBadge } from "./StrongholdBattleUI";
+import { StrongholdChangelog } from "./StrongholdChangelog";
 import { DiaryMember, StrongholdDiaryMetrics } from "./StrongholdDiaryMetrics";
 import { StrongholdReportBoard } from "./StrongholdReportBoard";
 import {
@@ -50,6 +53,7 @@ import {
   roleLabel,
   withOwnRoleNames,
 } from "./strongholdLabels";
+import { filterVersionLabel, versionLabel } from "./strongholdVersion";
 import arkStyles from "./Arknights.module.css";
 import styles from "./ArknightsStronghold.module.css";
 import reportStyles from "./StrongholdReport.module.css";
@@ -64,6 +68,7 @@ const results = { complete: "模拟完成", interrupted: "模拟中断", unknown
 const defaultDifficulty = "abyss";
 const diaryDateFormat = "YYYY-MM-DD";
 const earliestDiaryDate = "2019-01-01";
+const minDiaryDate = parseBeijing(earliestDiaryDate);
 const retiredDiaryFilters = { member: null, season: null, role: null };
 const resetDiaryDates = { date: null, start_date: null, end_date: null };
 const resetViewFilters = {
@@ -89,6 +94,7 @@ type ReportFilters = {
 };
 type ControlProps = { bound: boolean; bindFallback: ReactNode; roles?: SklandStatus["roles"] };
 type BindingNames = ReadonlyMap<string, string>;
+type HistoryPage = StrongholdHistory & { offset: number };
 
 function searchWith(params: URLSearchParams, updates: SearchPatch) {
   const next = new URLSearchParams(params);
@@ -195,29 +201,30 @@ function Pager({
   offset,
   pageSize,
   change,
-  showSinglePage = false,
+  reserveSpace = false,
+  busy = false,
 }: {
   total: number;
   offset: number;
   pageSize: number;
   change: (offset: number) => void;
-  showSinglePage?: boolean;
+  reserveSpace?: boolean;
+  busy?: boolean;
 }) {
-  return offset > 0 || total > pageSize || (showSinglePage && total > 0) ? (
-    <nav className={styles.pager} aria-label="战报分页">
+  const pageLabel = `第 ${Math.floor(offset / pageSize) + 1} 页 · 共 ${total} 条`;
+  return offset > 0 || total > pageSize || reserveSpace ? (
+    <nav className={styles.pager} aria-label="战报分页" data-empty={offset === 0 && total === 0}>
       <Button
         aria-label="上一页"
         icon={<LeftOutlined />}
-        disabled={offset === 0}
+        disabled={busy || offset === 0}
         onClick={() => change(Math.max(0, offset - pageSize))}
       />
-      <span>
-        第 {Math.floor(offset / pageSize) + 1} 页 · 共 {total} 条
-      </span>
+      <span>{pageLabel}</span>
       <Button
         aria-label="下一页"
         icon={<RightOutlined />}
-        disabled={offset + pageSize >= total}
+        disabled={busy || offset + pageSize >= total}
         onClick={() => change(offset + pageSize)}
       />
     </nav>
@@ -375,23 +382,25 @@ function HistoryList({
   related,
   toggleRelated,
   selected,
-  offset,
   link,
   onSelect,
   changePage,
 }: {
-  request: UseQueryResult<StrongholdHistory>;
+  request: UseQueryResult<HistoryPage>;
   related: boolean;
   toggleRelated: (checked: boolean) => void;
   selected: string | null;
-  offset: number;
   link: SearchLink;
   onSelect: ReportLinkClick;
   changePage: (offset: number) => void;
 }) {
   const relatedId = useId();
+  const list = useRef<HTMLDivElement>(null);
   const busy = request.isPending || request.isPlaceholderData;
-  const data = busy ? undefined : request.data;
+  const data = request.data;
+  useLayoutEffect(() => {
+    if (list.current) list.current.inert = request.isPlaceholderData;
+  }, [request.isPlaceholderData]);
   return (
     <section className={`${styles.feed} ${styles.history}`} aria-label="战绩列表" aria-busy={busy}>
       <header className={`${styles.bandHeader} ${styles.historyHeader}`}>
@@ -404,49 +413,59 @@ function HistoryList({
           <span>与我相关</span>
         </label>
       </header>
-      {busy ? (
-        <Loading />
-      ) : request.isError ? (
-        <Failed error={request.error} retry={() => void request.refetch()} />
-      ) : data?.matches.length ? (
-        <ul
-          className={styles.recordList}
-          style={{ "--history-page-size": historyPageSize } as CSSProperties}
-        >
-          {data.matches.map(({ id, preview, success, difficulty_label, mode_type, ended_at }) => (
-            <li key={id} className={styles.recordItem} data-selected={id === selected}>
-              <Link
-                className={styles.recordRow}
-                to={link({ report: id, battle: preview?.id ?? null })}
-                preventScrollReset
-                onClick={(event) => onSelect(event, id)}
-                aria-current={id === selected ? "true" : undefined}
-              >
-                <span className={styles.recordRowTop}>
-                  <strong title={difficulty_label}>{difficulty_label}</strong>
-                  <span>{preview?.pass_round == null ? "—" : `${preview.pass_round} 回合`}</span>
-                </span>
-                <span className={styles.recordRowTop}>
-                  <span>{mode_type ? modeLabels[mode_type] : "模式未记录"}</span>
-                  <ResultMark result={success} />
-                </span>
-                <time dateTime={ended_at}>{formatBeijing(ended_at, "YYYY-MM-DD HH:mm")}</time>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前检索条件下没有战绩" />
-      )}
-      {data && !request.isError ? (
-        <Pager
-          total={data.total}
-          offset={offset}
-          pageSize={historyPageSize}
-          change={changePage}
-          showSinglePage
-        />
-      ) : null}
+      <div ref={list}>
+        {request.isError ? (
+          <Failed error={request.error} retry={() => void request.refetch()} />
+        ) : data?.matches.length ? (
+          <ul className={styles.recordList}>
+            {data.matches.map(
+              ({ id, preview, success, difficulty_label, mode_type, ended_at, version_key }) => (
+                <li key={id} className={styles.recordItem} data-selected={id === selected}>
+                  <Link
+                    className={styles.recordRow}
+                    to={link({ report: id, battle: preview?.id ?? null })}
+                    preventScrollReset
+                    onClick={(event) => onSelect(event, id)}
+                    aria-current={id === selected ? "true" : undefined}
+                  >
+                    <span className={styles.recordRowTop}>
+                      <strong>{difficulty_label}</strong>
+                      <span>
+                        {preview?.pass_round == null ? "—" : `${preview.pass_round} 回合`}
+                      </span>
+                    </span>
+                    <span className={styles.recordRowTop}>
+                      <span>{mode_type ? modeLabels[mode_type] : "模式未记录"}</span>
+                      <ResultMark result={success} />
+                    </span>
+                    <span className={styles.recordMeta}>
+                      <time dateTime={ended_at}>{formatBeijing(ended_at, "YYYY-MM-DD HH:mm")}</time>
+                      <VersionBadge
+                        label={versionLabel(
+                          preview?.version_key ?? version_key,
+                          preview?.resource_revision,
+                        )}
+                      />
+                    </span>
+                  </Link>
+                </li>
+              ),
+            )}
+          </ul>
+        ) : data ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前检索条件下没有战绩" />
+        ) : (
+          <Loading />
+        )}
+      </div>
+      <Pager
+        total={request.isError ? 0 : (data?.total ?? 0)}
+        offset={request.isError ? 0 : (data?.offset ?? 0)}
+        pageSize={historyPageSize}
+        change={changePage}
+        reserveSpace
+        busy={busy}
+      />
     </section>
   );
 }
@@ -455,10 +474,12 @@ function SearchControl({
   children,
   filtered,
   reset,
+  version,
 }: {
   children: ReactNode;
   filtered: boolean;
   reset: () => void;
+  version: string;
 }) {
   const [open, setOpen] = useState(false);
   const titleId = useId();
@@ -493,14 +514,17 @@ function SearchControl({
         open={open}
         onClose={close}
         footer={
-          <div className={styles.searchFooter}>
-            <Button onClick={reset} disabled={!filtered}>
-              恢复默认
-            </Button>
-            <Button type="primary" onClick={close}>
-              完成
-            </Button>
-          </div>
+          <>
+            <div className={styles.searchFooter}>
+              <Button onClick={reset} disabled={!filtered}>
+                恢复默认
+              </Button>
+              <Button type="primary" onClick={close}>
+                完成
+              </Button>
+            </div>
+            <VersionBadge label={version} className={styles.searchVersion} />
+          </>
         }
       >
         {children}
@@ -509,10 +533,16 @@ function SearchControl({
   );
 }
 
+// Suppress the on-screen keyboard when tapping the calendar, while allowing keyboard entry.
+const ReportDateInput = forwardRef<HTMLInputElement, ComponentPropsWithoutRef<"input">>(
+  (props, ref) => <input {...props} ref={ref} inputMode="none" />,
+);
+
 function ReportSearchFields({
   filters,
   data,
   applied,
+  version,
   update,
   history,
   roles,
@@ -522,6 +552,7 @@ function ReportSearchFields({
   filters: ReportFilters;
   data?: StrongholdCommunity | StrongholdHistory;
   applied: boolean;
+  version: string;
   update: (patch: SearchPatch) => void;
   history: boolean;
   roles?: StrongholdOwn["roles"];
@@ -529,37 +560,18 @@ function ReportSearchFields({
   names: BindingNames;
 }) {
   const dateId = useId();
-  const [calendarOpen, setCalendarOpen] = useState<keyof DiaryDateRange | null>(null);
+  const startDateId = `${dateId}-start`;
+  const endDateId = `${dateId}-end`;
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const cancelledCalendar = useRef(false);
   const today = data?.today ?? nowBeijing().format(diaryDateFormat);
-  const day = { start: today, end: today };
-  const appliedDates = filters.dateRange ?? (history ? undefined : day);
-  // Keep a selected range while URL navigation is pending so the picker cannot restore an older range.
-  const [pendingDates, setPendingDates] = useState<{
-    previous?: DiaryDateRange;
-    selected: DiaryDateRange;
-  }>();
-  const editing =
-    pendingDates &&
-    pendingDates.previous?.start === appliedDates?.start &&
-    pendingDates.previous?.end === appliedDates?.end;
-  if (pendingDates && !editing) setPendingDates(undefined);
-  const dates = editing ? pendingDates.selected : appliedDates;
-  const startValue = useMemo(
-    () => (dates?.start ? parseBeijing(dates.start) : null),
-    [dates?.start],
+  const maxDiaryDate = useMemo(() => parseBeijing(today), [today]);
+  const start = filters.dateRange?.start ?? (history ? undefined : today);
+  const end = filters.dateRange?.end ?? (history ? undefined : today);
+  const dateValue = useMemo<[Dayjs, Dayjs] | null>(
+    () => (start && end ? [parseBeijing(start), parseBeijing(end)] : null),
+    [start, end],
   );
-  const endValue = useMemo(() => (dates?.end ? parseBeijing(dates.end) : null), [dates?.end]);
-  const updateDate = (edge: keyof DiaryDateRange, value: string) => {
-    if (value === dates?.[edge]) return;
-    const selected = dates
-      ? {
-          start: edge === "start" || value < dates.start ? value : dates.start,
-          end: edge === "end" || value > dates.end ? value : dates.end,
-        }
-      : { start: value, end: value };
-    setPendingDates({ previous: appliedDates, selected });
-    update({ ...resetDiaryDates, start_date: selected.start, end_date: selected.end });
-  };
   const latest =
     filters.version === "latest" && applied
       ? data?.versions.find(({ key }) => key === data.selected_version_key)
@@ -600,13 +612,16 @@ function ReportSearchFields({
           [
             "latest",
             latest
-              ? `${latest.label}（最新）`
+              ? `${latest.label} · ${versionLabel(latest.key, latest.resource_revision)}（最新）`
               : applied && filters.version === "latest"
                 ? "暂无版本"
                 : "最新版本",
           ],
           ["all", "全部版本"],
-          ...(data?.versions ?? []).map(({ key, label }): [string, string] => [key, label]),
+          ...(data?.versions ?? []).map(({ key, label, resource_revision }): [string, string] => [
+            key,
+            `${label} · ${versionLabel(key, resource_revision)}`,
+          ]),
         ]}
         onChange={(version) =>
           update({
@@ -615,63 +630,92 @@ function ReportSearchFields({
           })
         }
       />
-      <div className={styles.diaryDate} role="group" aria-labelledby={dateId}>
+      {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape from the picker or its portal closes only the calendar. */}
+      <div
+        className={styles.diaryDate}
+        role="group"
+        aria-labelledby={dateId}
+        tabIndex={-1}
+        onBlurCapture={({ relatedTarget }) => {
+          // The picker can emit a change when the active input blurs.
+          if (
+            calendarOpen &&
+            relatedTarget?.id !== startDateId &&
+            relatedTarget?.id !== endDateId &&
+            !relatedTarget?.closest(`.${styles.dateRangePopup}`)
+          ) {
+            cancelledCalendar.current = true;
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && calendarOpen) {
+            event.stopPropagation();
+            cancelledCalendar.current = true;
+            setCalendarOpen(false);
+            event.currentTarget.focus({ preventScroll: true });
+          }
+        }}
+      >
         <div className={styles.diaryDateHeader}>
           <span id={dateId}>
             日期范围 <small>北京时间</small>
           </span>
           <div className={styles.dateShortcuts}>
             {history ? (
-              <Button
-                disabled={!appliedDates}
-                onClick={() => {
-                  setPendingDates(undefined);
-                  update(resetDiaryDates);
-                }}
-              >
+              <Button disabled={!dateValue} onClick={() => update(resetDiaryDates)}>
                 全部日期
               </Button>
             ) : null}
             <Button
-              onClick={() => {
-                setPendingDates(undefined);
+              onClick={() =>
                 update(
                   history
                     ? { ...resetDiaryDates, start_date: today, end_date: today }
                     : resetDiaryDates,
-                );
-              }}
+                )
+              }
             >
               今日
             </Button>
           </div>
         </div>
-        {(["start", "end"] as const).map((edge) => {
-          const inputId = `${dateId}-${edge}`;
-          return (
-            <div key={edge} className={styles.field}>
-              <label htmlFor={inputId}>{edge === "start" ? "开始日期" : "结束日期"}</label>
-              <DatePicker
-                id={inputId}
-                value={edge === "start" ? startValue : endValue}
-                format={diaryDateFormat}
-                allowClear={false}
-                placeholder={history ? "不限" : undefined}
-                onOpenChange={(open) =>
-                  setCalendarOpen((current) => (open ? edge : current === edge ? null : current))
-                }
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && calendarOpen === edge) event.stopPropagation();
-                }}
-                disabledDate={(day) => {
-                  const date = day.format(diaryDateFormat);
-                  return date < earliestDiaryDate || date > today;
-                }}
-                onChange={(day) => day && updateDate(edge, day.format(diaryDateFormat))}
-              />
-            </div>
-          );
-        })}
+        <label htmlFor={startDateId} hidden>
+          开始日期
+        </label>
+        <label htmlFor={endDateId} hidden>
+          结束日期
+        </label>
+        <DatePicker.RangePicker
+          id={{ start: startDateId, end: endDateId }}
+          value={dateValue}
+          open={calendarOpen}
+          format={diaryDateFormat}
+          components={{ input: ReportDateInput }}
+          minDate={minDiaryDate}
+          maxDate={maxDiaryDate}
+          allowClear={false}
+          placeholder={["开始日期", "结束日期"]}
+          separator={<span aria-hidden="true">~</span>}
+          placement="bottomRight"
+          popupClassName={`${arkStyles.portalTheme} ${styles.dateRangePopup}`}
+          panelRender={(panel) => (
+            <>
+              {panel}
+              <div className={styles.calendarVersion}>
+                <VersionBadge label={version} />
+              </div>
+            </>
+          )}
+          onOpenChange={(open) => {
+            if (open) cancelledCalendar.current = false;
+            setCalendarOpen(open);
+          }}
+          onChange={(_, [startDate, endDate]) => {
+            if (!cancelledCalendar.current && startDate && endDate) {
+              update({ ...resetDiaryDates, start_date: startDate, end_date: endDate });
+            }
+          }}
+        />
       </div>
       <SelectField
         label="难度"
@@ -734,7 +778,7 @@ function Diary({
               <li className={styles.feedRow} key={match.id}>
                 <div className={styles.feedMatch}>
                   <time dateTime={match.ended_at}>{formatBeijing(match.ended_at, timeFormat)}</time>
-                  <BattleScope scope={match} version={match.version?.label} />
+                  <BattleScope scope={match} />
                   <ResultMark result={match.success} />
                 </div>
                 <div className={styles.feedMembers} aria-label="战报角色">
@@ -752,6 +796,11 @@ function Diary({
                 >
                   战报详情 <RightOutlined aria-hidden="true" />
                 </Link>
+                <VersionBadge
+                  className={styles.feedVersion}
+                  name={match.version?.label ?? match.season_label}
+                  label={versionLabel(match.version_key, match.version?.resource_revision)}
+                />
               </li>
             ))}
           </ol>
@@ -772,42 +821,73 @@ function Report({
   report,
   battle,
   legacy,
+  waitingForSelection,
+  summary,
   ownRoles,
   names,
 }: {
-  id: string;
+  id: string | null;
   headingRef: RefObject<HTMLHeadingElement>;
   report: UseQueryResult<StrongholdMatch>;
   battle: string | null;
   legacy?: UseQueryResult<StrongholdRecordDetail>;
+  waitingForSelection: boolean;
+  summary: ReactNode;
   ownRoles?: StrongholdOwn["roles"];
   names: BindingNames;
 }) {
-  const valid = recordPattern.test(id);
-  const match = report.data;
+  const board = useRef<HTMLDivElement>(null);
+  const previousBattle = useRef(battle);
   const request = legacy ?? report;
+  const invalid = id !== null && !recordPattern.test(id);
+  const pending =
+    waitingForSelection ||
+    (id !== null &&
+      !invalid &&
+      (legacy ? !legacy.isError : report.isPending || report.isPlaceholderData));
+  const match = pending || (id !== null && !legacy) ? report.data : undefined;
+  const shownBattle = pending ? previousBattle.current : battle;
+  useLayoutEffect(() => {
+    if (board.current) board.current.inert = pending;
+    if (!pending && match) previousBattle.current = battle;
+  }, [pending, match, battle]);
   return (
-    <section className={reportStyles.report} data-embedded="true" aria-label="对局战报">
+    <section
+      className={reportStyles.report}
+      data-embedded="true"
+      aria-label="对局战报"
+      aria-busy={pending}
+    >
       <header className={reportStyles.reportHeader}>
         <h3 ref={headingRef} className={reportStyles.reportTitle} tabIndex={-1}>
           对局战报
         </h3>
+        {pending && match ? (
+          <span className={reportStyles.reportProgress} role="status">
+            <Spin size="small" /> 正在更新战报
+          </span>
+        ) : null}
       </header>
-      {!valid || apiStatus(request.error) === 404 ? (
+      {summary}
+      {invalid || (id !== null && apiStatus(request.error) === 404) ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={legacy ? "未找到此个人战报" : "战报不存在"}
         />
-      ) : request.isError ? (
+      ) : id !== null && request.isError ? (
         <Failed error={request.error} retry={() => void request.refetch()} />
       ) : match ? (
-        <StrongholdReportBoard
-          key={`${match.id}:${battle ?? ""}`}
-          match={ownRoles ? withOwnRoleNames(match, ownRoles, names) : match}
-          requestedView={battle}
-        />
-      ) : (
+        <div ref={board}>
+          <StrongholdReportBoard
+            key={`${match.id}:${shownBattle ?? ""}`}
+            match={ownRoles ? withOwnRoleNames(match, ownRoles, names) : match}
+            requestedView={shownBattle}
+          />
+        </div>
+      ) : pending ? (
         <Loading />
+      ) : (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无战报可查看" />
       )}
     </section>
   );
@@ -815,11 +895,13 @@ function Report({
 
 export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & { title: string }) {
   const [params, setParams] = useSearchParams();
-  const oldMine = params.get("view") === "mine";
+  const view = params.get("view");
+  const oldMine = view === "mine";
   const report = params.get("report");
   const battle = params.get("battle");
-  const historyView =
-    params.get("view") === "history" || oldMine || report !== null || battle !== null;
+  const historyView = view === "history" || oldMine || report !== null || battle !== null;
+  const changelogView = !historyView && view === "changelog";
+  const diaryView = !historyView && !changelogView;
   const related = historyView && (oldMine || params.get("related") === "1");
   const legacyId = report === null ? battle : null;
   const season = params.get("season") ?? "";
@@ -861,11 +943,11 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
   const diary = useQuery({
     ...queryOptions,
     queryKey: [...queryKey, "diary", diaryParams],
-    queryFn: async () => ({
+    queryFn: async ({ signal }) => ({
       scopeKey: diaryScopeKey,
-      data: await fetchStrongholdCommunity(diaryParams),
+      data: await fetchStrongholdCommunity(diaryParams, signal),
     }),
-    enabled: !historyView,
+    enabled: diaryView,
     refetchInterval: 60_000,
     placeholderData: keepPreviousData,
   });
@@ -883,7 +965,10 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
   const history = useQuery({
     ...queryOptions,
     queryKey: [...queryKey, "history", historyParams],
-    queryFn: () => fetchStrongholdHistory(historyParams),
+    queryFn: async ({ signal }) => ({
+      ...(await fetchStrongholdHistory(historyParams, signal)),
+      offset,
+    }),
     enabled: historyView,
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
@@ -900,7 +985,7 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
   const own = useQuery({
     ...queryOptions,
     queryKey: [...queryKey, "own", ownParams],
-    queryFn: () => fetchStrongholdOwn(ownParams),
+    queryFn: ({ signal }) => fetchStrongholdOwn(ownParams, signal),
     enabled: historyView,
     placeholderData: keepPreviousData,
     refetchInterval: ({ state }) =>
@@ -921,27 +1006,29 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
   const reportQuery = useQuery({
     ...queryOptions,
     queryKey: [...queryKey, "report", reportId],
-    queryFn: () => fetchStrongholdReport(reportId!),
+    queryFn: ({ signal }) => fetchStrongholdReport(reportId!, signal),
     enabled: historyView && reportId !== null && recordPattern.test(reportId),
+    placeholderData: keepPreviousData,
   });
+  const reportPending = reportQuery.isPending || reportQuery.isPlaceholderData;
   const reportHeading = useRef<HTMLHeadingElement>(null);
   const pendingHistoryFocus = useRef<string | null>(null);
   const selectHistoryReport: ReportLinkClick = (event, id) => {
     if (!isPlainLinkClick(event) || !isStackedHistory(event.currentTarget)) return;
-    if (report === id && !reportQuery.isPending) focusHistoryReport(reportHeading.current);
+    if (report === id && !reportPending) focusHistoryReport(reportHeading.current);
     else pendingHistoryFocus.current = id;
   };
   useLayoutEffect(() => {
     if (!historyView || pendingHistoryFocus.current !== report) pendingHistoryFocus.current = null;
-    if (pendingHistoryFocus.current === null || reportQuery.isPending) return;
+    if (pendingHistoryFocus.current === null || reportPending) return;
     // Wait for the detail to occupy its final space before scrolling past the list.
     pendingHistoryFocus.current = null;
     focusHistoryReport(reportHeading.current);
-  }, [historyView, report, reportQuery.isPending]);
+  }, [historyView, report, reportPending]);
   const legacy = useQuery({
     ...queryOptions,
     queryKey: [...queryKey, "record", legacyId],
-    queryFn: () => fetchStrongholdRecord(legacyId!),
+    queryFn: ({ signal }) => fetchStrongholdRecord(legacyId!, signal),
     enabled: legacyId !== null && recordPattern.test(legacyId),
   });
   useEffect(() => {
@@ -983,7 +1070,7 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
     update({ ...patch, offset: null, report: null, battle: null });
   const changePage = (next: number) => update({ offset: next, report: null, battle: null });
   const statsLink =
-    historyView && listPosition.current
+    !diaryView && listPosition.current
       ? `?${listPosition.current.key}`
       : link({
           view: null,
@@ -991,9 +1078,17 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
           report: null,
           battle: null,
           ...retiredDiaryFilters,
-          offset: historyView ? null : offset,
+          offset: diaryView ? offset : null,
           result: result === "unknown" ? null : result,
         });
+  const changelogLink = link({
+    ...resetViewFilters,
+    view: "changelog",
+    related: null,
+    report: null,
+    battle: null,
+    offset: null,
+  });
   const diaryReportLink = (id: string, index: number) =>
     link({
       view: "history",
@@ -1009,7 +1104,7 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
     });
   useLayoutEffect(() => {
     const old = listPosition.current;
-    if (historyView || !old) return;
+    if (!diaryView || !old) return;
     if (old.key !== listKey) {
       listPosition.current = null;
       return;
@@ -1018,9 +1113,13 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
     document.getElementById("app-main")?.scrollTo({ top: old.page });
     document.getElementById(old.id)?.focus({ preventScroll: true });
     listPosition.current = null;
-  }, [historyView, listKey, appliedDiary, diary.isPlaceholderData]);
+  }, [diaryView, listKey, appliedDiary, diary.isPlaceholderData]);
 
   const names = boundRoleNames(controls.roles);
+  const versionScope = filterVersionLabel(
+    filters.version,
+    historyView ? historyData : appliedDiary,
+  );
   const filtered = Boolean(
     filters.version !== defaultVersion ||
       filters.difficulty !== baseDifficulty ||
@@ -1030,99 +1129,100 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
       filters.result ||
       roleId,
   );
-  const reportPanel =
-    detailId !== null ? (
-      <Report
-        id={detailId}
-        headingRef={reportHeading}
-        report={reportQuery}
-        battle={requestedView}
-        legacy={legacyId !== null ? legacy : undefined}
-        ownRoles={own.data?.roles}
-        names={names}
-      />
-    ) : null;
-
   return (
-    <div className={styles.protocol} data-view={historyView ? "history" : "diary"}>
+    <div
+      className={styles.protocol}
+      data-view={changelogView ? "changelog" : historyView ? "history" : "diary"}
+    >
       <header className={`${arkStyles.sectionHeader} ${styles.protocolHeader}`}>
         <h2>{title}</h2>
-        <div className={styles.headerActions}>
-          <nav className={styles.viewNav} aria-label="卫戍协议视图">
-            <Link aria-current={!historyView ? "page" : undefined} to={statsLink}>
-              统计
-            </Link>
-            <Link
-              aria-current={historyView ? "page" : undefined}
-              to={link(
-                historyView ? {} : { view: "history", report: null, battle: null, offset: null },
-              )}
-            >
-              历史战绩
-            </Link>
-          </nav>
-          <SearchControl
-            key={historyView ? "history" : "diary"}
-            filtered={filtered}
-            reset={() => updateFilters(resetViewFilters)}
-          >
-            <ReportSearchFields
-              filters={filters}
-              data={historyView ? history.data : diary.data?.data}
-              applied={historyView ? historyData !== undefined : appliedDiary !== undefined}
-              history={historyView}
-              roles={related ? (own.data?.roles ?? []) : undefined}
-              roleId={roleId}
-              names={names}
-              update={updateFilters}
-            />
-            {historyView ? (
-              <section className={styles.syncSection} aria-label="战绩同步">
-                <h3>战绩同步</h3>
-                {own.data ? (
-                  <OwnControls {...controls} data={own.data} names={names} />
-                ) : own.isError ? (
-                  <Failed error={own.error} retry={() => void own.refetch()} />
-                ) : (
-                  <Loading />
-                )}
-              </section>
+        <div className={styles.headerTools}>
+          <div className={styles.headerActions}>
+            {!changelogView ? (
+              <SearchControl
+                key={historyView ? "history" : "diary"}
+                version={versionScope}
+                filtered={filtered}
+                reset={() => updateFilters(resetViewFilters)}
+              >
+                <ReportSearchFields
+                  filters={filters}
+                  data={historyView ? history.data : diary.data?.data}
+                  applied={historyView ? historyData !== undefined : appliedDiary !== undefined}
+                  version={versionScope}
+                  history={historyView}
+                  roles={related ? (own.data?.roles ?? []) : undefined}
+                  roleId={roleId}
+                  names={names}
+                  update={updateFilters}
+                />
+                {historyView ? (
+                  <section className={styles.syncSection} aria-label="战绩同步">
+                    <h3>战绩同步</h3>
+                    {own.data ? (
+                      <OwnControls {...controls} data={own.data} names={names} />
+                    ) : own.isError ? (
+                      <Failed error={own.error} retry={() => void own.refetch()} />
+                    ) : (
+                      <Loading />
+                    )}
+                  </section>
+                ) : null}
+              </SearchControl>
             ) : null}
-          </SearchControl>
+            <nav className={styles.viewNav} aria-label="卫戍协议视图">
+              <Link aria-current={diaryView ? "page" : undefined} to={statsLink}>
+                统计总览
+              </Link>
+              <Link
+                aria-current={historyView ? "page" : undefined}
+                to={link(
+                  historyView ? {} : { view: "history", report: null, battle: null, offset: null },
+                )}
+              >
+                历史战绩
+              </Link>
+              <Link aria-current={changelogView ? "page" : undefined} to={changelogLink}>
+                更新日志
+              </Link>
+            </nav>
+          </div>
+          {!changelogView ? <VersionBadge label={versionScope} /> : null}
         </div>
       </header>
-      {historyView ? (
-        <>
-          {related && own.data && !own.isPlaceholderData && (!latest || resolvedVersion) ? (
-            <PersonalSummary data={own.data} />
-          ) : null}
-          <div className={styles.historyWorkbench}>
-            <HistoryList
-              request={history}
-              related={related}
-              toggleRelated={(checked) =>
-                updateFilters({ related: checked ? 1 : null, role: null })
-              }
-              selected={reportQuery.data?.id ?? reportId}
-              offset={offset}
-              link={link}
-              onSelect={selectHistoryReport}
-              changePage={changePage}
-            />
-            {reportPanel ?? (
-              <section className={reportStyles.report} data-embedded="true" aria-label="对局战报">
-                <header className={reportStyles.reportHeader}>
-                  <h3 className={reportStyles.reportTitle}>对局战报</h3>
-                </header>
-                {history.isPending || history.isPlaceholderData ? (
-                  <Loading />
-                ) : (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无战报可查看" />
-                )}
-              </section>
-            )}
-          </div>
-        </>
+      {changelogView ? (
+        <StrongholdChangelog />
+      ) : historyView ? (
+        <div className={styles.historyWorkbench}>
+          <HistoryList
+            request={history}
+            related={related}
+            toggleRelated={(checked) => updateFilters({ related: checked ? 1 : null, role: null })}
+            selected={
+              reportId ?? (history.isPlaceholderData ? (reportQuery.data?.id ?? null) : null)
+            }
+            link={link}
+            onSelect={selectHistoryReport}
+            changePage={changePage}
+          />
+          <Report
+            id={detailId}
+            headingRef={reportHeading}
+            report={reportQuery}
+            battle={requestedView}
+            legacy={legacyId !== null ? legacy : undefined}
+            waitingForSelection={
+              detailId === null && (history.isPending || history.isPlaceholderData)
+            }
+            summary={
+              related && own.data && !own.isPlaceholderData && (!latest || resolvedVersion) ? (
+                <PersonalSummary data={own.data} />
+              ) : null
+            }
+            ownRoles={own.data?.roles}
+            names={names}
+          />
+        </div>
       ) : (
         <>
           <Diary

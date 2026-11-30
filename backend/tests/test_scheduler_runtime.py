@@ -32,11 +32,35 @@ def _register(monkeypatch) -> _FakeScheduler:
 def test_daily_cron_jobs_catch_up_once_after_short_misfire(monkeypatch) -> None:
     scheduler = _register(monkeypatch)
 
-    for job_id in sr.SYSTEM_CRON_HANDLERS:
+    for job_id in sr.SYSTEM_CRON_HANDLERS.keys() - {sr.ARKNIGHTS_REPO_JOB_ID}:
         trigger, kwargs = scheduler.jobs[job_id]
         assert trigger == "cron"
         assert kwargs["coalesce"] is True
         assert kwargs["misfire_grace_time"] == sr.SYSTEM_CRON_MISFIRE_GRACE_SECONDS
+
+
+def test_arknights_repo_job_probes_remote_on_an_hourly_interval(monkeypatch) -> None:
+    calls = []
+    job_id = sr.ARKNIGHTS_REPO_JOB_ID
+
+    def resolve(job, handler):
+        if job == job_id:
+            calls.append(handler)
+        return handler
+
+    monkeypatch.setattr(sr, "_scheduled_job_entrypoint", resolve)
+    scheduler = _register(monkeypatch)
+
+    trigger, kwargs = scheduler.jobs[job_id]
+    assert trigger == "interval"
+    assert kwargs["minutes"] == 60
+    assert kwargs["coalesce"] is True
+    assert kwargs["max_instances"] == 1
+    (handler,) = calls
+    assert handler.func is sr.upstream_repo_sync_job
+    assert handler.args == (sr.REPO_ARKNIGHTS,)
+    assert handler.keywords == {"check_remote": True}
+    assert sr.resolve_sync_job_handler(job_id, None).keywords == {}
 
 
 def test_checkin_jobs_come_from_adapter_registry(monkeypatch) -> None:

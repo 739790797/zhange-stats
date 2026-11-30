@@ -1,4 +1,4 @@
-"""数据 git 仓库：浅克隆到安装根 data/repos，每天更新默认分支的全部文件。
+"""数据 git 仓库：浅克隆到安装根 data/repos，由外部仓库任务更新默认分支。
 
 接入一个仓库就是在 REPOS 登记并读本地树。不要再对该仓库请求单个 raw 文件。
 pytest 注入 run，不执行 git、不访问 GitHub。
@@ -14,6 +14,8 @@ import stat
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from pathlib import PurePosixPath, PureWindowsPath
@@ -61,7 +63,8 @@ REPOS: tuple[UpstreamRepo, ...] = (
 )
 
 _BY_ID = {item.repo_id: item for item in REPOS}
-# A long sync must not block reads (or syncs) for another repository.
+# Serialize syncs per repository. Readers only wait while the local checkout is updated.
+_REPO_SYNC_LOCKS = {item.repo_id: threading.Lock() for item in REPOS}
 _REPO_LOCKS = {item.repo_id: threading.RLock() for item in REPOS}
 
 
@@ -162,6 +165,13 @@ def read_repo_bytes(repo_id: str, relative: str) -> bytes:
     spec = get_repo(repo_id)
     with _REPO_LOCKS[spec.repo_id]:
         return _resolve_repo_file_unlocked(spec, relative).read_bytes()
+
+
+@contextmanager
+def repo_read_lock(repo_id: str) -> Iterator[None]:
+    """Keep multiple local resource reads on the same checked-out commit."""
+    with _REPO_LOCKS[get_repo(repo_id).repo_id]:
+        yield
 
 
 def read_repo_text(repo_id: str, relative: str) -> str:
@@ -354,7 +364,8 @@ def _clone(dest: Path, spec: UpstreamRepo, run) -> None:
         )
         if not (staging / ".git").is_dir():
             raise RepoError("克隆结果不是 git 目录")
-        staging.rename(dest)
+        with _REPO_LOCKS[spec.repo_id]:
+            staging.rename(repo_dir(spec.repo_id))
     except Exception:
         if staging.exists():
             try:
@@ -365,8 +376,18 @@ def _clone(dest: Path, spec: UpstreamRepo, run) -> None:
         raise
 
 
-def _update(dest: Path, spec: UpstreamRepo, run) -> None:
-    old_commit = _head(dest, run)
+def _remote_head(spec: UpstreamRepo, run) -> str:
+    ref = f"refs/heads/{spec.branch}"
+    result = run(["git", "ls-remote", "--exit-code", "--refs", spec.url, ref])
+    _check(result)
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[1] == ref and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", fields[0]):
+            return fields[0]
+    raise RepoError("远端仓库未返回默认分支的提交")
+
+
+def _update(dest: Path, spec: UpstreamRepo, run, old_commit: str | None) -> None:
     _check(
         run(
             [
@@ -382,32 +403,37 @@ def _update(dest: Path, spec: UpstreamRepo, run) -> None:
             ]
         )
     )
-    result = run(["git", "-C", str(dest), "reset", "--hard", f"origin/{spec.branch}"])
-    if result.returncode == 0:
-        return
-    if old_commit:
-        rollback = run(["git", "-C", str(dest), "reset", "--hard", old_commit])
-        if rollback.returncode != 0:
-            logger.error(
-                "upstream repo rollback failed: %s (%s)",
-                dest.name,
-                _trim(rollback.stderr or rollback.stdout),
-            )
-    raise RepoError(_trim(result.stderr or result.stdout))
+    with _REPO_LOCKS[spec.repo_id]:
+        dest = repo_dir(spec.repo_id)
+        result = run(["git", "-C", str(dest), "reset", "--hard", f"origin/{spec.branch}"])
+        if result.returncode == 0:
+            return
+        if old_commit:
+            rollback = run(["git", "-C", str(dest), "reset", "--hard", old_commit])
+            if rollback.returncode != 0:
+                logger.error(
+                    "upstream repo rollback failed: %s (%s)",
+                    dest.name,
+                    _trim(rollback.stderr or rollback.stdout),
+                )
+        raise RepoError(_trim(result.stderr or result.stdout))
 
 
-def _sync_one(spec: UpstreamRepo, run) -> dict[str, object]:
+def _sync_one(spec: UpstreamRepo, run, *, check_remote: bool) -> dict[str, object]:
     dest_path = repos_root() / spec.repo_id
     try:
         dest = repo_dir(spec.repo_id)
         if (dest / ".git").is_dir():
-            _update(dest, spec, run)
+            old_commit = _head(dest, run)
+            if check_remote and _remote_head(spec, run) == old_commit:
+                return {"repo_id": spec.repo_id, "ok": True, "commit": old_commit, "updated": False, "error": None}
+            _update(dest, spec, run, old_commit)
         elif dest.exists():
             raise RepoError("目录已存在但不是 git 克隆")
         else:
             _clone(dest, spec, run)
         commit = _head(dest, run)
-        return {"repo_id": spec.repo_id, "ok": True, "commit": commit, "error": None}
+        return {"repo_id": spec.repo_id, "ok": True, "commit": commit, "updated": True, "error": None}
     except (RepoError, OSError) as exc:
         message = exc.message if isinstance(exc, RepoError) else _trim(str(exc))
         try:
@@ -458,15 +484,16 @@ def sync_repo(
     *,
     run=None,
     timeout_seconds: float = DEFAULT_REPO_SYNC_TIMEOUT_SECONDS,
+    check_remote: bool = False,
 ) -> dict[str, object]:
     spec = get_repo(repo_id)
     timeout_seconds = max(1.0, float(timeout_seconds))
     timeout_message = _timeout_message(timeout_seconds)
-    with _REPO_LOCKS[spec.repo_id]:
+    with _REPO_SYNC_LOCKS[spec.repo_id]:
         # 排队时间不计入仓库时限；每条 git 命令共享同一绝对 deadline。
         deadline = time.monotonic() + timeout_seconds
         runner = _deadline_runner(run, deadline, timeout_message)
-        return _sync_one(spec, runner)
+        return _sync_one(spec, runner, check_remote=check_remote)
 
 
 def sync_all(*, run=None) -> list[dict[str, object]]:
@@ -509,7 +536,7 @@ def upstream_repos_sync_job() -> None:
         raise RepoError("; ".join(failed))
 
 
-def upstream_repo_sync_job(repo_id: str, *, git_runner=None) -> None:
+def upstream_repo_sync_job(repo_id: str, *, git_runner=None, check_remote: bool = False) -> None:
     """同步单个登记仓库，便于任务管理按游戏展示对应仓库链接。"""
     from app.core.database import SessionLocal
     from app.services.job_run_progress import create_or_reuse_job_run, write_job_run
@@ -529,10 +556,11 @@ def upstream_repo_sync_job(repo_id: str, *, git_runner=None) -> None:
     finally:
         db.close()
 
+    action = "正在检查远端提交并同步" if check_remote else "正在拉取仓库更新"
     write_job_run(
         run_id,
         job_key,
-        message=f"正在拉取仓库更新（超时上限 {timeout_minutes} 分钟）",
+        message=f"{action}（超时上限 {timeout_minutes} 分钟）",
         stats={
             "phase": "sync",
             "repo_id": repo_id,
@@ -543,10 +571,14 @@ def upstream_repo_sync_job(repo_id: str, *, git_runner=None) -> None:
         repo_id,
         run=git_runner,
         timeout_seconds=timeout_minutes * 60,
+        check_remote=check_remote,
     )
     if row["ok"]:
         commit = str(row["commit"] or "")
-        summary = f"仓库已同步到 {commit[:12]}" if commit else "仓库已同步"
+        if row.get("updated") is False:
+            summary = f"远端提交未变化（{commit[:12]}）"
+        else:
+            summary = f"仓库已同步到 {commit[:12]}" if commit else "仓库已同步"
         write_job_run(
             run_id,
             job_key,

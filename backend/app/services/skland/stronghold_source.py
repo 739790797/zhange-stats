@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from html import unescape
@@ -32,6 +32,8 @@ from app.services.skland.client import (
     _signed_headers,
     background_request_gate,
 )
+
+BattleCatalog = Callable[[datetime | None, datetime], dict]
 
 _ORIGIN = "https://zonai.skland.com/api/ms/game/arknights/garrison"
 _ACTIVITY_ID = "act3autochess"
@@ -291,7 +293,7 @@ def _bonds(raw: object, resource: dict, mode: StrongholdMode | None) -> list[Str
     return list(bonds.values()) if bonds or not raw else None
 
 
-def parse_history(history: dict, role: SklandRole, versions: dict[str, dict]) -> list[RoleBattle]:
+def parse_history(history: dict, role: SklandRole, versions: Mapping[str, dict | BattleCatalog]) -> list[RoleBattle]:
     items = _obj(history.get("history")).get("records")
     if not isinstance(items, list) or len(items) > 2000:
         raise SklandApiError("森空岛未返回有效的卫戍协议战绩列表")
@@ -305,7 +307,11 @@ def parse_history(history: dict, role: SklandRole, versions: dict[str, dict]) ->
             raise SklandApiError("森空岛卫戍协议战绩缺少可验证的角色、活动或结束时间")
         mode = _MODES.get(_key(item.get("modeType")) or "")
         version_id = _key(item.get("versionId"))
-        resource = versions.get(version_id or "", {})
+        started_at = _epoch(item.get("gameStartTs"))
+        if started_at and started_at > ended_at:
+            started_at = None
+        lookup = versions.get(version_id or "", {})
+        resource = lookup(started_at, ended_at) if callable(lookup) else lookup
         if _scope(_obj(resource.get("versionInfo")).get("activityId")) not in (None, season_id):
             resource = {}
         band_id = _key(item.get("bandId"))
@@ -313,7 +319,6 @@ def parse_history(history: dict, role: SklandRole, versions: dict[str, dict]) ->
         difficulty = _scope(item.get("modeDifficulty"))
         title_id = _key(item.get("title"))
         title = _label(_obj(_obj(resource.get("titleInfo")).get(title_id)).get("name"))
-        started_at = _epoch(item.get("gameStartTs"))
         battles.append(
             RoleBattle(
                 upstream_view_id=record_id,
@@ -330,7 +335,7 @@ def parse_history(history: dict, role: SklandRole, versions: dict[str, dict]) ->
                 scene_id=_key(item.get("sceneId")),
                 version_id=version_id,
                 battle=StrongholdBattleData(
-                    started_at=started_at if started_at and started_at <= ended_at else None,
+                    started_at=started_at,
                     team_completed=_flag(item.get("teamComplete")),
                     strategy_icon_url=_icon(strategy.get("icon")),
                     strategy_description=_description(strategy.get("desc")),
@@ -350,7 +355,10 @@ def parse_history(history: dict, role: SklandRole, versions: dict[str, dict]) ->
 
 
 def fetch_official_history(
-    session: SklandSession, role: SklandRole, activity_id: str = _ACTIVITY_ID, versions: dict[str, dict] | None = None
+    session: SklandSession,
+    role: SklandRole,
+    activity_id: str = _ACTIVITY_ID,
+    versions: Mapping[str, dict | BattleCatalog] | None = None,
 ) -> StrongholdBatch:
     history = _request(session, "info", {"uid": role.uid, "activityId": activity_id})
     return StrongholdBatch(parse_history(history, role, versions or {}), bool(versions))

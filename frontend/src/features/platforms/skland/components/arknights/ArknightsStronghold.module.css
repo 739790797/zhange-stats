@@ -30,10 +30,10 @@
   outline: 2px solid var(--sh-signal);
   outline-offset: 2px;
 }
-.protocol :is(time, small, .muted) {
+.protocol :is(time, small:where(:not(.versionBadge)), .muted) {
   color: var(--sh-muted);
 }
-.protocol small {
+.protocol small:where(:not(.versionBadge)) {
   font-weight: 500;
   font-size: 12px;
 }
@@ -59,16 +59,54 @@
 .protocolHeader h2 {
   white-space: nowrap;
 }
-.headerActions {
-  order: 1;
+.versionBadge {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
+  align-items: baseline;
+  align-self: end;
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  margin-inline-start: auto;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 3px;
+  color: var(--ark-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.versionBadge > span:first-child {
+  flex: none;
+  opacity: 0.78;
+}
+.versionBadge > span:last-child {
+  min-inline-size: 0;
+}
+.recordMeta {
+  display: flex;
+  align-items: end;
   flex-wrap: wrap;
-  gap: 6px 8px;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.headerTools {
+  order: 1;
+  display: grid;
+  gap: 5px;
+  min-inline-size: 0;
+}
+.headerActions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .viewNav {
   display: flex;
+  flex: none;
 }
 .viewNav a,
 .searchTrigger {
@@ -139,6 +177,10 @@
 .searchFields .field {
   gap: 5px;
 }
+.calendarVersion {
+  padding: 6px 12px;
+  border-block-start: 1px solid var(--ark-line);
+}
 .wideField,
 .legacyScope,
 .diaryDate {
@@ -149,12 +191,10 @@
 }
 .diaryDate {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   min-width: 0;
-  gap: 5px 12px;
+  gap: 5px;
 }
 .diaryDateHeader {
-  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -174,10 +214,54 @@
   font-weight: 500;
   white-space: nowrap;
 }
+.dateRangePopup :global(.ant-picker-panels) {
+  max-block-size: calc(50dvh - 56px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (pointer: fine) {
+  .dateRangePopup :global(.ant-picker-date-panel th) {
+    height: 30px;
+  }
+  .dateRangePopup :global(.ant-picker-date-panel td) {
+    padding-block: 3px;
+  }
+}
+@media (pointer: coarse) {
+  .diaryDate :global(.ant-picker-input > input) {
+    font-size: 16px;
+  }
+}
+@media (max-width: 620px) {
+  .dateRangePopup {
+    inline-size: min(372px, calc(100vw - 48px));
+  }
+  .dateRangePopup :global(.ant-picker-panel-container),
+  .dateRangePopup :global(.ant-picker-panel-layout > div) {
+    flex: 1;
+    min-inline-size: 0;
+  }
+  .dateRangePopup :global(.ant-picker-panels) {
+    display: flex;
+    flex-direction: column;
+  }
+  .dateRangePopup :global(.ant-picker-panels > .ant-picker-panel) {
+    flex: none;
+  }
+  .dateRangePopup :global(.ant-picker-panel > div) {
+    inline-size: 100%;
+  }
+  .dateRangePopup :global(.ant-picker-panels > .ant-picker-panel + .ant-picker-panel) {
+    border-block-start: 1px solid var(--ark-line);
+  }
+}
 .searchFooter {
   display: flex;
   justify-content: space-between;
   gap: 8px;
+}
+.searchVersion {
+  margin-block-start: 6px;
 }
 .syncSection {
   margin-top: 22px;
@@ -293,27 +377,38 @@
   font-size: 12px;
 }
 .historyWorkbench {
+  --history-row-height: 66px;
+  --history-row-gap: 6px;
   display: grid;
   grid-template-columns: clamp(262px, 20cqi, 285px) minmax(0, 1fr);
+  align-items: start;
   gap: 14px;
 }
 .history {
   --sh-panel: #fffefa;
   --sh-side: #f0efe8;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
+}
+.historyHeader {
+  flex-wrap: nowrap;
 }
 .historyHeader > div {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: 3px 6px;
+  min-width: 0;
+  gap: 6px;
+  white-space: nowrap;
 }
 .historyHeader h3 {
   font-size: 16px;
 }
+.historyHeader small,
+.history .pager > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .relatedToggle {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 6px;
   min-height: 28px;
@@ -333,11 +428,11 @@
 }
 .recordList {
   display: grid;
-  grid-template-rows: repeat(var(--history-page-size), minmax(66px, 1fr));
-  gap: 6px;
+  grid-auto-rows: minmax(var(--history-row-height), auto);
+  gap: var(--history-row-gap);
 }
 .protocol .recordList {
-  padding: 6px;
+  padding: var(--history-row-gap);
 }
 .feedList > li + li {
   border-top: 1px solid var(--sh-line);
@@ -363,7 +458,7 @@
 }
 .recordRow {
   display: grid;
-  align-content: center;
+  align-content: end;
   gap: 2px;
   min-width: 0;
   padding: 4px 10px;
@@ -387,9 +482,7 @@
 }
 .recordRowTop > :first-child {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .recordRowTop strong {
   color: var(--sh-ink);
@@ -538,6 +631,9 @@
 .feedAction:hover {
   text-decoration: underline;
 }
+.feedVersion {
+  grid-column: 1 / -1;
+}
 .pager {
   display: flex;
   flex-wrap: wrap;
@@ -548,6 +644,12 @@
   border-top: 1px solid var(--sh-line);
   color: var(--sh-muted);
   font-size: 12px;
+}
+.history .pager {
+  flex-wrap: nowrap;
+}
+.pager[data-empty="true"] {
+  visibility: hidden;
 }
 .pager button {
   min-width: 36px;
@@ -569,10 +671,6 @@
     --sh-history-stacked: 1;
     grid-template-columns: minmax(0, 1fr);
   }
-  .recordList {
-    grid-template-rows: none;
-    grid-auto-rows: 66px;
-  }
 }
 
 @container stronghold (max-width: 520px) {
@@ -580,7 +678,7 @@
     flex-wrap: wrap;
     row-gap: 10px;
   }
-  .headerActions {
+  .headerTools {
     flex: 0 0 100%;
   }
 }
@@ -601,8 +699,12 @@
 @container stronghold (max-width: 450px) {
   .viewNav a,
   .searchTrigger {
-    padding-inline: 10px;
+    padding-inline: clamp(4px, 2cqi, 10px);
     font-size: 13px;
+  }
+  .searchTrigger {
+    line-height: 1.3;
+    white-space: normal;
   }
   .pager button,
   .field select {

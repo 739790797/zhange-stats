@@ -1,11 +1,11 @@
 import { LinkOutlined, UserOutlined } from "@ant-design/icons";
-import type { ReactNode } from "react";
 import type {
   StrongholdBond,
   StrongholdRecordDetail,
 } from "@/features/platforms/skland/api/strongholdApi";
 import { GAME_RES } from "./constants";
 import { BattleIcon } from "./StrongholdBattleUI";
+import { EffectCaption, EffectContent } from "./StrongholdEffectPopup";
 import { belongsToBond, bondStatus, chessKey } from "./strongholdReportModel";
 import styles from "./StrongholdReport.module.css";
 
@@ -14,34 +14,6 @@ export function ReportBondIcon({ bond }: { bond: StrongholdBond }) {
     <span className={styles.bondEmblem} data-state={bond.active ?? "unknown"}>
       <BattleIcon className={styles.reportIcon} src={bond.icon_url} fallback={<LinkOutlined />} />
     </span>
-  );
-}
-
-export function ReportEffect({
-  icon,
-  name,
-  eyebrow,
-  description,
-  children,
-}: {
-  icon: ReactNode;
-  name: string;
-  eyebrow?: ReactNode;
-  description: string;
-  children?: ReactNode;
-}) {
-  return (
-    <>
-      <div className={styles.paperHeading}>
-        {icon}
-        <div>
-          {eyebrow ? <small>{eyebrow}</small> : null}
-          <strong>{name}</strong>
-        </div>
-      </div>
-      <p className={styles.paperText}>{description}</p>
-      {children}
-    </>
   );
 }
 
@@ -98,9 +70,7 @@ function BondMembers({
         ) : null,
       )}
       {!picked.length && !others.length ? (
-        <p className={styles.paperText}>
-          {bond.operators ? "没有所属干员" : "同版本所属干员未收录"}
-        </p>
+        <EffectCaption>{bond.operators ? "没有所属干员" : "同版本所属干员未收录"}</EffectCaption>
       ) : null}
     </section>
   );
@@ -120,18 +90,18 @@ export function ReportBondEffect({
   ].filter(Boolean);
   const activation = activationLabel(bond);
   return (
-    <ReportEffect
-      icon={<ReportBondIcon bond={bond} />}
+    <EffectContent
+      icon={<BattleIcon kind="bond" src={bond.icon_url} />}
       name={bond.name ?? bond.bond_id}
       eyebrow={eyebrow.join(" · ")}
       description={bond.description || "同版本盟约效果未收录"}
     >
       {bond.is_core || activation ? (
-        <p className={styles.paperCaption}>
+        <EffectCaption>
           {[bond.is_core ? "核心盟约" : null, activation].filter(Boolean).join(" · ")}
-        </p>
+        </EffectCaption>
       ) : null}
       <BondMembers bond={bond} roster={roster} />
-    </ReportEffect>
+    </EffectContent>
   );
 }

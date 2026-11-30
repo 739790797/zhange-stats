@@ -50,36 +50,27 @@
   border: 1px dotted #e7e6e1;
   background: #736443;
 }
-.section .scrollHint {
-  display: none;
-  margin-block: 2px 5px;
-  color: #575e65;
-  font-size: 11px;
-}
-.scroll {
-  max-width: 100%;
-  padding: 1px 1px 4px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-color: #a9aaa4 transparent;
-}
-.grid {
+.section .grid {
+  --roster-gap: 8px;
+  /* Keep up to five columns, wrapping when a portrait would become too narrow. */
+  --roster-card-min: max(140px, calc((100% - 4 * var(--roster-gap)) / 5));
   display: grid;
-  width: max-content;
-  grid-template-columns: repeat(5, 180px);
-  grid-auto-rows: 360px;
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--roster-card-min)), 1fr));
+  align-items: start;
+  gap: var(--roster-gap);
+  padding: 1px 1px 4px;
 }
 .grid > li {
   min-width: 0;
 }
-.card,
+.portrait,
 .empty {
   position: relative;
-  height: 100%;
-  overflow: hidden;
+  aspect-ratio: 1 / 2;
 }
 .card {
+  position: relative;
+  overflow: clip;
   container-type: inline-size;
   --inset: clamp(4px, 2.1cqi, 7px);
   --rank-size: clamp(29px, 14.5cqi, 44px);
@@ -119,7 +110,7 @@
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: none;
+  object-fit: cover;
 }
 .trigger {
   position: absolute;
@@ -252,21 +243,20 @@
   inset: auto 0 0;
   max-height: calc(100% - var(--badge-rail));
   overflow: auto;
-  translate: 0 101%;
-  opacity: 0;
   border-top: 2px solid var(--sh-signal);
-  background: #fffef9f7;
-  transition:
-    translate 0.2s ease-out,
-    opacity 0.16s ease-out;
+  background: #fffef9;
+  scroll-padding-block-end: 3rem;
   scrollbar-width: thin;
 }
-.drawer[inert] {
-  pointer-events: none;
+@media (prefers-reduced-motion: no-preference) {
+  .drawer:not([hidden]) {
+    animation: revealDrawer 0.2s ease-out;
+  }
 }
-.card[data-open="true"] .drawer {
-  translate: 0 0;
-  opacity: 1;
+@keyframes revealDrawer {
+  from {
+    translate: 0 100%;
+  }
 }
 .bio {
   display: flex;
@@ -355,6 +345,7 @@
 .empty {
   display: grid;
   place-items: center;
+  overflow: clip;
   border: 1px dashed #bcbbb1;
   background: linear-gradient(150deg, #efeee7, #eae8dd);
   color: #6f7068;
@@ -372,13 +363,11 @@
 .empty span {
   margin-top: 30px;
 }
-@container stronghold-report (width < 934px) {
-  .section .scrollHint {
-    display: block;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .drawer {
-    transition: none;
-  }
+
+.drawerVersion {
+  position: sticky;
+  inset-block-end: 0;
+  margin-block-start: 4px;
+  padding: 4px 7px;
+  background: inherit;
 }
