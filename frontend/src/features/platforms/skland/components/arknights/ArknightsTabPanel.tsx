@@ -1,11 +1,17 @@
-import { CalendarOutlined, DeploymentUnitOutlined, TeamOutlined } from "@ant-design/icons";
+import {
+  BarChartOutlined,
+  CalendarOutlined,
+  DeploymentUnitOutlined,
+  TeamOutlined,
+} from "@ant-design/icons";
 import { ConfigProvider } from "antd";
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useDocumentTitle } from "@/shared/hooks/documentTitle";
 import type { SklandStatus } from "@/features/platforms/skland/api/types";
 import { SklandGameEventsPanel } from "@/features/platforms/skland/components/skland/SklandGameEventsPanel";
-import { ArknightsBoxCompare } from "./ArknightsBoxCompare";
+import { ArknightsGachaPanel } from "./ArknightsGachaPanel";
+import { ArknightsOperatorInfo } from "./ArknightsOperatorInfo";
 import { ArknightsStrongholdPanel } from "./ArknightsStrongholdPanel";
 import { EffectPopupGroup } from "./StrongholdEffectPopup";
 import styles from "./Arknights.module.css";
@@ -13,6 +19,7 @@ import styles from "./Arknights.module.css";
 const panes = [
   { key: "calendar", label: "活动日历", Icon: CalendarOutlined },
   { key: "compare", label: "干员信息", Icon: TeamOutlined },
+  { key: "gacha", label: "抽卡分析", Icon: BarChartOutlined },
   { key: "protocol", label: "卫戍协议", Icon: DeploymentUnitOutlined },
 ] as const;
 
@@ -71,7 +78,7 @@ export function ArknightsTabPanel({
           <div className={styles.barPattern} aria-hidden="true" />
         </header>
         <div className={styles.content}>
-          {current.key !== "protocol" ? (
+          {current.key !== "protocol" && current.key !== "compare" ? (
             <header className={styles.sectionHeader}>
               <h2>{current.label}</h2>
             </header>
@@ -85,10 +92,12 @@ export function ArknightsTabPanel({
                 bindFallback={bindFallback}
               />
             </EffectPopupGroup>
+          ) : current.key === "compare" ? (
+            <ArknightsOperatorInfo />
+          ) : current.key === "gacha" ? (
+            <ArknightsGachaPanel bindFallback={bindFallback} />
           ) : !bound ? (
             bindFallback
-          ) : current.key === "compare" ? (
-            <ArknightsBoxCompare />
           ) : (
             <SklandGameEventsPanel game="arknights" variant="arknights" />
           )}

@@ -1,6 +1,20 @@
 """Pydantic schemas — domain modules with re-export for `from app.schemas import X`."""
 
 from app.schemas.auth import LoginRequest, TokenResponse, UserOut
+from app.schemas.arknights_gacha import (
+    ArknightsGachaConfirmOut,
+    ArknightsGachaConfirmRequest,
+    ArknightsGachaDeleteOut,
+    ArknightsGachaDeleteRequest,
+    ArknightsGachaMonthOut,
+    ArknightsGachaPoolOut,
+    ArknightsGachaPreviewOut,
+    ArknightsGachaPreviewRequest,
+    ArknightsGachaProfileOut,
+    ArknightsGachaRarityOut,
+    ArknightsGachaSixStarOut,
+    ArknightsGachaSummaryOut,
+)
 from app.schemas.base import OrmModel
 from app.schemas.checkin import (
     CheckinNowBody,
@@ -183,6 +197,18 @@ __all__ = [
     "LoginRequest",
     "TokenResponse",
     "UserOut",
+    "ArknightsGachaPreviewRequest",
+    "ArknightsGachaConfirmRequest",
+    "ArknightsGachaDeleteRequest",
+    "ArknightsGachaProfileOut",
+    "ArknightsGachaPreviewOut",
+    "ArknightsGachaConfirmOut",
+    "ArknightsGachaRarityOut",
+    "ArknightsGachaPoolOut",
+    "ArknightsGachaMonthOut",
+    "ArknightsGachaSixStarOut",
+    "ArknightsGachaSummaryOut",
+    "ArknightsGachaDeleteOut",
     "MemberOut",
     "UserBrief",
     "UserAdminCreate",

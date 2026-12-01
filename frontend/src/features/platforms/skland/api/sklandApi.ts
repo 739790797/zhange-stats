@@ -27,6 +27,32 @@ export async function fetchSklandStatus(includeRoles = true, force = true) {
   return data;
 }
 
+export async function fetchEndfieldCatalog(signal?: AbortSignal) {
+  const { data } = await client.get<components["schemas"]["EndfieldCatalogVersionOut"][]>(
+    "/skland/endfield/catalog",
+    { signal },
+  );
+  return data;
+}
+
+export async function fetchArknightsOperatorReleases(signal?: AbortSignal) {
+  const { data } = await client.get<components["schemas"]["ArknightsOperatorReleasesOut"]>(
+    "/skland/arknights/operator-releases",
+    { signal },
+  );
+  return data;
+}
+
+export const arknightsOperatorOwnershipQueryKey = ["arknights-operator-ownership"] as const;
+
+export async function fetchArknightsOperatorOwnership(uid?: string, signal?: AbortSignal) {
+  const { data } = await client.get<components["schemas"]["ArknightsOperatorOwnershipOut"]>(
+    "/skland/arknights/operator-ownership",
+    { params: uid ? { uid } : undefined, signal, timeout: 60000 },
+  );
+  return data;
+}
+
 export async function fetchEndfieldBox(uid?: string, force = false) {
   const { data } = await client.get<EndfieldBox>("/skland/endfield/box", {
     params: {

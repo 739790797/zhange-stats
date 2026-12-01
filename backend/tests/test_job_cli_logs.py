@@ -64,6 +64,7 @@ def test_cli_dispatches_each_registered_sync_job(monkeypatch) -> None:
     )
 
     assert scheduler_runtime.STRONGHOLD_SYNC_JOB_ID in SYNC_JOB_CATEGORIES
+    assert "arknights_release_sync" in SYNC_JOB_CATEGORIES
     for job_id in SYNC_JOB_CATEGORIES:
         assert cli.main(["run-job", job_id]) == 0
 

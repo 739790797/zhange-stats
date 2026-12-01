@@ -135,8 +135,12 @@ function button(label: string, scope: ParentNode = host) {
   return element;
 }
 
-function pointerOver(element: Element) {
-  const event = new MouseEvent("pointerover", { bubbles: true });
+function pointerEvent(
+  element: Element,
+  type: "pointerover" | "pointermove" | "pointerout",
+  position?: { clientX: number; clientY: number },
+) {
+  const event = new MouseEvent(type, { bubbles: true, relatedTarget: document.body, ...position });
   Object.defineProperty(event, "pointerType", { value: "mouse" });
   act(() => element.dispatchEvent(event));
 }
@@ -176,6 +180,19 @@ describe("Stronghold report detail", () => {
     expect(host.textContent).toContain("该视角没有出战干员");
   });
 
+  it("moves the open effect bubble as the mouse moves within its trigger", async () => {
+    mount();
+    const bond = button("盟约乙，本局未点亮");
+    pointerEvent(bond, "pointerover", { clientX: 48, clientY: 48 });
+    const bubble = document.querySelector<HTMLElement>("[data-stronghold-effect]")!;
+    const firstPosition = bubble.style.transform;
+    expect(firstPosition).toBeTruthy();
+
+    pointerEvent(bond, "pointermove", { clientX: 68, clientY: 64 });
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(bubble.style.transform).not.toBe(firstPosition);
+  });
+
   it("keeps equipment off the closed card and opens a separate effect bubble from the drawer", () => {
     mount({ ...match, success: false });
     expect(host.querySelector('section[aria-label="对局信息"] dl > div')?.textContent).toBe(
@@ -186,6 +203,8 @@ describe("Stronghold report detail", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(drawer.hidden).toBe(true);
     act(() => trigger.click());
+    expect(drawer.hidden).toBe(true);
+    pointerEvent(trigger, "pointerover");
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(drawer.hidden).toBe(false);
     expect([...drawer.querySelectorAll("dt")].map((element) => element.textContent)).toEqual([
@@ -199,27 +218,26 @@ describe("Stronghold report detail", () => {
     expect(drawer.textContent).not.toContain("合成");
 
     const equipment = button("装备：装备甲", drawer);
-    pointerOver(equipment);
+    pointerEvent(equipment, "pointerover");
     const bubble = document.getElementById(equipment.getAttribute("aria-controls")!)!;
     expect(bubble.textContent).toContain("示例装备的详情");
     expect(bubble.querySelector('img[src="/example-item.png"]')).not.toBeNull();
 
     const neighbor = button("装备：装备乙", drawer);
-    pointerOver(neighbor);
-    expect(document.body.querySelectorAll('[data-stronghold-effect="hover"]')).toHaveLength(1);
+    pointerEvent(neighbor, "pointerover");
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
     expect(equipment.getAttribute("aria-expanded")).toBe("false");
     act(() => neighbor.click());
-    const pinned = document.getElementById(neighbor.getAttribute("aria-controls")!);
-    expect(pinned?.getAttribute("role")).toBe("region");
-    expect(document.activeElement).toBe(pinned);
-    pointerOver(equipment);
-    expect(equipment.getAttribute("aria-expanded")).toBe("false");
+    pointerEvent(neighbor, "pointerout");
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    expect(drawer.hidden).toBe(true);
 
+    pointerEvent(trigger, "pointerover");
+    pointerEvent(equipment, "pointerover");
     act(() =>
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })),
     );
-    expect(document.activeElement).toBe(neighbor);
-    expect(neighbor.getAttribute("aria-expanded")).toBe("false");
+    expect(equipment.getAttribute("aria-expanded")).toBe("false");
     expect(drawer.hidden).toBe(false);
     act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
     expect(drawer.hidden).toBe(true);

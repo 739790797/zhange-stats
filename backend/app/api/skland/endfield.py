@@ -1,4 +1,4 @@
-"""森空岛：终末地养成盒。"""
+"""森空岛：终末地资料、养成盒和签到日历。"""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ from app.schemas import (
     SklandRoleOut,
 )
 from app.schemas.checkin import CheckinAwardItem
+from app.schemas.skland import EndfieldCatalogVersionOut
 from app.services.skland.checkin import (
     get_endfield_attendance_calendar_for_member,
     get_endfield_box_for_member,
@@ -44,7 +45,7 @@ from app.services.skland.endfield_box_compare import (
     build_box_compare,
     list_compare_candidates,
 )
-from app.services.skland.endfield_catalog import EndfieldCatalogError
+from app.services.skland.endfield_catalog import EndfieldCatalogError, list_version_catalog
 from app.services.skland.endfield_inn import build_inn_query, build_plan, list_topics
 from app.services.skland.endfield_inn.load import (
     InnDataError,
@@ -57,6 +58,22 @@ from app.services.upstream_repos import RepoError
 router = APIRouter(tags=["skland"])
 _MEMBER_ID_RE = re.compile(r"^[1-9]\d*$")
 _ROLE_UID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+@router.get(
+    "/endfield/catalog",
+    response_model=list[EndfieldCatalogVersionOut],
+    dependencies=[Depends(require_feature("skland.endfield")), Depends(get_current_user)],
+)
+def skland_endfield_catalog() -> list[EndfieldCatalogVersionOut]:
+    """按首次可获得版本列出国服干员，登录仅用于站点访问鉴权。"""
+    try:
+        return [EndfieldCatalogVersionOut(**group) for group in list_version_catalog()]
+    except (EndfieldCatalogError, RepoError) as exc:
+        not_synced = upstream_repo_not_synced_http_error(exc)
+        if not_synced is not None:
+            raise not_synced from exc
+        raise HTTPException(status_code=503, detail="终末地干员资料暂不可用") from exc
 
 
 def _inn_error(exc: InnDataError | RepoError) -> HTTPException:

@@ -38,12 +38,27 @@ JOB_CATALOG: list[dict[str, Any]] = [
         "platform": "skland",
     },
     {
+        "id": "arknights_gacha_sync",
+        "name": "寻访记录同步",
+        "description": "为已加入本站的明日方舟角色分页归档官网寻访记录",
+        "kind": "interval",
+        "platform": "arknights_gacha",
+    },
+    {
         "id": "arknights_box_sync",
         "sync_category": SYNC_JOB_CATEGORIES["arknights_box_sync"],
         "name": "干员练度更新",
         "description": "按绑定用户同步森空岛干员练度快照（技能 / 模组等）",
         "kind": "cron",
         "platform": "arknights_box",
+    },
+    {
+        "id": "arknights_release_sync",
+        "sync_category": SYNC_JOB_CATEGORIES["arknights_release_sync"],
+        "name": "干员上线时间同步",
+        "description": "从 PRTS Wiki 同步干员上线、客户端版本时间线、预告主题、首发寻访途径与主要获取方式；校验失败保留旧资料",
+        "kind": "cron",
+        "platform": "arknights_release",
     },
     {
         "id": "game_schedule_arknights_sync",

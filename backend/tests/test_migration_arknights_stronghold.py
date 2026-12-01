@@ -8,6 +8,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from sqlalchemy.orm import Session
 
 import app.models  # noqa: F401
@@ -191,7 +192,7 @@ def test_diary_upgrade_keeps_pending_records_and_survives_unbind(tmp_path, monke
         command.upgrade(cfg, "head")
         with engine.begin() as conn:
             ctx = MigrationContext.configure(conn)
-            assert ctx.get_current_revision() == "20261130_0134"
+            assert ctx.get_current_revision() == ScriptDirectory.from_config(cfg).get_current_head()
             assert compare_metadata(ctx, Base.metadata) == []
             assert conn.execute(sa.text("SELECT member_id FROM arknights_stronghold_roles")).scalar_one() == 1
             assert conn.execute(sa.text("SELECT COUNT(*) FROM arknights_stronghold_matches")).scalar_one() == 2

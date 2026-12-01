@@ -14,8 +14,12 @@ import {
   uploadMyAvatar,
 } from "@/features/profile/api/usersApi";
 import { fetchPlatformFeaturesEffective } from "@/features/platforms/shared/api/platformFeaturesApi";
+import { arknightsGachaRolesQueryKey } from "@/features/platforms/skland/api/arknightsGachaApi";
 import { strongholdQueryKey } from "@/features/platforms/skland/api/strongholdApi";
-import { unbindSkland } from "@/features/platforms/skland/api/sklandApi";
+import {
+  arknightsOperatorOwnershipQueryKey,
+  unbindSkland,
+} from "@/features/platforms/skland/api/sklandApi";
 import { unbindTaygedo } from "@/features/platforms/taygedo/api/taygedoApi";
 import { unbindExilium } from "@/features/platforms/exilium/api/exiliumApi";
 import { unbindKujiequ } from "@/features/platforms/kujiequ/api/kujiequApi";
@@ -145,6 +149,8 @@ export default function ProfileSettingsPage() {
     onSuccess: () => {
       message.success("已解除森空岛绑定");
       void queryClient.invalidateQueries({ queryKey: strongholdQueryKey });
+      queryClient.removeQueries({ queryKey: arknightsGachaRolesQueryKey });
+      void queryClient.resetQueries({ queryKey: arknightsOperatorOwnershipQueryKey });
       invalidateProfile();
       queryClient.invalidateQueries({ queryKey: ["skland-status"] });
       queryClient.invalidateQueries({ queryKey: ["skland-logs"] });

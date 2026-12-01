@@ -192,7 +192,12 @@
 .diaryDate {
   display: grid;
   min-width: 0;
-  gap: 5px;
+  gap: 8px;
+}
+.diaryDate .field {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
 }
 .diaryDateHeader {
   display: flex;
@@ -420,7 +425,8 @@
   background: var(--sh-win);
 }
 .dateShortcuts {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 .dateShortcuts button {

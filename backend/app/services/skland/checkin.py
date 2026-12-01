@@ -108,6 +108,10 @@ def bind_skland(db: Session, member: Member, raw_token: str) -> SklandBind:
         db.add(bind)
     else:
         bind.token_enc = encrypt_secret(token)
+        # 与凭证更新一起提交，防止读取到上一绑定的练度。
+        db.query(ArknightsBoxSnapshot).filter(ArknightsBoxSnapshot.member_id == member.id).delete(
+            synchronize_session=False
+        )
     from app.services.skland.stronghold_sync import register_binding_roles
 
     bind.updated_at = now_naive()
@@ -141,7 +145,9 @@ def unbind_skland(db: Session, member: Member) -> None:
     from app.services.skland.session_cache import invalidate_skland_session
 
     member_id = member.id
-    if unbind_member(skland_adapter, db, member_id):
+    # 和盒子保存使用同一加锁顺序：先绑定，再处理该绑定的快照。
+    binding_id = db.scalar(select(SklandBind.id).where(SklandBind.member_id == member_id).with_for_update())
+    if binding_id is not None and unbind_member(skland_adapter, db, member_id):
         invalidate_skland_session(member_id)
 
 
@@ -175,7 +181,16 @@ def preview_roles(db: Session, member: Member) -> list[SklandRole]:
     if bind is None:
         raise SklandApiError("尚未绑定森空岛")
     # 复用会话缓存，避免绑定后立刻再 grant 一次把刚写入的 cred 顶掉
+    session = _session_for_bind(db, bind)
+    try:
+        return list_roles(session)
+    except SklandApiError as exc:
+        if not skland_adapter.renew_session_after_auth_error(db, bind, exc):
+            raise
     return list_roles(_session_for_bind(db, bind))
+
+
+NO_ARKNIGHTS_BOX_ROLE = "未找到明日方舟绑定角色"
 
 
 def get_arknights_box_for_member(db: Session, member: Member, uid: str | None = None):
@@ -186,7 +201,7 @@ def get_arknights_box_for_member(db: Session, member: Member, uid: str | None = 
     session = _session_for_bind(db, bind)
     roles = [r for r in list_roles(session) if r.game_code == GAME_ARKNIGHTS]
     if not roles:
-        raise SklandApiError("未找到明日方舟绑定角色")
+        raise SklandApiError(NO_ARKNIGHTS_BOX_ROLE)
     target_uid = str(uid or "").strip()
     role = next((r for r in roles if r.uid == target_uid), None) if target_uid else roles[0]
     if role is None:

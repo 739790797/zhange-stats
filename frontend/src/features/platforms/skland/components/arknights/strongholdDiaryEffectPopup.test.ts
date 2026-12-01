@@ -60,8 +60,10 @@ function openEffect(effect_history: StrongholdDiaryEffectHistory) {
       ),
     ),
   );
-  act(() => host.querySelector("button")!.click());
-  return document.querySelector('[data-stronghold-effect="pinned"]')!;
+  const event = new MouseEvent("pointerover", { bubbles: true });
+  Object.defineProperty(event, "pointerType", { value: "mouse" });
+  act(() => host.querySelector("button")!.dispatchEvent(event));
+  return document.querySelector('[role="tooltip"]')!;
 }
 
 it("labels same-day effect cards and shows the roster changes and the range total", () => {

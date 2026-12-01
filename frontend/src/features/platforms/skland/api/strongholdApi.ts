@@ -16,6 +16,9 @@ type OwnQuery = NonNullable<
   paths["/api/skland/arknights/stronghold/me"]["get"]["parameters"]["query"]
 >;
 export type StrongholdVersion = Schema["StrongholdVersionOut"];
+export type StrongholdChangelogData = Schema["StrongholdChangelogOut"];
+export type StrongholdChangelogChange = Schema["StrongholdChangelogChangeOut"];
+export type StrongholdChangelogField = Schema["StrongholdChangelogFieldOut"];
 export type StrongholdBond = Schema["StrongholdBondOut"];
 export type StrongholdSyncStatus = Schema["StrongholdSyncStatus"];
 export type StrongholdMatch = Schema["StrongholdMatchOut"];
@@ -31,6 +34,10 @@ export type StrongholdDiaryEffectVersion = Schema["StrongholdDiaryEffectVersionO
 export type StrongholdHistory = Schema["StrongholdHistoryOut"];
 export type StrongholdHistoryResult = NonNullable<HistoryQuery["result"]>;
 export type StrongholdRoleSelection = Schema["StrongholdSyncIn"];
+
+export async function fetchStrongholdChangelog(signal?: AbortSignal) {
+  return (await client.get<StrongholdChangelogData>(`${path}/changelog`, { signal })).data;
+}
 
 export async function fetchStrongholdCommunity(params: CommunityQuery, signal?: AbortSignal) {
   return (await client.get<StrongholdCommunity>(`${path}/community`, { params, signal })).data;

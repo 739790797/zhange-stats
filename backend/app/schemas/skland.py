@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -134,6 +134,21 @@ class EndfieldOperatorOut(BaseModel):
     profession: str
     profession_label: str
     sort_order: int
+
+
+class EndfieldCatalogOperatorOut(BaseModel):
+    char_id: str
+    name: str
+    avatar_url: str | None
+    status: Literal["released", "upcoming"]
+    available_at: datetime | None
+
+
+class EndfieldCatalogVersionOut(BaseModel):
+    version: str
+    name: str
+    released_on: date
+    operators: list[EndfieldCatalogOperatorOut]
 
 
 class EndfieldCompareCandidateOut(BaseModel):

@@ -28,6 +28,7 @@ from app.schemas import (
     ArknightsOwnedCharOut,
     SklandRoleOut,
 )
+from app.schemas.arknights_releases import ArknightsOperatorOwnershipOut, ArknightsOperatorReleasesOut
 from app.schemas.checkin import CheckinAwardItem
 from app.services.skland.arknights_box_compare import (
     build_box_compare,
@@ -39,6 +40,8 @@ from app.services.skland.arknights_catalog import (
     get_catalog_meta,
     sync_from_upstream,
 )
+from app.services.skland.arknights_operator_ownership import ArknightsOwnershipRoleError, get_operator_ownership
+from app.services.skland.arknights_releases import ArknightsReleaseError, list_operator_releases
 from app.services.skland.checkin import (
     get_arknights_attendance_calendar_for_member,
 )
@@ -196,6 +199,44 @@ def skland_arknights_catalog_sync(
         source_version=result.get("source_version"),
         synced_at=result.get("synced_at"),
     )
+
+
+@router.get(
+    "/arknights/operator-releases",
+    response_model=ArknightsOperatorReleasesOut,
+    dependencies=[Depends(require_feature("skland.arknights"))],
+)
+def skland_arknights_operator_releases(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> ArknightsOperatorReleasesOut:
+    """读取明日方舟国服干员上线快照，无需绑定森空岛。"""
+    try:
+        return ArknightsOperatorReleasesOut(**list_operator_releases(db))
+    except ArknightsReleaseError as exc:
+        raise HTTPException(status_code=503, detail="干员上线时间缓存不可用") from exc
+
+
+@router.get(
+    "/arknights/operator-ownership",
+    response_model=ArknightsOperatorOwnershipOut,
+    dependencies=[Depends(require_feature("skland.arknights"))],
+)
+def skland_arknights_operator_ownership(
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    uid: str | None = Query(default=None, max_length=32),
+) -> ArknightsOperatorOwnershipOut:
+    """读取当前用户所选明日方舟角色的获得状态和练度。"""
+    response.headers["Cache-Control"] = "private, no-store"
+    if uid is not None and not _ROLE_UID_RE.fullmatch(uid):
+        raise HTTPException(status_code=400, detail="无效的角色 UID")
+    platform_limiter.hit(f"arknights-operator-ownership:uid:{user.id}", limit=60, window_sec=600)
+    try:
+        return get_operator_ownership(db, user.id, uid)
+    except ArknightsOwnershipRoleError as exc:
+        raise HTTPException(status_code=400, detail="该角色不在已同步的绑定列表中") from exc
 
 
 @router.get(

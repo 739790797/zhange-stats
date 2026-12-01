@@ -20,10 +20,12 @@ class _FakeScheduler:
         self.jobs.pop(job_id, None)
 
 
-def _register(monkeypatch) -> _FakeScheduler:
+def _register(monkeypatch, *, gacha_feature_on: bool = True) -> _FakeScheduler:
     monkeypatch.setattr(sr, "load_scheduler_config", lambda _db: {})
     monkeypatch.setattr(sr, "get_steam_api_key", lambda _db: "")
-    monkeypatch.setattr(sr, "_job_feature_allowed", lambda _db, _job_id: True)
+    monkeypatch.setattr(
+        sr, "_job_feature_allowed", lambda _db, job_id: job_id != sr.GACHA_SYNC_JOB_ID or gacha_feature_on
+    )
     scheduler = _FakeScheduler()
     assert sr.register_scheduler_jobs(scheduler, None) is True
     return scheduler
@@ -81,3 +83,19 @@ def test_checkin_jobs_come_from_adapter_registry(monkeypatch) -> None:
         trigger, kwargs = scheduler.jobs[job_id]
         assert trigger == "interval"
         assert kwargs["minutes"] == 1
+
+
+def test_gacha_job_scans_every_minute_and_respects_the_feature_flag(monkeypatch) -> None:
+    job_id = sr.GACHA_SYNC_JOB_ID
+    scheduler = _register(monkeypatch)
+    trigger, kwargs = scheduler.jobs[job_id]
+    assert trigger == "interval"
+    assert kwargs["minutes"] == 1
+    assert kwargs["coalesce"] is True
+    assert kwargs["max_instances"] == 1
+
+    calls = []
+    monkeypatch.setattr(sr, "gacha_sync_job_wrapper", lambda *, force: calls.append(force))
+    sr.resolve_job_callable(job_id, None)()
+    assert calls == [True]
+    assert job_id not in _register(monkeypatch, gacha_feature_on=False).jobs

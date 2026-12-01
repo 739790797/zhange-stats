@@ -16,14 +16,13 @@ import { VersionBadge } from "./StrongholdBattleUI";
 import arkStyles from "./Arknights.module.css";
 import styles from "./StrongholdEffectPopup.module.css";
 
-type Activation = "hover" | "focus" | "pinned";
-type ActiveEffect = { mode: Activation; close: () => void };
-const EffectGroup = createContext<MutableRefObject<ActiveEffect | null> | null>(null);
+type Activation = "hover" | "focus" | "touch";
+const EffectGroup = createContext<MutableRefObject<(() => void) | null> | null>(null);
 const margin = 8;
 const gap = 12;
 
 export function EffectPopupGroup({ children }: PropsWithChildren) {
-  const active = useRef<ActiveEffect | null>(null);
+  const active = useRef<(() => void) | null>(null);
   return <EffectGroup.Provider value={active}>{children}</EffectGroup.Provider>;
 }
 
@@ -65,7 +64,6 @@ function positionPopup(element: HTMLDivElement, anchor: Anchor, roomy: boolean) 
         : anchor.top - gap - boxHeight;
   element.style.maxHeight = `${maxHeight}px`;
   element.style.transform = `translate(${x}px, ${y}px)`;
-  element.toggleAttribute("data-effect-clipped", naturalHeight > maxHeight);
   return true;
 }
 
@@ -108,15 +106,15 @@ export function EffectPopup({
   children,
   content,
   version,
-  scrollablePreview = false,
-  onPinnedChange,
+  onOpenChange,
+  anchoredPanel,
 }: PropsWithChildren<{
   className: string;
   label: string;
   content: ReactNode;
   version?: string;
-  scrollablePreview?: boolean;
-  onPinnedChange?: (open: boolean) => void;
+  onOpenChange?: (open: boolean) => void;
+  anchoredPanel?: string;
 }>) {
   const group = useContext(EffectGroup);
   const id = useId();
@@ -125,33 +123,28 @@ export function EffectPopup({
   const cursor = useRef<Anchor>();
   const frame = useRef(0);
   const [mode, setMode] = useState<Activation | null>(null);
-  const pinned = mode === "pinned";
+  const isOpen = mode !== null;
 
   const close = useCallback(() => {
-    if (group?.current?.close === close) group.current = null;
+    if (group?.current === close) group.current = null;
     setMode(null);
   }, [group]);
 
   const open = (next: Activation) => {
     const active = group?.current;
-    if (active && active.close !== close) {
-      // Let the user cross other triggers on the way to a pinned, scrollable bubble.
-      if (active.mode === "pinned" && next === "hover") return;
-      active.close();
-    }
-    if (group) group.current = { mode: next, close };
+    if (active !== close) active?.();
+    if (group) group.current = close;
     setMode(next);
+  };
+  const rememberCursor = ({ clientX, clientY }: Pick<PointerEvent, "clientX" | "clientY">) => {
+    cursor.current = { left: clientX, right: clientX, top: clientY, bottom: clientY };
   };
 
   const position = useCallback(() => {
-    const anchor = mode === "hover" ? cursor.current : trigger.current?.getBoundingClientRect();
-    if (
-      anchor &&
-      popup.current &&
-      !positionPopup(popup.current, anchor, scrollablePreview && pinned)
-    )
-      close();
-  }, [mode, close, pinned, scrollablePreview]);
+    const followCursor = mode === "hover" && !anchoredPanel;
+    const anchor = followCursor ? cursor.current : trigger.current?.getBoundingClientRect();
+    if (anchor && popup.current && !positionPopup(popup.current, anchor, !followCursor)) close();
+  }, [anchoredPanel, close, mode]);
   const schedulePosition = useCallback(() => {
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
@@ -162,23 +155,22 @@ export function EffectPopup({
 
   useEffect(
     () => () => {
-      if (group?.current?.close === close) group.current = null;
+      if (group?.current === close) group.current = null;
     },
-    [group, close],
+    [close, group],
   );
 
   useLayoutEffect(() => {
     if (!mode || !popup.current || !trigger.current) return;
     position();
-    if (pinned) popup.current.focus({ preventScroll: true });
     const observer =
       typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedulePosition);
     observer?.observe(popup.current);
     observer?.observe(trigger.current);
     const scroll = (event: Event) => {
       if (event.target === popup.current) return;
-      if (mode === "hover") close();
-      else schedulePosition();
+      if (mode === "focus") schedulePosition();
+      else close();
     };
     window.addEventListener("resize", schedulePosition);
     window.addEventListener("scroll", scroll, true);
@@ -189,13 +181,13 @@ export function EffectPopup({
       cancelAnimationFrame(frame.current);
       frame.current = 0;
     };
-  }, [mode, pinned, close, position, schedulePosition]);
+  }, [mode, close, position, schedulePosition]);
 
   useLayoutEffect(() => {
-    if (!pinned || !onPinnedChange) return;
-    onPinnedChange(true);
-    return () => onPinnedChange(false);
-  }, [pinned, onPinnedChange]);
+    if (!isOpen || !onOpenChange) return;
+    onOpenChange(true);
+    return () => onOpenChange(false);
+  }, [isOpen, onOpenChange]);
 
   useEffect(() => {
     if (!mode) return;
@@ -231,38 +223,57 @@ export function EffectPopup({
         type="button"
         className={className}
         aria-label={label}
-        aria-expanded={mode !== null}
+        aria-expanded={isOpen}
         aria-controls={mode ? id : undefined}
         aria-describedby={mode === "focus" ? id : undefined}
         onPointerEnter={(event) => {
-          if (event.pointerType !== "mouse" || pinned) return;
-          const { clientX, clientY } = event;
-          cursor.current = { left: clientX, right: clientX, top: clientY, bottom: clientY };
+          if (event.pointerType !== "mouse") return;
+          rememberCursor(event);
           open("hover");
         }}
         onPointerMove={(event) => {
-          if (mode !== "hover" || event.pointerType !== "mouse") return;
-          const { clientX, clientY } = event;
-          cursor.current = { left: clientX, right: clientX, top: clientY, bottom: clientY };
+          if (event.pointerType !== "mouse" || mode !== "hover" || anchoredPanel) return;
+          rememberCursor(event);
           schedulePosition();
         }}
-        onPointerLeave={() => {
-          if (mode === "hover") close();
+        onPointerDown={(event) => {
+          if (event.pointerType === "mouse" && mode === "focus") {
+            rememberCursor(event);
+            open("hover");
+          }
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === "mouse" && mode === "hover") close();
+        }}
+        onPointerUp={(event) => {
+          if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
+          if (mode === "touch") close();
+          else open("touch");
         }}
         onFocus={(event) => {
-          if (!pinned && event.currentTarget.matches(":focus-visible")) open("focus");
+          if (event.currentTarget.matches(":focus-visible")) open("focus");
         }}
         onBlur={(event) => {
-          if (!popup.current?.contains(event.relatedTarget)) close();
-        }}
-        onClick={() => {
-          if (pinned) close();
-          else open("pinned");
+          if (mode === "focus" && !popup.current?.contains(event.relatedTarget)) close();
         }}
         onKeyDown={(event) => {
-          if (event.key !== "ArrowDown") return;
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            open("focus");
+            return;
+          }
+          const panel = popup.current;
+          if (!panel || panel.scrollHeight <= panel.clientHeight) return;
+          const distances: Partial<Record<string, number>> = {
+            ArrowDown: 40,
+            ArrowUp: -40,
+            PageDown: panel.clientHeight,
+            PageUp: -panel.clientHeight,
+          };
+          const distance = distances[event.key];
+          if (distance === undefined) return;
           event.preventDefault();
-          open("pinned");
+          panel.scrollTop += distance;
         }}
       >
         {children}
@@ -271,34 +282,28 @@ export function EffectPopup({
         createPortal(
           <div
             ref={popup}
-            id={id}
-            className={`${arkStyles.portalTheme} ${styles.popup}`}
+            className={`${arkStyles.portalTheme} ${styles.popup}${anchoredPanel ? ` ${anchoredPanel}` : ""}`}
             data-stronghold-effect={mode}
-            data-scrollable-preview={scrollablePreview || undefined}
-            role={pinned ? "region" : "tooltip"}
-            aria-label={pinned ? label : undefined}
-            tabIndex={pinned ? -1 : undefined}
+            tabIndex={-1}
             onBlur={(event) => {
               if (
+                mode === "focus" &&
                 event.relatedTarget !== trigger.current &&
                 !event.currentTarget.contains(event.relatedTarget)
               )
                 close();
             }}
           >
-            <div className={styles.content} data-standalone={version === undefined || undefined}>
-              {content}
-            </div>
-            {version !== undefined && (
-              <div className={styles.version}>
-                <VersionBadge label={version} />
+            <div className={styles.surface} id={id} role="tooltip">
+              <div className={styles.content} data-standalone={version === undefined || undefined}>
+                {content}
               </div>
-            )}
-            {scrollablePreview && mode !== "pinned" && (
-              <span className={styles.scrollHint} aria-hidden="true">
-                {mode === "focus" ? "按 Enter 展开查看全部" : "点击展开查看全部"}
-              </span>
-            )}
+              {version !== undefined && (
+                <div className={styles.version}>
+                  <VersionBadge label={version} />
+                </div>
+              )}
+            </div>
           </div>,
           document.body,
         )}

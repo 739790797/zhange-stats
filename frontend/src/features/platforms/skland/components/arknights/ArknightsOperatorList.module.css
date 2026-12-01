@@ -1,0 +1,333 @@
+.list {
+  --list-tint: color-mix(in srgb, var(--ark-ink) 4%, var(--ark-panel));
+  --list-accent: #21618a;
+  --list-focus: #2275aa;
+  --list-record: var(--ark-panel);
+  --rarity-color: #656c73;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.filters,
+.toolbar {
+  border: 1px solid var(--ark-line);
+  background: var(--list-record);
+}
+
+.filterRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 12px;
+}
+
+.filterRow + .filterRow {
+  border-top: 1px solid var(--ark-line);
+}
+
+.filterGroup,
+.filterChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+}
+
+.filterGroup {
+  column-gap: 9px;
+}
+
+.filterGroup > b {
+  min-width: 56px;
+  white-space: nowrap;
+}
+
+.chip,
+.sort select {
+  min-height: 30px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--ark-line);
+  border-radius: 0;
+  background: var(--list-record);
+  color: var(--ark-ink);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.chip img {
+  width: 16px;
+  height: 16px;
+  padding: 1px;
+  background: #40464b;
+  object-fit: contain;
+}
+
+.chip:hover,
+.sort select:hover {
+  border-color: var(--list-focus);
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--list-accent);
+  background: #e8f2fa;
+  color: #194d71;
+}
+
+.list :is(.chip, select, input, .tableScroll):focus-visible {
+  outline: 2px solid var(--list-focus);
+  outline-offset: 1px;
+}
+
+.list span[data-rarity] {
+  color: var(--rarity-color);
+}
+
+.list [data-rarity="2"] {
+  --rarity-color: #647519;
+}
+.list [data-rarity="3"] {
+  --rarity-color: #235e9a;
+}
+.list [data-rarity="4"] {
+  --rarity-color: #7445a8;
+}
+.list [data-rarity="5"] {
+  --rarity-color: #85610a;
+}
+.list [data-rarity="6"] {
+  --rarity-color: #9b460e;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 10px 0 12px;
+  padding: 8px 12px;
+  background: var(--list-tint);
+}
+
+.search {
+  position: relative;
+  display: flex;
+  min-width: min(100%, 260px);
+  flex: 1;
+  align-items: center;
+  color: var(--ark-muted);
+}
+
+.search > span {
+  position: absolute;
+  inset-inline-start: 9px;
+  pointer-events: none;
+}
+
+.search input {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px 5px 29px;
+  border: 1px solid var(--ark-line);
+  border-radius: 0;
+  background: var(--list-record);
+  color: var(--ark-ink);
+  font: inherit;
+}
+
+.sortTools,
+.results,
+.paging,
+.sort {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+}
+
+.results {
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--ark-muted);
+}
+
+.count strong {
+  color: var(--ark-ink);
+  font-family: var(--ark-mono);
+  font-size: 18px;
+}
+
+.tableScroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--ark-line);
+  background: var(--list-record);
+}
+
+.table {
+  width: 100%;
+  min-width: 1040px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  text-align: left;
+}
+
+.operatorCol {
+  width: 17%;
+}
+.branchCol {
+  width: 18%;
+}
+.statCol {
+  width: 5.3%;
+}
+.affiliationCol {
+  width: 13.6%;
+}
+.tagsCol {
+  width: 9%;
+}
+
+.table thead th {
+  padding: 7px 8px;
+  border-bottom: 2px solid var(--ark-line);
+  background: var(--list-tint);
+  font-weight: 720;
+  white-space: nowrap;
+}
+
+.table tbody :is(th, td) {
+  padding: 8px;
+  border-block-end: 1px solid var(--ark-line);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table tbody tr:last-child > * {
+  border-block-end: 0;
+}
+
+.table tbody tr:hover {
+  background: color-mix(in srgb, var(--list-accent) 4%, var(--list-record));
+}
+
+.table .operatorCell,
+.table tr > :nth-child(2),
+.table tr > :nth-child(11) {
+  border-inline-end: 1px solid color-mix(in srgb, var(--ark-line) 60%, transparent);
+}
+
+.table small {
+  display: block;
+  color: var(--ark-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.operator {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+  line-height: 1.25;
+}
+
+.operator strong {
+  font-size: 14px;
+}
+
+.operatorCode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 5px;
+  color: var(--ark-muted);
+  font-family: var(--ark-mono);
+  font-size: 11px;
+}
+
+.upcoming {
+  margin-inline-start: 4px;
+  color: var(--ark-signal);
+}
+
+.trait {
+  margin-top: 3px;
+  color: var(--ark-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.table .number {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.table td.number {
+  font-family: var(--ark-mono);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.number span {
+  margin-inline-start: 1px;
+  color: var(--ark-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.tags span {
+  padding: 1px 3px;
+  border: 1px solid var(--ark-line);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.statNote {
+  margin: 7px 0 0;
+  color: var(--ark-muted);
+  font-size: 11px;
+}
+
+@container arknights (max-width: 620px) {
+  .toolbar,
+  .filterRow {
+    padding-inline: 8px;
+  }
+
+  .filterGroup {
+    align-items: start;
+  }
+
+  .filterGroup > b {
+    min-width: 39px;
+    padding-top: 6px;
+  }
+
+  .filterChoices {
+    flex: 1;
+  }
+
+  .results {
+    justify-content: flex-start;
+  }
+
+  .paging .sort {
+    flex-wrap: nowrap;
+  }
+}

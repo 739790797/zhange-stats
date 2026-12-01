@@ -47,6 +47,13 @@ import { StrongholdChangelog } from "./StrongholdChangelog";
 import { DiaryMember, StrongholdDiaryMetrics } from "./StrongholdDiaryMetrics";
 import { StrongholdReportBoard } from "./StrongholdReportBoard";
 import {
+  dateRangeVersionLabel,
+  dateShortcuts,
+  diaryDateFormat,
+  versionDateShortcuts,
+  type DiaryDateRange,
+} from "./strongholdDateRange";
+import {
   boundRoleNames,
   modeLabels,
   preferredRoleName,
@@ -66,15 +73,13 @@ const recordPattern = /^[a-f0-9]{32}$/;
 const queryOptions = { staleTime: 0, gcTime: 0, retry: false };
 const results = { complete: "模拟完成", interrupted: "模拟中断", unknown: "结果未知" } as const;
 const defaultDifficulty = "abyss";
-const diaryDateFormat = "YYYY-MM-DD";
 const earliestDiaryDate = "2019-01-01";
 const minDiaryDate = parseBeijing(earliestDiaryDate);
 const retiredDiaryFilters = { member: null, season: null, role: null };
-const resetDiaryDates = { date: null, start_date: null, end_date: null };
+const resetDiaryDates = { date: null, start_date: null, end_date: null, version: null };
 const resetViewFilters = {
   ...retiredDiaryFilters,
   ...resetDiaryDates,
-  version: null,
   difficulty: null,
   mode: null,
   result: null,
@@ -83,10 +88,9 @@ const resetViewFilters = {
 type SearchPatch = Record<string, string | number | null | undefined>;
 type SearchLink = (updates: SearchPatch) => string;
 type ReportLinkClick = (event: MouseEvent<HTMLAnchorElement>, id: string) => void;
-type DiaryDateRange = { start: string; end: string };
 type ReportFilters = {
   season?: string;
-  version: string;
+  version?: string;
   difficulty: string;
   mode?: StrongholdMode;
   dateRange?: DiaryDateRange;
@@ -165,6 +169,7 @@ function SelectField({
   onChange,
   disabled,
   wide,
+  placeholder,
 }: {
   label: string;
   value: string;
@@ -172,6 +177,7 @@ function SelectField({
   onChange: (value: string) => void;
   disabled?: boolean;
   wide?: boolean;
+  placeholder?: string;
 }) {
   const caption = useId();
   return (
@@ -183,6 +189,11 @@ function SelectField({
         onChange={(event) => onChange(event.target.value)}
         disabled={disabled}
       >
+        {placeholder && (
+          <option value="" disabled>
+            {placeholder}
+          </option>
+        )}
         {options.map(([key, name]) => (
           <option key={key} value={key}>
             {name}
@@ -541,7 +552,9 @@ const ReportDateInput = forwardRef<HTMLInputElement, ComponentPropsWithoutRef<"i
 function ReportSearchFields({
   filters,
   data,
-  applied,
+  today,
+  dateRange,
+  versionShortcuts,
   version,
   update,
   history,
@@ -551,7 +564,9 @@ function ReportSearchFields({
 }: {
   filters: ReportFilters;
   data?: StrongholdCommunity | StrongholdHistory;
-  applied: boolean;
+  today: string;
+  dateRange?: DiaryDateRange;
+  versionShortcuts: ReturnType<typeof versionDateShortcuts>;
   version: string;
   update: (patch: SearchPatch) => void;
   history: boolean;
@@ -564,18 +579,25 @@ function ReportSearchFields({
   const endDateId = `${dateId}-end`;
   const [calendarOpen, setCalendarOpen] = useState(false);
   const cancelledCalendar = useRef(false);
-  const today = data?.today ?? nowBeijing().format(diaryDateFormat);
   const maxDiaryDate = useMemo(() => parseBeijing(today), [today]);
-  const start = filters.dateRange?.start ?? (history ? undefined : today);
-  const end = filters.dateRange?.end ?? (history ? undefined : today);
+  const { start, end } = dateRange ?? {};
   const dateValue = useMemo<[Dayjs, Dayjs] | null>(
     () => (start && end ? [parseBeijing(start), parseBeijing(end)] : null),
     [start, end],
   );
-  const latest =
-    filters.version === "latest" && applied
-      ? data?.versions.find(({ key }) => key === data.selected_version_key)
-      : undefined;
+  const selectedVersion = filters.dateRange
+    ? versionShortcuts.find((option) => option.start === start && option.end === end)?.key
+    : undefined;
+  const applyDates = (range?: DiaryDateRange, clearSeason = false) => {
+    cancelledCalendar.current = true;
+    setCalendarOpen(false);
+    update({
+      ...resetDiaryDates,
+      start_date: range?.start,
+      end_date: range?.end,
+      ...(clearSeason ? { season: null } : {}),
+    });
+  };
   const difficulties = new Map([[defaultDifficulty, "终极模拟"]]);
   for (const scope of data?.scopes ?? []) {
     if (scope.difficulty_id !== "unknown" && !difficulties.has(scope.difficulty_id)) {
@@ -604,32 +626,6 @@ function ReportSearchFields({
           清除旧赛季筛选
         </Button>
       ) : null}
-      <SelectField
-        label="版本"
-        wide
-        value={filters.version}
-        options={[
-          [
-            "latest",
-            latest
-              ? `${latest.label} · ${versionLabel(latest.key, latest.resource_revision)}（最新）`
-              : applied && filters.version === "latest"
-                ? "暂无版本"
-                : "最新版本",
-          ],
-          ["all", "全部版本"],
-          ...(data?.versions ?? []).map(({ key, label, resource_revision }): [string, string] => [
-            key,
-            `${label} · ${versionLabel(key, resource_revision)}`,
-          ]),
-        ]}
-        onChange={(version) =>
-          update({
-            version: (history ? version === "all" : version === "latest") ? null : version,
-            season: null,
-          })
-        }
-      />
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape from the picker or its portal closes only the calendar. */}
       <div
         className={styles.diaryDate}
@@ -660,24 +656,15 @@ function ReportSearchFields({
           <span id={dateId}>
             日期范围 <small>北京时间</small>
           </span>
-          <div className={styles.dateShortcuts}>
-            {history ? (
-              <Button disabled={!dateValue} onClick={() => update(resetDiaryDates)}>
-                全部日期
-              </Button>
-            ) : null}
+          {history ? (
             <Button
-              onClick={() =>
-                update(
-                  history
-                    ? { ...resetDiaryDates, start_date: today, end_date: today }
-                    : resetDiaryDates,
-                )
-              }
+              type="text"
+              disabled={!dateValue && !filters.version}
+              onClick={() => applyDates()}
             >
-              今日
+              全部日期
             </Button>
-          </div>
+          ) : null}
         </div>
         <label htmlFor={startDateId} hidden>
           开始日期
@@ -712,8 +699,30 @@ function ReportSearchFields({
           }}
           onChange={(_, [startDate, endDate]) => {
             if (!cancelledCalendar.current && startDate && endDate) {
-              update({ ...resetDiaryDates, start_date: startDate, end_date: endDate });
+              applyDates({ start: startDate, end: endDate });
             }
+          }}
+        />
+        <div className={styles.dateShortcuts}>
+          {dateShortcuts(today).map(([label, range]) => (
+            <Button
+              key={label}
+              autoInsertSpace={false}
+              onClick={() => applyDates(label === "今日" && !history ? undefined : range)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <SelectField
+          label="版本"
+          value={selectedVersion ?? ""}
+          options={versionShortcuts.map(({ key, label }) => [key, label])}
+          placeholder={data && !versionShortcuts.length ? "暂无可选的版本日期" : "选择版本日期范围"}
+          disabled={!versionShortcuts.length}
+          onChange={(key) => {
+            const shortcut = versionShortcuts.find((item) => item.key === key);
+            if (shortcut) applyDates(shortcut, true);
           }}
         />
       </div>
@@ -908,9 +917,11 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
   const difficulty = params.get("difficulty") ?? "";
   const mode = params.get("mode");
   const version = params.get("version") ?? "";
-  const defaultVersion = historyView ? "all" : "latest";
   const baseDifficulty = historyView ? "all" : defaultDifficulty;
-  const activeVersion = versionPattern.test(version) ? version : undefined;
+  const dateRange = diaryDateRange(params);
+  // Old links can select a version directly when they do not specify dates.
+  const legacyVersion =
+    !dateRange && (version === "latest" || versionPattern.test(version)) ? version : undefined;
   const resultParam = params.get("result");
   const result: StrongholdHistoryResult | undefined =
     resultParam === "complete" ||
@@ -922,16 +933,15 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
   const pageSize = historyView ? historyPageSize : diaryPageSize;
   const offset = Math.floor((positiveParam(params.get("offset")) ?? 0) / pageSize) * pageSize;
   const filters: ReportFilters = {
-    version:
-      version === "all" || version === "latest" ? version : (activeVersion ?? defaultVersion),
+    version: legacyVersion,
     season: historyView && scopePattern.test(season) ? season : undefined,
     difficulty: scopePattern.test(difficulty) ? difficulty : baseDifficulty,
     mode: mode === "single" || mode === "multi" || mode === "local" ? mode : undefined,
-    dateRange: diaryDateRange(params),
+    dateRange,
     result,
   };
   const conditions = {
-    version: filters.version === "all" ? undefined : filters.version,
+    version: filters.version,
     difficulty: filters.difficulty === "all" ? undefined : filters.difficulty,
     start_date: filters.dateRange?.start,
     end_date: filters.dateRange?.end,
@@ -975,7 +985,9 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
   });
   const historyData = history.isPlaceholderData ? undefined : history.data;
   const latest = filters.version === "latest";
-  const resolvedVersion = latest ? (historyData?.selected_version_key ?? undefined) : activeVersion;
+  const resolvedVersion = latest
+    ? (historyData?.selected_version_key ?? undefined)
+    : filters.version;
   const ownParams = {
     limit: 1,
     ...(related
@@ -1058,9 +1070,10 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
     };
     document.getElementById("app-main")?.scrollTo({ top: 0 });
   };
-  const pageSearch: SearchPatch = historyView
-    ? { view: "history", related: related ? 1 : null }
-    : retiredDiaryFilters;
+  const pageSearch: SearchPatch = {
+    ...(historyView ? { view: "history", related: related ? 1 : null } : retiredDiaryFilters),
+    ...(dateRange ? { version: null } : {}),
+  };
   const link: SearchLink = (patch) => `?${searchWith(params, { ...pageSearch, ...patch })}`;
   const update = (patch: SearchPatch) =>
     setParams((previous) => searchWith(previous, { ...pageSearch, ...patch }), {
@@ -1093,7 +1106,6 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
     link({
       view: "history",
       related: null,
-      version: filters.version,
       difficulty: filters.difficulty,
       ...resetDiaryDates,
       start_date: appliedDiary?.start_date,
@@ -1116,12 +1128,19 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
   }, [diaryView, listKey, appliedDiary, diary.isPlaceholderData]);
 
   const names = boundRoleNames(controls.roles);
-  const versionScope = filterVersionLabel(
-    filters.version,
-    historyView ? historyData : appliedDiary,
+  const searchData = historyView ? history.data : diary.data?.data;
+  const filterData = historyView ? historyData : appliedDiary;
+  const today = searchData?.today ?? nowBeijing().format(diaryDateFormat);
+  const searchDates = dateRange ?? (historyView ? undefined : { start: today, end: today });
+  const versionShortcuts = useMemo(
+    () => versionDateShortcuts(searchData?.versions ?? [], today),
+    [searchData?.versions, today],
   );
+  const versionScope = filters.version
+    ? filterVersionLabel(filters.version, filterData)
+    : dateRangeVersionLabel(searchDates, searchData ? versionShortcuts : undefined);
   const filtered = Boolean(
-    filters.version !== defaultVersion ||
+    filters.version ||
       filters.difficulty !== baseDifficulty ||
       filters.season ||
       filters.dateRange ||
@@ -1147,8 +1166,10 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
               >
                 <ReportSearchFields
                   filters={filters}
-                  data={historyView ? history.data : diary.data?.data}
-                  applied={historyView ? historyData !== undefined : appliedDiary !== undefined}
+                  data={searchData}
+                  today={today}
+                  dateRange={searchDates}
+                  versionShortcuts={versionShortcuts}
                   version={versionScope}
                   history={historyView}
                   roles={related ? (own.data?.roles ?? []) : undefined}

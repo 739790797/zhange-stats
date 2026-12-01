@@ -7,6 +7,7 @@ import pytest
 from app.services.checkin.common import CheckinResult
 from app.services.skland.checkin import (
     _looks_like_skland_auth_error,
+    preview_roles,
     query_today_for_bind,
     run_checkin_for_bind,
 )
@@ -95,6 +96,19 @@ def _result(status: str) -> CheckinResult:
 def _reject_stale_cred(session: SklandSession) -> None:
     if session.cred == "stale":
         raise SklandApiError("用户未登录", code=10001)
+
+
+def test_preview_roles_renews_stale_cred_without_querying_attendance(monkeypatch, cred_cache, db_bind):
+    db, bind = db_bind
+
+    def list_roles(session):
+        _reject_stale_cred(session)
+        return [_ROLE]
+
+    monkeypatch.setattr("app.services.skland.checkin.list_roles", list_roles)
+
+    assert preview_roles(db, bind.member) == [_ROLE]
+    assert cred_cache.logins == 1
 
 
 @pytest.mark.parametrize("force", [False, True])

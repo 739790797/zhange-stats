@@ -33,6 +33,8 @@ export type PlatformFeatureTabsPageProps = {
   statusQueryKey: unknown[];
   /** 页级 status：与签到模板共用 key 时须 force 回源 */
   fetchStatus: () => Promise<ExchangeBindStatus>;
+  /** 纯资料页可以跳过平台绑定和凭证查询。 */
+  statusEnabled?: boolean;
   bindPanel: ReactNode;
   rolePickerModal: ReactNode;
   featuresReady: boolean;
@@ -53,6 +55,7 @@ export function PlatformFeatureTabsPage({
   unboundMessage,
   statusQueryKey,
   fetchStatus,
+  statusEnabled = true,
   bindPanel,
   rolePickerModal,
   featuresReady,
@@ -70,6 +73,7 @@ export function PlatformFeatureTabsPage({
   const statusQuery = useQuery({
     queryKey: statusQueryKey,
     queryFn: fetchStatus,
+    enabled: statusEnabled,
     retry: false,
     staleTime: 30_000,
   });

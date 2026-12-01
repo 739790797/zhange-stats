@@ -1769,6 +1769,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/skland/arknights/operator-releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Skland Arknights Operator Releases
+         * @description 读取明日方舟国服干员上线快照，无需绑定森空岛。
+         */
+        get: operations["skland_arknights_operator_releases_api_skland_arknights_operator_releases_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skland/arknights/operator-ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Skland Arknights Operator Ownership
+         * @description 读取当前用户所选明日方舟角色的获得状态和练度。
+         */
+        get: operations["skland_arknights_operator_ownership_api_skland_arknights_operator_ownership_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/skland/arknights/box/compare-candidates": {
         parameters: {
             query?: never;
@@ -1803,6 +1843,128 @@ export interface paths {
          *     只有自己的那一行会回源森空岛；别人的盒子只读每日同步的快照。
          */
         get: operations["skland_arknights_box_compare_api_skland_arknights_box_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skland/arknights/gacha/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Arknights Gacha Roles */
+        get: operations["get_arknights_gacha_roles_api_skland_arknights_gacha_roles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skland/arknights/gacha/import-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Arknights Gacha Import */
+        post: operations["preview_arknights_gacha_import_api_skland_arknights_gacha_import_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skland/arknights/gacha/import-confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Arknights Gacha Import */
+        post: operations["confirm_arknights_gacha_import_api_skland_arknights_gacha_import_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skland/arknights/gacha/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Arknights Gacha Sync */
+        post: operations["request_arknights_gacha_sync_api_skland_arknights_gacha_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skland/arknights/gacha/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Arknights Gacha Summary */
+        get: operations["get_arknights_gacha_summary_api_skland_arknights_gacha_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skland/arknights/gacha": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Arknights Gacha History */
+        delete: operations["delete_arknights_gacha_history_api_skland_arknights_gacha_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skland/endfield/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Skland Endfield Catalog
+         * @description 按首次可获得版本列出国服干员，登录仅用于站点访问鉴权。
+         */
+        get: operations["skland_endfield_catalog_api_skland_endfield_catalog_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1963,6 +2125,23 @@ export interface paths {
          * @description 明日方舟 / 终末地活动日历（game-schedule 上游）；默认读缓存，force 回源。
          */
         get: operations["skland_game_events_api_skland_game_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skland/arknights/stronghold/changelog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Changelog */
+        get: operations["changelog_api_skland_arknights_stronghold_changelog_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5732,6 +5911,181 @@ export interface components {
             /** Roles */
             roles?: components["schemas"]["ArknightsCompareRoleOut"][];
         };
+        /** ArknightsGachaConfirmOut */
+        ArknightsGachaConfirmOut: {
+            /** Uid */
+            uid: string;
+            /** Imported Pulls */
+            imported_pulls: number;
+            /** Total Pulls */
+            total_pulls: number;
+        };
+        /** ArknightsGachaConfirmRequest */
+        ArknightsGachaConfirmRequest: {
+            /** Uid */
+            uid: string;
+            /** Preview Id */
+            preview_id: string;
+        };
+        /** ArknightsGachaDeleteOut */
+        ArknightsGachaDeleteOut: {
+            /** Uid */
+            uid: string;
+            /** Deleted Pulls */
+            deleted_pulls: number;
+        };
+        /** ArknightsGachaDeleteRequest */
+        ArknightsGachaDeleteRequest: {
+            /** Uid */
+            uid: string;
+        };
+        /** ArknightsGachaMonthOut */
+        ArknightsGachaMonthOut: {
+            /** Month */
+            month: string;
+            /** Total Pulls */
+            total_pulls: number;
+            /** Six Star Count */
+            six_star_count: number;
+        };
+        /** ArknightsGachaPoolOut */
+        ArknightsGachaPoolOut: {
+            /** Pool Name */
+            pool_name: string;
+            /** Total Pulls */
+            total_pulls: number;
+            /** Six Star Count */
+            six_star_count: number;
+            /** Observed Six Star Rate */
+            observed_six_star_rate: number;
+            /** Average Six Star Gap */
+            average_six_star_gap: number | null;
+        };
+        /** ArknightsGachaPreviewOut */
+        ArknightsGachaPreviewOut: {
+            /** Preview Id */
+            preview_id: string;
+            /** Uid */
+            uid: string;
+            /** Role Name */
+            role_name: string;
+            /** Channel Name */
+            channel_name: string;
+            /** Total Pulls */
+            total_pulls: number;
+            /** New Pulls */
+            new_pulls: number;
+            /** Duplicate Pulls */
+            duplicate_pulls: number;
+            /** First Gacha Ts */
+            first_gacha_ts: number;
+            /** Last Gacha Ts */
+            last_gacha_ts: number;
+            /** Unknown Operators */
+            unknown_operators: string[];
+        };
+        /** ArknightsGachaPreviewRequest */
+        ArknightsGachaPreviewRequest: {
+            /** Uid */
+            uid: string;
+            /** Data */
+            data?: {
+                [key: string]: unknown;
+            } | null;
+            /** Url */
+            url?: string | null;
+        };
+        /** ArknightsGachaProfileOut */
+        ArknightsGachaProfileOut: {
+            /** Uid */
+            uid: string;
+            /** Role Name */
+            role_name: string;
+            /** Channel Name */
+            channel_name: string;
+        };
+        /** ArknightsGachaRarityOut */
+        ArknightsGachaRarityOut: {
+            /** Rarity */
+            rarity: number;
+            /** Count */
+            count: number;
+            /** Observed Rate */
+            observed_rate: number;
+        };
+        /** ArknightsGachaRolesOut */
+        ArknightsGachaRolesOut: {
+            /** Bound */
+            bound: boolean;
+            /** Roles */
+            roles: components["schemas"]["ArknightsGachaProfileOut"][];
+        };
+        /** ArknightsGachaSixStarOut */
+        ArknightsGachaSixStarOut: {
+            /** Operator Name */
+            operator_name: string;
+            /** Pool Name */
+            pool_name: string;
+            /** Gacha Ts */
+            gacha_ts: number;
+            /** Gap Pulls */
+            gap_pulls: number | null;
+        };
+        /** ArknightsGachaSummaryOut */
+        ArknightsGachaSummaryOut: {
+            profile: components["schemas"]["ArknightsGachaProfileOut"] | null;
+            official_sync: components["schemas"]["ArknightsGachaSyncOut"];
+            /** Total Pulls */
+            total_pulls: number;
+            /** Six Star Count */
+            six_star_count: number;
+            /** Observed Six Star Rate */
+            observed_six_star_rate: number;
+            /** Average Six Star Gap */
+            average_six_star_gap: number | null;
+            /** Rarity Distribution */
+            rarity_distribution: components["schemas"]["ArknightsGachaRarityOut"][];
+            /** Pools */
+            pools: components["schemas"]["ArknightsGachaPoolOut"][];
+            /** Timeline */
+            timeline: components["schemas"]["ArknightsGachaMonthOut"][];
+            /** Latest Six Stars */
+            latest_six_stars: components["schemas"]["ArknightsGachaSixStarOut"][];
+        };
+        /** ArknightsGachaSyncOut */
+        ArknightsGachaSyncOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "disabled" | "not_joined" | "pending" | "partial" | "ok" | "retry" | "reauth" | "not_bound" | "limited" | "paused";
+            /** Last Synced At */
+            last_synced_at: number | null;
+        };
+        /** ArknightsGachaSyncRequest */
+        ArknightsGachaSyncRequest: {
+            /** Uid */
+            uid: string;
+        };
+        /** ArknightsOperatorBaseStatsOut */
+        ArknightsOperatorBaseStatsOut: {
+            /** Hp */
+            hp?: number | null;
+            /** Attack */
+            attack?: number | null;
+            /** Defense */
+            defense?: number | null;
+            /** Resistance */
+            resistance?: number | null;
+            /** Redeploy Seconds */
+            redeploy_seconds?: number | null;
+            /** Cost */
+            cost?: number | null;
+            /** Block */
+            block?: number | null;
+            /** Attack Interval Seconds */
+            attack_interval_seconds?: number | null;
+        };
         /** ArknightsOperatorOut */
         ArknightsOperatorOut: {
             /** Char Id */
@@ -5746,6 +6100,80 @@ export interface components {
             profession_label: string;
             /** Avatar Url */
             avatar_url?: string | null;
+        };
+        /** ArknightsOperatorOwnershipOut */
+        ArknightsOperatorOwnershipOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "unbound" | "no_role" | "unavailable";
+            /** Roles */
+            roles?: components["schemas"]["ArknightsOwnershipRoleOut"][];
+            /** Uid */
+            uid?: string | null;
+            /** Synced At */
+            synced_at?: string | null;
+            /** Owned */
+            owned?: {
+                [key: string]: components["schemas"]["ArknightsOperatorProgressOut"];
+            };
+        };
+        /** ArknightsOperatorProgressOut */
+        ArknightsOperatorProgressOut: {
+            /** Level */
+            level?: number | null;
+            /** Evolve Phase */
+            evolve_phase?: number | null;
+            /** Potential Rank */
+            potential_rank?: number | null;
+            /** Favor Percent */
+            favor_percent?: number | null;
+            /** Main Skill Lvl */
+            main_skill_lvl?: number | null;
+            /** Skills */
+            skills?: components["schemas"]["ArknightsCharSkillOut"][] | null;
+            /** Equips */
+            equips?: components["schemas"]["ArknightsCharEquipOut"][] | null;
+        };
+        /** ArknightsOperatorReferenceOut */
+        ArknightsOperatorReferenceOut: {
+            /** Appellation */
+            appellation?: string | null;
+            /** Code */
+            code?: string | null;
+            /** Branch */
+            branch?: string | null;
+            /** Position */
+            position?: ("MELEE" | "RANGED") | null;
+            /** Trait */
+            trait?: string | null;
+            /** Affiliations */
+            affiliations?: string[];
+            /** Tags */
+            tags?: string[];
+            base_stats?: components["schemas"]["ArknightsOperatorBaseStatsOut"] | null;
+            /** Max Levels */
+            max_levels?: (number | null)[];
+            /** Skill Names */
+            skill_names?: {
+                [key: string]: string;
+            };
+        };
+        /** ArknightsOperatorReleasesOut */
+        ArknightsOperatorReleasesOut: {
+            /** Source Url */
+            source_url: string;
+            /** Client Version Source Url */
+            client_version_source_url: string;
+            /** Source Revision */
+            source_revision: number | null;
+            /** Client Version Revision */
+            client_version_revision: number | null;
+            /** Synced At */
+            synced_at: string | null;
+            /** Groups */
+            groups: components["schemas"]["ArknightsReleaseGroupOut"][];
         };
         /** ArknightsOwnedCharOut */
         ArknightsOwnedCharOut: {
@@ -5779,6 +6207,67 @@ export interface components {
             skills?: components["schemas"]["ArknightsCharSkillOut"][];
             /** Equips */
             equips?: components["schemas"]["ArknightsCharEquipOut"][];
+        };
+        /** ArknightsOwnershipRoleOut */
+        ArknightsOwnershipRoleOut: {
+            /** Uid */
+            uid: string;
+            /** Role Name */
+            role_name: string;
+            /** Channel Name */
+            channel_name: string;
+        };
+        /** ArknightsReleaseGroupOut */
+        ArknightsReleaseGroupOut: {
+            /** Key */
+            key: string;
+            /** Client Version */
+            client_version: string | null;
+            /** Client Version Released On */
+            client_version_released_on: string | null;
+            /** Client Version Activities */
+            client_version_activities: string[];
+            /**
+             * First Release At
+             * Format: date-time
+             */
+            first_release_at: string;
+            /**
+             * Last Release At
+             * Format: date-time
+             */
+            last_release_at: string;
+            /** Operators */
+            operators: components["schemas"]["ArknightsReleaseOperatorOut"][];
+        };
+        /** ArknightsReleaseOperatorOut */
+        ArknightsReleaseOperatorOut: {
+            /** Char Id */
+            char_id: string | null;
+            /** Name */
+            name: string;
+            /** Avatar Url */
+            avatar_url: string | null;
+            /** Profession */
+            profession: string | null;
+            /** Profession Label */
+            profession_label: string | null;
+            /** Rarity */
+            rarity: number | null;
+            /**
+             * Released At
+             * Format: date-time
+             */
+            released_at: string;
+            /** Preview Theme */
+            preview_theme: string | null;
+            /** First Up Pool */
+            first_up_pool: string | null;
+            /** Acquisition Method */
+            acquisition_method: string | null;
+            /** Upcoming */
+            upcoming: boolean;
+            reference?: components["schemas"]["ArknightsOperatorReferenceOut"] | null;
         };
         /** ArticleAssetOut */
         ArticleAssetOut: {
@@ -6659,6 +7148,36 @@ export interface components {
              * @default false
              */
             stale: boolean;
+        };
+        /** EndfieldCatalogOperatorOut */
+        EndfieldCatalogOperatorOut: {
+            /** Char Id */
+            char_id: string;
+            /** Name */
+            name: string;
+            /** Avatar Url */
+            avatar_url: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "released" | "upcoming";
+            /** Available At */
+            available_at: string | null;
+        };
+        /** EndfieldCatalogVersionOut */
+        EndfieldCatalogVersionOut: {
+            /** Version */
+            version: string;
+            /** Name */
+            name: string;
+            /**
+             * Released On
+             * Format: date
+             */
+            released_on: string;
+            /** Operators */
+            operators: components["schemas"]["EndfieldCatalogOperatorOut"][];
         };
         /** EndfieldCharOut */
         EndfieldCharOut: {
@@ -12038,6 +12557,58 @@ export interface components {
             /** Killed */
             killed?: boolean | null;
         };
+        /** StrongholdChangelogChangeOut */
+        StrongholdChangelogChangeOut: {
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "strategy" | "bond" | "operator" | "trait";
+            /** Item Id */
+            item_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed" | "modified";
+            /** Fields */
+            fields: components["schemas"]["StrongholdChangelogFieldOut"][];
+        };
+        /** StrongholdChangelogEntryOut */
+        StrongholdChangelogEntryOut: {
+            /** Id */
+            id: string;
+            /** Version Id */
+            version_id: string;
+            /** Version Label */
+            version_label: string;
+            /**
+             * Collected At
+             * @description First collection time in Beijing time, when recorded.
+             */
+            collected_at: string | null;
+            /** Changes */
+            changes: components["schemas"]["StrongholdChangelogChangeOut"][];
+        };
+        /** StrongholdChangelogFieldOut */
+        StrongholdChangelogFieldOut: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "name" | "description" | "initial_hp" | "activation_rule" | "activation_count" | "members" | "character" | "is_elite" | "tier" | "skill_level" | "module_level" | "traits";
+            /** Before */
+            before: string | number | boolean | string[] | null;
+            /** After */
+            after: string | number | boolean | string[] | null;
+        };
+        /** StrongholdChangelogOut */
+        StrongholdChangelogOut: {
+            /** Entries */
+            entries: components["schemas"]["StrongholdChangelogEntryOut"][];
+        };
         /** StrongholdCommunityOut */
         StrongholdCommunityOut: {
             /** Matches */
@@ -12681,6 +13252,16 @@ export interface components {
             key: string;
             /** Label */
             label: string;
+            /**
+             * Starts At
+             * @description Known opening time in Beijing time.
+             */
+            starts_at?: string | null;
+            /**
+             * Ends At
+             * @description Known exclusive closing time in Beijing time.
+             */
+            ends_at?: string | null;
             resource_revision?: components["schemas"]["StrongholdResourceRevisionOut"] | null;
             /** Banner Url */
             banner_url?: string | null;
@@ -21731,6 +22312,57 @@ export interface operations {
             };
         };
     };
+    skland_arknights_operator_releases_api_skland_arknights_operator_releases_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArknightsOperatorReleasesOut"];
+                };
+            };
+        };
+    };
+    skland_arknights_operator_ownership_api_skland_arknights_operator_ownership_get: {
+        parameters: {
+            query?: {
+                uid?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArknightsOperatorOwnershipOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     skland_arknights_compare_candidates_api_skland_arknights_box_compare_candidates_get: {
         parameters: {
             query?: never;
@@ -21781,6 +22413,209 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_arknights_gacha_roles_api_skland_arknights_gacha_roles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArknightsGachaRolesOut"];
+                };
+            };
+        };
+    };
+    preview_arknights_gacha_import_api_skland_arknights_gacha_import_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArknightsGachaPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArknightsGachaPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_arknights_gacha_import_api_skland_arknights_gacha_import_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArknightsGachaConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArknightsGachaConfirmOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_arknights_gacha_sync_api_skland_arknights_gacha_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArknightsGachaSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArknightsGachaSyncOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_arknights_gacha_summary_api_skland_arknights_gacha_summary_get: {
+        parameters: {
+            query: {
+                uid: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArknightsGachaSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_arknights_gacha_history_api_skland_arknights_gacha_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArknightsGachaDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArknightsGachaDeleteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    skland_endfield_catalog_api_skland_endfield_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndfieldCatalogVersionOut"][];
                 };
             };
         };
@@ -22019,6 +22854,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    changelog_api_skland_arknights_stronghold_changelog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrongholdChangelogOut"];
                 };
             };
         };

@@ -77,6 +77,17 @@ def _read_sealed(path: Path, digest: str) -> dict:
         return {}
 
 
+def read_catalog_revision(digest: str) -> dict:
+    return _read_sealed(_archive_path(digest), digest) if _DIGEST.fullmatch(digest) else {}
+
+
+def sealed_game_baseline(row: StrongholdVersion) -> dict:
+    if not _v31(row):
+        return {}
+    path = _directory() / "source-archives" / _V31_BASELINE_FILE
+    return _read_sealed(path, _V31_BASELINE_SHA256).get("catalog") or {}
+
+
 def _archive(catalog: dict) -> str:
     payload = _encoded(catalog)
     if len(payload) > _MAX_CATALOG_BYTES:
@@ -211,9 +222,14 @@ def remember_catalog(
             start = period_start or now
             observed = period_start is None
         current = {"from": start.isoformat() if start else None, "observed": observed}
+        if source == "game":
+            current["first_seen"] = now.isoformat()
         revisions.append(current)
     else:
         revisions[-1] = current
+    if source == "game" and frozen and changed and previous:
+        # In-place enrichment of a finished version cannot establish a configuration change.
+        current.setdefault("changelog", None)
     current["seen"] = now.isoformat()
     if period_end:
         current["until"] = period_end.isoformat()
@@ -268,7 +284,7 @@ def _catalog_at(row: StrongholdVersion, source: str, started: datetime | None, e
             seen = revision.get("seen")
             if not until and (not seen or selected > datetime.fromisoformat(seen)):
                 continue
-            if _DIGEST.fullmatch(digest) and (saved := _read_sealed(_archive_path(digest), digest)):
+            if saved := read_catalog_revision(digest):
                 return CatalogSnapshot(saved, _revision_stamp(row, revision))
             break
         return CatalogSnapshot(source_catalog(row.catalog, source), _revision_stamp(row, revision))
@@ -276,8 +292,7 @@ def _catalog_at(row: StrongholdVersion, source: str, started: datetime | None, e
         if source == "game" and _V31_START <= selected < _V31_MAINTENANCE:
             game = source_catalog(row.catalog, "game")
             if not _old_v31_game(game):
-                path = _directory() / "source-archives" / _V31_BASELINE_FILE
-                game = _read_sealed(path, _V31_BASELINE_SHA256).get("catalog") or _v31_affiliation_catalog()
+                game = sealed_game_baseline(row) or _v31_affiliation_catalog()
             return CatalogSnapshot(game, CatalogRevision(_V31_START) if game else None)
         return CatalogSnapshot({})
     if revisions:

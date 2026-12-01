@@ -288,6 +288,80 @@ def test_flag_auth_validation_and_removed_approval_api(env, monkeypatch):
     assert env.request(4, "GET", "/community").status_code == 403
 
 
+def test_changelog_is_collected_by_resource_discovery_and_read_without_binding(env, tmp_path, monkeypatch):
+    from app.services.skland import stronghold_catalog_archive as archive
+
+    assert env.request(4, "GET", "/changelog").status_code == 403
+    env.enable()
+    assert env.request(None, "GET", "/changelog").status_code == 401
+    assert env.get(4, "/changelog") == {"entries": []}
+
+    now = datetime(2026, 12, 2, 15)
+    content = {
+        "bandDataListDict": {"band_a": {"bandId": "band_a", "bandDesc": "【测试策略】启动", "totalHp": 24}},
+        "bondInfoDict": {"bond_a": {"bondId": "bond_a", "name": "测试盟约", "chessIdList": ["chess_a"]}},
+        "charShopChessDatas": {"chess_a": {"charId": "char_a"}},
+        "charChessDataDict": {"chess_a": {"isGolden": False, "garrisonIds": ["trait_a"]}},
+        "garrisonDataDict": {"trait_a": {"eventTypeDesc": "特质甲", "description": "测试效果"}},
+    }
+    tables = {
+        "activity_table.json": {
+            "autoChessData": {
+                "versionInfoDict": {
+                    "v1": {"activityId": "s1", "versionId": "v1", "seasonName": "测试", "startTime": "2026-12-01"},
+                }
+            },
+            "activity": {"AUTOCHESS": {"s1": {"v1": content}}},
+        },
+        "character_table.json": {"char_a": {"name": "棋子甲"}},
+    }
+
+    def read_table(_, path):
+        key = path.rsplit("/", 1)[-1]
+        if key not in tables:
+            raise FileNotFoundError(key)
+        return json.dumps(tables[key])
+
+    monkeypatch.setattr(archive, "_directory", lambda: tmp_path)
+    monkeypatch.setattr(stronghold_sync, "discover_activity_versions", stronghold_resources.discover_activity_versions)
+    monkeypatch.setattr(stronghold_resources, "read_repo_text", read_table)
+
+    def collect(minutes):
+        with Session(env.engine, autoflush=False) as db:
+            control = stronghold_sync._control(db)
+            stronghold_sync._refresh_activity_catalog(db, control, now + timedelta(minutes=minutes), {})
+
+    collect(0)
+    assert env.get(4, "/changelog") == {"entries": []}
+    content["bandDataListDict"]["band_a"]["totalHp"] = 18
+    characters = tables.pop("character_table.json")
+    collect(15)
+    assert env.get(4, "/changelog") == {"entries": []}
+    tables["character_table.json"] = characters
+    collect(30)
+    collect(45)
+    tables.clear()
+    collect(60)
+    response = env.request(4, "GET", "/changelog")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    (entry,) = response.json()["entries"]
+    assert (entry["version_id"], entry["version_label"], entry["collected_at"]) == (
+        "v1",
+        "测试",
+        "2026-12-02T15:30:00+08:00",
+    )
+    assert entry["changes"] == [
+        {
+            "category": "strategy",
+            "item_id": "band_a",
+            "name": "测试策略",
+            "kind": "modified",
+            "fields": [{"field": "initial_hp", "before": 24, "after": 18}],
+        }
+    ]
+
+
 @pytest.mark.parametrize("order", [(1, 2), (2, 1), None])
 def test_joint_scene_match_is_unique_and_keeps_both_perspectives(env, order):
     env.enable()
@@ -1179,6 +1253,7 @@ def test_latest_version_follows_opening_time_not_selected_date_or_matching_resul
         assert [(row["bond_id"], row["layers"]) for row in current_day["covenants"]] == [("new-only", 0)]
         selected = next(row for row in current_day["versions"] if row["key"] == "s1:A_open")
         assert selected["resource_revision"] == {"day": "2026-11-22", "observed": False}
+        assert selected["starts_at"] == "2026-11-22T00:00:00+08:00" and selected["ends_at"] is None
     assert env.get(4, params={"version": "s1:Z_older"})["total"] == 1
     all_versions = env.get(4)
     assert all_versions["selected_version_key"] is None and all_versions["total"] == 2
@@ -1222,6 +1297,8 @@ def test_version_scope_groups_daily_statistics_and_retains_archived_effects(env)
     assert old["layers"][0]["description"] == "效果 old"
     assert old["matches"][0]["version"]["label"] == "old"
     assert len(old["versions"]) == 2
+    history_versions = env.get(4, "/history")["versions"]
+    assert [row["ends_at"] for row in history_versions] == ["2026-11-24T00:00:00+08:00"] * 2
     assert env.get(1, "/me", params={"version": "s1:new"})["total"] == 1
 
 

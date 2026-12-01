@@ -17,6 +17,7 @@ from app.core.timeutil import BEIJING
 from app.services.skland.arknights_box_compare import (
     box_sync_job_wrapper as arknights_box_sync_job_wrapper,
 )
+from app.services.skland.arknights_releases import RELEASE_JOB_KEY, operator_release_sync_job
 from app.services.game_schedule import (
     game_schedule_arknights_sync_job_wrapper as game_schedule_arknights_sync_job_wrapper,
     game_schedule_endfield_sync_job_wrapper as game_schedule_endfield_sync_job_wrapper,
@@ -32,6 +33,7 @@ from app.services.job_runner import scheduled_sync_job
 from app.services.platform_features import JOB_FEATURE_IDS, is_feature_enabled
 from app.services.scheduler_config import (
     ARKNIGHTS_REPO_JOB_ID,
+    GACHA_SYNC_JOB_ID,
     JOB_IDS,
     RETIRED_ARKNIGHTS_CATALOG_JOB_ID,
     STRONGHOLD_SYNC_JOB_ID,
@@ -39,6 +41,7 @@ from app.services.scheduler_config import (
 )
 from app.services.steam.poller import poll_job_wrapper
 from app.services.articles.texteller import model_sync_job as texteller_model_sync_job
+from app.services.skland.arknights_gacha_sync import gacha_sync_job_wrapper
 from app.services.skland.stronghold_sync import stronghold_sync_job, stronghold_sync_job_wrapper
 from app.services.upstream_repos import (
     REPO_ARKNIGHTS,
@@ -78,6 +81,7 @@ CHECKIN_MANUAL_HANDLERS: dict[str, Callable[..., bool]] = {
 
 SYSTEM_CRON_HANDLERS: dict[str, Callable[[], None]] = {
     "arknights_box_sync": arknights_box_sync_job_wrapper,
+    RELEASE_JOB_KEY: operator_release_sync_job,
     REPO_SYNC_JOB_IDS[REPO_ARKNIGHTS]: partial(upstream_repo_sync_job, REPO_ARKNIGHTS),
     REPO_SYNC_JOB_IDS[REPO_ENDFIELD]: partial(upstream_repo_sync_job, REPO_ENDFIELD),
     "game_schedule_arknights_sync": game_schedule_arknights_sync_job_wrapper,
@@ -115,6 +119,8 @@ def resolve_job_callable(
         return wrap_scheduled_job(job_id, poll_job_wrapper)
     if job_id == STRONGHOLD_SYNC_JOB_ID:
         return wrap_scheduled_job(job_id, stronghold_sync_job_wrapper)
+    if job_id == GACHA_SYNC_JOB_ID:
+        return wrap_scheduled_job(job_id, partial(gacha_sync_job_wrapper, force=True))
     # if job_id == "minecraft_presence":
     #     return wrap_scheduled_job(job_id, minecraft_presence_job)
     if job_id in CHECKIN_MANUAL_HANDLERS:
@@ -215,6 +221,18 @@ def register_scheduler_jobs(
                 "interval",
                 minutes=1,
                 id=STRONGHOLD_SYNC_JOB_ID,
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
+            )
+            started = True
+
+        if _job_feature_allowed(db, GACHA_SYNC_JOB_ID):
+            scheduler.add_job(
+                wrap_scheduled_job(GACHA_SYNC_JOB_ID, gacha_sync_job_wrapper, quiet=True),
+                "interval",
+                minutes=1,
+                id=GACHA_SYNC_JOB_ID,
                 replace_existing=True,
                 max_instances=1,
                 coalesce=True,

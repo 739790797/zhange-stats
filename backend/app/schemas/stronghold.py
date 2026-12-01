@@ -10,6 +10,22 @@ StrongholdChannel = Literal["1", "2"]
 StrongholdMode = Literal["single", "multi", "local"]
 StrongholdCommunityResult = Literal["complete", "interrupted"]
 StrongholdResult = Literal["complete", "interrupted", "unknown"]
+StrongholdChangelogCategory = Literal["strategy", "bond", "operator", "trait"]
+StrongholdChangelogField = Literal[
+    "name",
+    "description",
+    "initial_hp",
+    "activation_rule",
+    "activation_count",
+    "members",
+    "character",
+    "is_elite",
+    "tier",
+    "skill_level",
+    "module_level",
+    "traits",
+]
+StrongholdChangelogValue = str | int | bool | list[str]
 
 
 class StrongholdSyncIn(BaseModel):
@@ -68,10 +84,38 @@ class StrongholdResourceRevisionOut(BaseModel):
 class StrongholdVersionOut(BaseModel):
     key: str
     label: str
+    starts_at: datetime | None = Field(default=None, description="Known opening time in Beijing time.")
+    ends_at: datetime | None = Field(default=None, description="Known exclusive closing time in Beijing time.")
     resource_revision: StrongholdResourceRevisionOut | None = None
     banner_url: str | None = None
     emblem_url: str | None = None
     last_played_date: date | None = None
+
+
+class StrongholdChangelogFieldOut(BaseModel):
+    field: StrongholdChangelogField
+    before: StrongholdChangelogValue | None
+    after: StrongholdChangelogValue | None
+
+
+class StrongholdChangelogChangeOut(BaseModel):
+    category: StrongholdChangelogCategory
+    item_id: str
+    name: str
+    kind: Literal["added", "removed", "modified"]
+    fields: list[StrongholdChangelogFieldOut]
+
+
+class StrongholdChangelogEntryOut(BaseModel):
+    id: str
+    version_id: str
+    version_label: str
+    collected_at: datetime | None = Field(description="First collection time in Beijing time, when recorded.")
+    changes: list[StrongholdChangelogChangeOut]
+
+
+class StrongholdChangelogOut(BaseModel):
+    entries: list[StrongholdChangelogEntryOut]
 
 
 class StrongholdEquipmentOut(BaseModel):

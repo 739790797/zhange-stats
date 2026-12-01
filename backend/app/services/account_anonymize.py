@@ -9,6 +9,12 @@ from sqlalchemy.orm import Session
 from app.core.security import bump_token_version, hash_password
 from app.core.timeutil import now_naive
 from app.models.articles import Article, ArticleAuthor
+from app.models.arknights_gacha import (
+    ArknightsGachaOfficialPull,
+    ArknightsGachaProfile,
+    ArknightsGachaPull,
+    ArknightsGachaSyncState,
+)
 from app.models.job_run import JobRun
 from app.models.member import Member
 from app.models.register_challenge import RegisterChallenge
@@ -102,6 +108,10 @@ def anonymize_user_account(
 
     for model in PERSONAL_TARKOV_MODELS:
         db.query(model).filter(model.user_id == user.id).delete(synchronize_session=False)
+    gacha_profile_ids = db.query(ArknightsGachaProfile.id).filter(ArknightsGachaProfile.user_id == user.id)
+    for model in (ArknightsGachaPull, ArknightsGachaOfficialPull, ArknightsGachaSyncState):
+        db.query(model).filter(model.profile_id.in_(gacha_profile_ids)).delete(synchronize_session=False)
+    db.query(ArknightsGachaProfile).filter(ArknightsGachaProfile.user_id == user.id).delete(synchronize_session=False)
     # 房间行入座时抄了一份显示名，历史留着但名字换掉
     db.query(TarkovRaidRoomMember).filter(TarkovRaidRoomMember.user_id == user.id).update(
         {TarkovRaidRoomMember.display_name: ANONYMIZED_DISPLAY_NAME},

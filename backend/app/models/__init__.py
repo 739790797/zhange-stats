@@ -2,6 +2,12 @@ from app.models.job_run import JobRun
 from app.models.job_run_log import JobRunLog
 from app.models.member import Member
 from app.models.arknights import ArknightsBoxSnapshot, ArknightsCatalogMeta, ArknightsOperator
+from app.models.arknights_gacha import (
+    ArknightsGachaOfficialPull,
+    ArknightsGachaProfile,
+    ArknightsGachaPull,
+    ArknightsGachaSyncState,
+)
 from app.models.arknights_rogue import ArknightsRogueRaw
 from app.models.arknights_stronghold import (
     StrongholdActivity,
@@ -120,6 +126,10 @@ __all__ = [
     "ArknightsOperator",
     "ArknightsCatalogMeta",
     "ArknightsBoxSnapshot",
+    "ArknightsGachaOfficialPull",
+    "ArknightsGachaProfile",
+    "ArknightsGachaPull",
+    "ArknightsGachaSyncState",
     "ArknightsRogueRaw",
     "StrongholdMatch",
     "StrongholdMatchAlias",

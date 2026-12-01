@@ -1,0 +1,35 @@
+.ownership,
+.role {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.ownership {
+  min-height: 32px;
+  margin-bottom: 8px;
+  color: var(--ark-muted);
+  font-size: 12px;
+}
+
+.role b {
+  color: var(--ark-ink);
+}
+
+.role select {
+  max-width: min(220px, 100%);
+  min-height: 30px;
+  padding: 3px 7px;
+  border: 1px solid var(--ark-line);
+  border-radius: 0;
+  background: var(--ark-panel);
+  color: var(--ark-ink);
+  font: inherit;
+}
+
+.role select:focus-visible {
+  outline: 2px solid var(--ark-signal);
+  outline-offset: 2px;
+}

@@ -227,14 +227,14 @@ class ArknightsChar:
     rarity: int  # 星级 1-6
     profession: str
     profession_label: str
-    level: int
-    evolve_phase: int
-    potential_rank: int
+    level: int | None
+    evolve_phase: int | None
+    potential_rank: int | None
     favor_percent: int | None = None
     skin_id: str | None = None
     avatar_url: str | None = None
     obtain_ts: int | None = None
-    main_skill_lvl: int = 1
+    main_skill_lvl: int | None = None
     skills: list[ArknightsSkill] | None = None
     equips: list[ArknightsEquip] | None = None
 

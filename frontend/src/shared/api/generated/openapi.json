@@ -5145,6 +5145,91 @@
         ]
       }
     },
+    "/api/skland/arknights/operator-releases": {
+      "get": {
+        "tags": [
+          "skland",
+          "skland"
+        ],
+        "summary": "Skland Arknights Operator Releases",
+        "description": "读取明日方舟国服干员上线快照，无需绑定森空岛。",
+        "operationId": "skland_arknights_operator_releases_api_skland_arknights_operator_releases_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArknightsOperatorReleasesOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/skland/arknights/operator-ownership": {
+      "get": {
+        "tags": [
+          "skland",
+          "skland"
+        ],
+        "summary": "Skland Arknights Operator Ownership",
+        "description": "读取当前用户所选明日方舟角色的获得状态和练度。",
+        "operationId": "skland_arknights_operator_ownership_api_skland_arknights_operator_ownership_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArknightsOperatorOwnershipOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/skland/arknights/box/compare-candidates": {
       "get": {
         "tags": [
@@ -5246,6 +5331,304 @@
             }
           }
         }
+      }
+    },
+    "/api/skland/arknights/gacha/roles": {
+      "get": {
+        "tags": [
+          "skland",
+          "skland"
+        ],
+        "summary": "Get Arknights Gacha Roles",
+        "operationId": "get_arknights_gacha_roles_api_skland_arknights_gacha_roles_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArknightsGachaRolesOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/skland/arknights/gacha/import-preview": {
+      "post": {
+        "tags": [
+          "skland",
+          "skland"
+        ],
+        "summary": "Preview Arknights Gacha Import",
+        "operationId": "preview_arknights_gacha_import_api_skland_arknights_gacha_import_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArknightsGachaPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArknightsGachaPreviewOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/skland/arknights/gacha/import-confirm": {
+      "post": {
+        "tags": [
+          "skland",
+          "skland"
+        ],
+        "summary": "Confirm Arknights Gacha Import",
+        "operationId": "confirm_arknights_gacha_import_api_skland_arknights_gacha_import_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArknightsGachaConfirmRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArknightsGachaConfirmOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/skland/arknights/gacha/sync": {
+      "post": {
+        "tags": [
+          "skland",
+          "skland"
+        ],
+        "summary": "Request Arknights Gacha Sync",
+        "operationId": "request_arknights_gacha_sync_api_skland_arknights_gacha_sync_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArknightsGachaSyncRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArknightsGachaSyncOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/skland/arknights/gacha/summary": {
+      "get": {
+        "tags": [
+          "skland",
+          "skland"
+        ],
+        "summary": "Get Arknights Gacha Summary",
+        "operationId": "get_arknights_gacha_summary_api_skland_arknights_gacha_summary_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32,
+              "pattern": "^[0-9A-Za-z_-]+$",
+              "title": "Uid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArknightsGachaSummaryOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/skland/arknights/gacha": {
+      "delete": {
+        "tags": [
+          "skland",
+          "skland"
+        ],
+        "summary": "Delete Arknights Gacha History",
+        "operationId": "delete_arknights_gacha_history_api_skland_arknights_gacha_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArknightsGachaDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArknightsGachaDeleteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/skland/endfield/catalog": {
+      "get": {
+        "tags": [
+          "skland",
+          "skland"
+        ],
+        "summary": "Skland Endfield Catalog",
+        "description": "按首次可获得版本列出国服干员，登录仅用于站点访问鉴权。",
+        "operationId": "skland_endfield_catalog_api_skland_endfield_catalog_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EndfieldCatalogVersionOut"
+                  },
+                  "type": "array",
+                  "title": "Response Skland Endfield Catalog Api Skland Endfield Catalog Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/skland/endfield/inn/topics": {
@@ -5701,6 +6084,32 @@
             }
           }
         }
+      }
+    },
+    "/api/skland/arknights/stronghold/changelog": {
+      "get": {
+        "tags": [
+          "skland"
+        ],
+        "summary": "Changelog",
+        "operationId": "changelog_api_skland_arknights_stronghold_changelog_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StrongholdChangelogOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/skland/arknights/stronghold/community": {
@@ -19242,6 +19651,582 @@
         ],
         "title": "ArknightsCompareRowOut"
       },
+      "ArknightsGachaConfirmOut": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "imported_pulls": {
+            "type": "integer",
+            "title": "Imported Pulls"
+          },
+          "total_pulls": {
+            "type": "integer",
+            "title": "Total Pulls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid",
+          "imported_pulls",
+          "total_pulls"
+        ],
+        "title": "ArknightsGachaConfirmOut"
+      },
+      "ArknightsGachaConfirmRequest": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[0-9A-Za-z_-]+$",
+            "title": "Uid"
+          },
+          "preview_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 20,
+            "title": "Preview Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid",
+          "preview_id"
+        ],
+        "title": "ArknightsGachaConfirmRequest"
+      },
+      "ArknightsGachaDeleteOut": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "deleted_pulls": {
+            "type": "integer",
+            "title": "Deleted Pulls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid",
+          "deleted_pulls"
+        ],
+        "title": "ArknightsGachaDeleteOut"
+      },
+      "ArknightsGachaDeleteRequest": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[0-9A-Za-z_-]+$",
+            "title": "Uid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid"
+        ],
+        "title": "ArknightsGachaDeleteRequest"
+      },
+      "ArknightsGachaMonthOut": {
+        "properties": {
+          "month": {
+            "type": "string",
+            "title": "Month"
+          },
+          "total_pulls": {
+            "type": "integer",
+            "title": "Total Pulls"
+          },
+          "six_star_count": {
+            "type": "integer",
+            "title": "Six Star Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "month",
+          "total_pulls",
+          "six_star_count"
+        ],
+        "title": "ArknightsGachaMonthOut"
+      },
+      "ArknightsGachaPoolOut": {
+        "properties": {
+          "pool_name": {
+            "type": "string",
+            "title": "Pool Name"
+          },
+          "total_pulls": {
+            "type": "integer",
+            "title": "Total Pulls"
+          },
+          "six_star_count": {
+            "type": "integer",
+            "title": "Six Star Count"
+          },
+          "observed_six_star_rate": {
+            "type": "number",
+            "title": "Observed Six Star Rate"
+          },
+          "average_six_star_gap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Six Star Gap"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pool_name",
+          "total_pulls",
+          "six_star_count",
+          "observed_six_star_rate",
+          "average_six_star_gap"
+        ],
+        "title": "ArknightsGachaPoolOut"
+      },
+      "ArknightsGachaPreviewOut": {
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "title": "Preview Id"
+          },
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "role_name": {
+            "type": "string",
+            "title": "Role Name"
+          },
+          "channel_name": {
+            "type": "string",
+            "title": "Channel Name"
+          },
+          "total_pulls": {
+            "type": "integer",
+            "title": "Total Pulls"
+          },
+          "new_pulls": {
+            "type": "integer",
+            "title": "New Pulls"
+          },
+          "duplicate_pulls": {
+            "type": "integer",
+            "title": "Duplicate Pulls"
+          },
+          "first_gacha_ts": {
+            "type": "integer",
+            "title": "First Gacha Ts"
+          },
+          "last_gacha_ts": {
+            "type": "integer",
+            "title": "Last Gacha Ts"
+          },
+          "unknown_operators": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unknown Operators"
+          }
+        },
+        "type": "object",
+        "required": [
+          "preview_id",
+          "uid",
+          "role_name",
+          "channel_name",
+          "total_pulls",
+          "new_pulls",
+          "duplicate_pulls",
+          "first_gacha_ts",
+          "last_gacha_ts",
+          "unknown_operators"
+        ],
+        "title": "ArknightsGachaPreviewOut"
+      },
+      "ArknightsGachaPreviewRequest": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[0-9A-Za-z_-]+$",
+            "title": "Uid"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid"
+        ],
+        "title": "ArknightsGachaPreviewRequest"
+      },
+      "ArknightsGachaProfileOut": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "role_name": {
+            "type": "string",
+            "title": "Role Name"
+          },
+          "channel_name": {
+            "type": "string",
+            "title": "Channel Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid",
+          "role_name",
+          "channel_name"
+        ],
+        "title": "ArknightsGachaProfileOut"
+      },
+      "ArknightsGachaRarityOut": {
+        "properties": {
+          "rarity": {
+            "type": "integer",
+            "title": "Rarity"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "observed_rate": {
+            "type": "number",
+            "title": "Observed Rate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rarity",
+          "count",
+          "observed_rate"
+        ],
+        "title": "ArknightsGachaRarityOut"
+      },
+      "ArknightsGachaRolesOut": {
+        "properties": {
+          "bound": {
+            "type": "boolean",
+            "title": "Bound"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ArknightsGachaProfileOut"
+            },
+            "type": "array",
+            "title": "Roles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bound",
+          "roles"
+        ],
+        "title": "ArknightsGachaRolesOut"
+      },
+      "ArknightsGachaSixStarOut": {
+        "properties": {
+          "operator_name": {
+            "type": "string",
+            "title": "Operator Name"
+          },
+          "pool_name": {
+            "type": "string",
+            "title": "Pool Name"
+          },
+          "gacha_ts": {
+            "type": "integer",
+            "title": "Gacha Ts"
+          },
+          "gap_pulls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gap Pulls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operator_name",
+          "pool_name",
+          "gacha_ts",
+          "gap_pulls"
+        ],
+        "title": "ArknightsGachaSixStarOut"
+      },
+      "ArknightsGachaSummaryOut": {
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArknightsGachaProfileOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "official_sync": {
+            "$ref": "#/components/schemas/ArknightsGachaSyncOut"
+          },
+          "total_pulls": {
+            "type": "integer",
+            "title": "Total Pulls"
+          },
+          "six_star_count": {
+            "type": "integer",
+            "title": "Six Star Count"
+          },
+          "observed_six_star_rate": {
+            "type": "number",
+            "title": "Observed Six Star Rate"
+          },
+          "average_six_star_gap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Six Star Gap"
+          },
+          "rarity_distribution": {
+            "items": {
+              "$ref": "#/components/schemas/ArknightsGachaRarityOut"
+            },
+            "type": "array",
+            "title": "Rarity Distribution"
+          },
+          "pools": {
+            "items": {
+              "$ref": "#/components/schemas/ArknightsGachaPoolOut"
+            },
+            "type": "array",
+            "title": "Pools"
+          },
+          "timeline": {
+            "items": {
+              "$ref": "#/components/schemas/ArknightsGachaMonthOut"
+            },
+            "type": "array",
+            "title": "Timeline"
+          },
+          "latest_six_stars": {
+            "items": {
+              "$ref": "#/components/schemas/ArknightsGachaSixStarOut"
+            },
+            "type": "array",
+            "title": "Latest Six Stars"
+          }
+        },
+        "type": "object",
+        "required": [
+          "profile",
+          "official_sync",
+          "total_pulls",
+          "six_star_count",
+          "observed_six_star_rate",
+          "average_six_star_gap",
+          "rarity_distribution",
+          "pools",
+          "timeline",
+          "latest_six_stars"
+        ],
+        "title": "ArknightsGachaSummaryOut"
+      },
+      "ArknightsGachaSyncOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "not_joined",
+              "pending",
+              "partial",
+              "ok",
+              "retry",
+              "reauth",
+              "not_bound",
+              "limited",
+              "paused"
+            ],
+            "title": "Status"
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "last_synced_at"
+        ],
+        "title": "ArknightsGachaSyncOut"
+      },
+      "ArknightsGachaSyncRequest": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[0-9A-Za-z_-]+$",
+            "title": "Uid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid"
+        ],
+        "title": "ArknightsGachaSyncRequest"
+      },
+      "ArknightsOperatorBaseStatsOut": {
+        "properties": {
+          "hp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hp"
+          },
+          "attack": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attack"
+          },
+          "defense": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defense"
+          },
+          "resistance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resistance"
+          },
+          "redeploy_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redeploy Seconds"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost"
+          },
+          "block": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block"
+          },
+          "attack_interval_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attack Interval Seconds"
+          }
+        },
+        "type": "object",
+        "title": "ArknightsOperatorBaseStatsOut"
+      },
       "ArknightsOperatorOut": {
         "properties": {
           "char_id": {
@@ -19285,6 +20270,324 @@
           "profession_label"
         ],
         "title": "ArknightsOperatorOut"
+      },
+      "ArknightsOperatorOwnershipOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unbound",
+              "no_role",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ArknightsOwnershipRoleOut"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "uid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uid"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "owned": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ArknightsOperatorProgressOut"
+            },
+            "type": "object",
+            "title": "Owned"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "ArknightsOperatorOwnershipOut"
+      },
+      "ArknightsOperatorProgressOut": {
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "evolve_phase": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evolve Phase"
+          },
+          "potential_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Potential Rank"
+          },
+          "favor_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Favor Percent"
+          },
+          "main_skill_lvl": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Skill Lvl"
+          },
+          "skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArknightsCharSkillOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skills"
+          },
+          "equips": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ArknightsCharEquipOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Equips"
+          }
+        },
+        "type": "object",
+        "title": "ArknightsOperatorProgressOut"
+      },
+      "ArknightsOperatorReferenceOut": {
+        "properties": {
+          "appellation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appellation"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "MELEE",
+                  "RANGED"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Position"
+          },
+          "trait": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trait"
+          },
+          "affiliations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Affiliations"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "base_stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArknightsOperatorBaseStatsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_levels": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Max Levels"
+          },
+          "skill_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Skill Names"
+          }
+        },
+        "type": "object",
+        "title": "ArknightsOperatorReferenceOut"
+      },
+      "ArknightsOperatorReleasesOut": {
+        "properties": {
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          },
+          "client_version_source_url": {
+            "type": "string",
+            "title": "Client Version Source Url"
+          },
+          "source_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Revision"
+          },
+          "client_version_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Version Revision"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ArknightsReleaseGroupOut"
+            },
+            "type": "array",
+            "title": "Groups"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_url",
+          "client_version_source_url",
+          "source_revision",
+          "client_version_revision",
+          "synced_at",
+          "groups"
+        ],
+        "title": "ArknightsOperatorReleasesOut"
       },
       "ArknightsOwnedCharOut": {
         "properties": {
@@ -19358,6 +20661,227 @@
         },
         "type": "object",
         "title": "ArknightsOwnedCharOut"
+      },
+      "ArknightsOwnershipRoleOut": {
+        "properties": {
+          "uid": {
+            "type": "string",
+            "title": "Uid"
+          },
+          "role_name": {
+            "type": "string",
+            "title": "Role Name"
+          },
+          "channel_name": {
+            "type": "string",
+            "title": "Channel Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "uid",
+          "role_name",
+          "channel_name"
+        ],
+        "title": "ArknightsOwnershipRoleOut"
+      },
+      "ArknightsReleaseGroupOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "client_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Version"
+          },
+          "client_version_released_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Version Released On"
+          },
+          "client_version_activities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Client Version Activities"
+          },
+          "first_release_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Release At"
+          },
+          "last_release_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Release At"
+          },
+          "operators": {
+            "items": {
+              "$ref": "#/components/schemas/ArknightsReleaseOperatorOut"
+            },
+            "type": "array",
+            "title": "Operators"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "client_version",
+          "client_version_released_on",
+          "client_version_activities",
+          "first_release_at",
+          "last_release_at",
+          "operators"
+        ],
+        "title": "ArknightsReleaseGroupOut"
+      },
+      "ArknightsReleaseOperatorOut": {
+        "properties": {
+          "char_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Char Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "profession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profession"
+          },
+          "profession_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profession Label"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 6.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "released_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Released At"
+          },
+          "preview_theme": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Theme"
+          },
+          "first_up_pool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Up Pool"
+          },
+          "acquisition_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acquisition Method"
+          },
+          "upcoming": {
+            "type": "boolean",
+            "title": "Upcoming"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArknightsOperatorReferenceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "char_id",
+          "name",
+          "avatar_url",
+          "profession",
+          "profession_label",
+          "rarity",
+          "released_at",
+          "preview_theme",
+          "first_up_pool",
+          "acquisition_method",
+          "upcoming"
+        ],
+        "title": "ArknightsReleaseOperatorOut"
       },
       "ArticleAssetOut": {
         "properties": {
@@ -21521,6 +23045,90 @@
           "char_count"
         ],
         "title": "EndfieldBoxOut"
+      },
+      "EndfieldCatalogOperatorOut": {
+        "properties": {
+          "char_id": {
+            "type": "string",
+            "title": "Char Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "released",
+              "upcoming"
+            ],
+            "title": "Status"
+          },
+          "available_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "char_id",
+          "name",
+          "avatar_url",
+          "status",
+          "available_at"
+        ],
+        "title": "EndfieldCatalogOperatorOut"
+      },
+      "EndfieldCatalogVersionOut": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "released_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Released On"
+          },
+          "operators": {
+            "items": {
+              "$ref": "#/components/schemas/EndfieldCatalogOperatorOut"
+            },
+            "type": "array",
+            "title": "Operators"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "name",
+          "released_on",
+          "operators"
+        ],
+        "title": "EndfieldCatalogVersionOut"
       },
       "EndfieldCharOut": {
         "properties": {
@@ -33245,6 +34853,189 @@
         ],
         "title": "StrongholdBossOut"
       },
+      "StrongholdChangelogChangeOut": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "strategy",
+              "bond",
+              "operator",
+              "trait"
+            ],
+            "title": "Category"
+          },
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "modified"
+            ],
+            "title": "Kind"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogFieldOut"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "item_id",
+          "name",
+          "kind",
+          "fields"
+        ],
+        "title": "StrongholdChangelogChangeOut"
+      },
+      "StrongholdChangelogEntryOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "version_id": {
+            "type": "string",
+            "title": "Version Id"
+          },
+          "version_label": {
+            "type": "string",
+            "title": "Version Label"
+          },
+          "collected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collected At",
+            "description": "First collection time in Beijing time, when recorded."
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogChangeOut"
+            },
+            "type": "array",
+            "title": "Changes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "version_id",
+          "version_label",
+          "collected_at",
+          "changes"
+        ],
+        "title": "StrongholdChangelogEntryOut"
+      },
+      "StrongholdChangelogFieldOut": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "name",
+              "description",
+              "initial_hp",
+              "activation_rule",
+              "activation_count",
+              "members",
+              "character",
+              "is_elite",
+              "tier",
+              "skill_level",
+              "module_level",
+              "traits"
+            ],
+            "title": "Field"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "before",
+          "after"
+        ],
+        "title": "StrongholdChangelogFieldOut"
+      },
+      "StrongholdChangelogOut": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogEntryOut"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "title": "StrongholdChangelogOut"
+      },
       "StrongholdCommunityOut": {
         "properties": {
           "matches": {
@@ -35422,6 +37213,32 @@
           "label": {
             "type": "string",
             "title": "Label"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starts At",
+            "description": "Known opening time in Beijing time."
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At",
+            "description": "Known exclusive closing time in Beijing time."
           },
           "resource_revision": {
             "anyOf": [

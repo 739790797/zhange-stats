@@ -8,6 +8,12 @@ from app.core.database import Base
 from app.core.security import hash_password, verify_password
 from app.core.timeutil import now_naive
 from app.models.articles import Article, ArticleAuthor
+from app.models.arknights_gacha import (
+    ArknightsGachaOfficialPull,
+    ArknightsGachaProfile,
+    ArknightsGachaPull,
+    ArknightsGachaSyncState,
+)
 from app.models.job_run import JobRun
 from app.models.member import Member
 from app.models.register_challenge import RegisterChallenge
@@ -166,6 +172,57 @@ def test_anonymize_purges_personal_tarkov_data_keeps_room_history() -> None:
     seat = db.query(TarkovRaidRoomMember).filter_by(user_id=alice.id).one()
     assert seat.display_name == ANONYMIZED_DISPLAY_NAME
     assert db.get(TarkovRaidRoom, room.id).host_display_name == ANONYMIZED_DISPLAY_NAME
+
+
+def test_anonymize_purges_only_the_users_arknights_gacha_history() -> None:
+    db = _session()
+    alice = _user(db, "alice")
+    bob = _user(db, "bob")
+    profiles = [
+        ArknightsGachaProfile(user_id=alice.id, uid="101", role_name="Alice", channel_name="官服"),
+        ArknightsGachaProfile(user_id=bob.id, uid="202", role_name="Bob", channel_name="官服"),
+    ]
+    db.add_all(profiles)
+    db.flush()
+    db.add_all(
+        ArknightsGachaPull(
+            profile_id=profile.id,
+            gacha_ts=1_700_000_000,
+            position=0,
+            pool_name="测试寻访",
+            operator_name="测试干员",
+            rarity=6,
+            is_new=True,
+        )
+        for profile in profiles
+    )
+    for profile in profiles:
+        db.add(
+            ArknightsGachaOfficialPull(
+                profile_id=profile.id,
+                record_key="1700000000123:0:pool:char",
+                gacha_ts_ms=1_700_000_000_123,
+                position=0,
+                pool_id="pool",
+                pool_name="测试寻访",
+                operator_id="char",
+                operator_name="测试干员",
+                rarity=6,
+                is_new=True,
+            )
+        )
+        db.add(ArknightsGachaSyncState(profile_id=profile.id, status="ok"))
+    db.commit()
+
+    anonymize_user_account(db, alice, actor_id=alice.id)
+    db.commit()
+
+    assert db.query(ArknightsGachaProfile).filter_by(user_id=alice.id).count() == 0
+    assert db.query(ArknightsGachaPull).count() == 1
+    remaining = db.query(ArknightsGachaProfile).filter_by(user_id=bob.id).one()
+    assert db.query(ArknightsGachaPull).filter_by(profile_id=remaining.id).count() == 1
+    assert [row.profile_id for row in db.query(ArknightsGachaOfficialPull)] == [remaining.id]
+    assert [row.profile_id for row in db.query(ArknightsGachaSyncState)] == [remaining.id]
 
 
 def test_anonymize_revokes_sessions() -> None:

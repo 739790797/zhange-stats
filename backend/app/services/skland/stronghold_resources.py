@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.http_client import HttpRequestError, http_request
 from app.core.paths import resolve_install_dir
-from app.core.timeutil import to_naive
+from app.core.timeutil import ensure, to_naive
 from app.models.arknights_stronghold import StrongholdVersion
 from app.schemas.stronghold import StrongholdResourceRevisionOut, StrongholdVersionOut
 from app.services.skland.arknights_catalog import CHARACTER_TABLE_REL
@@ -28,6 +28,7 @@ from app.services.skland.stronghold_catalog_archive import (
     remember_catalog,
     source_catalog,
 )
+from app.services.skland.stronghold_changelog import collect_changelog, complete_game_catalog
 from app.services.skland.stronghold_operator_assets import list_values, module_reference, skill_reference
 from app.services.skland.stronghold_source import (
     BattleCatalog,
@@ -129,14 +130,14 @@ def _game_catalog(
                 unit = _obj(units.get(_key(item)))
                 normal_id, char_id = unit.get("normal_chess_id"), unit.get("primary_char_id")
                 if not normal_id or not char_id or not char_id.startswith("char_"):
-                    continue
+                    break  # An unresolved member makes the whole roster incomplete.
                 entries[normal_id] = {
                     "id": normal_id,
                     "char_id": char_id,
                     "name": unit.get("name"),
                     "tier": unit.get("tier"),
                 }
-            if entries or not ids:
+            else:
                 operators = sorted(entries.values(), key=lambda unit: (unit["tier"] or 0, unit["id"]))
         rule = _ACTIVATION_RULES.get(_key(row.get("activeConditionTemplate")))
         bonds[key] = {
@@ -299,10 +300,12 @@ def _display_entry(row: dict, *, trait: bool = False) -> dict:
 
 
 def save_game_catalog(row: StrongholdVersion, catalog: dict, now: datetime, metadata: dict | None = None) -> None:
+    frozen = row.ends_at is not None and row.ends_at <= now
+    if frozen or not catalog:
+        collect_changelog(row)  # Backfill the accepted revisions before enriching their display fields.
     if not catalog:
         return
     previous = row.catalog.get("game", {})
-    frozen = row.ends_at is not None and row.ends_at <= now
 
     # Keep already archived fields, but allow a parser upgrade or optional table to fill gaps in the same version.
     def merge(old: dict, new: dict) -> dict:
@@ -325,12 +328,17 @@ def save_game_catalog(row: StrongholdVersion, catalog: dict, now: datetime, meta
     else:
         # Full game-table projections have authoritative membership lists, including removals.
         # Optional source tables can be temporarily missing. Wait for a complete replacement of an established catalog.
-        if any(group in previous and group not in catalog for group in ("bond", "operator", "skill", "module")):
+        if any(group in previous and group not in catalog for group in ("bond", "operator", "skill", "module")) or (
+            complete_game_catalog(previous) and not complete_game_catalog(catalog)
+        ):
+            collect_changelog(row)
             return
         merged = catalog
     starts = resource_time((metadata or {}).get("startTime"))
     period_start = starts if row.starts_at and starts and row.starts_at < starts else None
-    remember_catalog(row, "game", merged, now, period_start=period_start, frozen=frozen)
+    accepted = remember_catalog(row, "game", merged, now, period_start=period_start, frozen=frozen)
+    if accepted and (not frozen or not previous):
+        collect_changelog(row)
 
 
 def _catalog_entry(catalog: dict, group: str, key: str) -> dict:
@@ -579,6 +587,8 @@ def version_out(
     return StrongholdVersionOut(
         key=version_key(version.season_id, version.version_id),
         label=version.label,
+        starts_at=ensure(version.starts_at) if version.starts_at else None,
+        ends_at=ensure(version.ends_at) if version.ends_at else None,
         resource_revision=revision_out(revision),
         banner_url=display_url(version, catalog.get("banner_url")),
         emblem_url=display_url(version, catalog.get("emblem_url")),

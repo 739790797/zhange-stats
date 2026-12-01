@@ -19,6 +19,7 @@ from app.services.job_run_progress import category_for_job
 from app.services.platform_features import JOB_FEATURE_IDS, is_feature_enabled
 from app.services.scheduler_config import (
     DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
+    GACHA_SYNC_JOB_ID,
     UPSTREAM_REPO_JOB_IDS,
     load_scheduler_config,
 )
@@ -152,6 +153,8 @@ def _build_jobs_response(db: Session) -> ScheduledJobsOut:
             if (active_interval := job_cfg.get("active_interval_minutes")) is not None:
                 trigger_type = "interval"
                 schedule = f"按角色同步 · 普通 {interval_out} 分钟 / 活跃 {active_interval} 分钟"
+            elif job_id == GACHA_SYNC_JOB_ID:
+                schedule = f"每分钟巡检 · 同一角色每 {interval_out} 分钟同步"
         elif kind == "cron":
             hour_out = int(job_cfg.get("hour", 0))
             minute_out = int(job_cfg.get("minute", 0))

@@ -11,6 +11,8 @@
 .entries {
   display: grid;
   gap: 6px;
+  max-block-size: 430px;
+  overflow: auto;
 }
 
 .entries button {
@@ -26,6 +28,7 @@
   font: inherit;
   font-weight: 700;
   text-align: start;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -46,42 +49,37 @@
 }
 
 .detailHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-}
-
-.heading {
   display: grid;
-  gap: 2px;
+  gap: 4px;
+  margin-block-end: 20px;
+  overflow-wrap: anywhere;
 }
 
-.detailHeader .heading h3 {
+.detailHeader h3 {
   font-size: clamp(20px, 3cqi, 26px);
 }
 
-.detailHeader a {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-block-size: 44px;
-  color: var(--sh-signal);
-  font-weight: 650;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.detail .source {
-  margin-block: 8px 18px;
+.source,
+.source time,
+.unknownTime {
   color: var(--sh-muted);
   font-size: 13px;
   line-height: 1.6;
 }
 
-.maintenance {
-  display: inline-block;
+.state {
+  padding-block: 24px 32px;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.error {
+  grid-column: 1 / -1;
 }
 
 .group + .group {
@@ -100,8 +98,8 @@
 
 .change {
   display: grid;
-  grid-template-columns: 105px minmax(0, 1fr);
-  gap: 2px 14px;
+  grid-template-columns: minmax(94px, 20%) minmax(0, 1fr);
+  gap: 6px 14px;
   padding-block: 9px;
   border-block-end: 1px solid var(--sh-line);
   line-height: 1.65;
@@ -109,6 +107,52 @@
 
 .change dt {
   font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.kind {
+  display: block;
+  font-size: 12px;
+  color: var(--sh-signal);
+}
+
+.kind[data-kind="added"] {
+  color: var(--sh-win);
+}
+
+.kind[data-kind="removed"] {
+  color: var(--sh-loss);
+}
+
+.fields {
+  display: grid;
+  gap: 10px;
+}
+
+.fieldLabel {
+  font-weight: 650;
+}
+
+.values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+}
+
+.values:not([data-kind="modified"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.value {
+  border-inline-start: 2px solid var(--sh-line);
+  padding-inline-start: 8px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.value > span {
+  color: var(--sh-muted);
+  font-size: 12px;
 }
 
 @container stronghold (max-width: 580px) {
@@ -117,14 +161,21 @@
   }
 
   .entries {
-    grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+    max-block-size: 190px;
   }
 
   .entries button {
     padding-inline: 6px;
   }
 
-  .change {
+  .change,
+  .values {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kind {
+    display: inline;
+    margin-inline-end: 6px;
   }
 }

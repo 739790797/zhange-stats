@@ -23,7 +23,6 @@ import tile from "./StrongholdReportRoster.module.css";
 
 type Roster = StrongholdRecordDetail["roster"];
 type Operator = NonNullable<Roster>[number];
-type PopupChange = (open: boolean) => void;
 const pageSize = 10;
 const phaseNames = ["未精英化", "精一", "精二"];
 const occupationNames: Readonly<Record<string, string>> = {
@@ -102,7 +101,7 @@ function KitItem({
   caption,
   fallback,
   version,
-  onPinnedChange,
+  onOpenChange,
 }: {
   kind: "特质" | "技能" | "模组" | "装备";
   icon?: string | null;
@@ -111,7 +110,7 @@ function KitItem({
   caption?: string;
   fallback: ReactNode;
   version: string;
-  onPinnedChange: PopupChange;
+  onOpenChange: (open: boolean) => void;
 }) {
   const mark = <BattleIcon className={styles.reportIcon} src={icon} fallback={fallback} />;
   return (
@@ -119,7 +118,7 @@ function KitItem({
       className={tile.kitItem}
       version={version}
       label={`${kind}：${name}`}
-      onPinnedChange={onPinnedChange}
+      onOpenChange={onOpenChange}
       content={
         <EffectContent
           icon={mark}
@@ -154,11 +153,11 @@ function effectLevel(effect?: Operator["skill"]) {
 function OperatorKit({
   operator,
   version,
-  onPinnedChange,
+  onOpenChange,
 }: {
   operator: Operator;
   version: string;
-  onPinnedChange: PopupChange;
+  onOpenChange: (open: boolean) => void;
 }) {
   const {
     traits,
@@ -181,7 +180,7 @@ function OperatorKit({
               icon={trait.icon_url}
               description={trait.description}
               fallback={<LinkOutlined />}
-              onPinnedChange={onPinnedChange}
+              onOpenChange={onOpenChange}
             />
           ))
         ) : (
@@ -200,7 +199,7 @@ function OperatorKit({
             description={skill?.description}
             caption={effectLevel(skill)}
             fallback={<ThunderboltOutlined />}
-            onPinnedChange={onPinnedChange}
+            onOpenChange={onOpenChange}
           />
         ) : (
           <span className={tile.unavailable}>未记录</span>
@@ -218,7 +217,7 @@ function OperatorKit({
             }
             caption={effectLevel(mod)}
             fallback={<AppstoreOutlined />}
-            onPinnedChange={onPinnedChange}
+            onOpenChange={onOpenChange}
           />
         ) : (
           <span className={tile.unavailable}>未装备</span>
@@ -237,7 +236,7 @@ function OperatorKit({
                 description={item.description}
                 caption={item.tier ? `${item.tier} 阶` : undefined}
                 fallback={<AppstoreOutlined />}
-                onPinnedChange={onPinnedChange}
+                onOpenChange={onOpenChange}
               />
             ))}
           </div>
@@ -266,22 +265,22 @@ function OperatorCard({
   const drawerId = useId();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [pinned, setPinned] = useState(false);
+  const [touchOpen, setTouchOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [hasPinnedPopup, setHasPinnedPopup] = useState(false);
-  const open = !dismissed && (hovered || focused || pinned || hasPinnedPopup);
+  const [hasOpenPopup, setHasOpenPopup] = useState(false);
+  const open = !dismissed && (hovered || focused || touchOpen || hasOpenPopup);
   const dismiss = useCallback(() => {
-    setPinned(false);
+    setTouchOpen(false);
     setDismissed(true);
   }, []);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
       if (
-        pinned &&
+        touchOpen &&
         event.target instanceof Element &&
         !card.current?.contains(event.target) &&
-        !(hasPinnedPopup && event.target.closest('[data-stronghold-effect="pinned"]'))
+        !(hasOpenPopup && event.target.closest("[data-stronghold-effect]"))
       )
         dismiss();
     };
@@ -297,7 +296,7 @@ function OperatorCard({
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, hasPinnedPopup, pinned, dismiss]);
+  }, [open, hasOpenPopup, touchOpen, dismiss]);
 
   const name = operator.name ?? "干员名未收录";
   const profession =
@@ -324,6 +323,12 @@ function OperatorCard({
         onPointerLeave={(event) => {
           if (event.pointerType === "mouse") setHovered(false);
         }}
+        onPointerDownCapture={(event) => {
+          if (event.pointerType === "mouse") {
+            setFocused(false);
+            setTouchOpen(false);
+          }
+        }}
         onFocusCapture={(event) => {
           if (
             event.target.matches(":focus-visible") &&
@@ -346,12 +351,19 @@ function OperatorCard({
             aria-label={`查看${name}的出战详情`}
             aria-expanded={open}
             aria-controls={drawerId}
-            onClick={() => {
-              if (pinned) dismiss();
+            onPointerUp={(event) => {
+              if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
+              if (touchOpen) dismiss();
               else {
                 setDismissed(false);
-                setPinned(true);
+                setTouchOpen(true);
               }
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              setFocused(true);
+              setDismissed(false);
             }}
           >
             <span className={tile.namePlate}>
@@ -371,7 +383,7 @@ function OperatorCard({
                   version={version}
                   label={`${bond.name ?? bond.bond_id}，${bondStatus(bond.active)}`}
                   content={<ReportBondEffect bond={bond} roster={roster} />}
-                  onPinnedChange={setHasPinnedPopup}
+                  onOpenChange={setHasOpenPopup}
                 >
                   <ReportBondIcon bond={bond} />
                 </EffectPopup>
@@ -395,7 +407,7 @@ function OperatorCard({
               {operator.level != null ? ` Lv.${operator.level}` : null}
             </p>
           ) : null}
-          <OperatorKit operator={operator} version={version} onPinnedChange={setHasPinnedPopup} />
+          <OperatorKit operator={operator} version={version} onOpenChange={setHasOpenPopup} />
           <div className={tile.drawerVersion}>
             <VersionBadge label={version} />
           </div>

@@ -109,6 +109,8 @@ def test_arknights_repo_feature_controls_merged_task_and_drops_old_flag() -> Non
         "arknights_repo_sync",
         "arknights_box_sync",
         "arknights_stronghold_sync",
+        "arknights_gacha_sync",
+        "arknights_release_sync",
         "game_schedule_arknights_sync",
     }
     assert pf.is_feature_enabled_from_flags(flags, "skland.arknights.repo_sync") is False

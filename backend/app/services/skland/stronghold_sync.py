@@ -46,6 +46,7 @@ from app.services.skland.checkin import _looks_like_skland_auth_error, _session_
 from app.services.skland.client import GAME_ARKNIGHTS, SklandApiError, SklandRole, background_request_gate
 from app.services.skland.session_cache import invalidate_skland_session
 from app.services.skland.stronghold import StrongholdError, _lock_bind, persist_battles
+from app.services.skland.stronghold_changelog import collect_changelog
 from app.services.skland.stronghold_resources import (
     archive_assets,
     cached_source_versions,
@@ -296,10 +297,15 @@ def _refresh_activity_catalog(db, control, now, cfg):
     except (OSError, RepoError, ValueError):
         versions = []
     grouped = {}
+    discovered = set()
     for activity, version, meta, catalog in versions:
         row = ensure_version(db, activity, version, meta)
         save_game_catalog(row, catalog, now, meta)
+        discovered.add((activity, version))
         grouped.setdefault(activity, []).append(row)
+    for row in db.scalars(select(StrongholdVersion).where(StrongholdVersion.catalog_history.is_not(None))):
+        if (row.season_id, row.version_id) not in discovered:
+            collect_changelog(row)
     for activity, entries in grouped.items():
         row = _activity(db, activity, now)
         starts = [entry.starts_at for entry in entries if entry.starts_at]

@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Alert, message } from "antd";
+import { arknightsGachaRolesQueryKey } from "@/features/platforms/skland/api/arknightsGachaApi";
 import {
+  arknightsOperatorOwnershipQueryKey,
   bindSklandPassword,
   bindSklandSms,
   fetchSklandStatus,
@@ -50,6 +52,8 @@ export function SklandBindPanel({
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["profile-me"] }),
       queryClient.invalidateQueries({ queryKey: strongholdQueryKey }),
+      queryClient.resetQueries({ queryKey: arknightsGachaRolesQueryKey }),
+      queryClient.resetQueries({ queryKey: arknightsOperatorOwnershipQueryKey }),
     ]);
     onSuccess?.();
     if (openRolePickerOnBind && next?.bound && next.token_ok !== false) {

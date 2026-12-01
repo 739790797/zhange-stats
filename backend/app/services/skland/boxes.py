@@ -114,6 +114,16 @@ def _parse_equips(raw_equips: Any, equip_info_map: dict[str, Any]) -> list[Arkni
     return out
 
 
+def _training_int(value: Any, *, minimum: int, maximum: int | None = None) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        return None
+    return number if number >= minimum and (maximum is None or number <= maximum) else None
+
+
 def parse_arknights_box(data: dict[str, Any], *, uid: str) -> ArknightsBox:
     status = data.get("status") if isinstance(data.get("status"), dict) else {}
     char_info_map = data.get("charInfoMap") if isinstance(data.get("charInfoMap"), dict) else {}
@@ -139,36 +149,21 @@ def parse_arknights_box(data: dict[str, Any], *, uid: str) -> ArknightsBox:
         rarity = rarity_idx + 1 if 0 <= rarity_idx <= 5 else max(1, min(6, rarity_idx))
 
         name = str(info.get("name") or char_id)
-        try:
-            level = int(item.get("level") or 0)
-        except (TypeError, ValueError):
-            level = 0
-        try:
-            evolve_phase = int(item.get("evolvePhase") or 0)
-        except (TypeError, ValueError):
-            evolve_phase = 0
-        try:
-            potential_rank = int(item.get("potentialRank") or 0)
-        except (TypeError, ValueError):
-            potential_rank = 0
-        favor = item.get("favorPercent")
-        try:
-            favor_percent = int(favor) if favor is not None else None
-        except (TypeError, ValueError):
-            favor_percent = None
+        level = _training_int(item.get("level"), minimum=1)
+        evolve_phase = _training_int(item.get("evolvePhase"), minimum=0, maximum=2)
+        potential_rank = _training_int(item.get("potentialRank"), minimum=0, maximum=5)
+        favor_percent = _training_int(item.get("favorPercent"), minimum=0)
         gain = item.get("gainTime") or item.get("obtainTs")
         try:
             obtain_ts = int(gain) if gain is not None else None
         except (TypeError, ValueError):
             obtain_ts = None
         skin_id = item.get("skinId")
-        try:
-            main_skill_lvl = int(item.get("mainSkillLvl") or 1)
-        except (TypeError, ValueError):
-            main_skill_lvl = 1
-        main_skill_lvl = max(1, min(7, main_skill_lvl))
-        skills = _parse_skills(item.get("skills"), main_skill_lvl=main_skill_lvl)
-        equips = _parse_equips(item.get("equip"), equip_info_map)
+        main_skill_lvl = _training_int(item.get("mainSkillLvl"), minimum=1, maximum=7)
+        raw_skills = item.get("skills")
+        raw_equips = item.get("equip")
+        skills = _parse_skills(raw_skills, main_skill_lvl=main_skill_lvl or 1) if isinstance(raw_skills, list) else None
+        equips = _parse_equips(raw_equips, equip_info_map) if isinstance(raw_equips, list) else None
         chars.append(
             ArknightsChar(
                 char_id=char_id,
@@ -189,7 +184,7 @@ def parse_arknights_box(data: dict[str, Any], *, uid: str) -> ArknightsBox:
             )
         )
 
-    chars.sort(key=lambda c: (-c.rarity, -c.evolve_phase, -c.level, -c.potential_rank, c.name))
+    chars.sort(key=lambda c: (-c.rarity, -(c.evolve_phase or 0), -(c.level or 0), -(c.potential_rank or 0), c.name))
 
     try:
         player_level = int(status.get("level") or 0)
@@ -221,7 +216,10 @@ def parse_arknights_box(data: dict[str, Any], *, uid: str) -> ArknightsBox:
 
 
 def fetch_arknights_box(session: SklandSession, uid: str) -> ArknightsBox:
-    return parse_arknights_box(fetch_player_info(session, uid), uid=uid)
+    data = fetch_player_info(session, uid)
+    if not isinstance(data.get("chars"), list):
+        raise SklandApiError("森空岛未返回干员盒子")
+    return parse_arknights_box(data, uid=uid)
 
 
 _ENDFIELD_SKILL_ORDER = {

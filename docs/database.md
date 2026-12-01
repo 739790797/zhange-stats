@@ -11,6 +11,7 @@ users 1 ── 1 members ── * play_sessions / presence_segments
                                          └── * arknights_box_snapshots
                                          └── * arknights_rogue_raws（历史缓存）
                       └── * arknights_stronghold_roles ── * arknights_stronghold_records
+users ── * arknights_gacha_profiles ── * arknights_gacha_pulls / arknights_gacha_official_pulls（用户私有抽卡历史）
                       └── 0..1 taygedo_binds ── * taygedo_checkin_logs
                                          └── * taygedo_attendance_raws
                                          └── * exastris_box_raws
@@ -140,6 +141,9 @@ articles ── * article_versions
 
 已废弃表 `games` / `match_records` / `cs2_*` 由基线迁移 `20260731_0001` 删除，启动不再 DROP。基线只删列名与旧表完全一致、且没有别的表外键引用的；同一个库里别的应用的同名表（如另一个 `games`）原样保留，只打一条 WARNING。有 `users` 却没有 `alembic_version` 的 MySQL/MariaDB 库（Alembic 之前的旧库，或别的应用的表）启动时拒绝、不做任何改动，手工步骤见 [`backend/alembic/README.md`](../backend/alembic/README.md)「Alembic 之前的旧库」。旧版每次 MySQL 启动都跑的两项修补已搬进迁移 `20261010_0119`：`register_challenges` 改成 `(email, purpose)` 主键时复制行、不删表；`minecraft_server_profiles.public_*` 先写进 `system_configs` 的 `integrations` 再删列。该迁移还给 `create_all` 时代的 SQLite 库补 `arknights_operators` 的 `profession` / `rarity` 索引，并在 SQLite 上按各外键的 ON DELETE 清掉孤儿行（CASCADE 删行、SET NULL 置空）。每步先看现状再动，可重跑；`downgrade` 为空操作。
 
+| `arknights_gacha_profiles` / `arknights_gacha_pulls` | 用户私有的明日方舟导入抽卡档案和归一化记录；按用户 + UID 隔离，记录按时间与位置去重；应用按北京时间写入档案时间，注销或删除档案时清理记录 |
+| `arknights_gacha_official_pulls` / `arknights_gacha_sync_states` | 用户私有的官网寻访归档和断点。记录按档案 + 官网记录键唯一，状态按档案唯一 |
+
 ## SQLite 连接
 
 应用引擎的每条连接都设 `foreign_keys=ON`（上表各外键的 ON DELETE CASCADE / SET NULL 在 SQLite 上同样生效）和 `busy_timeout=10000`；文件库另设 `journal_mode=WAL` 与 `synchronous=NORMAL`。文件系统不支持 WAL 时保持回滚日志与 `synchronous=FULL`，只打一条 WARNING。WAL 会在库旁生成 `zhange.sqlite-wal` / `zhange.sqlite-shm`，最近的提交可能只在 `-wal` 里：运行中不要单独拷贝、删除或替换这几个文件，备份走 `backup` 脚本（SQLite 在线备份 API）。Alembic 的迁移连接保持 `foreign_keys=OFF`：batch 模式重建表要 `DROP TABLE`，开着外键会把子表级联删掉。
@@ -155,6 +159,12 @@ articles ── * article_versions
 ## 连接池
 
 MySQL/MariaDB 每个进程一个连接池：`DB_POOL_SIZE`（默认 15）+ `DB_MAX_OVERFLOW`（默认 10），借不到连接时等 `DB_POOL_TIMEOUT`（默认 10 秒）后报错。三者只读环境变量，不在 `config/*.json` 里。`pool_recycle=3600` 短于 MariaDB 默认 `wait_timeout`（28800 秒），并开 `pool_pre_ping`。会同时借连接的线程：同步路由与依赖跑在 AnyIO 线程池（默认 40），APScheduler 线程池 10，WebSocket 经 `asyncio.to_thread` 走默认执行器（`min(32, CPU 数 + 4)`）。会话都是短借短还，平时 25 条够用；日志出现 `QueuePool limit ... reached` 时再加大 `DB_MAX_OVERFLOW`，并保证「进程数 ×（`DB_POOL_SIZE` + `DB_MAX_OVERFLOW`）」低于库的 `max_connections`（MariaDB 默认 151）。SQLite 用 SQLAlchemy 默认池；写入串行，等锁最多 `busy_timeout` 10 秒。
+
+## 明日方舟抽卡分析迁移
+
+迁移 `20261201_0135` 新增 `arknights_gacha_profiles` 与 `arknights_gacha_pulls`。档案按 `(user_id, uid)` 隔离；记录用 `(profile_id, gacha_ts, position)` 去重并按抽卡时间索引。仅保存解析后的角色 UID、卡池、干员名称/可选图鉴 ID、星级与新获得标记，不保留小黑盒原始 JSON 或分享链接。删除抽卡历史或注销账号时清理对应抽卡记录。
+
+迁移 `20261201_0136` 保留既有导入记录，并新增 `arknights_gacha_official_pulls` 和 `arknights_gacha_sync_states`。官网记录键由毫秒时间戳、位置、卡池 ID 与干员 ID 组成。每页与对应的分类游标在同一事务提交。小黑盒历史与官网同秒、同池且整批干员及星级唯一匹配时在统计中合并。删除历史会暂停该档案的官网同步，用户可在抽卡分析页恢复。注销账号清理档案、两种来源的记录和同步状态。
 
 ## 卫戍协议迁移
 

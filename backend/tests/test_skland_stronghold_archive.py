@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from app.models.arknights_stronghold import StrongholdVersion
 from app.services.skland import stronghold_catalog_archive as archive
+from app.services.skland.stronghold_diary_effects import diary_effects
 from app.services.skland.stronghold_resources import save_game_catalog
 
 
@@ -76,6 +77,7 @@ def test_v31_affiliations_survive_upgrade_without_an_install_archive(tmp_path, m
     )
     before = datetime(2026, 12, 2, 5)
     after = datetime(2026, 12, 2, 13)
+    archive.remember_catalog(version, "official", {"strategy": {"band_pith": {"description": "优等生效果"}}}, before)
     snapshot = archive.snapshot_for_battle(version, before, after)
     iberia = snapshot.catalog["game"]["bond"]["iberiaShip"]
     assert "char_4009_irene" in {operator["char_id"] for operator in iberia["operators"]}
@@ -83,6 +85,11 @@ def test_v31_affiliations_survive_upgrade_without_an_install_archive(tmp_path, m
     assert "new" not in snapshot.catalog["game"]["bond"]
     (period,) = archive.catalog_periods(version, before, before + timedelta(minutes=30))
     assert period.snapshot == snapshot and not period.complete
+    effects = diary_effects(version, [period])
+    strategy = effects["strategy"]["band_pith"]
+    assert not strategy.has_gap and not strategy.versions[0].partial
+    bond = effects["bond"]["iberiaShip"]
+    assert bond.has_gap and bond.versions[0].partial
 
 
 def test_legacy_catalog_is_saved_before_its_first_refresh(tmp_path, monkeypatch):
@@ -120,8 +127,6 @@ def test_legacy_snapshot_only_uses_resources_after_the_version_started():
 
 
 def test_missing_archive_breaks_equal_content_runs(tmp_path, monkeypatch):
-    from app.services.skland.stronghold_diary_effects import diary_effects
-
     monkeypatch.setattr(archive, "_directory", lambda: tmp_path)
     row = _version()
     row.starts_at = start = datetime(2026, 11, 23, 12)
@@ -139,3 +144,68 @@ def test_missing_archive_breaks_equal_content_runs(tmp_path, monkeypatch):
     assert history.has_gap and not history.older_count
     assert [item.description for item in history.versions] == ["相同的前后效果"] * 2
     assert [item.revision_at.hour for item in history.versions] == [14, 12]
+
+
+def test_effect_gaps_are_specific_to_available_details_even_with_a_missing_source(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive, "_directory", lambda: tmp_path)
+    row = _version()
+    row.starts_at = datetime(2026, 11, 8, 16)
+    before = datetime(2026, 12, 1)
+    refresh = before + timedelta(hours=9)
+    game = {
+        "strategy": {"stable": {"description": "同一策略"}},
+        "bond": {
+            "known_empty": {"description": "空名单", "operators": []},
+            "not_shown": {"description": "不显示名单", "show_operators": False},
+            "unarchived_roster": {"description": "只有说明"},
+            "unarchived_description": {"operators": []},
+        },
+    }
+    archive.remember_catalog(row, "game", game, row.starts_at)
+    archive.remember_catalog(row, "official", {"strategy": {"removed": {"description": "旧策略"}}}, row.starts_at)
+    archive.remember_catalog(
+        row, "official", {"strategy": {"replacement": {"description": "新策略"}}}, refresh, period_start=refresh
+    )
+    archive._archive_path(row.catalog_history["official"][0]["digest"]).unlink()
+
+    periods = list(archive.catalog_periods(row, before, refresh + timedelta(hours=1)))
+    assert [period.complete for period in periods] == [False, True]
+    effects = diary_effects(row, periods)
+    for effect in (effects["strategy"]["stable"], effects["bond"]["known_empty"], effects["bond"]["not_shown"]):
+        assert not effect.has_gap and not effect.older_count
+        (card,) = effect.versions
+        assert not card.partial and card.resource_revision.day == refresh.date()
+
+    for key in ("unarchived_roster", "unarchived_description"):
+        effect = effects["bond"][key]
+        assert effect.has_gap and effect.versions[0].partial
+
+    replacement = effects["strategy"]["replacement"]
+    assert replacement.has_gap and not replacement.versions[0].partial
+
+
+def test_missing_source_does_not_relabel_older_fallback_as_the_next_effect(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive, "_directory", lambda: tmp_path)
+    row = _version()
+    before = datetime(2026, 12, 1)
+    row.starts_at = opening = before - timedelta(days=1)
+    seen = before + timedelta(hours=8)
+    after = seen + timedelta(hours=4)
+    archive.remember_catalog(
+        row, "game", {"strategy": {"a": {"description": "游戏表文本"}, "b": {"description": "相同效果"}}}, opening
+    )
+    archive.remember_catalog(row, "official", {"strategy": {"a": {"description": "前一天的文本"}}}, opening)
+    initial = {"strategy": {"a": {"description": "森空岛文本"}, "b": {"description": "相同效果"}}}
+    archive.remember_catalog(row, "official", initial, before, period_start=before)
+    archive.remember_catalog(row, "official", initial, seen)
+    archive.remember_catalog(row, "official", {"strategy": {"a": {"description": "新文本"}}}, after)
+
+    history = diary_effects(row, archive.catalog_periods(row, before, after))["strategy"]
+    effect = history["a"]
+    assert effect.has_gap
+    (card,) = effect.versions
+    assert card.description == "森空岛文本" and card.revision_at.date() == before.date()
+    effect = history["b"]
+    assert not effect.has_gap
+    (card,) = effect.versions
+    assert card.description == "相同效果" and card.revision_at.date() == before.date()

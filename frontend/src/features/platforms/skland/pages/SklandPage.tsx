@@ -1,6 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { lazy, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { fetchPlatformFeaturesEffective } from "@/features/platforms/shared/api/platformFeaturesApi";
+import {
+  arknightsGachaRolesQueryKey,
+  fetchArknightsGachaRoles,
+} from "@/features/platforms/skland/api/arknightsGachaApi";
 import {
   fetchSklandStatus,
   triggerSklandCheckin,
@@ -31,6 +36,13 @@ const EndfieldBoxPanel = lazy(() =>
 );
 
 export default function SklandPage() {
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const requestedPane = searchParams.get("pane");
+  const endfieldCatalogRequested = requestedTab === "endfield" && requestedPane === "operators";
+  const arknightsCatalogRequested = requestedTab === "arknights" && requestedPane === "compare";
+  const gachaRequested = requestedTab === "arknights" && requestedPane === "gacha";
+
   // 角色树挂在页面级：绑定成功后会卸载 BindPanel，弹窗不能跟它一起卸掉
   const { openPicker, modal: rolePickerModal } = useRoleMembershipPicker("skland");
 
@@ -40,20 +52,26 @@ export default function SklandPage() {
     staleTime: LOCAL_QUERY_STALE_MS,
   });
 
-  const statusQuery = useQuery({
-    // 与 CheckinPageTemplate / PlatformFeatureTabsPage 共用 queryKey
-    queryKey: ["skland-status"],
-    queryFn: () => fetchSklandStatus(true, true),
-    retry: false,
-    staleTime: 30_000,
-  });
-
   const featuresReady = featuresQuery.isSuccess && Boolean(featuresQuery.data);
   const showCheckin = featuresReady && isFeatureOn(featuresQuery.data, "skland.checkin");
   const showArknights = featuresReady && isFeatureOn(featuresQuery.data, "skland.arknights");
   const showStronghold =
     showArknights && isFeatureOn(featuresQuery.data, "skland.arknights.stronghold");
   const showEndfield = featuresReady && isFeatureOn(featuresQuery.data, "skland.endfield");
+  const catalogActiveOrLoading =
+    (endfieldCatalogRequested && (!featuresReady || showEndfield)) ||
+    (arknightsCatalogRequested && (!featuresReady || showArknights));
+  const gachaActive = showArknights && gachaRequested;
+
+  const statusQuery = useQuery({
+    // 卫戍协议沿用原有角色来源；抽卡分析单独读取绑定角色。
+    queryKey: ["skland-status"],
+    queryFn: () => fetchSklandStatus(true, true),
+    enabled:
+      showArknights && requestedTab === "arknights" && !arknightsCatalogRequested && !gachaActive,
+    retry: false,
+    staleTime: 30_000,
+  });
 
   const tabItems = useMemo(() => {
     const items: PlatformFeatureTabItem[] = [];
@@ -116,10 +134,8 @@ export default function SklandPage() {
       items.push({
         key: "endfield",
         label: "明日方舟：终末地",
-        children: (
-          <EndfieldBoxPanel
-            enabled={Boolean(statusQuery.data?.bound && statusQuery.data?.token_ok !== false)}
-          />
+        renderPage: ({ bound, bindFallback }) => (
+          <EndfieldBoxPanel bound={bound} bindFallback={bindFallback} />
         ),
       });
     }
@@ -130,8 +146,9 @@ export default function SklandPage() {
     <PlatformFeatureTabsPage
       title="森空岛"
       bindName="森空岛"
-      statusQueryKey={["skland-status"]}
-      fetchStatus={() => fetchSklandStatus(true, true)}
+      statusEnabled={!catalogActiveOrLoading && (!gachaRequested || featuresReady)}
+      statusQueryKey={gachaActive ? arknightsGachaRolesQueryKey : ["skland-status"]}
+      fetchStatus={gachaActive ? fetchArknightsGachaRoles : fetchSklandStatus}
       bindPanel={
         <SklandBindPanel
           title="绑定森空岛账号"
@@ -141,7 +158,7 @@ export default function SklandPage() {
           }}
         />
       }
-      rolePickerModal={rolePickerModal}
+      rolePickerModal={catalogActiveOrLoading ? null : rolePickerModal}
       featuresReady={featuresReady}
       tabItems={tabItems}
       emptyFeaturesMessage="森空岛子功能均未启用"

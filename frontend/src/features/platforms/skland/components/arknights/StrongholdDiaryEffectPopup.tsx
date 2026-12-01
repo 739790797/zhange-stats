@@ -92,7 +92,6 @@ export function StrongholdDiaryEffectPopup({
       className={className}
       label={label}
       version={versions.length ? undefined : fallbackVersion}
-      scrollablePreview={Boolean(history)}
       content={
         <>
           {history?.reference && <EffectCaption>版本参考 · 检索日期早于该版本开放</EffectCaption>}

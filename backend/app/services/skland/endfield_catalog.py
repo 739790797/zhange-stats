@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from app.core import timeutil
+from app.services.skland.endfield_releases import OFFICIAL_AVATAR_BASE, RELEASES, VersionRelease
 from app.services.upstream_repos import REPO_ENDFIELD, RepoError, ensure_repo, repo_dir
 
 _PLAYABLE_EXTRA_IDS = {"chr_0002_endminm", "chr_0003_endminf"}
@@ -145,3 +148,48 @@ def list_operators(*, root: Path | None = None) -> list[dict[str, Any]]:
     if signature is not None:
         _cache_signature, _cache_catalog = signature, result
     return result
+
+
+def build_version_catalog(
+    operators: list[dict[str, Any]],
+    *,
+    now: datetime,
+    releases: tuple[VersionRelease, ...] = RELEASES,
+) -> list[dict[str, Any]]:
+    """只展示公告确认的名单，保留每位干员首次出现的版本。"""
+    names = {row["char_id"]: row["name"] for row in operators}
+    now = timeutil.ensure(now)
+    first_versions: set[str] = set()
+    groups: list[dict[str, Any]] = []
+    for release in sorted(releases, key=lambda item: item.released_on):
+        cards = []
+        for operator in release.operators:
+            name = names.get(operator.char_id) or operator.official_name
+            if not name or operator.char_id in first_versions:
+                continue
+            first_versions.add(operator.char_id)
+            available_at = operator.available_at
+            upcoming = now.date() < release.released_on or (available_at is not None and now < available_at)
+            cards.append(
+                {
+                    "char_id": operator.char_id,
+                    "name": name,
+                    "avatar_url": f"{OFFICIAL_AVATAR_BASE}{operator.avatar}" if operator.avatar else None,
+                    "status": "upcoming" if upcoming else "released",
+                    "available_at": available_at,
+                }
+            )
+        if cards:
+            groups.append(
+                {
+                    "version": release.version,
+                    "name": release.name,
+                    "released_on": release.released_on,
+                    "operators": cards,
+                }
+            )
+    return groups[::-1]
+
+
+def list_version_catalog(*, root: Path | None = None) -> list[dict[str, Any]]:
+    return build_version_catalog(list_operators(root=root), now=timeutil.now())

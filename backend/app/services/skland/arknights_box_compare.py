@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.biz_logging import clear_log_until_change, log_until_change
 from app.core.security import strip_markup_chars
-from app.core.timeutil import now_naive, today
+from app.core.timeutil import ensure, now_naive, today
 from app.models.arknights import ArknightsBoxSnapshot
 from app.models.checkin_role_pref import CheckinRolePref
 from app.models.member import Member
@@ -33,34 +33,40 @@ JOB_KEY = "arknights_box_sync"
 def _owned_map_from_box(box) -> dict[str, dict[str, Any]]:
     owned: dict[str, dict[str, Any]] = {}
     for c in box.chars:
-        skills = [
-            {
-                "skill_id": s.skill_id,
-                "specialize_level": s.specialize_level,
-                "label": s.label,
-            }
-            for s in (c.skills or [])
-        ]
-        equips = [
-            {
-                "equip_id": e.equip_id,
-                "name": e.name,
-                "level": e.level,
-                "type_icon": e.type_icon,
-                "locked": e.locked,
-            }
-            for e in (c.equips or [])
-        ]
-        owned[c.char_id] = {
+        progress = {
             "level": c.level,
             "evolve_phase": c.evolve_phase,
             "potential_rank": c.potential_rank,
+            "main_skill_lvl": c.main_skill_lvl,
+            "skills": [
+                {
+                    "skill_id": skill.skill_id,
+                    "specialize_level": skill.specialize_level,
+                    "label": skill.label,
+                }
+                for skill in c.skills
+            ]
+            if c.skills is not None
+            else None,
+            "equips": [
+                {
+                    "equip_id": equip.equip_id,
+                    "name": equip.name,
+                    "level": equip.level,
+                    "type_icon": equip.type_icon,
+                    "locked": equip.locked,
+                }
+                for equip in c.equips
+            ]
+            if c.equips is not None
+            else None,
+        }
+        # Missing progress fields use the comparison API's defaults and stay unknown in the catalog.
+        owned[c.char_id] = {
             "favor_percent": c.favor_percent,
             "skin_id": c.skin_id,
             "avatar_url": c.avatar_url,
-            "main_skill_lvl": c.main_skill_lvl,
-            "skills": skills,
-            "equips": equips,
+            **{key: value for key, value in progress.items() if value is not None},
         }
     return owned
 
@@ -181,7 +187,8 @@ def _empty_box(status: str, message: str, roles: list[dict[str, Any]] | None = N
     }
 
 
-def _latest_snapshot(db: Session, member_id: int, uid: str | None) -> dict[str, Any] | None:
+def load_latest_box_snapshot(db: Session, member_id: int, uid: str | None) -> dict[str, Any] | None:
+    """读取已有有效快照，使用记录的 UID 和同步时间。"""
     q = db.query(ArknightsBoxSnapshot).filter(ArknightsBoxSnapshot.member_id == member_id)
     if uid:
         q = q.filter(ArknightsBoxSnapshot.uid == uid)
@@ -190,14 +197,19 @@ def _latest_snapshot(db: Session, member_id: int, uid: str | None) -> dict[str, 
             payload = json.loads(row.payload_json)
         except json.JSONDecodeError:
             continue
-        if isinstance(payload, dict) and payload.get("status") == "ok":
-            return payload
+        if (
+            isinstance(payload, dict)
+            and payload.get("status") == "ok"
+            and str(payload.get("uid") or row.uid) == row.uid
+            and isinstance(payload.get("owned"), dict)
+        ):
+            return {**payload, "uid": row.uid, "synced_at": ensure(row.synced_at).isoformat()}
     return None
 
 
 def _cached_roles(db: Session, member_id: int) -> list[dict[str, Any]]:
     """最近一次同步时的角色列表；没有快照就用签到 / 肉鸽 raw 还原，不打 list_roles。"""
-    latest = _latest_snapshot(db, member_id, None)
+    latest = load_latest_box_snapshot(db, member_id, None)
     roles = latest.get("roles") if latest else None
     if isinstance(roles, list) and roles:
         return [r for r in roles if isinstance(r, dict) and str(r.get("uid") or "").strip()]
@@ -214,7 +226,7 @@ def _snapshot_only_box(db: Session, member: Member, uid: str | None) -> dict[str
     roles = _cached_roles(db, member.id)
     if uid and roles and uid not in {str(r.get("uid")) for r in roles}:
         return _empty_box("error", "该角色不在已同步的绑定列表中", roles)
-    payload = _load_snapshot(db, member.id, uid) or _latest_snapshot(db, member.id, uid)
+    payload = _load_snapshot(db, member.id, uid) or load_latest_box_snapshot(db, member.id, uid)
     if payload is not None:
         payload = dict(payload)
         if not payload.get("roles"):
@@ -249,8 +261,12 @@ def fetch_member_owned_chars(
     if bind is None:
         return _empty_box("unbound", "未绑定森空岛")
 
+    member_id = member.id
+    binding = (bind.id, bind.token_enc)
     try:
         box, role, roles = get_arknights_box_for_member(db, member, uid)
+        if box.uid != role.uid or (uid and box.uid != uid):
+            raise SklandApiError("森空岛返回的干员盒子与当前角色不符")
         payload = {
             "status": "ok",
             "message": None,
@@ -275,7 +291,7 @@ def fetch_member_owned_chars(
         }
     except SklandApiError as exc:
         # 拉取失败时尽量回退到非当日快照
-        stale = None if force_refresh else _latest_snapshot(db, member.id, None)
+        stale = None if force_refresh else load_latest_box_snapshot(db, member_id, uid)
         if stale is not None:
             old = dict(stale)
             old["message"] = f"使用缓存（刷新失败：{exc.message}）"
@@ -293,8 +309,16 @@ def fetch_member_owned_chars(
     clear_log_until_change(f"arknights-box:{member.id}")
 
     if payload["status"] == "ok":
-        member_id = member.id
         try:
+            current_binding = (
+                db.query(SklandBind.id, SklandBind.token_enc)
+                .filter(SklandBind.member_id == member_id)
+                .with_for_update()
+                .one_or_none()
+            )
+            if current_binding != binding:
+                db.rollback()
+                return _empty_box("error", "森空岛绑定已变更")
             _save_snapshot(db, member_id, payload)
         except Exception:  # noqa: BLE001
             # 先 rollback，再打日志；避免 PendingRollbackError 把接口打成 500

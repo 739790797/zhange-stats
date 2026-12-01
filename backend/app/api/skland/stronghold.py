@@ -14,6 +14,7 @@ from app.core.rate_limit import platform_limiter
 from app.models.member import Member
 from app.models.user import User
 from app.schemas.stronghold import (
+    StrongholdChangelogOut,
     StrongholdCommunityOut,
     StrongholdCommunityResult,
     StrongholdHistoryOut,
@@ -26,7 +27,7 @@ from app.schemas.stronghold import (
     StrongholdSyncIn,
     StrongholdSyncStatus,
 )
-from app.services.skland import stronghold, stronghold_sync as sync_service
+from app.services.skland import stronghold, stronghold_changelog, stronghold_sync as sync_service
 from app.services.skland.stronghold import StrongholdError
 from app.services.skland.stronghold_resources import archive_path, archived_content_type
 
@@ -67,6 +68,11 @@ def _date_range(single_day: date | None, start_date: date | None, end_date: date
     if start_date > end_date:
         raise HTTPException(422, "开始日期不能晚于结束日期", headers=_PRIVATE)
     return start_date, end_date
+
+
+@router.get("/changelog", response_model=StrongholdChangelogOut)
+def changelog(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    return stronghold_changelog.changelog(db)
 
 
 @router.get("/community", response_model=StrongholdCommunityOut)

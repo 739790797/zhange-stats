@@ -17,6 +17,7 @@ from app.services.upstream_repos import (
 
 SCHEDULER_CONFIG_KEY = "scheduler_jobs"
 STRONGHOLD_SYNC_JOB_ID = "arknights_stronghold_sync"
+GACHA_SYNC_JOB_ID = "arknights_gacha_sync"
 RETIRED_ARKNIGHTS_CATALOG_JOB_ID = "arknights_catalog_sync"
 
 JOB_IDS = (
@@ -25,6 +26,8 @@ JOB_IDS = (
     "skland_checkin",
     "arknights_box_sync",
     STRONGHOLD_SYNC_JOB_ID,
+    GACHA_SYNC_JOB_ID,
+    "arknights_release_sync",
     "game_schedule_arknights_sync",
     "game_schedule_endfield_sync",
     "taygedo_checkin",
@@ -43,7 +46,7 @@ _RETIRED_SCHEDULER_KEYS = frozenset(
 )
 
 ARKNIGHTS_REPO_JOB_ID = REPO_SYNC_JOB_IDS[REPO_ARKNIGHTS]
-INTERVAL_JOB_IDS = frozenset({"steam_presence", STRONGHOLD_SYNC_JOB_ID, ARKNIGHTS_REPO_JOB_ID})
+INTERVAL_JOB_IDS = frozenset({"steam_presence", STRONGHOLD_SYNC_JOB_ID, GACHA_SYNC_JOB_ID, ARKNIGHTS_REPO_JOB_ID})
 
 
 def _clamp_hour(value: Any) -> int:
@@ -85,7 +88,9 @@ def _code_defaults() -> dict[str, dict[str, Any]]:
             "active_interval_minutes": 10,
             "activity_ids": [],
         },
+        GACHA_SYNC_JOB_ID: {"enabled": True, "interval_minutes": 60},
         "arknights_box_sync": {"enabled": True, "hour": 0, "minute": 20},
+        "arknights_release_sync": {"enabled": True, "hour": 4, "minute": 15},
         "game_schedule_arknights_sync": {"enabled": True, "hour": 5, "minute": 0},
         "game_schedule_endfield_sync": {"enabled": True, "hour": 5, "minute": 0},
         **{
@@ -139,6 +144,9 @@ def _normalize_job(job_id: str, raw: dict[str, Any], fallback: dict[str, Any]) -
             if isinstance(ids, list)
             else []
         )
+    elif job_id == GACHA_SYNC_JOB_ID:
+        interval = _clamp_interval(raw.get("interval_minutes", fallback.get("interval_minutes")), 60)
+        out["interval_minutes"] = min(1440, max(5, interval))
     elif job_id in INTERVAL_JOB_IDS:
         default = int(fallback.get("interval_minutes", 1))
         out["interval_minutes"] = _clamp_interval(
