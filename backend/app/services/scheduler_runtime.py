@@ -17,9 +17,6 @@ from app.core.timeutil import BEIJING
 from app.services.skland.arknights_box_compare import (
     box_sync_job_wrapper as arknights_box_sync_job_wrapper,
 )
-from app.services.skland.arknights_catalog import (
-    catalog_sync_job_wrapper as arknights_catalog_sync_job_wrapper,
-)
 from app.services.game_schedule import (
     game_schedule_arknights_sync_job_wrapper as game_schedule_arknights_sync_job_wrapper,
     game_schedule_endfield_sync_job_wrapper as game_schedule_endfield_sync_job_wrapper,
@@ -33,10 +30,16 @@ from app.services.job_runner import scheduled_sync_job
 
 # from app.services.minecraft.presence import poll_job_wrapper as minecraft_presence_job
 from app.services.platform_features import JOB_FEATURE_IDS, is_feature_enabled
-from app.services.scheduler_config import ARKNIGHTS_REPO_JOB_ID, JOB_IDS, STRONGHOLD_SYNC_JOB_ID, load_scheduler_config
+from app.services.scheduler_config import (
+    ARKNIGHTS_REPO_JOB_ID,
+    JOB_IDS,
+    RETIRED_ARKNIGHTS_CATALOG_JOB_ID,
+    STRONGHOLD_SYNC_JOB_ID,
+    load_scheduler_config,
+)
 from app.services.steam.poller import poll_job_wrapper
 from app.services.articles.texteller import model_sync_job as texteller_model_sync_job
-from app.services.skland.stronghold_sync import stronghold_sync_job_wrapper
+from app.services.skland.stronghold_sync import stronghold_sync_job, stronghold_sync_job_wrapper
 from app.services.upstream_repos import (
     REPO_ARKNIGHTS,
     REPO_ENDFIELD,
@@ -75,7 +78,6 @@ CHECKIN_MANUAL_HANDLERS: dict[str, Callable[..., bool]] = {
 
 SYSTEM_CRON_HANDLERS: dict[str, Callable[[], None]] = {
     "arknights_box_sync": arknights_box_sync_job_wrapper,
-    "arknights_catalog_sync": arknights_catalog_sync_job_wrapper,
     REPO_SYNC_JOB_IDS[REPO_ARKNIGHTS]: partial(upstream_repo_sync_job, REPO_ARKNIGHTS),
     REPO_SYNC_JOB_IDS[REPO_ENDFIELD]: partial(upstream_repo_sync_job, REPO_ENDFIELD),
     "game_schedule_arknights_sync": game_schedule_arknights_sync_job_wrapper,
@@ -134,6 +136,8 @@ def resolve_sync_job_handler(job_id: str, db: Session) -> Callable[[], object]:
         raise KeyError(job_id)
     if not _job_feature_allowed(db, job_id):
         raise RuntimeError("该任务所属功能未启用")
+    if job_id == STRONGHOLD_SYNC_JOB_ID:
+        return stronghold_sync_job
     handler = SYSTEM_CRON_HANDLERS.get(job_id)
     if handler is None:
         raise KeyError(job_id)
@@ -182,7 +186,7 @@ def register_scheduler_jobs(
     started = False
 
     with _SCHEDULER_LOCK:
-        for job_id in JOB_IDS:
+        for job_id in (*JOB_IDS, RETIRED_ARKNIGHTS_CATALOG_JOB_ID):
             _remove_job(scheduler, job_id)
 
         steam_cfg = cfg.get("steam_presence") or {}

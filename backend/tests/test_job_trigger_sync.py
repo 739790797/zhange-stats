@@ -303,3 +303,34 @@ def test_job_run_events_returns_incremental_logs(monkeypatch) -> None:
     assert response.has_more is True
     db.close()
     engine.dispose()
+
+
+def test_arknights_repo_history_includes_retired_catalog_runs(monkeypatch) -> None:
+    engine = create_engine("sqlite://")
+    JobRun.__table__.create(bind=engine)
+    admin = SimpleNamespace(id=1, role="admin")
+    repo_key = "arknights_repo_sync"
+    retired_key = "arknights_catalog_sync"
+    monkeypatch.setattr("app.api.jobs.trigger_runs.list_job_run_logs", lambda *_args, **_kwargs: [])
+    try:
+        with sessionmaker(bind=engine)() as db:
+            repo_run = JobRun(job_key=repo_key, status="ok")
+            retired_run = JobRun(job_key=retired_key, status="ok")
+            other_run = JobRun(job_key="arknights_box_sync", status="ok")
+            db.add_all([repo_run, retired_run, other_run])
+            db.commit()
+
+            page = list_job_runs(repo_key, run_id=None, page=1, page_size=20, db=db, _=admin)
+            assert page.total == 2
+            assert {row.id for row in page.items} == {repo_run.id, retired_run.id}
+            for job_key in (repo_key, retired_key):
+                events = get_job_run_events(job_key, retired_run.id, after_id=0, limit=1, db=db, _=admin)
+                assert events.run.job_key == retired_key
+            with pytest.raises(HTTPException) as missing:
+                get_job_run_events(repo_key, other_run.id, after_id=0, limit=1, db=db, _=admin)
+            assert missing.value.status_code == 404
+            with pytest.raises(HTTPException) as retired:
+                trigger_scheduled_job(retired_key, body=None, db=db, _=admin)
+            assert retired.value.status_code == 404
+    finally:
+        engine.dispose()

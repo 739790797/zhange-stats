@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import io
+import json
 import threading
 
 import pytest
@@ -10,10 +11,12 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core import database
+from app.models.arknights import ArknightsCatalogMeta, ArknightsOperator
 from app.models.job_run import JobRun
 from app.services import upstream_repos as repos
 from app.services import job_run_progress
 from app.services.job_run_progress import create_queued_job_run, job_run_context
+from app.services.skland.arknights_catalog import CHARACTER_TABLE_REL, VERSION_REL
 
 
 @pytest.fixture
@@ -467,20 +470,36 @@ def test_fetch_failure_keeps_existing_checkout(repo_home: Path) -> None:
     assert (checkout / "payload.json").read_text(encoding="utf-8") == "old"
 
 
-def test_manual_repo_sync_reuses_queued_run_and_records_repository_result(
-    repo_home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def repo_job_db(monkeypatch: pytest.MonkeyPatch):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
     JobRun.__table__.create(engine)
+    ArknightsOperator.__table__.create(engine)
+    ArknightsCatalogMeta.__table__.create(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(database, "SessionLocal", session_factory)
     monkeypatch.setattr(job_run_progress, "SessionLocal", session_factory)
     monkeypatch.setattr(repos, "_configured_repo_sync_timeout_minutes", lambda _repo_id: 95)
+    try:
+        yield session_factory
+    finally:
+        engine.dispose()
 
+
+def _write_catalog(checkout: Path, name: str) -> None:
+    table = checkout / CHARACTER_TABLE_REL
+    table.parent.mkdir(parents=True, exist_ok=True)
+    table.write_text(
+        json.dumps({"char_fixture": {"name": name, "profession": "CASTER", "rarity": 5}}), encoding="utf-8"
+    )
+    (checkout / VERSION_REL).write_text("fixture-version", encoding="utf-8")
+
+
+def test_manual_repo_sync_reuses_queued_run_and_records_catalog_result(repo_home, repo_job_db, monkeypatch) -> None:
     timeout_values: list[float] = []
     original_sync_repo = repos.sync_repo
 
@@ -501,16 +520,24 @@ def test_manual_repo_sync_reuses_queued_run_and_records_repository_result(
 
     monkeypatch.setattr(repos, "sync_repo", record_sync_timeout)
     job_key = repos.REPO_SYNC_JOB_IDS[repos.REPO_ARKNIGHTS]
-    with session_factory() as db:
+    with repo_job_db() as db:
         queued = create_queued_job_run(db, job_key, "repository")
         run_id = queued.id
 
-    git_runner, _flags = _fake_git()
+    base_git, _flags = _fake_git()
+
+    def git_runner(args: list[str]) -> repos.GitResult:
+        result = base_git(args)
+        if args[1] == "clone":
+            _write_catalog(Path(args[-1]), "From checkout")
+        return result
+
     with job_run_context(job_key, run_id):
         repos.upstream_repo_sync_job(repos.REPO_ARKNIGHTS, git_runner=git_runner)
 
-    with session_factory() as db:
-        rows = db.scalars(select(JobRun).where(JobRun.job_key == job_key)).all()
+    with repo_job_db() as db:
+        rows = db.scalars(select(JobRun)).all()
+        operators = db.scalars(select(ArknightsOperator)).all()
 
     assert len(rows) == 1
     assert rows[0].id == run_id
@@ -520,7 +547,64 @@ def test_manual_repo_sync_reuses_queued_run_and_records_repository_result(
     assert rows[0].stats["result"]["repository"] == repos.REPO_ARKNIGHTS
     assert rows[0].stats["result"]["commit"] == "commit-one"
     assert timeout_values == [95 * 60]
-    engine.dispose()
+    assert [op.name for op in operators] == ["From checkout"]
+    assert rows[0].stats["result"]["counts"] == {"operators": 1}
+    assert rows[0].stats["result"]["source_version"] == "fixture-version"
+
+
+def test_hourly_repo_job_retries_failed_catalog_import_with_same_head(repo_home, repo_job_db) -> None:
+    checkout = repo_home / repos.REPO_ARKNIGHTS
+    (checkout / ".git").mkdir(parents=True)
+    _write_catalog(checkout, "Original")
+    local_head = remote_head = "a" * 40
+    fetched: list[str] = []
+
+    def git_runner(args: list[str]) -> repos.GitResult:
+        nonlocal local_head
+        if args[1] == "ls-remote":
+            return repos.GitResult(0, f"{remote_head}\t{args[-1]}\n", "")
+        if args[3] == "rev-parse":
+            return repos.GitResult(0, local_head, "")
+        if args[3] == "fetch":
+            fetched.append(remote_head)
+            return repos.GitResult(0, "", "")
+        if args[3] == "reset":
+            local_head = remote_head
+            _write_catalog(checkout, "Replacement")
+            return repos.GitResult(0, "", "")
+        raise AssertionError(f"unexpected git command: {args}")
+
+    def sync() -> None:
+        repos.upstream_repo_sync_job(repos.REPO_ARKNIGHTS, git_runner=git_runner, check_remote=True)
+
+    sync()
+    with repo_job_db() as db:
+        before = db.get(ArknightsCatalogMeta, 1).synced_at
+        assert db.get(ArknightsOperator, "char_fixture").name == "Original"
+        db.connection().exec_driver_sql(
+            "CREATE TRIGGER reject_catalog_insert BEFORE INSERT ON arknights_operators "
+            "BEGIN SELECT RAISE(ABORT, 'temporary catalog write failure'); END"
+        )
+        db.commit()
+
+    remote_head = "b" * 40
+    with pytest.raises(repos.RepoError, match="干员图鉴写入数据库失败"):
+        sync()
+    with repo_job_db() as db:
+        assert db.get(ArknightsCatalogMeta, 1).synced_at == before
+        assert db.get(ArknightsOperator, "char_fixture").name == "Original"
+        db.connection().exec_driver_sql("DROP TRIGGER reject_catalog_insert")
+        db.commit()
+
+    sync()
+    with repo_job_db() as db:
+        assert db.get(ArknightsOperator, "char_fixture").name == "Replacement"
+        runs = db.scalars(select(JobRun).order_by(JobRun.id)).all()
+        assert [run.status for run in runs] == ["ok", "error", "ok"]
+        assert "远端提交未变化" in runs[-1].message
+        assert "干员图鉴已更新" in runs[-1].message
+        assert runs[-1].stats["result"]["commit"] == remote_head
+    assert fetched == [remote_head]
 
 
 def test_tarkov_svg_reads_are_not_blocked_by_arknights_sync(

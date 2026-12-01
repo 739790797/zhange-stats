@@ -91,13 +91,6 @@ FEATURE_TREE: list[dict[str, Any]] = [
                         "schedule": "cron",
                     },
                     {
-                        "id": "skland.arknights.catalog_sync",
-                        "name": "游戏资源更新",
-                        "kind": "job",
-                        "job_id": "arknights_catalog_sync",
-                        "schedule": "cron",
-                    },
-                    {
                         "id": "skland.arknights.schedule_sync",
                         "name": "活动日历更新",
                         "kind": "job",
@@ -307,7 +300,6 @@ JOB_FEATURE_IDS: dict[str, str] = {
     "skland_checkin": "skland.checkin",
     "arknights_box_sync": "skland.arknights.box_sync",
     "arknights_repo_sync": "skland.arknights.repo_sync",
-    "arknights_catalog_sync": "skland.arknights.catalog_sync",
     "game_schedule_arknights_sync": "skland.arknights.schedule_sync",
     "endfield_repo_sync": "skland.endfield.repo_sync",
     "game_schedule_endfield_sync": "skland.endfield.schedule_sync",
@@ -372,8 +364,9 @@ def _iter_nodes(
 _ALL_FEATURE_IDS: list[str] = [str(n["id"]) for n, _ in _iter_nodes()]
 _ALL_FEATURE_ID_SET: set[str] = set(_ALL_FEATURE_IDS)
 _RESERVED_FEATURE_IDS: set[str] = {str(n["id"]) for n, _ in _iter_nodes() if n.get("reserved")}
-_RETIRED_ROR2_FEATURE_FLAGS = frozenset(
+_RETIRED_FEATURE_FLAGS = frozenset(
     {
+        "skland.arknights.catalog_sync",
         "guides.ror2",
         "guides.ror2.wiki_sync",
         "guides.ror2.weblate_sync",
@@ -427,7 +420,7 @@ def load_feature_flags(_db: Session | None = None) -> dict[str, bool]:
     blob = read_json("jobs") or {}
     flags = blob.get("features")
     if isinstance(flags, dict):
-        retired_flags = _RETIRED_ROR2_FEATURE_FLAGS.intersection(flags)
+        retired_flags = _RETIRED_FEATURE_FLAGS.intersection(flags)
         if retired_flags:
             flags = {key: value for key, value in flags.items() if key not in retired_flags}
             blob = {**blob, "features": flags}

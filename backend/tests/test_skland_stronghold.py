@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -12,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.skland import router
 from app.core.database import Base, _build_engine, get_db
@@ -33,6 +34,8 @@ from app.models.arknights_stronghold import (
     StrongholdVersion,
 )
 from app.models.checkin_role_pref import CheckinRolePref
+from app.models.job_run import JobRun
+from app.models.job_run_log import JobRunLog
 from app.models.member import Member
 from app.schemas.stronghold import StrongholdBattleData, StrongholdBondOut, StrongholdOperatorOut
 from app.models.skland import SklandBind
@@ -75,6 +78,8 @@ def env(request, monkeypatch, tmp_path):
             StrongholdActivity,
             StrongholdSyncTarget,
             StrongholdSyncControl,
+            JobRun,
+            JobRunLog,
         )
     ]
     from app.models.skland import SklandAttendanceRaw, SklandCheckinLog
@@ -1749,6 +1754,130 @@ def test_rate_limit_stops_site_traffic_and_invalid_auth_pauses_binding(env, monk
     for member in (1, 2, 3, 5):
         assert {slot["state"] for slot in env.get(member, "/me")["sync_status"]} == {"reauth"}
     assert attempts.count(1) >= 2
+
+
+@pytest.fixture
+def task_history(env, monkeypatch, caplog, tmp_path):
+    from app.api.jobs import trigger_runs
+    from app.core.deps import require_admin
+    from app.services import job_run_logs, job_run_progress, job_runner
+
+    factory = sessionmaker(bind=env.engine, autoflush=False)
+    for service in (stronghold_sync, job_run_logs, job_run_progress, job_runner):
+        monkeypatch.setattr(service, "SessionLocal", factory)
+    monkeypatch.setattr("app.services.job_execution_lock.get_settings", lambda: SimpleNamespace(REDIS_URL=""))
+    monkeypatch.setattr("app.services.job_execution_lock.runtime_root", lambda: tmp_path)
+    monkeypatch.setattr(stronghold_sync, "now_naive", lambda: datetime(2026, 11, 23, 21))
+    caplog.set_level(logging.INFO, logger=stronghold_sync.logger.name)
+    for member, roles in env.upstream.items():
+        roles[:] = [A] if member == 1 else []
+    env.enable()
+
+    app = FastAPI()
+    app.include_router(trigger_runs.router)
+    app.dependency_overrides[get_db] = env.app.dependency_overrides[get_db]
+    app.dependency_overrides[require_admin] = lambda: None
+    root = f"/jobs/{stronghold_sync.JOB_ID}"
+    with TestClient(app) as client:
+
+        def get(path):
+            response = client.get(root + path)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        yield SimpleNamespace(
+            runs=lambda: get("/runs"),
+            events=lambda run_id: get(f"/runs/{run_id}/events")["logs"],
+            trigger=lambda: client.post(root + "/trigger"),
+        )
+
+
+def test_scheduled_sync_records_upstream_requests_and_commits(env, task_history, monkeypatch):
+    activity = stronghold_source._ACTIVITY_ID
+    env.rows[A] = [_battle(A, season=activity, version="v1")]
+    monkeypatch.setattr(
+        stronghold_source,
+        "fetch_official_resources",
+        lambda *_: {"v1": {"versionInfo": {"activityId": activity}, "bandInfo": {"band": {"name": "战术"}}}},
+    )
+    assert env.sync(1, *A).status_code == 202
+    assert stronghold_sync.stronghold_sync_job_wrapper()
+
+    (run,) = task_history.runs()["items"]
+    assert run["status"] == "ok"
+    assert run["stats"]["category"] == "batch_sync"
+    assert run["stats"]["result"]["counts"]["failed"] == 0
+    messages = [event["message"] for event in task_history.events(run["id"])]
+    history_request = next(i for i, text in enumerate(messages) if "向森空岛发起请求 战绩 garrison/info" in text)
+    history_commit = next(i for i, text in enumerate(messages) if "战绩已提交入库" in text)
+    resource_request = next(i for i, text in enumerate(messages) if "向森空岛发起请求 版本资源" in text)
+    resource_commit = next(i for i, text in enumerate(messages) if "版本资源同步已提交入库" in text)
+    assert history_request < history_commit < resource_request < resource_commit
+    assert "新对局=1 新战绩=1" in messages[history_commit]
+    with Session(env.engine) as db:
+        assert db.scalar(select(func.count()).select_from(StrongholdRecord)) == 1
+        version = db.get(StrongholdVersion, (activity, "v1"))
+        assert version is not None and version.catalog
+
+    assert not stronghold_sync.stronghold_sync_job_wrapper()
+    assert task_history.runs()["total"] == 1
+
+
+def test_rate_limited_sync_records_warning_and_skips_idle_ticks(env, task_history, monkeypatch):
+    def rate_limited(*_args, **_kwargs):
+        raise SklandApiError("private upstream payload", code=429, retry_after="600")
+
+    monkeypatch.setattr(stronghold_source, "official_source", rate_limited)
+    assert env.sync(1, *A).status_code == 202
+    stronghold_sync.stronghold_sync_job_wrapper()
+    stronghold_sync.stronghold_sync_job_wrapper()
+
+    (run,) = task_history.runs()["items"]
+    assert run["status"] == "warning"
+    events = task_history.events(run["id"])
+    requests = [event for event in events if "向森空岛发起请求 战绩 garrison/info" in event["message"]]
+    assert len(requests) == 1
+    assert any(event["level"] == "WARNING" and "code=429" in event["message"] for event in events)
+    assert any("全局暂停" in event["message"] for event in events)
+    assert all("战绩已提交入库" not in event["message"] for event in events)
+    assert "private upstream payload" not in json.dumps(events)
+
+
+def test_manual_sync_uses_queued_run_and_does_not_log_rolled_back_writes(env, task_history, monkeypatch):
+    from app.api.jobs import trigger_runs
+    from app.services.job_runner import execute_sync_job
+    from app.services.scheduler_runtime import resolve_sync_job_handler
+
+    env.rows[A] = [_battle(A)]
+    original_store = stronghold._store_battle
+
+    def fail_after_write(*args):
+        original_store(*args)
+        raise stronghold.StrongholdError(502, "simulated failed persistence")
+
+    def run_child(job_id, run_id, *, on_finish):
+        try:
+            with Session(env.engine) as db:
+                handler = resolve_sync_job_handler(job_id, db)
+            assert execute_sync_job(job_id, handler, run_id=run_id, capture_logs=True) == (run_id, "warning")
+        finally:
+            on_finish()
+
+    monkeypatch.setattr(stronghold, "_store_battle", fail_after_write)
+    monkeypatch.setattr(trigger_runs, "launch_sync_job_process", run_child)
+    assert env.sync(1, *A).status_code == 202
+    response = task_history.trigger()
+    assert response.status_code == 200, response.text
+    run_id = response.json()["run_id"]
+
+    (run,) = task_history.runs()["items"]
+    assert run["id"] == run_id and run["status"] == "warning"
+    messages = [event["message"] for event in task_history.events(run_id)]
+    assert any("向森空岛发起请求 战绩 garrison/info" in text for text in messages)
+    assert any("战绩同步失败" in text for text in messages)
+    assert all("战绩已提交入库" not in text for text in messages)
+    with Session(env.engine) as db:
+        assert db.scalar(select(func.count()).select_from(StrongholdRecord)) == 0
 
 
 def test_missing_game_data_repo_uses_known_activity(env, monkeypatch):

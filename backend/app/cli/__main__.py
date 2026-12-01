@@ -50,6 +50,8 @@ def _configure_logging(*, json_events: bool) -> None:
     root.setLevel(logging.INFO)
     logging.getLogger("app").setLevel(logging.INFO)
     logging.getLogger("zhange").setLevel(logging.INFO)
+    # Transport INFO logs contain full upstream URLs, including role identifiers.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _parser() -> argparse.ArgumentParser:

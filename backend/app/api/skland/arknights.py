@@ -37,7 +37,6 @@ from app.services.skland.arknights_catalog import (
     ArknightsCatalogError,
     ensure_catalog,
     get_catalog_meta,
-    list_operators,
     sync_from_upstream,
 )
 from app.services.skland.checkin import (
@@ -152,7 +151,7 @@ def skland_arknights_catalog(
     """干员图鉴（可招募干员全集）。空库时自动从上游同步一次。"""
     _ = user
     try:
-        ensure_catalog(db)
+        catalog = ensure_catalog(db)
     except ArknightsCatalogError as exc:
         not_synced = upstream_repo_not_synced_http_error(exc)
         if not_synced is not None:
@@ -167,7 +166,7 @@ def skland_arknights_catalog(
             profession_label=op.profession_label,
             avatar_url=op.avatar_url,
         )
-        for op in list_operators(db)
+        for op in catalog
     ]
     meta = get_catalog_meta(db)
     return ArknightsCatalogOut(

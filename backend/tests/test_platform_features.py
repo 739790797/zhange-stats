@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.core.file_config import write_json
+from app.core.file_config import read_json, write_json
 from app.services import platform_features as pf
 
 
@@ -95,3 +95,21 @@ def test_feature_tree_exposes_each_repository_timeout(monkeypatch) -> None:
 
     collect(tree)
     assert {job_id: by_job[job_id]["timeout_minutes"] for job_id in timeout_values} == timeout_values
+
+
+def test_arknights_repo_feature_controls_merged_task_and_drops_old_flag() -> None:
+    _store({"skland.arknights.catalog_sync": True, "skland.arknights.repo_sync": False})
+
+    flags = pf.load_feature_flags()
+    tree = pf.build_feature_tree(None)
+    skland = next(node for node in tree if node["id"] == "skland")
+    arknights = next(node for node in skland["children"] if node["id"] == "skland.arknights")
+
+    assert {node["job_id"] for node in arknights["children"]} == {
+        "arknights_repo_sync",
+        "arknights_box_sync",
+        "arknights_stronghold_sync",
+        "game_schedule_arknights_sync",
+    }
+    assert pf.is_feature_enabled_from_flags(flags, "skland.arknights.repo_sync") is False
+    assert read_json("jobs")["features"] == {"skland.arknights.repo_sync": False}

@@ -31,6 +31,7 @@ JOB_CATALOG: list[dict[str, Any]] = [
     },
     {
         "id": "arknights_stronghold_sync",
+        "sync_category": SYNC_JOB_CATEGORIES["arknights_stronghold_sync"],
         "name": "卫戍协议战绩同步",
         "description": "按角色增量保存森空岛卫戍战绩并更新版本资源",
         "kind": "interval",
@@ -43,14 +44,6 @@ JOB_CATALOG: list[dict[str, Any]] = [
         "description": "按绑定用户同步森空岛干员练度快照（技能 / 模组等）",
         "kind": "cron",
         "platform": "arknights_box",
-    },
-    {
-        "id": "arknights_catalog_sync",
-        "sync_category": SYNC_JOB_CATEGORIES["arknights_catalog_sync"],
-        "name": "游戏资源更新",
-        "description": "从本地 ArknightsGameResource 克隆投影 character_table",
-        "kind": "cron",
-        "platform": "arknights_catalog",
     },
     {
         "id": "game_schedule_arknights_sync",
@@ -88,7 +81,7 @@ JOB_CATALOG: list[dict[str, Any]] = [
         "id": "arknights_repo_sync",
         "sync_category": SYNC_JOB_CATEGORIES["arknights_repo_sync"],
         "name": "外部仓库更新",
-        "description": "定期检查 ArknightsGameResource 的默认分支，有新提交时同步本地资源仓",
+        "description": "检查并同步 ArknightsGameResource，按本地资源变化更新干员图鉴",
         "kind": "interval",
         "platform": "arknights_repo",
     },

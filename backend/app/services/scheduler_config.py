@@ -17,6 +17,7 @@ from app.services.upstream_repos import (
 
 SCHEDULER_CONFIG_KEY = "scheduler_jobs"
 STRONGHOLD_SYNC_JOB_ID = "arknights_stronghold_sync"
+RETIRED_ARKNIGHTS_CATALOG_JOB_ID = "arknights_catalog_sync"
 
 JOB_IDS = (
     "steam_presence",
@@ -24,7 +25,6 @@ JOB_IDS = (
     "skland_checkin",
     "arknights_box_sync",
     STRONGHOLD_SYNC_JOB_ID,
-    "arknights_catalog_sync",
     "game_schedule_arknights_sync",
     "game_schedule_endfield_sync",
     "taygedo_checkin",
@@ -38,7 +38,9 @@ JOB_IDS = (
 )
 
 UPSTREAM_REPO_JOB_IDS = tuple(REPO_SYNC_JOB_IDS.values())
-_RETIRED_ROR2_SCHEDULER_KEYS = frozenset({"ror2_wiki_sync", "ror2_weblate_sync", "ror2_lang_sync"})
+_RETIRED_SCHEDULER_KEYS = frozenset(
+    {"ror2_wiki_sync", "ror2_weblate_sync", "ror2_lang_sync", RETIRED_ARKNIGHTS_CATALOG_JOB_ID}
+)
 
 ARKNIGHTS_REPO_JOB_ID = REPO_SYNC_JOB_IDS[REPO_ARKNIGHTS]
 INTERVAL_JOB_IDS = frozenset({"steam_presence", STRONGHOLD_SYNC_JOB_ID, ARKNIGHTS_REPO_JOB_ID})
@@ -84,7 +86,6 @@ def _code_defaults() -> dict[str, dict[str, Any]]:
             "activity_ids": [],
         },
         "arknights_box_sync": {"enabled": True, "hour": 0, "minute": 20},
-        "arknights_catalog_sync": {"enabled": True, "hour": 4, "minute": 0},
         "game_schedule_arknights_sync": {"enabled": True, "hour": 5, "minute": 0},
         "game_schedule_endfield_sync": {"enabled": True, "hour": 5, "minute": 0},
         **{
@@ -168,11 +169,11 @@ def load_scheduler_config(_db: Session | None = None) -> dict[str, dict[str, Any
     scheduler = blob.get("scheduler")
     retired_settings = False
     if isinstance(scheduler, dict):
-        cleaned_scheduler = {key: value for key, value in scheduler.items() if key not in _RETIRED_ROR2_SCHEDULER_KEYS}
+        cleaned_scheduler = {key: value for key, value in scheduler.items() if key not in _RETIRED_SCHEDULER_KEYS}
         if len(cleaned_scheduler) != len(scheduler):
             blob = {**blob, "scheduler": cleaned_scheduler}
             retired_settings = True
-    cleaned_blob = {key: value for key, value in blob.items() if key not in _RETIRED_ROR2_SCHEDULER_KEYS}
+    cleaned_blob = {key: value for key, value in blob.items() if key not in _RETIRED_SCHEDULER_KEYS}
     if len(cleaned_blob) != len(blob):
         blob = cleaned_blob
         retired_settings = True

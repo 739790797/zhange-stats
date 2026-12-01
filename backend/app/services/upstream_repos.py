@@ -573,27 +573,49 @@ def upstream_repo_sync_job(repo_id: str, *, git_runner=None, check_remote: bool 
         timeout_seconds=timeout_minutes * 60,
         check_remote=check_remote,
     )
+    commit = str(row["commit"] or "")
+    repo_stats = {"repo_id": repo_id, "commit": commit, "timeout_minutes": timeout_minutes}
+    catalog = None
+    if row["ok"] and repo_id == REPO_ARKNIGHTS:
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from app.services.skland.arknights_catalog import ArknightsCatalogError, refresh_catalog
+
+        write_job_run(
+            run_id,
+            job_key,
+            message="正在校验干员图鉴",
+            stats={"phase": "persist", **repo_stats},
+        )
+        try:
+            with SessionLocal() as db:
+                catalog = refresh_catalog(db)
+        except ArknightsCatalogError as exc:
+            row = {**row, "ok": False, "error": f"干员图鉴更新失败：{exc.message}"}
+        except SQLAlchemyError as exc:
+            logger.error("arknights catalog database write failed: %s", type(exc).__name__)
+            row = {**row, "ok": False, "error": "干员图鉴写入数据库失败"}
+
     if row["ok"]:
-        commit = str(row["commit"] or "")
         if row.get("updated") is False:
             summary = f"远端提交未变化（{commit[:12]}）"
         else:
             summary = f"仓库已同步到 {commit[:12]}" if commit else "仓库已同步"
+        result: dict[str, object] = {"repository": repo_id, "commit": commit}
+        if catalog is not None:
+            count = catalog["operator_count"]
+            summary += f"，干员图鉴已更新（{count} 名）" if catalog["updated"] else "，干员图鉴无需更新"
+            result["counts"] = {"operators": count}
+            result["source_version"] = catalog["source_version"]
         write_job_run(
             run_id,
             job_key,
             status="ok",
             message=summary,
-            stats={
-                "phase": "done",
-                "repo_id": repo_id,
-                "commit": commit,
-                "timeout_minutes": timeout_minutes,
-                "result": {"summary": summary, "repository": repo_id, "commit": commit},
-            },
+            stats={"phase": "done", **repo_stats, "result": {**result, "summary": summary}},
             finished=True,
         )
-        logger.info("upstream repo sync: %s %s", repo_id, commit[:12])
+        logger.info("upstream repo sync: %s %s", repo_id, summary)
         return
 
     error = str(row["error"] or "git 失败")
@@ -604,14 +626,8 @@ def upstream_repo_sync_job(repo_id: str, *, git_runner=None, check_remote: bool 
         message=f"{repo_id}: {error}",
         stats={
             "phase": "error",
-            "repo_id": repo_id,
-            "commit": str(row["commit"] or ""),
-            "timeout_minutes": timeout_minutes,
-            "result": {
-                "repository": repo_id,
-                "commit": str(row["commit"] or ""),
-                "summary": f"同步失败：{error}",
-            },
+            **repo_stats,
+            "result": {"repository": repo_id, "commit": commit, "summary": f"同步失败：{error}"},
         },
         finished=True,
     )

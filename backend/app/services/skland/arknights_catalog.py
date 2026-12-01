@@ -11,9 +11,18 @@ from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
 from app.models.arknights import ArknightsCatalogMeta, ArknightsOperator
+from app.services.job_execution_lock import JobExecutionBusy, JobExecutionLockUnavailable, job_execution_lock
 from app.services.skland.arknights_assets import asset_url
 from app.services.skland.client import PROFESSION_CN
-from app.services.upstream_repos import REPO_ARKNIGHTS, RepoError, ensure_repo, read_repo_text
+from app.services.upstream_repos import (
+    REPO_ARKNIGHTS,
+    REPO_SYNC_JOB_IDS,
+    RepoError,
+    RepoFileNotFound,
+    ensure_repo,
+    read_repo_text,
+    repo_read_lock,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +31,7 @@ VERSION_REL = "version"
 
 OPERATOR_PROFESSIONS = set(PROFESSION_CN.keys())
 META_ROW_ID = 1
+SOURCE_NOTE_PREFIX = "yuanyan3060/ArknightsGameResource character_table sha256:"
 
 
 class ArknightsCatalogError(Exception):
@@ -107,32 +117,56 @@ def list_operators(db: Session) -> list[ArknightsOperator]:
 
 
 def ensure_catalog(db: Session) -> list[ArknightsOperator]:
-    """图鉴为空时自动同步一次。"""
-    if operator_count(db) == 0:
-        sync_from_upstream(db)
+    """图鉴为空时从本地资源仓补建一次。"""
+    operators = list_operators(db)
+    if operators:
+        return operators
+    sync_from_upstream(db, force=False)
     return list_operators(db)
 
 
-def sync_from_upstream(db: Session) -> dict[str, Any]:
-    """从本地 ArknightsGameResource 克隆读取 character_table 并全量替换图鉴。"""
-    logger.info("syncing arknights character_table from local clone")
+def sync_from_upstream(db: Session, *, force: bool = True) -> dict[str, Any]:
+    """兼容直接从本地仓库入库的调用，与外部仓库更新共用执行锁。"""
     try:
-        ensure_repo(REPO_ARKNIGHTS)
-        raw = read_repo_text(REPO_ARKNIGHTS, CHARACTER_TABLE_REL)
+        with job_execution_lock(REPO_SYNC_JOB_IDS[REPO_ARKNIGHTS]):
+            return refresh_catalog(db, force=force)
+    except (JobExecutionBusy, JobExecutionLockUnavailable) as exc:
+        raise ArknightsCatalogError(str(exc)) from exc
+
+
+def refresh_catalog(db: Session, *, force: bool = False) -> dict[str, Any]:
+    """在外部仓库任务的执行锁内，校验本地资源并按需替换图鉴。"""
+    try:
+        with repo_read_lock(REPO_ARKNIGHTS):
+            ensure_repo(REPO_ARKNIGHTS)
+            raw = read_repo_text(REPO_ARKNIGHTS, CHARACTER_TABLE_REL)
+            try:
+                version = read_repo_text(REPO_ARKNIGHTS, VERSION_REL).strip()
+            except RepoFileNotFound:
+                version = ""
     except RepoError as exc:
         raise ArknightsCatalogError(exc.message) from exc
+    except (OSError, UnicodeError) as exc:
+        raise ArknightsCatalogError("读取本地明日方舟资源失败") from exc
+
+    fingerprint = hashlib.sha256(f"{raw}\0{version}".encode("utf-8")).hexdigest()
+    source_note = f"{SOURCE_NOTE_PREFIX}{fingerprint}"
+    # 兼容调用可能已打开读事务，用当前读取得最新元数据。
+    meta = db.get(ArknightsCatalogMeta, META_ROW_ID, with_for_update=True)
+    if not force and meta and meta.note == source_note and operator_count(db) == meta.operator_count > 0:
+        return _catalog_result(meta, updated=False)
+
+    logger.info("syncing arknights character_table from local clone")
     try:
         table = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise ArknightsCatalogError("character_table.json 解析失败") from exc
     if not isinstance(table, dict):
         raise ArknightsCatalogError("character_table.json 格式无效")
-
-    version = ""
-    try:
-        version = read_repo_text(REPO_ARKNIGHTS, VERSION_REL).strip()
-    except RepoError:
-        logger.warning("arknights game resource version file missing")
+    if len(version) > 64:
+        raise ArknightsCatalogError("明日方舟资源版本格式无效")
+    if not version:
+        logger.warning("arknights game resource version file missing or empty")
 
     rows = parse_character_table(table)
     if not rows:
@@ -154,70 +188,24 @@ def sync_from_upstream(db: Session) -> dict[str, Any]:
             )
         )
 
-    meta = get_catalog_meta(db)
     if meta is None:
         meta = ArknightsCatalogMeta(id=META_ROW_ID)
         db.add(meta)
     meta.source_version = version or None
     meta.operator_count = len(rows)
     meta.synced_at = now
-    meta.note = "yuanyan3060/ArknightsGameResource character_table"
+    meta.note = source_note
+    result = _catalog_result(meta, updated=True)
     db.commit()
 
     logger.info("arknights catalog synced: %s operators, version=%s", len(rows), version)
+    return result
+
+
+def _catalog_result(meta: ArknightsCatalogMeta, *, updated: bool) -> dict[str, Any]:
     return {
-        "operator_count": len(rows),
-        "source_version": version or None,
-        "synced_at": now.isoformat() if now else None,
+        "operator_count": meta.operator_count,
+        "source_version": meta.source_version,
+        "synced_at": meta.synced_at.isoformat() if meta.synced_at else None,
+        "updated": updated,
     }
-
-
-CATALOG_JOB_KEY = "arknights_catalog_sync"
-
-
-def catalog_sync_job_wrapper() -> None:
-    """定时从 ArknightsGameResource 同步干员图鉴。"""
-    from app.core.database import SessionLocal
-    from app.services.job_runs_prune import fail_job_run
-    from app.services.job_run_progress import create_or_reuse_job_run, versioned_job_stats
-
-    db = SessionLocal()
-    job = create_or_reuse_job_run(
-        db,
-        CATALOG_JOB_KEY,
-        message="正在同步游戏资源",
-        stats={"phase": "start"},
-    )
-    db.commit()
-    run_id = job.id
-    try:
-        result = sync_from_upstream(db)
-        job.status = "ok"
-        job.message = json.dumps(
-            {
-                "operator_count": result.get("operator_count"),
-                "source_version": result.get("source_version"),
-            },
-            ensure_ascii=False,
-        )
-        job.stats = versioned_job_stats(
-            CATALOG_JOB_KEY,
-            status="ok",
-            stats={
-                "phase": "done",
-                "operator_count": result.get("operator_count"),
-                "source_version": result.get("source_version"),
-                "result": {
-                    "summary": "游戏资源已更新",
-                    "counts": {"operators": result.get("operator_count")},
-                },
-            },
-            message="游戏资源已更新",
-        )
-        job.finished_at = now_naive()
-        db.commit()
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("arknights catalog sync job failed")
-        fail_job_run(db, run_id, str(exc))
-    finally:
-        db.close()

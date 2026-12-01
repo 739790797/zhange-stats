@@ -18,11 +18,11 @@ SYNC_JOB_CATEGORIES: dict[str, str] = {
     "arknights_repo_sync": "repository",
     "tarkov_overlay_repo_sync": "repository",
     "tarkov_svg_repo_sync": "repository",
-    "arknights_catalog_sync": "data_pipeline",
     "game_schedule_arknights_sync": "data_pipeline",
     "game_schedule_endfield_sync": "data_pipeline",
     "tarkov_full_sync": "data_pipeline",
     "arknights_box_sync": "batch_sync",
+    "arknights_stronghold_sync": "batch_sync",
     "texteller_model_sync": "asset_sync",
 }
 

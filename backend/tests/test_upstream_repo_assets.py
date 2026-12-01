@@ -12,6 +12,7 @@ import app.models  # noqa: F401
 from app.api.guides.tarkov import tarkov_map_svg
 from app.api.skland.arknights import skland_arknights_asset
 from app.core.database import Base
+from app.models.arknights import ArknightsOperator
 from app.services import upstream_repos
 from app.services.skland import arknights_assets, arknights_catalog
 
@@ -23,7 +24,8 @@ def _local_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo_id: str) -
     return root
 
 
-def test_arknights_catalog_reads_local_files(tmp_path: Path, monkeypatch) -> None:
+@pytest.fixture
+def local_arknights_catalog(tmp_path, monkeypatch):
     root = _local_repo(tmp_path, monkeypatch, upstream_repos.REPO_ARKNIGHTS)
     table_path = root / arknights_catalog.CHARACTER_TABLE_REL
     table_path.parent.mkdir(parents=True)
@@ -44,18 +46,65 @@ def test_arknights_catalog_reads_local_files(tmp_path: Path, monkeypatch) -> Non
 
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
-    db = sessionmaker(bind=engine, autoflush=False)()
     try:
-        result = arknights_catalog.sync_from_upstream(db)
-        operators = arknights_catalog.list_operators(db)
+        with sessionmaker(bind=engine, autoflush=False)() as db:
+            yield root, db
     finally:
-        db.close()
         engine.dispose()
+
+
+def test_arknights_catalog_reads_local_files(local_arknights_catalog) -> None:
+    _root, db = local_arknights_catalog
+    result = arknights_catalog.sync_from_upstream(db)
+    operators = arknights_catalog.list_operators(db)
 
     assert result["source_version"] == "fixture-version"
     assert result["operator_count"] == 1
     assert operators[0].name == "Fixture"
     assert operators[0].avatar_url == "/api/skland/arknights/assets/avatar/char_fixture.png"
+
+
+def test_arknights_catalog_preserves_sync_time_when_resources_are_unchanged(local_arknights_catalog) -> None:
+    root, db = local_arknights_catalog
+    first = arknights_catalog.refresh_catalog(db)
+    assert first["updated"] is True
+
+    unchanged = arknights_catalog.refresh_catalog(db)
+    assert unchanged == {**first, "updated": False}
+    assert arknights_catalog.get_catalog_meta(db).synced_at.isoformat() == first["synced_at"]
+
+    (root / arknights_catalog.VERSION_REL).write_text("new-version", encoding="utf-8")
+    changed = arknights_catalog.refresh_catalog(db)
+    assert changed["updated"] is True
+    assert changed["source_version"] == "new-version"
+
+
+@pytest.mark.parametrize("existing", ["legacy_metadata", "empty_operators"])
+def test_arknights_catalog_repairs_old_or_missing_projection(local_arknights_catalog, existing) -> None:
+    _root, db = local_arknights_catalog
+    arknights_catalog.refresh_catalog(db)
+    if existing == "legacy_metadata":
+        meta = arknights_catalog.get_catalog_meta(db)
+        meta.note = "yuanyan3060/ArknightsGameResource character_table"
+        db.get(ArknightsOperator, "char_fixture").name = "Old projection"
+    else:
+        db.query(ArknightsOperator).delete()
+    db.commit()
+
+    assert arknights_catalog.refresh_catalog(db)["updated"] is True
+    assert [op.name for op in arknights_catalog.list_operators(db)] == ["Fixture"]
+
+
+def test_arknights_catalog_keeps_previous_projection_when_local_json_is_invalid(local_arknights_catalog) -> None:
+    root, db = local_arknights_catalog
+    first = arknights_catalog.refresh_catalog(db)
+    (root / arknights_catalog.CHARACTER_TABLE_REL).write_text("{", encoding="utf-8")
+
+    with pytest.raises(arknights_catalog.ArknightsCatalogError, match="character_table.json 解析失败"):
+        arknights_catalog.refresh_catalog(db)
+
+    assert [op.name for op in arknights_catalog.ensure_catalog(db)] == ["Fixture"]
+    assert arknights_catalog.get_catalog_meta(db).synced_at.isoformat() == first["synced_at"]
 
 
 @pytest.mark.parametrize(("kind", "filename"), [("avatar", "char_fixture.png"), ("skin", "char_fixture_2b.png")])

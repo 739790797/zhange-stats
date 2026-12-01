@@ -17,14 +17,13 @@ from app.core.database import Base
 from app.core.timeutil import now_naive
 from app.models.job_run import JobRun
 from app.models.job_run_log import JobRunLog
-from app.services import job_run_logs, job_runner
+from app.services import job_run_logs, job_runner, scheduler_runtime
 from app.services.job_execution_lock import (
     JobExecutionBusy,
     JobExecutionLockUnavailable,
     job_execution_lock,
 )
 from app.services.job_run_progress import SYNC_JOB_CATEGORIES
-from app.services.scheduler_runtime import SYSTEM_CRON_HANDLERS
 
 
 def _job_db(monkeypatch, tmp_path):
@@ -49,10 +48,14 @@ def test_cli_dispatches_each_registered_sync_job(monkeypatch) -> None:
     executed: list[tuple[str, int | None, bool]] = []
     monkeypatch.setattr(cli, "_configure_logging", lambda **_kwargs: None)
     monkeypatch.setattr("app.core.database.SessionLocal", lambda: SimpleNamespace(close=lambda: None))
-    monkeypatch.setattr(
-        "app.services.scheduler_runtime.resolve_sync_job_handler",
-        lambda job_id, _db: resolved.append(job_id) or (lambda: None),
-    )
+    resolve_handler = scheduler_runtime.resolve_sync_job_handler
+
+    def resolve(job_id, db):
+        resolved.append(job_id)
+        return resolve_handler(job_id, db)
+
+    monkeypatch.setattr(scheduler_runtime, "_job_feature_allowed", lambda *_: True)
+    monkeypatch.setattr(scheduler_runtime, "resolve_sync_job_handler", resolve)
     monkeypatch.setattr(
         "app.services.job_runner.execute_sync_job",
         lambda job_id, _handler, *, run_id, capture_logs: (
@@ -60,8 +63,7 @@ def test_cli_dispatches_each_registered_sync_job(monkeypatch) -> None:
         ),
     )
 
-    assert len(SYNC_JOB_CATEGORIES) == 10
-    assert set(SYNC_JOB_CATEGORIES) <= set(SYSTEM_CRON_HANDLERS)
+    assert scheduler_runtime.STRONGHOLD_SYNC_JOB_ID in SYNC_JOB_CATEGORIES
     for job_id in SYNC_JOB_CATEGORIES:
         assert cli.main(["run-job", job_id]) == 0
 

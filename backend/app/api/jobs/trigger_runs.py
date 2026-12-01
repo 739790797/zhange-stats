@@ -35,7 +35,7 @@ from app.services.job_run_progress import (
 )
 from app.services.job_process_supervisor import launch_sync_job_process
 from app.services.job_run_logs import list_job_run_logs
-from app.services.scheduler_config import JOB_IDS
+from app.services.scheduler_config import ARKNIGHTS_REPO_JOB_ID, JOB_IDS, RETIRED_ARKNIGHTS_CATALOG_JOB_ID
 from app.services.scheduler_runtime import (
     CHECKIN_JOB_IDS,
     release_manual_trigger,
@@ -250,6 +250,15 @@ def trigger_scheduled_job(
     )
 
 
+def _job_history_keys(job_id: str) -> tuple[str, ...]:
+    # 保留旧任务的查询入口，并在合并后的任务中展示这些执行记录。
+    if job_id == ARKNIGHTS_REPO_JOB_ID:
+        return job_id, RETIRED_ARKNIGHTS_CATALOG_JOB_ID
+    if job_id not in _KNOWN_JOB_IDS and job_id not in JOB_IDS and job_id != RETIRED_ARKNIGHTS_CATALOG_JOB_ID:
+        raise HTTPException(status_code=404, detail="未知任务")
+    return (job_id,)
+
+
 @router.get("/jobs/{job_id}/runs", response_model=JobRunsPageOut)
 def list_job_runs(
     job_id: str,
@@ -259,13 +268,11 @@ def list_job_runs(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ) -> JobRunsPageOut:
-    if job_id not in _KNOWN_JOB_IDS and job_id not in JOB_IDS:
-        raise HTTPException(status_code=404, detail="未知任务")
-
-    query = db.query(JobRun).filter(JobRun.job_key == job_id)
+    job_filter = JobRun.job_key.in_(_job_history_keys(job_id))
+    query = db.query(JobRun).filter(job_filter)
     if run_id is not None:
         query = query.filter(JobRun.id == run_id)
-    total = db.query(func.count(JobRun.id)).filter(JobRun.job_key == job_id)
+    total = db.query(func.count(JobRun.id)).filter(job_filter)
     if run_id is not None:
         total = total.filter(JobRun.id == run_id)
     total_count = total.scalar() or 0
@@ -293,10 +300,9 @@ def get_job_run_events(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ) -> JobRunEventsOut:
-    if job_id not in _KNOWN_JOB_IDS and job_id not in JOB_IDS:
-        raise HTTPException(status_code=404, detail="未知任务")
+    history_keys = _job_history_keys(job_id)
     run = db.get(JobRun, run_id)
-    if run is None or run.job_key != job_id:
+    if run is None or run.job_key not in history_keys:
         raise HTTPException(status_code=404, detail="执行记录不存在")
     rows = list_job_run_logs(run_id, after_id=after_id, limit=limit + 1)
     has_more = len(rows) > limit

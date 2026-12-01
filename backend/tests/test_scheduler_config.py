@@ -32,6 +32,24 @@ def test_arknights_repo_uses_interval_on_existing_daily_config(monkeypatch) -> N
     assert (jobs["endfield_repo_sync"]["hour"], jobs["endfield_repo_sync"]["minute"]) == (3, 50)
 
 
+def test_merged_arknights_repo_keeps_existing_schedule_and_drops_old_cron(monkeypatch) -> None:
+    config = {
+        "scheduler": {
+            "arknights_repo_sync": {"interval_minutes": 45, "timeout_minutes": 90},
+            "arknights_catalog_sync": {"hour": 7, "minute": 30},
+        },
+    }
+    written = {}
+    monkeypatch.setattr(scheduler_config, "read_json", lambda _name: config)
+    monkeypatch.setattr(scheduler_config, "write_json", lambda _name, value: written.update(value))
+
+    loaded = scheduler_config.load_scheduler_config()
+
+    assert loaded["arknights_repo_sync"] == {"enabled": True, "interval_minutes": 45, "timeout_minutes": 90}
+    assert "arknights_catalog_sync" not in loaded
+    assert written["scheduler"] == {"arknights_repo_sync": config["scheduler"]["arknights_repo_sync"]}
+
+
 def test_git_repo_sync_timeout_can_be_configured_per_job(monkeypatch) -> None:
     monkeypatch.setattr(
         scheduler_config,
