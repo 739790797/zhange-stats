@@ -375,6 +375,7 @@ def test_changelog_is_collected_by_resource_discovery_and_read_without_binding(e
             "kind": "modified",
             "fields": [{"field": "initial_hp", "before": 24, "after": 18}],
             "icon_url": "https://web.hycdn.cn/arknights/game/assets/auto_chess/band_icon/band_a.png",
+            "description": None,
             "avatar_char_id": None,
             "trait_owners": None,
             "shop_level": None,

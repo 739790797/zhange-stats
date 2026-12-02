@@ -22,7 +22,7 @@ from app.services.skland.stronghold_changelog_snapshot import PHASES, SNAPSHOT_V
 logger = logging.getLogger(__name__)
 HISTORY_KEY = "changelog_snapshots"
 GROUPS = ("strategy", "bond", "item", "operator")
-KIND_ORDER = {"added": 0, "removed": 1, "modified": 2}
+KIND_ORDER = {"added": 0, "modified": 1, "removed": 2}
 _PHASE_LABELS = {"normal": "普通", "elite": "精锐"}
 _PRIMARY_FIELDS = {"名称": 0, "效果说明": 1}
 
@@ -58,6 +58,70 @@ def _card(key: str, old: dict, new: dict) -> dict:
         "icon_url": current.get("icon_url"),
         "fields": [field for field in details if field["label"] != "名称" or old and new],
     }
+
+
+def _substitute_icons(old: dict, new: dict, fields: list[dict], kind: str) -> dict[str, dict[str, list[str]]]:
+    old_icons, new_icons = old.get("field_icons", {}), new.get("field_icons", {})
+    result = {}
+    for field in fields:
+        label = field["label"]
+        if not label.startswith("替补"):
+            continue
+        icons = {
+            "before": old_icons.get(label, []) if kind != "added" else [],
+            "after": new_icons.get(label, []) if kind != "removed" else [],
+        }
+        if icons["before"] or icons["after"]:
+            result[label] = icons
+    return result
+
+
+def separate_substitute_fields(raw_sections: dict) -> dict:
+    sections = {**raw_sections}
+    other_by_id = {card["item_id"]: {**card} for card in sections.get("other", [])}
+    operators = []
+    for card in sections.get("operator", []):
+        substitute_fields = [field for field in card.get("fields", []) if field["label"].startswith("替补")]
+        if not substitute_fields:
+            operators.append(card)
+            continue
+
+        fields = [field for field in card.get("fields", []) if not field["label"].startswith("替补")]
+        icons = card.get("field_icons") or {}
+        substitute_labels = {field["label"] for field in substitute_fields}
+        operator = {
+            **card,
+            "fields": fields,
+            "field_icons": {label: value for label, value in icons.items() if label not in substitute_labels},
+        }
+        phase_changed = any(
+            phase.get("traits_changed")
+            or phase.get("fields")
+            or any(bond.get("kind") != "retained" for bond in phase.get("bonds", []))
+            for phase in card.get("phases", [])
+        )
+        if card["kind"] != "modified" or fields or phase_changed:
+            operators.append(operator)
+
+        other = other_by_id.get(card["item_id"], {})
+        existing_fields = {field["label"]: field for field in other.get("fields", [])}
+        existing_fields.update({field["label"]: field for field in substitute_fields})
+        existing_icons = other.get("field_icons", {})
+        other_by_id[card["item_id"]] = {
+            **other,
+            "item_id": card["item_id"],
+            "name": card["name"],
+            "kind": card["kind"],
+            "fields": list(existing_fields.values()),
+            "field_icons": {
+                **existing_icons,
+                **{label: value for label, value in icons.items() if label in substitute_labels},
+            },
+        }
+
+    sections["operator"] = operators
+    sections["other"] = list(other_by_id.values())
+    return sections
 
 
 def _ids(phase: dict) -> set[str]:
@@ -107,15 +171,18 @@ def _member_roster(old: dict, new: dict, before: dict, after: dict) -> list[dict
     result = []
     for operator_id in old.keys() | new.keys():
         left, right = old.get(operator_id, set()), new.get(operator_id, set())
-        operator = (after if right else before)["operator"][operator_id]
-        result.append(
-            {
-                **_member_identity(operator_id, operator),
-                "phase": _phase_label(right or left),
-                "added_phase": _phase_label(right - left),
-                "removed_phase": _phase_label(left - right),
-            }
-        )
+        old_operator = before["operator"].get(operator_id) if left else None
+        new_operator = after["operator"].get(operator_id) if right else None
+        operator = new_operator or old_operator
+        member = {
+            **_member_identity(operator_id, operator),
+            "phase": _phase_label(right or left),
+            "added_phase": _phase_label(right - left),
+            "removed_phase": _phase_label(left - right),
+        }
+        if old_operator and new_operator and old_operator["shop_level"] != new_operator["shop_level"]:
+            member["previous_shop_level"] = old_operator["shop_level"]
+        result.append(member)
     return sorted(result, key=lambda member: (member["shop_level"], member["operator_id"]))
 
 
@@ -124,7 +191,7 @@ def _compatible_snapshots(before: dict, after: dict) -> bool:
 
 
 def archived_bond_rosters(before: dict, after: dict, bond_ids: set[str]) -> dict[str, list[dict]]:
-    if not _compatible_snapshots(before, after):
+    if not bond_ids or not _compatible_snapshots(before, after):
         return {}
     left, right = _membership(before), _membership(after)
     return {
@@ -223,7 +290,12 @@ def compare_changelog_snapshots(before: dict, after: dict) -> StrongholdChangelo
                 changed = bool(card["fields"])
             elif group == "operator":
                 phases = _operator_phases(old.get("phases", {}), new.get("phases", {}), before, after)
-                card.update(char_id=(new or old)["char_id"], shop_level=(new or old)["shop_level"], phases=phases)
+                card.update(
+                    char_id=(new or old)["char_id"],
+                    shop_level=(new or old)["shop_level"],
+                    phases=phases,
+                    field_icons=_substitute_icons(old, new, card["fields"], card["kind"]),
+                )
                 changed |= any(
                     phase["traits_changed"]
                     or phase["fields"]
@@ -235,9 +307,10 @@ def compare_changelog_snapshots(before: dict, after: dict) -> StrongholdChangelo
                     card["roster"] = _member_roster(members_before[key], members_after[key], before, after)
                 cards.append(card)
         sections[group] = sorted(
-            cards, key=lambda row: (row.get("shop_level", 0), KIND_ORDER[row["kind"]], row["item_id"])
+            cards, key=lambda row: (KIND_ORDER[row["kind"]], row.get("shop_level", 0), row["item_id"])
         )
-    return StrongholdChangelogSectionsOut.model_validate(sections)
+    sections["other"] = []
+    return StrongholdChangelogSectionsOut.model_validate(separate_substitute_fields(sections))
 
 
 # The original API remains readable to clients that do not yet support sections.

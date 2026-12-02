@@ -12597,6 +12597,11 @@ export interface components {
             icon_url?: string | null;
             /** Fields */
             fields?: components["schemas"]["StrongholdChangelogDetailOut"][];
+            /**
+             * Description
+             * @description The new effect text, or the prior text on removal.
+             */
+            description?: string | null;
             /** Members */
             members?: components["schemas"]["StrongholdChangelogBondMemberOut"][];
             /**
@@ -12624,6 +12629,11 @@ export interface components {
             added_phase?: ("normal" | "elite" | "both") | null;
             /** Removed Phase */
             removed_phase?: ("normal" | "elite" | "both") | null;
+            /**
+             * Previous Shop Level
+             * @description Prior shop level when the operator moved levels within the same bond.
+             */
+            previous_shop_level?: number | null;
         };
         /** StrongholdChangelogBondTagOut */
         StrongholdChangelogBondTagOut: {
@@ -12638,6 +12648,11 @@ export interface components {
              * @enum {string}
              */
             kind: "added" | "removed" | "retained";
+            /**
+             * Description
+             * @description The archived effect text for this membership.
+             */
+            description?: string | null;
         };
         /** StrongholdChangelogCardOut */
         StrongholdChangelogCardOut: {
@@ -12675,6 +12690,11 @@ export interface components {
             fields: components["schemas"]["StrongholdChangelogFieldOut"][];
             /** Icon Url */
             icon_url?: string | null;
+            /**
+             * Description
+             * @description Archived effect text for a bond, when available.
+             */
+            description?: string | null;
             /** Avatar Char Id */
             avatar_char_id?: string | null;
             trait_owners?: components["schemas"]["StrongholdChangelogTraitOwnersOut"] | null;
@@ -12702,6 +12722,11 @@ export interface components {
             /** Version Label */
             version_label: string;
             /**
+             * Effective At
+             * @description Official version start time, when a cross-version update is available.
+             */
+            effective_at: string | null;
+            /**
              * Collected At
              * @description First collection time in Beijing time, when recorded.
              */
@@ -12711,6 +12736,13 @@ export interface components {
             /** Previous Version Id */
             previous_version_id?: string | null;
             sections?: components["schemas"]["StrongholdChangelogSectionsOut"] | null;
+        };
+        /** StrongholdChangelogFieldIconsOut */
+        StrongholdChangelogFieldIconsOut: {
+            /** Before */
+            before?: string[];
+            /** After */
+            after?: string[];
         };
         /** StrongholdChangelogFieldOut */
         StrongholdChangelogFieldOut: {
@@ -12763,6 +12795,20 @@ export interface components {
             shop_level: number;
             /** Phases */
             phases: components["schemas"]["StrongholdChangelogOperatorPhaseOut"][];
+            /**
+             * Current Fields
+             * @description All shared display fields from the new snapshot, when available.
+             */
+            current_fields?: {
+                [key: string]: string | number | boolean | string[] | null;
+            } | null;
+            /**
+             * Field Icons
+             * @description Archived display icons by field label, in preferred source order.
+             */
+            field_icons?: {
+                [key: string]: components["schemas"]["StrongholdChangelogFieldIconsOut"];
+            } | null;
         };
         /** StrongholdChangelogOperatorPhaseOut */
         StrongholdChangelogOperatorPhaseOut: {
@@ -12781,6 +12827,41 @@ export interface components {
             traits_changed: boolean;
             /** Fields */
             fields: components["schemas"]["StrongholdChangelogDetailOut"][];
+            /**
+             * Current Fields
+             * @description All display fields from the new snapshot, when available.
+             */
+            current_fields?: {
+                [key: string]: string | number | boolean | string[] | null;
+            } | null;
+            /**
+             * Current Traits
+             * @description All traits from the new snapshot, when available.
+             */
+            current_traits?: string[] | null;
+        };
+        /** StrongholdChangelogOtherOut */
+        StrongholdChangelogOtherOut: {
+            /** Item Id */
+            item_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed" | "modified";
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Fields */
+            fields?: components["schemas"]["StrongholdChangelogDetailOut"][];
+            /**
+             * Field Icons
+             * @description Archived icons for substitute loadout changes.
+             */
+            field_icons?: {
+                [key: string]: components["schemas"]["StrongholdChangelogFieldIconsOut"];
+            };
         };
         /** StrongholdChangelogOut */
         StrongholdChangelogOut: {
@@ -12797,6 +12878,8 @@ export interface components {
             item: components["schemas"]["StrongholdChangelogItemOut"][];
             /** Operator */
             operator: components["schemas"]["StrongholdChangelogOperatorOut"][];
+            /** Other */
+            other?: components["schemas"]["StrongholdChangelogOtherOut"][];
         };
         /** StrongholdChangelogTraitOwnerOut */
         StrongholdChangelogTraitOwnerOut: {

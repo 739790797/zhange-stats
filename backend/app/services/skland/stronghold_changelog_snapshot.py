@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.services.skland.stronghold_operator_assets import list_values, skill_reference
+from app.services.skland.arknights_assets import skill_icon_url
+from app.services.skland.stronghold_operator_assets import list_values, module_icon_url, skill_reference
 from app.services.skland.stronghold_source import _description, _flag, _icon, _key, _label, _number, _obj
 
 SNAPSHOT_VERSION = 1
@@ -250,10 +251,21 @@ def _selected_skill(character: dict, index: object, skills: dict) -> tuple[str |
     return skill_id, skill
 
 
-def _loadout(char: dict, skill_index: object, module_id: object, skills: dict, modules: dict) -> dict:
-    _, skill = _selected_skill(char, skill_index, skills)
+def _loadout(
+    char: dict, skill_index: object, module_id: object, skills: dict, modules: dict
+) -> tuple[dict, dict[str, list[str]]]:
+    skill_id, skill = _selected_skill(char, skill_index, skills)
     module = _ref(modules, _id(module_id)) if module_id else {}
-    return _details(预设技能=skill.get("name"), 预设模组=_label(module.get("uniEquipName")))
+    fields = _details(预设技能=skill.get("name"), 预设模组=_label(module.get("uniEquipName")))
+    icons = {}
+    if skill_id:
+        icon_id = _label(_obj(skills.get(skill_id)).get("iconId"))
+        sources = [url for key in dict.fromkeys((icon_id, skill_id)) if key and (url := skill_icon_url(key))]
+        if sources:
+            icons["预设技能"] = sources
+    if "预设模组" in fields and (url := module_icon_url(module)):
+        icons["预设模组"] = [url]
+    return fields, icons
 
 
 def _operator_rows(content: dict, characters: dict, patches: dict, skills: dict, modules: dict, bonds: dict) -> dict:
@@ -268,15 +280,18 @@ def _operator_rows(content: dict, characters: dict, patches: dict, skills: dict,
         form_id = _id(shop["tmplId"]) if shop.get("tmplId") else None
         operator_id = f"{char_id}:{form_id}" if form_id else char_id
         character = _ref(patches, form_id) if form_id else _ref(characters, char_id)
-        loadout = _loadout(character, shop.get("defaultSkillIndex"), shop.get("defaultUniEquipId"), skills, modules)
+        loadout, field_icons = _loadout(
+            character, shop.get("defaultSkillIndex"), shop.get("defaultUniEquipId"), skills, modules
+        )
         backup_id = shop.get("backupCharId")
         backup_form = shop.get("backupTmplId")
         if backup_id and (backup_id != char_id or backup_form != form_id):
             backup = _ref(patches, _id(backup_form)) if backup_form else _ref(characters, _id(backup_id))
-            backup_kit = _loadout(
+            backup_kit, backup_icons = _loadout(
                 backup, shop.get("backupCharSkillIndex"), shop.get("backupCharUniEquipId"), skills, modules
             )
             loadout.update({"替补干员": _name(backup), **{f"替补{key}": value for key, value in backup_kit.items()}})
+            field_icons.update({f"替补{key}": value for key, value in backup_icons.items()})
         phases = {}
         slots = {"normal": _id(slot), "elite": _id(shop["goldenChessId"]) if shop.get("goldenChessId") else None}
         for phase, phase_slot in slots.items():
@@ -311,6 +326,8 @@ def _operator_rows(content: dict, characters: dict, patches: dict, skills: dict,
                 "char_id": form_id or char_id,
                 "shop_level": _level(shop.get("chessLevel")),
                 "fields": {"商店等级": _level(shop.get("chessLevel")), **loadout},
+                # Visual metadata is kept outside the compared gameplay fields.
+                **({"field_icons": field_icons} if field_icons else {}),
                 "phases": phases,
             },
         )

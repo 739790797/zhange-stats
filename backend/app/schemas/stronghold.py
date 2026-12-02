@@ -116,6 +116,7 @@ class StrongholdChangelogChangeOut(BaseModel):
     kind: Literal["added", "removed", "modified"]
     fields: list[StrongholdChangelogFieldOut]
     icon_url: str | None = None
+    description: str | None = Field(default=None, description="Archived effect text for a bond, when available.")
     avatar_char_id: str | None = None
     trait_owners: StrongholdChangelogTraitOwnersOut | None = None
     shop_level: int | None = Field(
@@ -157,9 +158,13 @@ class StrongholdChangelogBondMemberOut(_StrongholdChangelogBondMember):
 class StrongholdChangelogBondRosterMemberOut(_StrongholdChangelogBondMember):
     added_phase: StrongholdChangelogPhase | None = None
     removed_phase: StrongholdChangelogPhase | None = None
+    previous_shop_level: int | None = Field(
+        default=None, description="Prior shop level when the operator moved levels within the same bond."
+    )
 
 
 class StrongholdChangelogBondOut(StrongholdChangelogCardOut):
+    description: str | None = Field(default=None, description="The new effect text, or the prior text on removal.")
     members: list[StrongholdChangelogBondMemberOut] = Field(default_factory=list)
     roster: list[StrongholdChangelogBondRosterMemberOut] | None = Field(
         default=None,
@@ -176,6 +181,7 @@ class StrongholdChangelogBondTagOut(BaseModel):
     name: str
     icon_url: str | None = None
     kind: Literal["added", "removed", "retained"]
+    description: str | None = Field(default=None, description="The archived effect text for this membership.")
 
 
 class StrongholdChangelogOperatorPhaseOut(BaseModel):
@@ -185,12 +191,35 @@ class StrongholdChangelogOperatorPhaseOut(BaseModel):
     traits_after: list[str]
     traits_changed: bool
     fields: list[StrongholdChangelogDetailOut]
+    current_fields: dict[str, StrongholdChangelogDetailValue | None] | None = Field(
+        default=None, description="All display fields from the new snapshot, when available."
+    )
+    current_traits: list[str] | None = Field(
+        default=None, description="All traits from the new snapshot, when available."
+    )
+
+
+class StrongholdChangelogFieldIconsOut(BaseModel):
+    before: list[str] = Field(default_factory=list)
+    after: list[str] = Field(default_factory=list)
 
 
 class StrongholdChangelogOperatorOut(StrongholdChangelogCardOut):
     char_id: str
     shop_level: int
     phases: list[StrongholdChangelogOperatorPhaseOut]
+    current_fields: dict[str, StrongholdChangelogDetailValue | None] | None = Field(
+        default=None, description="All shared display fields from the new snapshot, when available."
+    )
+    field_icons: dict[str, StrongholdChangelogFieldIconsOut] | None = Field(
+        default=None, description="Archived display icons by field label, in preferred source order."
+    )
+
+
+class StrongholdChangelogOtherOut(StrongholdChangelogCardOut):
+    field_icons: dict[str, StrongholdChangelogFieldIconsOut] = Field(
+        default_factory=dict, description="Archived icons for substitute loadout changes."
+    )
 
 
 class StrongholdChangelogSectionsOut(BaseModel):
@@ -198,12 +227,16 @@ class StrongholdChangelogSectionsOut(BaseModel):
     bond: list[StrongholdChangelogBondOut]
     item: list[StrongholdChangelogItemOut]
     operator: list[StrongholdChangelogOperatorOut]
+    other: list[StrongholdChangelogOtherOut] = Field(default_factory=list)
 
 
 class StrongholdChangelogEntryOut(BaseModel):
     id: str
     version_id: str
     version_label: str
+    effective_at: datetime | None = Field(
+        description="Official version start time, when a cross-version update is available."
+    )
     collected_at: datetime | None = Field(description="First collection time in Beijing time, when recorded.")
     changes: list[StrongholdChangelogChangeOut]
     previous_version_id: str | None = None

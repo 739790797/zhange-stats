@@ -34942,6 +34942,18 @@
             "type": "array",
             "title": "Fields"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "The new effect text, or the prior text on removal."
+          },
           "members": {
             "items": {
               "$ref": "#/components/schemas/StrongholdChangelogBondMemberOut"
@@ -35031,6 +35043,18 @@
               }
             ],
             "title": "Removed Phase"
+          },
+          "previous_shop_level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Shop Level",
+            "description": "Prior shop level when the operator moved levels within the same bond."
           }
         },
         "type": "object",
@@ -35072,6 +35096,18 @@
               "retained"
             ],
             "title": "Kind"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "The archived effect text for this membership."
           }
         },
         "type": "object",
@@ -35174,6 +35210,18 @@
               }
             ],
             "title": "Icon Url"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Archived effect text for a bond, when available."
           },
           "avatar_char_id": {
             "anyOf": [
@@ -35301,6 +35349,19 @@
             "type": "string",
             "title": "Version Label"
           },
+          "effective_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective At",
+            "description": "Official version start time, when a cross-version update is available."
+          },
           "collected_at": {
             "anyOf": [
               {
@@ -35348,10 +35409,31 @@
           "id",
           "version_id",
           "version_label",
+          "effective_at",
           "collected_at",
           "changes"
         ],
         "title": "StrongholdChangelogEntryOut"
+      },
+      "StrongholdChangelogFieldIconsOut": {
+        "properties": {
+          "before": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Before"
+          },
+          "after": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "After"
+          }
+        },
+        "type": "object",
+        "title": "StrongholdChangelogFieldIconsOut"
       },
       "StrongholdChangelogFieldOut": {
         "properties": {
@@ -35536,6 +35618,58 @@
             },
             "type": "array",
             "title": "Phases"
+          },
+          "current_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Fields",
+            "description": "All shared display fields from the new snapshot, when available."
+          },
+          "field_icons": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/StrongholdChangelogFieldIconsOut"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Icons",
+            "description": "Archived display icons by field label, in preferred source order."
           }
         },
         "type": "object",
@@ -35591,6 +35725,58 @@
             },
             "type": "array",
             "title": "Fields"
+          },
+          "current_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Fields",
+            "description": "All display fields from the new snapshot, when available."
+          },
+          "current_traits": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Traits",
+            "description": "All traits from the new snapshot, when available."
           }
         },
         "type": "object",
@@ -35603,6 +35789,60 @@
           "fields"
         ],
         "title": "StrongholdChangelogOperatorPhaseOut"
+      },
+      "StrongholdChangelogOtherOut": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "modified"
+            ],
+            "title": "Kind"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogDetailOut"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "field_icons": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/StrongholdChangelogFieldIconsOut"
+            },
+            "type": "object",
+            "title": "Field Icons",
+            "description": "Archived icons for substitute loadout changes."
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "name",
+          "kind"
+        ],
+        "title": "StrongholdChangelogOtherOut"
       },
       "StrongholdChangelogOut": {
         "properties": {
@@ -35649,6 +35889,13 @@
             },
             "type": "array",
             "title": "Operator"
+          },
+          "other": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogOtherOut"
+            },
+            "type": "array",
+            "title": "Other"
           }
         },
         "type": "object",

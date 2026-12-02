@@ -92,12 +92,16 @@ def _module_effect(phase: dict) -> str | None:
     return _description("\n".join(sentences))
 
 
+def module_icon_url(item: dict) -> str | None:
+    icon = _key(item.get("uniEquipIcon"))
+    return _icon(f"{_EQUIP_ICONS}/{icon}.png") if icon else None
+
+
 def module_reference(item: dict, battle: dict) -> dict:
     if not (name := _label(item.get("uniEquipName"))):
         return {}
-    icon = _key(item.get("uniEquipIcon"))
     levels = {}
     for phase in map(_obj, list_values(battle.get("phases"))):
         if (level := _number(phase.get("equipLevel"))) and (text := _module_effect(phase)):
             levels[str(level)] = text
-    return {"name": name, "icon_url": _icon(f"{_EQUIP_ICONS}/{icon}.png") if icon else None, "levels": levels}
+    return {"name": name, "icon_url": module_icon_url(item), "levels": levels}

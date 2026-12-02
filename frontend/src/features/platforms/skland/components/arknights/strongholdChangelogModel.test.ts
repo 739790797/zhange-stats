@@ -9,7 +9,9 @@ import type {
 import {
   groupBondRoster,
   groupChangelogEntry,
-  sharedOperatorBonds,
+  groupOperatorBonds,
+  hasBondRosterLevelChange,
+  operatorFieldRows,
 } from "./strongholdChangelogModel";
 
 function card(item_id: string, kind: StrongholdChangelogCard["kind"]): StrongholdChangelogCard {
@@ -21,14 +23,15 @@ function entry(sections: Partial<StrongholdChangelogSections>): StrongholdChange
     id: "season:v2:semantic:0",
     version_id: "v2",
     version_label: "规程",
+    effective_at: null,
     collected_at: null,
     changes: [],
-    sections: { strategy: [], bond: [], item: [], operator: [], ...sections },
+    sections: { strategy: [], bond: [], item: [], operator: [], other: [], ...sections },
   };
 }
 
 describe("groupChangelogEntry", () => {
-  it("keeps all four section anchors and orders added, removed and changed cards", () => {
+  it("keeps all five section anchors and orders added, changed and removed cards", () => {
     const groups = groupChangelogEntry(
       entry({
         item: [card("改", "modified"), card("移", "removed"), card("增", "added")],
@@ -39,11 +42,36 @@ describe("groupChangelogEntry", () => {
       ["盟约", 0],
       ["道具", 3],
       ["干员", 0],
+      ["其他", 0],
     ]);
-    expect(groups[2].lists[0].cards.map(({ name }) => name)).toEqual(["增", "移", "改"]);
+    expect(
+      groups[2].kinds.map(({ id, label, lists }) => [id, label, lists[0].cards[0].name]),
+    ).toEqual([
+      ["item-added", "新增", "增"],
+      ["item-modified", "调整", "改"],
+      ["item-removed", "移除", "移"],
+    ]);
   });
 
-  it("orders operator cards by shop level then by status and assigns stable heading anchors", () => {
+  it("groups substitute changes in the other section without shop-level batches", () => {
+    const groups = groupChangelogEntry(
+      entry({
+        other: [
+          {
+            ...card("替补配置:真理", "modified"),
+            fields: [{ label: "替补预设技能", before: "旧技能", after: "新技能" }],
+          },
+        ],
+      }),
+    );
+    const other = groups[4];
+    expect(other.label).toBe("其他");
+    expect(
+      other.kinds.map(({ label, lists }) => [label, lists[0].heading, lists[0].cards[0].name]),
+    ).toEqual([["调整", null, "替补配置:真理"]]);
+  });
+
+  it("orders operator cards by status then by shop level and assigns stable heading anchors", () => {
     const operator = (level: number, kind: StrongholdChangelogCard["kind"]) => ({
       ...card(`${level}-${kind}`, kind),
       shop_level: level,
@@ -60,12 +88,25 @@ describe("groupChangelogEntry", () => {
         ],
       }),
     );
-    const { lists } = groups[3];
-    expect(lists.map(({ id, heading }) => [id, heading])).toEqual([
-      ["operator-level-2", "2 级商店"],
-      ["operator-level-6", "6 级商店"],
+    const { kinds } = groups[3];
+    expect(kinds.map(({ id, label }) => [id, label])).toEqual([
+      ["operator-added", "新增"],
+      ["operator-modified", "调整"],
+      ["operator-removed", "移除"],
     ]);
-    expect(lists[0].cards.map(({ kind }) => kind)).toEqual(["added", "removed", "modified"]);
+    const lists = kinds.flatMap((group) => group.lists);
+    expect(lists.map(({ id, heading, shopLevel }) => [id, heading, shopLevel])).toEqual([
+      ["operator-added-level-2", "级商店", 2],
+      ["operator-added-level-6", "级商店", 6],
+      ["operator-modified-level-2", "级商店", 2],
+      ["operator-removed-level-2", "级商店", 2],
+    ]);
+    expect(lists.flatMap(({ cards }) => cards.map(({ kind }) => kind))).toEqual([
+      "added",
+      "added",
+      "modified",
+      "removed",
+    ]);
   });
 
   it("shows verifiable legacy changes and suppresses legacy slot, trait and membership diffs", () => {
@@ -91,11 +132,14 @@ describe("groupChangelogEntry", () => {
         { ...card("作战能力", "removed"), category: "trait", fields: [] },
       ],
     };
-    const [strategy, bond, item, operator] = groupChangelogEntry(value);
-    expect(strategy.lists[0].cards[0].fields).toEqual([
+    const [strategy, bond, item, operator, other] = groupChangelogEntry(value);
+    expect(strategy.kinds[0].lists[0].cards[0].fields).toEqual([
       { label: "初始生命值", before: 20, after: 21 },
     ]);
-    expect([bond, item, operator].map((group) => [group.historicalGap, group.count])).toEqual([
+    expect(
+      [bond, item, operator, other].map((group) => [group.historicalGap, group.count]),
+    ).toEqual([
+      [true, 0],
       [true, 0],
       [true, 0],
       [true, 0],
@@ -123,15 +167,24 @@ describe("groupBondRoster", () => {
         shop_level: 2,
         removed_phase: "both",
       },
+      {
+        operator_id: "d",
+        char_id: "d",
+        name: "泥岩",
+        phase: "both",
+        shop_level: 2,
+        previous_shop_level: 1,
+      },
     ];
     const rows = groupBondRoster(roster);
     expect(rows.map(({ level }) => level)).toEqual([2, 4]);
-    expect(rows[0].members).toEqual([roster[1], roster[2]]);
+    expect(rows[0].members).toEqual([roster[1], roster[2], roster[3]]);
     expect(rows[1].members).toEqual([roster[0]]);
+    expect(hasBondRosterLevelChange(rows[0].members[2])).toBe(true);
   });
 });
 
-describe("sharedOperatorBonds", () => {
+describe("groupOperatorBonds", () => {
   function phase(
     phase: StrongholdChangelogOperatorPhase["phase"],
     bonds: StrongholdChangelogOperatorPhase["bonds"],
@@ -144,19 +197,52 @@ describe("sharedOperatorBonds", () => {
       { id: "arcane", name: "奥术", kind: "retained" },
       { id: "quick", name: "迅捷", kind: "added" },
     ] as const;
+    const shared = bonds.map((bond) => ({ bond, phase: "both" }));
     expect(
-      sharedOperatorBonds([phase("normal", [...bonds]), phase("elite", [...bonds].reverse())]),
-    ).toEqual(bonds);
-    expect(sharedOperatorBonds([phase("both", [...bonds])])).toEqual(bonds);
+      groupOperatorBonds([phase("normal", [...bonds]), phase("elite", [...bonds].reverse())]),
+    ).toEqual(shared);
+    expect(groupOperatorBonds([phase("both", [...bonds])])).toEqual(shared);
   });
 
   it("keeps phase-specific changes even when the bond IDs match", () => {
     const bond = { id: "quick", name: "迅捷" };
     expect(
-      sharedOperatorBonds([
+      groupOperatorBonds([
         phase("normal", [{ ...bond, kind: "retained" }]),
         phase("elite", [{ ...bond, kind: "added" }]),
       ]),
-    ).toBeNull();
+    ).toEqual([
+      { bond: { ...bond, kind: "retained" }, phase: "normal" },
+      { bond: { ...bond, kind: "added" }, phase: "elite" },
+    ]);
+  });
+});
+
+describe("operatorFieldRows", () => {
+  it("keeps unchanged fields, shows previous values only for changes, and retains removed fields", () => {
+    const rows = operatorFieldRows(
+      { 干员等级: 60, 技能等级: 7, 模组等级: 0 },
+      [
+        { label: "技能等级", before: 5, after: 7 },
+        { label: "预设模组", before: "原模组", after: null },
+      ],
+      "modified",
+    );
+    expect(rows).toEqual([
+      { label: "干员等级", value: 60 },
+      { label: "技能等级", value: 7, previous: 5 },
+      { label: "模组等级", value: 0 },
+      { label: "预设模组", value: null, previous: "原模组" },
+    ]);
+  });
+
+  it("shows the current value for new profiles and for old logs with only changes", () => {
+    const fields = [{ label: "干员等级", before: null, after: 60 }];
+    expect(operatorFieldRows({ 干员等级: 60 }, fields, "added")).toEqual([
+      { label: "干员等级", value: 60 },
+    ]);
+    expect(operatorFieldRows(null, fields, "modified")).toEqual([
+      { label: "干员等级", value: 60, previous: null },
+    ]);
   });
 });
