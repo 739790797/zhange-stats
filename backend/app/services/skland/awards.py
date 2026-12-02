@@ -2,121 +2,47 @@
 
 from __future__ import annotations
 
-import json
-from functools import lru_cache
-from pathlib import Path
 from typing import Any
 
-from app.services.skland.arknights_assets import asset_url
-
-# 与前端 arknights/constants.ts GAME_RES 同源
-ARKNIGHTS_ITEM_ICON_BASE = f"{asset_url('item', '').rstrip('/')}"
-
-
-@lru_cache(maxsize=1)
-def _item_icon_ids() -> dict[str, str]:
-    """itemId → iconId（ArknightsGameResource/item/{iconId}.png）。"""
-    path = Path(__file__).resolve().parents[2] / "resources" / "arknights_item_icon_ids.json"
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    return {str(k): str(v) for k, v in raw.items() if v}
+from app.services.checkin.common import award_item
+from app.services.skland.arknights_assets import ASSET_URL_PREFIX, asset_available, asset_url
+from app.services.skland.arknights_icon_ids import load_item_icon_ids
 
 
-def resolve_arknights_icon_key(
-    *,
-    resource_id: Any = None,
-    resource_type: Any = None,
-) -> str | None:
-    """优先用 itemId 查 iconId；否则回退 Skland type（合成玉等 type==iconId）。"""
-    rid = str(resource_id).strip() if resource_id is not None else ""
-    if rid:
-        icon = _item_icon_ids().get(rid)
-        if icon:
-            return icon
-    rtype = str(resource_type).strip() if resource_type is not None else ""
-    return rtype or None
-
-
-def arknights_item_icon_url(
-    resource_type: str | None = None,
-    *,
-    resource_id: Any = None,
-) -> str | None:
-    """按 iconId（或兼容旧调用的 type）拼物品图标 URL。"""
-    key = resolve_arknights_icon_key(resource_id=resource_id, resource_type=resource_type)
-    if not key or "/" in key or "\\" in key or ".." in key:
-        return None
-    return f"{ARKNIGHTS_ITEM_ICON_BASE}/{key}.png"
-
-
-def _resource_icon_url(res: dict[str, Any] | None, extra: dict[str, Any] | None = None) -> str | None:
+def resource_icon_url(res: dict[str, Any] | None, extra: dict[str, Any] | None = None) -> str | None:
     for src in (res, extra):
         if not isinstance(src, dict):
             continue
         raw = src.get("icon") or src.get("iconUrl") or src.get("icon_url")
         icon = str(raw).strip() if raw else ""
-        if icon:
+        if icon and not icon.startswith(ASSET_URL_PREFIX):
             return icon
     return None
 
 
-def award_dict(
-    *,
-    name: str,
-    count: int = 1,
-    resource_id: Any = None,
-    resource_type: Any = None,
-    with_icon: bool = False,
-    icon_url: str | None = None,
-) -> dict[str, Any]:
-    from app.services.checkin.common import award_item
-
-    icon = str(icon_url).strip() if icon_url else None
-    if with_icon and not icon:
-        icon = arknights_item_icon_url(
-            str(resource_type).strip() if resource_type is not None else None,
-            resource_id=resource_id,
-        )
-    return award_item(
-        name=name,
-        count=count,
-        resource_id=resource_id,
-        resource_type=resource_type,
-        icon_url=icon,
-    )
-
-
-def enrich_arknights_award_icons(
-    awards: list[dict[str, Any]] | None,
-) -> list[dict[str, Any]] | None:
-    """为缺少 icon_url 的结构化奖励补上方舟物品图（不改写已有 URL）。"""
-    if not awards:
-        return awards
-    out: list[dict[str, Any]] = []
-    for raw in awards:
-        if not isinstance(raw, dict) or not raw.get("name"):
+def decorate_arknights_awards(awards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Use official images or the current game's item mapping without changing saved awards."""
+    result = []
+    icon_ids: dict[str, str] | None = None
+    for award in awards:
+        if not isinstance(award, dict) or not award.get("name"):
             continue
-        item = dict(raw)
-        if not item.get("icon_url"):
-            icon = arknights_item_icon_url(
-                item.get("resource_type"),
-                resource_id=item.get("resource_id"),
-            )
-            if icon:
-                item["icon_url"] = icon
-        out.append(item)
-    return out or None
+        item = dict(award)
+        icon = item.get("icon_url")
+        if not isinstance(icon, str) or not icon.strip() or icon.strip().startswith(ASSET_URL_PREFIX):
+            item.pop("icon_url", None)
+            resource_id = item.get("resource_id")
+            if resource_id is not None:
+                if icon_ids is None:
+                    icon_ids = load_item_icon_ids()
+                if (icon_id := icon_ids.get(str(resource_id))) and asset_available("item", f"{icon_id}.png"):
+                    item["icon_url"] = asset_url("item", f"{icon_id}.png")
+        result.append(item)
+    return result
 
 
-def arknights_result_needs_award_icons(result: Any) -> bool:
-    """已签且有奖励文案，但结构化奖励缺图标 → 需要回源补全。
-
-    B 服 GET records 常空，回源补不了图标，勿强制刷新。
-    """
+def arknights_result_needs_awards(result: Any) -> bool:
+    """已签且有文案时补全旧日志缺失的结构化奖励。B 服不补查。"""
     if getattr(result, "game_code", None) != "arknights":
         return False
     channel = str(getattr(result, "channel_name", None) or "").strip().lower()
@@ -134,12 +60,10 @@ def arknights_result_needs_award_icons(result: Any) -> bool:
     if not text:
         return False
     awards = getattr(result, "awards", None) or []
-    if not isinstance(awards, list) or not awards:
-        return True
-    return not any(isinstance(a, dict) and str(a.get("icon_url") or "").strip() for a in awards)
+    return not isinstance(awards, list) or not any(isinstance(a, dict) and a.get("name") for a in awards)
 
 
-def format_award_items(awards: list[Any], *, with_icons: bool = False) -> tuple[str | None, list[dict[str, Any]]]:
+def format_award_items(awards: list[Any]) -> tuple[str | None, list[dict[str, Any]]]:
     items: list[dict[str, Any]] = []
     parts: list[str] = []
     for a in awards:
@@ -155,13 +79,12 @@ def format_award_items(awards: list[Any], *, with_icons: bool = False) -> tuple[
             count = 1
         resource_id = res.get("id") or a.get("id")
         resource_type = res.get("type") or a.get("type")
-        item = award_dict(
+        item = award_item(
             name=name,
             count=count,
             resource_id=resource_id,
             resource_type=resource_type,
-            with_icon=with_icons,
-            icon_url=_resource_icon_url(res, a),
+            icon_url=resource_icon_url(res, a),
         )
         items.append(item)
         parts.append(f"{name}x{count}")
@@ -177,7 +100,7 @@ def arknights_awards_from_sign_resp(
     awards = (data.get("awards") if isinstance(data, dict) else None) or []
     if not isinstance(awards, list):
         return None, []
-    return format_award_items(awards, with_icons=True)
+    return format_award_items(awards)
 
 
 def endfield_awards_from_sign_resp(
@@ -195,7 +118,7 @@ def endfield_awards_from_sign_resp(
     if not award_ids:
         awards = data.get("awards") or []
         if isinstance(awards, list):
-            return format_award_items(awards, with_icons=False)
+            return format_award_items(awards)
         return None, []
     items: list[dict[str, Any]] = []
     parts: list[str] = []
@@ -213,13 +136,12 @@ def endfield_awards_from_sign_resp(
         except (TypeError, ValueError):
             count = 1
         items.append(
-            award_dict(
+            award_item(
                 name=name,
                 count=count,
                 resource_id=award_id,
                 resource_type=res.get("type"),
-                with_icon=False,
-                icon_url=_resource_icon_url(res),
+                icon_url=resource_icon_url(res),
             )
         )
         parts.append(f"{name}x{count}")
@@ -247,7 +169,7 @@ def award_from_resource(
     resource_id: Any,
     count: Any = 1,
     *,
-    with_icon: bool = False,
+    extra: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     if resource_id is None:
         return None
@@ -262,19 +184,16 @@ def award_from_resource(
         qty = int(raw_count) if raw_count is not None else 1
     except (TypeError, ValueError):
         qty = 1
-    return award_dict(
+    return award_item(
         name=name,
         count=qty,
         resource_id=resource_id,
-        resource_type=res.get("type"),
-        with_icon=with_icon,
-        icon_url=_resource_icon_url(res),
+        resource_type=res.get("type") or (extra or {}).get("type"),
+        icon_url=resource_icon_url(res, extra),
     )
 
 
-def awards_from_claim_records(
-    resp: dict[str, Any], *, day, with_icons: bool = False
-) -> tuple[str | None, list[dict[str, Any]]]:
+def awards_from_claim_records(resp: dict[str, Any], *, day) -> tuple[str | None, list[dict[str, Any]]]:
     """从领取记录中按北京自然日提取奖励。"""
     if resp.get("code") != 0:
         return None, []
@@ -298,13 +217,13 @@ def awards_from_claim_records(
         if not ts_is_beijing_day(rec.get("ts"), day):
             continue
         if isinstance(rec.get("awards"), list):
-            nested_text, nested_items = format_award_items(rec["awards"], with_icons=with_icons)
+            nested_text, nested_items = format_award_items(rec["awards"])
             if nested_text:
                 parts.append(nested_text)
                 award_items.extend(nested_items)
             continue
         rid = rec.get("awardId") or rec.get("resourceId") or rec.get("id")
-        parsed = award_from_resource(resource_map, rid, rec.get("count"), with_icon=with_icons)
+        parsed = award_from_resource(resource_map, rid, rec.get("count"), extra=rec)
         if parsed is None and rid is not None:
             name = str(rec.get("name") or "奖励").strip() or "奖励"
             try:
@@ -312,12 +231,12 @@ def awards_from_claim_records(
             except (TypeError, ValueError):
                 qty = 1
             rtype = rec.get("type") or rec.get("resourceType")
-            parsed = award_dict(
+            parsed = award_item(
                 name=name,
                 count=qty,
                 resource_id=rid,
                 resource_type=rtype,
-                with_icon=with_icons,
+                icon_url=resource_icon_url(rec),
             )
             if name == "奖励" and not rtype and not resource_map:
                 parsed = None

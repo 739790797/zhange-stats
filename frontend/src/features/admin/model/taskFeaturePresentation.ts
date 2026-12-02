@@ -4,7 +4,12 @@ export const MAX_REPO_SYNC_TIMEOUT_MINUTES = 1440;
 export const REPOSITORY_SYNC_TIMEOUT_JOBS = [
   {
     jobId: "arknights_repo_sync",
-    label: "明日方舟资源仓",
+    label: "明日方舟游戏数据仓",
+    repository: "Kengxxiao/ArknightsGameData",
+  },
+  {
+    jobId: "arknights_assets_repo_sync",
+    label: "明日方舟图片资源仓",
     repository: "yuanyan3060/ArknightsGameResource",
   },
   {
@@ -31,6 +36,10 @@ export interface ExternalRepository {
 
 export const EXTERNAL_REPOSITORIES: Readonly<Record<string, ExternalRepository>> = {
   "skland.arknights.repo_sync": {
+    name: "ArknightsGameData",
+    url: "https://github.com/Kengxxiao/ArknightsGameData",
+  },
+  "skland.arknights.assets_repo_sync": {
     name: "ArknightsGameResource",
     url: "https://github.com/yuanyan3060/ArknightsGameResource",
   },

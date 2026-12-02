@@ -63,7 +63,6 @@ def skill_reference(item: dict) -> dict:
         name = name or _label(level.get("name"))
         if text := _effect(level.get("description"), level.get("blackboard")):
             levels[str(i)] = text
-    # No guessed CDN URL: the frontend uses the existing resource-repo skill icon.
     return {"name": name, "levels": levels} if name else {}
 
 

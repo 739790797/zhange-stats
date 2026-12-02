@@ -1,7 +1,7 @@
 import { FlagOutlined } from "@ant-design/icons";
 import type { ReactNode } from "react";
 import type { StrongholdRecordDetail } from "@/features/platforms/skland/api/strongholdApi";
-import { GAME_RES } from "./constants";
+import { gameImageSrc } from "./assets";
 import { BattleIcon, ResultMark } from "./StrongholdBattleUI";
 import { EffectPopup } from "./StrongholdEffectPopup";
 import { recordVersionLabel } from "./strongholdVersion";
@@ -20,9 +20,7 @@ function BossList({ bosses }: { bosses?: Boss[] | null }) {
         <li key={`${boss.id}-${index}`}>
           <BattleIcon
             className={styles.reportIcon}
-            src={
-              boss.enemy_id ? `${GAME_RES}/enemy/${encodeURIComponent(boss.enemy_id)}.png` : null
-            }
+            src={gameImageSrc("enemy", boss.enemy_id)}
             fallback={<FlagOutlined />}
           />
           <strong>{boss.name ?? "名称未记录"}</strong>

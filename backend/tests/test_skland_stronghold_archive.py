@@ -42,7 +42,7 @@ def test_archive_failure_preserves_the_previous_catalog(monkeypatch):
     def fail(*_args):
         raise PermissionError("archive not writable")
 
-    monkeypatch.setattr(archive, "_archive", fail)
+    monkeypatch.setattr(archive, "archive_catalog", fail)
     save_game_catalog(version, {"bond": {"new": {"description": "新效果"}}}, start + timedelta(hours=2))
     assert version.catalog == {"game": original} and version.catalog_history == previous
 

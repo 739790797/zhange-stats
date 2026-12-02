@@ -68,6 +68,8 @@
 ## 上游仓、图鉴 raw 与游戏数据
 
 - 安装根 `data/repos/` 中登记的资源仓由 `backend/app/services/upstream_repos.py` 统一管理，并由任务浅克隆/更新；普通读请求只解析本地登记仓，不按请求运行 Git，也不直接逐文件请求 raw URL。缺仓时用统一提示，引导管理员前往任务配置页手动同步。资源仓、时间、备份与文件管理以 [`data/README.md`](../data/README.md) 和 [`deploy.md`](deploy.md) 为准。
+- 明日方舟国服游戏表以 `Kengxxiao/ArknightsGameData` 的 `master` 为唯一仓库来源，涵盖图鉴、技能与敌人数据、签到物品映射、卫戍协议配置。`yuanyan3060/ArknightsGameResource` 的 `main` 仅提供站内展示 PNG，包含 `avatar`、`portrait`、`item`、`skill`、`enemy`、`skin` 六类。两个任务独立同步完整工作树。
+- 明日方舟签到奖励优先使用随签到结果提供的官方图标，缺图时按国服 `item_table.json` 的 `resource_id` 对应条目的 `iconId` 查找站内 PNG。新记录和历史记录都在展示时解析，图片缺失时保留文字。卫戍协议按战报所属版本优先使用留档或官方图片，站内 PNG 用于缺图展示。技能的站内图片优先使用国服 `skill_table.json` 的 `iconId`，缺少对应 PNG 时按原技能 ID 查找。
 - 涉及仓生命周期、同步错误、资源解析的 pytest 必须使用本地 fixture、临时目录和注入的 Git runner；不得访问 GitHub/真实服务或执行 Git。更新失败要保留最后一份可用 checkout/raw。
 - 通用图鉴复用 `GuideRawPipeline`：每份上游文件一行 raw 记录；先保存被接受的原始来源，再纯函数解析；压缩、冷启动和失败不覆盖规则沿用已有实现。不要另造重复 raw 表/压缩管道，也不要把解析结果当上游权威。
 - 塔科夫图鉴回源只读 `json.tarkov.dev` 的 `/regular/` 与 `/pve/` dump；每张 `tarkov_*_raws` 表对应一份来源文件，缺少的 dump 字段就视为不存在，不以 GraphQL 补齐。新标点从 `maps` raw 投影。历史 GraphQL split 信封仅为旧 raw 行兼容，不能扩展成新回源路径。

@@ -12,6 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core import database
 from app.models.arknights import ArknightsCatalogMeta, ArknightsOperator
+from app.models.arknights_stronghold import StrongholdVersion
 from app.models.job_run import JobRun
 from app.services import upstream_repos as repos
 from app.services import job_run_progress
@@ -42,6 +43,9 @@ def _fake_git(*, fail_fetch: bool = False, fail_reset: bool = False):
 
         target = Path(args[2])
         operation = args[3]
+        if operation == "config":
+            assert args[4:] == ["--get", "remote.origin.url"]
+            return repos.GitResult(0, repos.get_repo(target.name).url, "")
         if operation == "rev-parse":
             return repos.GitResult(0, (target / ".git" / "HEAD").read_text(encoding="utf-8"), "")
         if operation == "fetch":
@@ -50,7 +54,7 @@ def _fake_git(*, fail_fetch: bool = False, fail_reset: bool = False):
             return repos.GitResult(0, "", "")
         if operation == "reset":
             revision = args[5]
-            if revision == "origin/main":
+            if revision.startswith("origin/"):
                 (target / "payload.json").write_text("partially changed", encoding="utf-8")
                 if flags["fail_reset"]:
                     return repos.GitResult(1, "", "checkout failed")
@@ -69,6 +73,10 @@ def test_arknights_clone_checks_out_full_tree_and_updates_incrementally(
     repo_home: Path,
 ) -> None:
     run, flags = _fake_git()
+    previous_checkout = repo_home / "arknights-game-resource"
+    (previous_checkout / ".git").mkdir(parents=True)
+    previous_payload = previous_checkout / "payload.json"
+    previous_payload.write_text("old repository", encoding="utf-8")
 
     first = repos.sync_repo(repos.REPO_ARKNIGHTS, run=run)
     clone_args = next(args for args in flags["commands"] if args[1] == "clone")
@@ -79,11 +87,11 @@ def test_arknights_clone_checks_out_full_tree_and_updates_incrementally(
         "--depth",
         "1",
         "--branch",
-        "main",
+        "master",
         "--single-branch",
         "--progress",
-        repos.get_repo(repos.REPO_ARKNIGHTS).url,
-        str(repo_home / f"{repos.REPO_ARKNIGHTS}.clone"),
+        "https://github.com/Kengxxiao/ArknightsGameData.git",
+        str(repo_home / "arknights-game-data.clone"),
     ]
     assert all(not arg.startswith("--filter") for arg in clone_args)
     assert "--sparse" not in clone_args
@@ -101,13 +109,18 @@ def test_arknights_clone_checks_out_full_tree_and_updates_incrementally(
         "1",
         "--progress",
         "origin",
-        "main",
+        "master",
     ]
+    assert previous_payload.read_text(encoding="utf-8") == "old repository"
+    assert all(str(previous_checkout) not in args for args in flags["commands"])
 
 
+@pytest.mark.parametrize("repo_id", [repos.REPO_ARKNIGHTS, repos.REPO_ARKNIGHTS_ASSETS])
 @pytest.mark.parametrize("remote_state", ["unchanged", "changed", "unavailable", "invalid_ref"])
-def test_hourly_arknights_repo_sync_only_fetches_changed_remote_head(repo_home: Path, remote_state: str) -> None:
-    spec = repos.get_repo(repos.REPO_ARKNIGHTS)
+def test_hourly_arknights_repo_sync_only_fetches_changed_remote_head(
+    repo_home: Path, repo_id: str, remote_state: str
+) -> None:
+    spec = repos.get_repo(repo_id)
     checkout = repo_home / spec.repo_id
     (checkout / ".git").mkdir(parents=True)
     payload = checkout / "payload.json"
@@ -130,6 +143,8 @@ def test_hourly_arknights_repo_sync_only_fetches_changed_remote_head(repo_home: 
             return repos.GitResult(0, f"{commit}\t{ref}\n", "")
         assert args[1:3] == ["-C", str(checkout)]
         operation = args[3]
+        if operation == "config":
+            return repos.GitResult(0, spec.url, "")
         operations.append(operation)
         if operation == "rev-parse":
             return repos.GitResult(0, local_head, "")
@@ -172,6 +187,8 @@ def test_local_arknights_resources_remain_readable_during_remote_probe(repo_home
             probing.set()
             assert release.wait(timeout=3)
             return repos.GitResult(0, f"{commit}\t{args[-1]}\n", "")
+        if args[3] == "config":
+            return repos.GitResult(0, repos.get_repo(repos.REPO_ARKNIGHTS).url, "")
         assert args[3] == "rev-parse"
         return repos.GitResult(0, commit, "")
 
@@ -312,6 +329,7 @@ def test_git_command_runner_kills_process_after_timeout(
         return process
 
     monkeypatch.setattr(repos.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(repos, "_kill_git_process_tree", lambda proc: proc.kill())
 
     with pytest.raises(repos.RepoTimeoutError, match="fake sync timeout"):
         repos._default_run(
@@ -470,6 +488,82 @@ def test_fetch_failure_keeps_existing_checkout(repo_home: Path) -> None:
     assert (checkout / "payload.json").read_text(encoding="utf-8") == "old"
 
 
+def test_timed_out_image_checkout_restores_last_good_worktree(repo_home: Path) -> None:
+    run, flags = _fake_git()
+    repo_id = repos.REPO_ARKNIGHTS_ASSETS
+    assert repos.sync_repo(repo_id, run=run)["ok"] is True
+    assert flags["commands"][0][0:8] == [
+        "git",
+        "clone",
+        "--depth",
+        "1",
+        "--branch",
+        "main",
+        "--single-branch",
+        "--progress",
+    ]
+    assert flags["commands"][0][-2] == "https://github.com/yuanyan3060/ArknightsGameResource.git"
+    checkout = repo_home / repo_id
+    index_lock = checkout / ".git" / "index.lock"
+    added_file = checkout / "new.png"
+    index_has_added_file = False
+
+    def timed_out(args: list[str]) -> repos.GitResult:
+        nonlocal index_has_added_file
+        if args[3:] == ["reset", "--hard", "origin/main"]:
+            index_lock.touch()
+            (checkout / "payload.json").write_text("partially changed", encoding="utf-8")
+            added_file.touch()
+            raise repos.RepoTimeoutError("checkout timed out")
+        if args[3:] == ["read-tree", "--reset", "origin/main"]:
+            assert not index_lock.exists()
+            index_has_added_file = True
+            return repos.GitResult(0, "", "")
+        if args[3] == "reset":
+            if index_has_added_file:
+                added_file.unlink()
+        return run(args)
+
+    result = repos.sync_repo(repo_id, run=timed_out)
+
+    assert result["ok"] is False
+    assert result["error"] == "checkout timed out"
+    assert result["commit"] == "commit-one"
+    assert (checkout / "payload.json").read_text(encoding="utf-8") == "old"
+    assert not added_file.exists()
+
+
+@pytest.mark.parametrize("repo_id", [repos.REPO_ARKNIGHTS, repos.REPO_ARKNIGHTS_ASSETS])
+def test_hourly_sync_does_not_reuse_a_checkout_with_another_origin(repo_home: Path, repo_id: str) -> None:
+    run, _ = _fake_git()
+    assert repos.sync_repo(repo_id, run=run)["ok"] is True
+
+    def invalid_origin(args: list[str]) -> repos.GitResult:
+        assert args[3] in {"config", "rev-parse"}
+        if args[3] == "config":
+            return repos.GitResult(0, "https://example.com/wrong-origin.git", "")
+        return run(args)
+
+    result = repos.sync_repo(repo_id, run=invalid_origin, check_remote=True)
+
+    assert result["ok"] is False
+    assert "origin" in result["error"]
+    assert (repo_home / repo_id / "payload.json").read_text(encoding="utf-8") == "old"
+
+
+def test_checkout_file_lock_is_independent_for_each_arknights_repo(repo_home: Path, monkeypatch) -> None:
+    monkeypatch.setattr(repos, "_CHECKOUT_LOCK_WAIT_SECONDS", 0)
+    with repos.local_file_lock(repo_home / f".{repos.REPO_ARKNIGHTS_ASSETS}.lock"):
+        with repos.repo_read_lock(repos.REPO_ARKNIGHTS):
+            with (
+                pytest.raises(repos.RepoError, match="本地仓库正在检出"),
+                repos.repo_read_lock(repos.REPO_ARKNIGHTS_ASSETS),
+            ):
+                pytest.fail("accessed the image tree during checkout")
+    with repos.repo_read_lock(repos.REPO_ARKNIGHTS_ASSETS):
+        pass
+
+
 @pytest.fixture
 def repo_job_db(monkeypatch: pytest.MonkeyPatch):
     engine = create_engine(
@@ -480,6 +574,7 @@ def repo_job_db(monkeypatch: pytest.MonkeyPatch):
     JobRun.__table__.create(engine)
     ArknightsOperator.__table__.create(engine)
     ArknightsCatalogMeta.__table__.create(engine)
+    StrongholdVersion.__table__.create(engine)
     session_factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(database, "SessionLocal", session_factory)
     monkeypatch.setattr(job_run_progress, "SessionLocal", session_factory)
@@ -496,7 +591,28 @@ def _write_catalog(checkout: Path, name: str) -> None:
     table.write_text(
         json.dumps({"char_fixture": {"name": name, "profession": "CASTER", "rarity": 5}}), encoding="utf-8"
     )
-    (checkout / VERSION_REL).write_text("fixture-version", encoding="utf-8")
+    (checkout / VERSION_REL).write_text("VersionControl:fixture-version\n", encoding="utf-8")
+
+
+def test_image_job_updates_its_own_run_and_leaves_business_projections_intact(repo_home, repo_job_db) -> None:
+    run, _ = _fake_git()
+    assert repos.sync_repo(repos.REPO_ARKNIGHTS, run=run)["ok"] is True
+    _write_catalog(repo_home / repos.REPO_ARKNIGHTS, "New data would replace the catalog")
+    history = {"game": [{"hash": "fixture"}], "changelog": [{"change": "fixture"}]}
+    with repo_job_db() as db:
+        db.add(ArknightsCatalogMeta(id=1, operator_count=123, source_version="stored-data"))
+        db.add(StrongholdVersion(season_id="act3autochess", version_id="V3", label="Fixture", catalog_history=history))
+        db.commit()
+
+    repos.upstream_repo_sync_job(repos.REPO_ARKNIGHTS_ASSETS, git_runner=run)
+
+    with repo_job_db() as db:
+        job = db.scalars(select(JobRun)).one()
+        assert job.job_key == "arknights_assets_repo_sync"
+        assert job.status == "ok"
+        assert job.stats["result"]["commit"] == "commit-one"
+        assert db.get(ArknightsCatalogMeta, 1).source_version == "stored-data"
+        assert db.get(StrongholdVersion, ("act3autochess", "V3")).catalog_history == history
 
 
 def test_manual_repo_sync_reuses_queued_run_and_records_catalog_result(repo_home, repo_job_db, monkeypatch) -> None:
@@ -563,6 +679,8 @@ def test_hourly_repo_job_retries_failed_catalog_import_with_same_head(repo_home,
         nonlocal local_head
         if args[1] == "ls-remote":
             return repos.GitResult(0, f"{remote_head}\t{args[-1]}\n", "")
+        if args[3] == "config":
+            return repos.GitResult(0, repos.get_repo(repos.REPO_ARKNIGHTS).url, "")
         if args[3] == "rev-parse":
             return repos.GitResult(0, local_head, "")
         if args[3] == "fetch":

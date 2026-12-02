@@ -77,6 +77,7 @@ def test_feature_tree_exposes_each_repository_timeout(monkeypatch) -> None:
     timeout_values = {
         "endfield_repo_sync": 40,
         "arknights_repo_sync": 95,
+        "arknights_assets_repo_sync": 60,
         "tarkov_overlay_repo_sync": 35,
         "tarkov_svg_repo_sync": 50,
     }
@@ -107,6 +108,7 @@ def test_arknights_repo_feature_controls_merged_task_and_drops_old_flag() -> Non
 
     assert {node["job_id"] for node in arknights["children"]} == {
         "arknights_repo_sync",
+        "arknights_assets_repo_sync",
         "arknights_box_sync",
         "arknights_stronghold_sync",
         "arknights_gacha_sync",
@@ -114,4 +116,5 @@ def test_arknights_repo_feature_controls_merged_task_and_drops_old_flag() -> Non
         "game_schedule_arknights_sync",
     }
     assert pf.is_feature_enabled_from_flags(flags, "skland.arknights.repo_sync") is False
+    assert pf.is_feature_enabled_from_flags(flags, "skland.arknights.assets_repo_sync") is True
     assert read_json("jobs")["features"] == {"skland.arknights.repo_sync": False}

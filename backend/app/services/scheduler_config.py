@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.file_config import read_json, write_json
 from app.services.upstream_repos import (
     DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
+    HOURLY_REPO_JOBS,
     MAX_REPO_SYNC_TIMEOUT_MINUTES,
     REPO_ARKNIGHTS,
     REPO_SYNC_JOB_IDS,
@@ -46,7 +47,7 @@ _RETIRED_SCHEDULER_KEYS = frozenset(
 )
 
 ARKNIGHTS_REPO_JOB_ID = REPO_SYNC_JOB_IDS[REPO_ARKNIGHTS]
-INTERVAL_JOB_IDS = frozenset({"steam_presence", STRONGHOLD_SYNC_JOB_ID, GACHA_SYNC_JOB_ID, ARKNIGHTS_REPO_JOB_ID})
+INTERVAL_JOB_IDS = frozenset({"steam_presence", STRONGHOLD_SYNC_JOB_ID, GACHA_SYNC_JOB_ID, *HOURLY_REPO_JOBS})
 
 
 def _clamp_hour(value: Any) -> int:
@@ -101,12 +102,15 @@ def _code_defaults() -> dict[str, dict[str, Any]]:
                 "timeout_minutes": DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
             }
             for job_id in UPSTREAM_REPO_JOB_IDS
-            if job_id != ARKNIGHTS_REPO_JOB_ID
+            if job_id not in HOURLY_REPO_JOBS
         },
-        ARKNIGHTS_REPO_JOB_ID: {
-            "enabled": True,
-            "interval_minutes": 60,
-            "timeout_minutes": DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
+        **{
+            job_id: {
+                "enabled": True,
+                "interval_minutes": 60,
+                "timeout_minutes": DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
+            }
+            for job_id in HOURLY_REPO_JOBS
         },
         "tarkov_full_sync": {"enabled": True, "hour": 4, "minute": 25},
         "texteller_model_sync": {"enabled": True, "hour": 4, "minute": 50},

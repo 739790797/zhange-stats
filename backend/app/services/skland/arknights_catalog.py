@@ -1,4 +1,4 @@
-"""明日方舟干员图鉴：从 ArknightsGameResource 同步 character_table。"""
+"""明日方舟干员图鉴：从 ArknightsGameData 的国服游戏表同步。"""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from app.core.timeutil import now_naive
 from app.models.arknights import ArknightsCatalogMeta, ArknightsOperator
 from app.services.job_execution_lock import JobExecutionBusy, JobExecutionLockUnavailable, job_execution_lock
-from app.services.skland.arknights_assets import asset_url
 from app.services.skland.client import PROFESSION_CN
 from app.services.upstream_repos import (
     REPO_ARKNIGHTS,
@@ -26,12 +25,13 @@ from app.services.upstream_repos import (
 
 logger = logging.getLogger(__name__)
 
-CHARACTER_TABLE_REL = "gamedata/excel/character_table.json"
-VERSION_REL = "version"
+EXCEL_DIR = "zh_CN/gamedata/excel"
+CHARACTER_TABLE_REL = f"{EXCEL_DIR}/character_table.json"
+VERSION_REL = f"{EXCEL_DIR}/data_version.txt"
 
 OPERATOR_PROFESSIONS = set(PROFESSION_CN.keys())
 META_ROW_ID = 1
-SOURCE_NOTE_PREFIX = "yuanyan3060/ArknightsGameResource character_table sha256:"
+SOURCE_NOTE_PREFIX = "Kengxxiao/ArknightsGameData zh_CN character_table sha256:"
 
 
 class ArknightsCatalogError(Exception):
@@ -89,7 +89,6 @@ def parse_character_table(table: dict[str, Any]) -> list[dict[str, Any]]:
                 "profession": profession,
                 "profession_label": PROFESSION_CN.get(profession, profession or "未知"),
                 "sort_id": sort_id,
-                "avatar_url": asset_url("avatar", f"{char_id}.png"),
             }
         )
     rows.sort(key=lambda r: (-r["rarity"], r["sort_id"], r["char_id"]))
@@ -141,15 +140,23 @@ def refresh_catalog(db: Session, *, force: bool = False) -> dict[str, Any]:
             ensure_repo(REPO_ARKNIGHTS)
             raw = read_repo_text(REPO_ARKNIGHTS, CHARACTER_TABLE_REL)
             try:
-                version = read_repo_text(REPO_ARKNIGHTS, VERSION_REL).strip()
+                version_text = read_repo_text(REPO_ARKNIGHTS, VERSION_REL).strip()
             except RepoFileNotFound:
-                version = ""
+                version_text = ""
     except RepoError as exc:
         raise ArknightsCatalogError(exc.message) from exc
     except (OSError, UnicodeError) as exc:
         raise ArknightsCatalogError("读取本地明日方舟资源失败") from exc
 
-    fingerprint = hashlib.sha256(f"{raw}\0{version}".encode("utf-8")).hexdigest()
+    version = next(
+        (
+            line.removeprefix("VersionControl:").strip()
+            for line in version_text.splitlines()
+            if line.startswith("VersionControl:")
+        ),
+        "",
+    )
+    fingerprint = hashlib.sha256(f"{raw}\0{version_text}".encode("utf-8")).hexdigest()
     source_note = f"{SOURCE_NOTE_PREFIX}{fingerprint}"
     # 兼容调用可能已打开读事务，用当前读取得最新元数据。
     meta = db.get(ArknightsCatalogMeta, META_ROW_ID, with_for_update=True)
@@ -183,7 +190,6 @@ def refresh_catalog(db: Session, *, force: bool = False) -> dict[str, Any]:
                 profession=row["profession"],
                 profession_label=row["profession_label"],
                 sort_id=row["sort_id"],
-                avatar_url=row["avatar_url"],
                 updated_at=now,
             )
         )

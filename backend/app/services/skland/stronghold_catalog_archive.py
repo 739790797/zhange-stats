@@ -88,7 +88,7 @@ def sealed_game_baseline(row: StrongholdVersion) -> dict:
     return _read_sealed(path, _V31_BASELINE_SHA256).get("catalog") or {}
 
 
-def _archive(catalog: dict) -> str:
+def archive_catalog(catalog: dict) -> str:
     payload = _encoded(catalog)
     if len(payload) > _MAX_CATALOG_BYTES:
         raise ValueError("Stronghold catalog exceeds archive limit")
@@ -188,7 +188,7 @@ def remember_catalog(
     if changed and previous and not frozen:
         key = f"stronghold.archive.{source}"
         try:
-            digest = _archive(previous)
+            digest = archive_catalog(previous)
         except (OSError, ValueError) as exc:
             log_until_change(logger, key, "Stronghold %s catalog archive failed: %s", source, type(exc).__name__)
             return False

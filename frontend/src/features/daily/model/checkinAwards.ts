@@ -11,9 +11,6 @@ export type CheckinAward = {
   icon_url?: string | null;
 };
 
-/** 与 `components/arknights/constants.ts` GAME_RES 同源 */
-export const ARKNIGHTS_ITEM_ICON_BASE = "/api/skland/arknights/assets/item";
-
 const STATUS_AWARDS_TEXT =
   /^(今日已签到|签到成功|签到奖励已发放|讨论区今日已签到|B服不支持查询)(。)?$/;
 
@@ -21,22 +18,8 @@ export function isStatusAwardsText(text: string): boolean {
   return STATUS_AWARDS_TEXT.test(text.trim());
 }
 
-function arknightsItemIcon(resourceType?: string | null): string | null {
-  const key = String(resourceType || "").trim();
-  if (!key || key.includes("/") || key.includes("\\") || key.includes("..")) {
-    return null;
-  }
-  if (!/^[A-Z][A-Z0-9_]*$/.test(key)) {
-    return null;
-  }
-  return `${ARKNIGHTS_ITEM_ICON_BASE}/${key}.png`;
-}
-
-/** 仅真实图：上游 icon_url 或方可拼出的方舟物品图。无图返回 null，走纯文本。 */
 export function resolveAwardIconUrl(award: CheckinAward): string | null {
-  const direct = (award.icon_url || "").trim();
-  if (direct) return direct;
-  return arknightsItemIcon(award.resource_type);
+  return award.icon_url?.trim() || null;
 }
 
 /** 无图标时的奖励文案：`情报拼图*10, 经验*55` */

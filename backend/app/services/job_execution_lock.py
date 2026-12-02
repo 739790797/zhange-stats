@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
@@ -33,8 +34,8 @@ def _lock_file_path(job_id: str) -> Path:
 
 
 @contextmanager
-def _file_lock(job_id: str) -> Iterator[None]:
-    path = _lock_file_path(job_id)
+def local_file_lock(path: Path, *, wait_seconds: float = 0) -> Iterator[None]:
+    """Lock one local resource across processes, with optional bounded waiting."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = path.open("a+b")
     try:
@@ -46,26 +47,31 @@ def _file_lock(job_id: str) -> Iterator[None]:
         if os.name == "nt":
             import msvcrt
 
-            try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError as exc:
-                raise JobExecutionBusy(f"任务 {job_id} 正在执行") from exc
+            acquire = lambda: msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
             unlock = lambda: msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
         else:
             import fcntl
 
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                raise JobExecutionBusy(f"任务 {job_id} 正在执行") from exc
+            acquire = lambda: fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             unlock = lambda: fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                acquire()
+                break
+            except OSError as exc:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise JobExecutionBusy("本地资源正被使用") from exc
+                time.sleep(min(0.05, remaining))
         try:
             yield
         finally:
             try:
                 unlock()
             except OSError:
-                logger.warning("job file lock release failed job_id=%s", job_id)
+                logger.warning("file lock release failed path=%s", path)
     finally:
         handle.close()
 
@@ -79,8 +85,11 @@ def job_execution_lock(job_id: str) -> Iterator[None]:
     """
     redis_url = (get_settings().REDIS_URL or "").strip()
     if not redis_url:
-        with _file_lock(job_id):
-            yield
+        try:
+            with local_file_lock(_lock_file_path(job_id)):
+                yield
+        except JobExecutionBusy as exc:
+            raise JobExecutionBusy(f"任务 {job_id} 正在执行") from exc
         return
 
     redis = get_redis()

@@ -59,10 +59,12 @@ def _character():
 def tables(tmp_path, monkeypatch):
     def path_for(repo_id, relative):
         assert repo_id == REPO_ARKNIGHTS
-        return tmp_path / relative.rsplit("/", 1)[-1]
+        return tmp_path / relative
 
     def write_table(name, data):
-        path_for(REPO_ARKNIGHTS, name).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        path = tmp_path / "zh_CN/gamedata/excel" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
     monkeypatch.setattr(resources, "resolve_repo_file", path_for)
     monkeypatch.setattr(resources, "repo_read_lock", lambda *_: nullcontext())
@@ -77,7 +79,7 @@ def test_local_tables_project_highest_phase_stats_and_explicit_forms(tables):
     )
     tables("uniequip_table.json", {"subProfDict": {"fastshot": {"subProfessionName": "速射手"}}})
     tables("handbook_team_table.json", {"victoria": {"powerName": "维多利亚"}})
-    tables("skill_table.json", {"skchr_may_2": {"levels": [{"name": "束缚电击"}]}})
+    tables("skill_table.json", {"skchr_may_2": {"iconId": "shared[1]", "levels": [{"name": "束缚电击"}]}})
 
     references = resources.load_operator_references()
     assert set(references) == {_MAY, _PATCH}
@@ -88,6 +90,7 @@ def test_local_tables_project_highest_phase_stats_and_explicit_forms(tables):
     assert may.tags == ["输出", "减速"]
     assert may.max_levels == [45, None, 70]
     assert may.skill_names == {"skchr_may_2": "束缚电击"}
+    assert may.skill_icon_urls == {"skchr_may_2": "/api/skland/arknights/assets/skill/skill_icon_shared%5B1%5D.png"}
     assert may.base_stats.model_dump() == {
         "hp": 1620,
         "attack": 487,

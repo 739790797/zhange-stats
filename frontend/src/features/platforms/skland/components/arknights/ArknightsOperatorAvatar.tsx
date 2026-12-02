@@ -1,11 +1,12 @@
 import { CheckOutlined, StarFilled, UserOutlined } from "@ant-design/icons";
-import { useContext, useState, type ReactNode } from "react";
-import { eliteIconSrc, portraitSrc, professionIconSrc } from "./assets";
-import { GAME_RES, PROFESSION_CLASS_FILE } from "./constants";
+import { useContext, type ReactNode } from "react";
+import { eliteIconSrc, gameImageSrc, portraitSources, professionIconSrc } from "./assets";
+import { PROFESSION_CLASS_FILE } from "./constants";
 import { progressFor, type OperatorProgress, type ReleaseOperator } from "./operatorListModel";
 import { EffectPopup } from "./StrongholdEffectPopup";
 import styles from "./ArknightsOperatorAvatar.module.css";
 import { ArknightsPortraitOwnership } from "./useArknightsOperatorRole";
+import { useImageFallback } from "./useImageFallback";
 
 export function ArknightsOperatorAvatar({
   operator,
@@ -14,7 +15,6 @@ export function ArknightsOperatorAvatar({
   operator: ReleaseOperator;
   compact?: boolean;
 }) {
-  const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
   const { uid, owned } = useContext(ArknightsPortraitOwnership);
   const progress = progressFor(operator, owned);
   const {
@@ -24,20 +24,22 @@ export function ArknightsOperatorAvatar({
     profession_label: professionLabel,
     rarity,
   } = operator;
+  const faceImage = useImageFallback([avatar, gameImageSrc("avatar", operator.char_id)]);
   const professionIcon =
     profession && Object.prototype.hasOwnProperty.call(PROFESSION_CLASS_FILE, profession)
       ? professionIconSrc(profession)
       : null;
   const face = (
     <>
-      {avatar && failedAvatar !== avatar ? (
+      {faceImage.src ? (
         <img
+          key={faceImage.src}
           className={styles.avatar}
-          src={avatar}
+          src={faceImage.src}
           alt=""
           loading="lazy"
           decoding="async"
-          onError={() => setFailedAvatar(avatar)}
+          onError={faceImage.onError}
         />
       ) : (
         <UserOutlined aria-hidden="true" />
@@ -76,21 +78,22 @@ export function ArknightsOperatorAvatar({
 }
 
 function Artwork({ operator, phase }: { operator: ReleaseOperator; phase?: number | null }) {
-  const artwork = operator.char_id ? portraitSrc(operator.char_id, phase ?? 0) : null;
-  const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
-  const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
-  const large = artwork != null && failedArtwork !== artwork;
-  const avatar = operator.avatar_url;
+  const portraits = portraitSources(operator.char_id, phase);
+  const { src, onError } = useImageFallback([
+    ...portraits,
+    operator.avatar_url,
+    gameImageSrc("avatar", operator.char_id),
+  ]);
   return (
     <div className={styles.artwork} aria-hidden="true">
-      {large ? (
-        <img src={artwork} alt="" onError={() => setFailedArtwork(artwork)} />
-      ) : avatar && failedAvatar !== avatar ? (
+      {src ? (
         <img
-          className={styles.artworkFallback}
-          src={avatar}
+          key={src}
+          className={portraits.includes(src) ? undefined : styles.artworkFallback}
+          src={src}
           alt=""
-          onError={() => setFailedAvatar(avatar)}
+          referrerPolicy="no-referrer"
+          onError={onError}
         />
       ) : (
         <UserOutlined className={styles.artworkFallback} />
@@ -110,19 +113,11 @@ function ProgressMetric({ label, children }: { label: string; children: ReactNod
 
 const SPECIALIZATION = ["", "I", "II", "III"];
 
-function SkillIcon({ id, index }: { id: string; index: number }) {
-  const [failed, setFailed] = useState(false);
+function SkillIcon({ icon, id, index }: { icon?: string; id: string; index: number }) {
+  const { src, onError } = useImageFallback([icon, gameImageSrc("skill", id)]);
   return (
     <span className={styles.skillIcon} aria-hidden="true">
-      {id && !failed ? (
-        <img
-          src={`${GAME_RES}/skill/skill_icon_${encodeURIComponent(id)}.png`}
-          alt=""
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        index + 1
-      )}
+      {src ? <img key={src} src={src} alt="" onError={onError} /> : index + 1}
     </span>
   );
 }
@@ -194,7 +189,11 @@ function OperatorProgressPanel({
                 const specialization = SPECIALIZATION[skill.specialize_level];
                 return (
                   <li key={`${skill.skill_id}-${index}`}>
-                    <SkillIcon id={skill.skill_id} index={index} />
+                    <SkillIcon
+                      icon={operator.reference?.skill_icon_urls?.[skill.skill_id]}
+                      id={skill.skill_id}
+                      index={index}
+                    />
                     <span>{name}</span>
                     {specialization && (
                       <b className={styles.specialization}>专精 {specialization}</b>

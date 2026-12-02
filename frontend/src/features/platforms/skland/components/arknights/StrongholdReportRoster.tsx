@@ -11,13 +11,15 @@ import type {
   StrongholdBond,
   StrongholdRecordDetail,
 } from "@/features/platforms/skland/api/strongholdApi";
-import { professionIconSrc } from "./assets";
-import { GAME_RES, PROFESSION_CLASS_FILE } from "./constants";
+import { gameImageSrc, portraitSources, professionIconSrc } from "./assets";
+import { PROFESSION_CLASS_FILE } from "./constants";
 import { BattleIcon, VersionBadge } from "./StrongholdBattleUI";
 import { EffectContent, EffectPopup } from "./StrongholdEffectPopup";
 import { recordVersionLabel } from "./strongholdVersion";
 import { ReportBondEffect, ReportBondIcon } from "./StrongholdReportEffects";
-import { belongsToBond, bondStatus, reportPortraits } from "./strongholdReportModel";
+import { belongsToBond, bondStatus } from "./strongholdReportModel";
+import { strongholdRankIcon } from "./strongholdRankIcon";
+import { useImageFallback } from "./useImageFallback";
 import styles from "./StrongholdReport.module.css";
 import tile from "./StrongholdReportRoster.module.css";
 
@@ -50,7 +52,7 @@ function Insignia({ operator }: { operator: Operator }) {
   const phase = validPhase(operator.phase);
   const tone = operator.is_elite === true ? "gold" : "base";
   const rarityLabel = operator.is_elite === true ? "精锐，" : "";
-  const rank = operator.tier == null ? null : decal(`outer_img_chess_level_${operator.tier}`);
+  const rank = strongholdRankIcon(operator.tier);
   return (
     <div className={tile.insignia}>
       {rank ? <img className={tile.rank} src={rank} alt={`${operator.tier} 阶`} /> : null}
@@ -72,20 +74,14 @@ function Insignia({ operator }: { operator: Operator }) {
 }
 
 function Portrait({ operator }: { operator: Operator }) {
-  const candidates = reportPortraits(operator.char_id, operator.phase);
-  const [attempt, setAttempt] = useState(0);
-  const src = candidates[attempt];
+  const { src, onError } = useImageFallback([
+    ...portraitSources(operator.char_id, operator.phase),
+    gameImageSrc("avatar", operator.char_id),
+  ]);
   return (
     <div className={tile.art} aria-hidden="true">
       {src ? (
-        <img
-          src={src}
-          alt=""
-          key={src}
-          loading="lazy"
-          decoding="async"
-          onError={() => setAttempt((current) => Math.max(current, attempt + 1))}
-        />
+        <img key={src} src={src} alt="" loading="lazy" decoding="async" onError={onError} />
       ) : (
         <UserOutlined />
       )}
@@ -96,6 +92,7 @@ function Portrait({ operator }: { operator: Operator }) {
 function KitItem({
   kind,
   icon,
+  fallbackIcons,
   name,
   description,
   caption,
@@ -105,6 +102,7 @@ function KitItem({
 }: {
   kind: "特质" | "技能" | "模组" | "装备";
   icon?: string | null;
+  fallbackIcons?: readonly (string | null | undefined)[];
   name: string;
   description?: string | null;
   caption?: string;
@@ -112,7 +110,14 @@ function KitItem({
   version: string;
   onOpenChange: (open: boolean) => void;
 }) {
-  const mark = <BattleIcon className={styles.reportIcon} src={icon} fallback={fallback} />;
+  const mark = (
+    <BattleIcon
+      className={styles.reportIcon}
+      src={icon}
+      fallbackSources={fallbackIcons}
+      fallback={fallback}
+    />
+  );
   return (
     <EffectPopup
       className={tile.kitItem}
@@ -193,9 +198,8 @@ function OperatorKit({
             kind="技能"
             version={version}
             name={skill?.name ?? "技能名称未收录"}
-            icon={
-              skill?.icon_url ?? `${GAME_RES}/skill/skill_icon_${encodeURIComponent(skillId)}.png`
-            }
+            icon={skill?.icon_url}
+            fallbackIcons={[operator.skill_icon_url, gameImageSrc("skill", skillId)]}
             description={skill?.description}
             caption={effectLevel(skill)}
             fallback={<ThunderboltOutlined />}
@@ -343,7 +347,7 @@ function OperatorCard({
         }}
       >
         <div className={tile.portrait}>
-          <Portrait key={`${operator.char_id}-${operator.phase}`} operator={operator} />
+          <Portrait operator={operator} />
           <button
             ref={trigger}
             className={tile.trigger}

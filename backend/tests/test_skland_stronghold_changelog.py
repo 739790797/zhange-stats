@@ -1,210 +1,342 @@
-from copy import deepcopy
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from app.models.arknights_stronghold import StrongholdVersion
 from app.services.skland import stronghold_catalog_archive as archive
-from app.services.skland.stronghold_changelog import collect_changelog
-from app.services.skland.stronghold_resources import _game_catalog, save_game_catalog
+from app.services.skland import stronghold_semantic_changelog as logs
+from app.services.skland.stronghold_changelog import changelog
+from app.services.skland.stronghold_changelog_snapshot import IncompleteStrongholdSnapshot, parse_changelog_snapshot
 
-START = datetime(2026, 12, 2, 13)
+START = datetime(2026, 12, 1, 12)
+OPENING = START + timedelta(days=1)
+
+
+def _version(version="v1", *, start=START, end=None):
+    return StrongholdVersion(
+        season_id="season", version_id=version, label="测试", starts_at=start, ends_at=end, catalog={}, assets={}
+    )
+
+
+def _response(*rows):
+    db = SimpleNamespace(
+        execute=lambda _: [(row.season_id, row.version_id, row.label, row.catalog_history) for row in rows],
+        get=lambda _, key: next(row for row in rows if (row.season_id, row.version_id) == key),
+    )
+    return changelog(db).entries
+
+
+@pytest.fixture(autouse=True)
+def use_test_archive(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive, "_directory", lambda: tmp_path)
+
+
+def _raw_operator(content, slot, char_id, *, tier=2, bonds=None, traits=None):
+    gold = f"{slot}_elite"
+    content["charShopChessDatas"][slot] = {"charId": char_id, "chessLevel": tier, "goldenChessId": gold}
+    for key in (slot, gold):
+        content["charChessDataDict"][key] = {"isGolden": key == gold, "bondIds": bonds or [], "garrisonIds": traits}
 
 
 @pytest.fixture
-def catalog(tmp_path, monkeypatch):
-    monkeypatch.setattr(archive, "_directory", lambda: tmp_path)
-    return {
-        "strategy": {
-            "a": {"name": "策略甲", "description": "每回合\n获得资金", "initial_hp": 24},
-            "b": {"name": "策略乙", "description": "恢复生命值", "initial_hp": 21},
+def raw():
+    content = {
+        "bandDataListDict": {"band_a": {"bandId": "band_a", "bandDesc": "【测试策略】回血", "totalHp": 24}},
+        "bondInfoDict": {"arcane": {"bondId": "arcane", "name": "奥术", "desc": "每回合获得资金"}},
+        "charShopChessDatas": {},
+        "charChessDataDict": {},
+        "trapShopChessDatas": {},
+        "trapChessDataDict": {},
+        "garrisonDataDict": {
+            "trait_1": {"eventTypeDesc": "作战能力", "description": "<获得时>资金<@ba.vup>+1</>"},
+            "trait_2": {"eventTypeDesc": "作战能力", "description": "<战斗中> 攻击力+10%"},
         },
-        "bond": {
-            "a": {
-                "name": "盟约甲",
-                "operators": [
-                    {"id": "a", "char_id": "char_a", "name": "棋子甲"},
-                    {"id": "b", "char_id": "char_b", "name": "棋子乙"},
-                ],
-            }
-        },
-        "operator": {
-            "a": {"name": "棋子甲", "primary_char_id": "char_a", "is_elite": False, "traits": ["x", "y"]},
-            "b": {"name": "棋子乙", "primary_char_id": "char_b", "is_elite": False, "traits": []},
-        },
-        "trait": {"x": {"name": "特质甲", "description": "增益"}, "y": {"name": "特质乙"}},
     }
+    _raw_operator(content, "a", "char_a", bonds=["arcane"], traits=["trait_1"])
+    _raw_operator(content, "b", "char_b", traits=["trait_2"])
+    characters = {"char_a": {"name": "真理"}, "char_b": {"name": "铸铁"}}
+    return content, characters
 
 
-def _version(activity="s1", version="v1"):
-    return StrongholdVersion(season_id=activity, version_id=version, label="测试", catalog={}, assets={})
+def _parse(raw):
+    content, characters = raw
+    return parse_changelog_snapshot({}, content, characters, {}, {})
 
 
-def _logs(row):
-    return [revision["changelog"] for revision in row.catalog_history["game"] if revision.get("changelog")]
-
-
-def test_changelog_ignores_text_formatting_and_list_order_then_records_semantic_changes(catalog):
-    row = _version()
-    save_game_catalog(row, catalog, START)
-    assert _logs(row) == []
-    reflow = deepcopy(catalog)
-    reflow["strategy"]["a"]["description"] = "每回合   获得资金"
-    reflow["bond"]["a"]["operators"].reverse()
-    reflow["operator"]["a"]["traits"].reverse()
-    save_game_catalog(row, reflow, START + timedelta(hours=1))
-    assert _logs(row) == []
-
-    changed = deepcopy(reflow)
-    changed["strategy"]["a"]["initial_hp"] = 18
-    changed["strategy"]["c"] = {"name": "策略丙", "initial_hp": 16}
-    del changed["strategy"]["b"]
-    changed["bond"]["a"]["operators"].pop(0)
-    changed["operator"]["b"]["traits"] = ["y"]
-    changed["trait"]["x"]["description"] = "持续增益"
-    save_game_catalog(row, changed, START + timedelta(hours=2))
-    save_game_catalog(row, deepcopy(changed), START + timedelta(hours=3))
-    (entry,) = _logs(row)
-    assert entry["collected_at"] == (START + timedelta(hours=2)).isoformat()
-    assert [(item["category"], item["item_id"], item["kind"]) for item in entry["changes"]] == [
-        ("strategy", "a", "modified"),
-        ("strategy", "b", "removed"),
-        ("strategy", "c", "added"),
-        ("bond", "a", "modified"),
-        ("operator", "b", "modified"),
-        ("trait", "x", "modified"),
+def test_semantic_diff_matches_operator_identity_after_slot_reuse(raw):
+    before = _parse(raw)
+    content, _ = raw
+    content["garrisonDataDict"]["trait_3"] = {"eventTypeDesc": "作战能力", "description": "售出价格为2"}
+    _raw_operator(content, "a", "char_b", bonds=["arcane"], traits=["trait_3"], tier=3)
+    _raw_operator(content, "b", "char_a", traits=["trait_1"])
+    content["bandDataListDict"]["band_a"].update(totalHp=25, bandDesc="【测试策略】开场回血", victorCount=2)
+    after = _parse(raw)
+    diff = logs.compare_changelog_snapshots(before, after)
+    archived = [archive.read_catalog_revision(archive.archive_catalog(snapshot)) for snapshot in (before, after)]
+    assert logs.compare_changelog_snapshots(*archived) == diff
+    assert {card.name: card.kind for card in diff.operator} == {"真理": "modified", "铸铁": "modified"}
+    truth, cast = diff.operator
+    assert (truth.char_id, cast.char_id, cast.shop_level) == ("char_a", "char_b", 3)
+    assert truth.phases[0].phase == "both" and not truth.phases[0].traits_changed
+    assert cast.phases[0].traits_before == ["<战斗中> 攻击力+10%"]
+    assert cast.phases[0].traits_after == ["售出价格为2"]
+    assert [(member.name, member.kind, member.phase, member.shop_level) for member in diff.bond[0].members] == [
+        ("真理", "removed", "both", 2),
+        ("铸铁", "added", "both", 3),
     ]
-    assert entry["changes"][3]["fields"] == [{"field": "members", "before": ["棋子甲", "棋子乙"], "after": ["棋子甲"]}]
-    assert entry["changes"][4]["fields"] == [{"field": "traits", "before": [], "after": ["特质乙"]}]
+    assert [
+        (member.name, member.shop_level, member.added_phase, member.removed_phase) for member in diff.bond[0].roster
+    ] == [
+        ("真理", 2, None, "both"),
+        ("铸铁", 3, "both", None),
+    ]
 
 
-def test_unresolved_bond_member_does_not_publish_a_removal(catalog):
-    def project(member_ids):
-        return _game_catalog(
-            {},
+def test_semantic_diff_ignores_slot_reassignments_trait_keys_and_formatting(raw):
+    before = _parse(raw)
+    content, _ = raw
+    _raw_operator(content, "b", "char_a", bonds=["arcane"], traits=["trait_4"])
+    _raw_operator(content, "a", "char_b", traits=["trait_2"])
+    content["garrisonDataDict"]["trait_4"] = {"description": "<获得时> 资金+1"}
+    content["bandDataListDict"]["band_a"]["sortId"] = 300
+    assert not any(logs.compare_changelog_snapshots(before, _parse(raw)).model_dump().values())
+
+
+def test_bond_member_change_in_one_phase_keeps_its_label(raw):
+    before = _parse(raw)
+    content, _ = raw
+    content["charChessDataDict"]["b_elite"]["bondIds"] = ["arcane"]
+    diff = logs.compare_changelog_snapshots(before, _parse(raw))
+    assert [(member.name, member.phase) for member in diff.bond[0].members] == [("铸铁", "elite")]
+    assert [(member.name, member.phase, member.added_phase) for member in diff.bond[0].roster] == [
+        ("真理", "both", None),
+        ("铸铁", "elite", "elite"),
+    ]
+    assert [p.phase for p in diff.operator[0].phases if any(bond.kind == "added" for bond in p.bonds)] == ["elite"]
+
+
+def test_elite_and_normal_traits_use_resolved_descriptions(raw):
+    before = _parse(raw)
+    content, _ = raw
+    content["garrisonDataDict"].update(
+        {
+            "sale_normal": {"description": "售出价格为2"},
+            "sale_elite": {"description": "售出价格为4"},
+        }
+    )
+    content["charChessDataDict"]["b"]["garrisonIds"] = ["sale_normal"]
+    content["charChessDataDict"]["b_elite"]["garrisonIds"] = ["sale_elite"]
+    (unit,) = logs.compare_changelog_snapshots(before, _parse(raw)).operator
+    assert [(p.phase, p.traits_after) for p in unit.phases] == [("normal", ["售出价格为2"]), ("elite", ["售出价格为4"])]
+
+
+def test_trait_live_counter_does_not_turn_formatting_into_a_change(raw):
+    content, _ = raw
+    content["garrisonDataDict"]["trait_2"]["description"] = "<休整期结束时>每消耗3资金（已消耗{showtag_value_1}资金）"
+    for key in ("b", "b_elite"):
+        content["charChessDataDict"][key]["desc"] = "<休整期结束时> 每消耗3资金"
+    before = _parse(raw)
+    for key in ("b", "b_elite"):
+        content["charChessDataDict"][key]["desc"] = "<休整期结束时>每消耗3资金"
+        content["charChessDataDict"][key]["bondIds"] = ["arcane"]
+    (unit,) = logs.compare_changelog_snapshots(before, _parse(raw)).operator
+    assert all(not phase.traits_changed for phase in unit.phases)
+
+
+@pytest.mark.parametrize("missing", ["operator_bond", "trait_row", "item_group", "ambiguous_identity"])
+def test_incomplete_game_sources_do_not_become_empty_lists_or_slot_matches(raw, missing):
+    content, _ = raw
+    if missing == "operator_bond":
+        del content["charChessDataDict"]["b"]["bondIds"]
+    elif missing == "trait_row":
+        del content["garrisonDataDict"]["trait_1"]
+    elif missing == "item_group":
+        del content["trapShopChessDatas"]
+    else:
+        _raw_operator(content, "duplicate", "char_a")
+    with pytest.raises(IncompleteStrongholdSnapshot):
+        _parse(raw)
+
+
+def test_item_parameter_is_resolved_at_the_selected_skill_level(raw):
+    content, characters = raw
+    characters["trap_book"] = {"name": "定期存折", "skills": [{"skillId": "skill_book"}]}
+    content["trapShopChessDatas"] = {"item_slot": {"trapId": "trap_book", "itemLevel": 3}}
+    content["trapChessDataDict"] = {
+        "item_slot": {
+            "charId": "trap_book",
+            "status": {"skillIndex": 0, "skillLevel": 2},
+            "effectId": "effect_book",
+            "identifier": 10,
+        }
+    }
+    content["effectInfoDataDict"] = {"effect_book": {"effectDesc": "装备时销毁，获得{showtag_value_1}资金"}}
+    level = {"name": "定期存折", "description": "装备时销毁，获得0资金"}
+    skills = {"skill_book": {"levels": [{"name": "定期存折", "description": "忽略非所选等级"}, level]}}
+    before = parse_changelog_snapshot({}, content, characters, skills, {})
+    content["trapChessDataDict"]["item_slot"]["identifier"] += 100
+    level["description"] = "装备时销毁，获得1资金"
+    after = parse_changelog_snapshot({}, content, characters, skills, {})
+    (item,) = logs.compare_changelog_snapshots(before, after).item
+    assert item.name == "定期存折"
+    assert [field.model_dump() for field in item.fields] == [
+        {"label": "效果说明", "before": "装备时销毁，获得0资金", "after": "装备时销毁，获得1资金"}
+    ]
+
+
+def test_same_version_and_cross_version_collection_are_idempotent(raw):
+    old, new = _version(end=OPENING), _version("v2", start=OPENING)
+    content, _ = raw
+    logs.accept_changelog_snapshot(old, _parse(raw), START)
+    content["bandDataListDict"]["band_a"]["totalHp"] = 20
+    logs.accept_changelog_snapshot(old, _parse(raw), OPENING - timedelta(hours=1))
+    content["bandDataListDict"]["band_a"]["totalHp"] = 18
+    next_snapshot = _parse(raw)
+    logs.accept_changelog_snapshot(new, next_snapshot, OPENING - timedelta(minutes=1))
+    logs.collect_semantic_changelog(new, old)
+    assert _response(new) == []
+    logs.accept_changelog_snapshot(old, next_snapshot, OPENING)  # Old checkout content can no longer be observed.
+    logs.accept_changelog_snapshot(new, next_snapshot, OPENING)
+    logs.collect_semantic_changelog(old, None)
+    logs.collect_semantic_changelog(new, old)
+    logs.accept_changelog_snapshot(new, next_snapshot, OPENING + timedelta(hours=1))
+    logs.collect_semantic_changelog(new, old)
+    cross, same = _response(old, new)
+    assert cross.previous_version_id == "v1" and cross.version_id == "v2"
+    assert same.previous_version_id is None and same.version_id == "v1"
+    assert [
+        (entry.sections.strategy[0].fields[0].before, entry.sections.strategy[0].fields[0].after)
+        for entry in (cross, same)
+    ] == [(20, 18), (24, 20)]
+
+
+def test_missing_archive_waits_and_reuses_the_same_baseline(raw, tmp_path):
+    old, new = _version(end=OPENING), _version("v2", start=OPENING)
+    content, _ = raw
+    logs.accept_changelog_snapshot(old, _parse(raw), START)
+    content["bandDataListDict"]["band_a"]["totalHp"] = 18
+    logs.accept_changelog_snapshot(new, _parse(raw), OPENING)
+    (stored,) = old.catalog_history[logs.HISTORY_KEY]
+    file = tmp_path / "catalogs" / f"{stored['digest']}.json.gz"
+    original = file.read_bytes()
+    file.write_bytes(b"corrupt")
+    archive._read_archive.cache_clear()
+    logs.collect_semantic_changelog(new, old)
+    assert _response(new) == []
+    file.write_bytes(original)
+    logs.collect_semantic_changelog(new, old)
+    (entry,) = _response(new)
+    assert entry.sections.strategy[0].fields[0].before == 24
+
+
+def test_failed_archive_keeps_published_comparison_and_retries(raw, monkeypatch):
+    row = _version()
+    content, _ = raw
+    logs.accept_changelog_snapshot(row, _parse(raw), START)
+    for hours, hp in ((1, 18), (2, 20)):
+        content["bandDataListDict"]["band_a"]["totalHp"] = hp
+        when = START + timedelta(hours=hours)
+        if hours == 2:
+
+            def fail(_snapshot):
+                raise OSError("archive unavailable")
+
+            with monkeypatch.context() as m:
+                m.setattr(logs, "archive_catalog", fail)
+                logs.accept_changelog_snapshot(row, _parse(raw), when)
+            (previous,) = _response(row)
+            assert previous.sections.strategy[0].fields[0].after == 18
+        logs.accept_changelog_snapshot(row, _parse(raw), when)
+        logs.collect_semantic_changelog(row, None)
+    latest, _ = _response(row)
+    assert latest.sections.strategy[0].fields[0].after == 20
+
+
+def test_published_legacy_log_is_still_readable_without_a_verified_pair():
+    row = _version()
+    row.catalog_history = {
+        "game": [
             {
-                "bondInfoDict": {"a": {"bondId": "a", "chessIdList": member_ids}},
-                "charShopChessDatas": {"a": {"charId": "char_a"}, "b": {"charId": "char_b"}},
-                "charChessDataDict": {key: {"isGolden": False, "garrisonIds": []} for key in ("a", "b")},
-            },
-            {"char_a": {"name": "棋子甲"}, "char_b": {"name": "棋子乙"}},
-            {},
-            {},
-            {},
-            {},
-        )["bond"]
-
-    row = _version()
-    catalog["bond"] = project(["a", "b"])
-    save_game_catalog(row, catalog, START)
-    save_game_catalog(row, {**catalog, "bond": project(["a", "unknown"])}, START + timedelta(hours=1))
-    assert row.catalog["game"] == catalog
-    assert _logs(row) == []
-
-    save_game_catalog(row, {**catalog, "bond": project(["a"])}, START + timedelta(hours=2))
-    (entry,) = _logs(row)
-    (change,) = entry["changes"]
-    assert change["fields"] == [{"field": "members", "before": ["棋子甲", "棋子乙"], "after": ["棋子甲"]}]
+                "changelog": {
+                    "collected_at": START.isoformat(),
+                    "changes": [
+                        {
+                            "category": "trait",
+                            "item_id": "legacy",
+                            "name": "作战能力",
+                            "kind": "removed",
+                            "icon_url": None,
+                            "fields": [{"field": "description", "before": "效果", "after": None}],
+                        }
+                    ],
+                }
+            }
+        ]
+    }
+    (entry,) = _response(row)
+    assert entry.sections is None
+    assert entry.changes[0].item_id == "legacy"
 
 
-def test_failed_archive_keeps_published_log_and_retries_the_same_change(catalog, monkeypatch):
-    row = _version()
-    save_game_catalog(row, catalog, START)
-    changed = deepcopy(catalog)
-    changed["strategy"]["a"]["initial_hp"] = 18
-    save_game_catalog(row, changed, START + timedelta(hours=1))
-    intermediate_log = deepcopy(_logs(row))
-
-    def fail(_):
-        raise PermissionError("archive not writable")
-
-    with monkeypatch.context() as context:
-        context.setattr(archive, "_archive", fail)
-        save_game_catalog(row, catalog, START + timedelta(hours=2))
-        assert row.catalog["game"] == changed
-        assert _logs(row) == intermediate_log
-    save_game_catalog(row, catalog, START + timedelta(hours=3))
-    first, second = _logs(row)
-    assert [first] == intermediate_log
-    assert second["changes"][0]["fields"] == [{"field": "initial_hp", "before": 18, "after": 24}]
-
-
-def test_cleared_description_is_a_change_and_missing_legacy_field_is_unknown(catalog):
-    row = _version()
-    save_game_catalog(row, catalog, START)
-    changed = deepcopy(catalog)
-    changed["strategy"]["a"]["description"] = None
-    del changed["strategy"]["b"]["description"]
-    save_game_catalog(row, changed, START + timedelta(hours=1))
-    (entry,) = _logs(row)
-    (change,) = entry["changes"]
-    assert change["item_id"] == "a"
-    assert change["fields"] == [{"field": "description", "before": "每回合\n获得资金", "after": None}]
-
-
-def test_frozen_catalog_enrichment_does_not_publish_a_legacy_partial_revision(catalog):
-    row = _version()
-    row.ends_at = START + timedelta(hours=3)
-    save_game_catalog(row, catalog, START)
-    changed = deepcopy(catalog)
-    changed["strategy"]["a"]["initial_hp"] = 23
-    save_game_catalog(row, changed, START + timedelta(hours=1))
-    published = deepcopy(_logs(row))
-
-    partial = deepcopy(changed)
-    partial["strategy"]["a"]["initial_hp"] = 18
-    del partial["trait"]
-    archive.remember_catalog(row, "game", partial, START + timedelta(hours=2))
-    save_game_catalog(row, catalog, START + timedelta(hours=4))
-    assert row.catalog["game"]["trait"] == catalog["trait"]
-    assert row.catalog["game"]["strategy"]["a"]["initial_hp"] == 18
-    collect_changelog(row)
-    assert _logs(row) == published
+@pytest.mark.parametrize("source", ["manual", "discovery"])
+def test_old_bond_cards_recover_rosters_from_their_own_archived_pair(raw, source):
+    content, _ = raw
+    before = _parse(raw)
+    content["bondInfoDict"]["arcane"]["desc"] = "首回合获得资金"
+    after = _parse(raw)
+    sections = logs.compare_changelog_snapshots(before, after).model_dump()
+    saved_bond = sections["bond"][0]
+    roster = saved_bond.pop("roster")
+    assert not saved_bond["members"] and [m["name"] for m in roster] == ["真理"]
+    before_digest, after_digest = (archive.archive_catalog(snapshot) for snapshot in (before, after))
+    row = _version("v2", start=OPENING)
+    if source == "manual":
+        refs = {"before_digest": before_digest, "after_digest": after_digest}
+        row.catalog_history = {
+            "game": [
+                {
+                    "changelog": {
+                        "collected_at": OPENING.isoformat(),
+                        "previous_version_id": "v1",
+                        "semantic_snapshots": refs,
+                        "sections": sections,
+                    }
+                }
+            ]
+        }
+    else:
+        refs = {"before_digest": before_digest, "previous_version_id": "v1", "sections": sections}
+        row.catalog_history = {
+            logs.HISTORY_KEY: [{"digest": after_digest, "observed_at": OPENING.isoformat(), "comparison": refs}]
+        }
+    (published,) = _response(row)
+    assert published.sections.bond[0].model_dump() == {**saved_bond, "roster": roster}
+    refs["before_digest"] = "0" * 64  # An incomplete archive must leave the published change available.
+    (published,) = _response(row)
+    assert published.sections.bond[0].model_dump() == {**saved_bond, "roster": None}
 
 
-def test_missing_historical_snapshot_does_not_bridge_the_gap(catalog, monkeypatch, tmp_path):
-    row = _version()
-    changed = deepcopy(catalog)
-    changed["strategy"]["a"]["initial_hp"] = 18
-    later = deepcopy(changed)
-    later["strategy"]["a"]["initial_hp"] = 17
-    for hour, value in enumerate((catalog, changed, later)):
-        archive.remember_catalog(row, "game", value, START + timedelta(hours=hour))
-    missing = row.catalog_history["game"][1]["digest"]
-    path = tmp_path / "catalogs" / f"{missing}.json.gz"
-    contents = path.read_bytes()
-    path.write_bytes(b"corrupt")
-
-    collect_changelog(row)
-    assert _logs(row) == []
-    path.write_bytes(contents)
-    collect_changelog(row)
-    first, second = _logs(row)
-    assert first["changes"][0]["fields"][0]["after"] == 18
-    assert second["changes"][0]["fields"][0]["before"] == 18
-
-
-def test_first_v31_revision_can_compare_with_the_sealed_baseline(catalog, monkeypatch):
-    row = _version("act3autochess", "V3_1")
-    changed = deepcopy(catalog)
-    changed["strategy"]["a"]["initial_hp"] = 18
-    monkeypatch.setattr("app.services.skland.stronghold_changelog.sealed_game_baseline", lambda _: catalog)
-    save_game_catalog(row, changed, START - timedelta(hours=2))
-    assert not row.catalog
-    save_game_catalog(row, changed, START)
-    (entry,) = _logs(row)
-    assert entry["changes"][0]["fields"] == [{"field": "initial_hp", "before": 24, "after": 18}]
-
-
-def test_legacy_backfill_uses_observation_time_when_known(catalog):
-    row = _version()
-    earlier = deepcopy(catalog)
-    earlier["strategy"]["a"]["initial_hp"] = 18
-    archive.remember_catalog(row, "game", earlier, START)
-    archive.remember_catalog(row, "game", catalog, START + timedelta(hours=1))
-    current = row.catalog_history["game"][-1]
-    current.pop("first_seen")  # Simulate an install from before first-collection times were recorded.
-    archive.remember_catalog(row, "game", catalog, START + timedelta(hours=2))
-    collect_changelog(row)
-    (entry,) = _logs(row)
-    assert entry["collected_at"] == (START + timedelta(hours=1)).isoformat()
+def test_manually_published_release_pair_is_not_duplicated(raw):
+    old, new = _version(end=OPENING), _version("v2", start=OPENING)
+    content, _ = raw
+    before = _parse(raw)
+    logs.accept_changelog_snapshot(old, before, START)
+    content["bandDataListDict"]["band_a"]["totalHp"] = 18
+    after = _parse(raw)
+    new.catalog_history = {
+        "game": [
+            {
+                "changelog": {
+                    "collected_at": OPENING.isoformat(),
+                    "previous_version_id": "v1",
+                    "source": {"method": "manual_cross_version", "before": {"version_id": "v1"}},
+                    "sections": logs.compare_changelog_snapshots(before, after).model_dump(),
+                }
+            }
+        ]
+    }
+    logs.accept_changelog_snapshot(new, after, OPENING)
+    logs.collect_semantic_changelog(new, old)
+    (entry,) = _response(new)
+    assert entry.id == "season:v2:0" and entry.previous_version_id == "v1"

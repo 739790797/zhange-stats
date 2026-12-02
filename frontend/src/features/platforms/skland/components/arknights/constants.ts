@@ -8,8 +8,6 @@ export const RARITY_ACCENT: Record<number, string> = {
   1: "#9aa0a6",
 };
 
-export const GAME_RES = "/api/skland/arknights/assets";
-
 export const PROFESSION_CLASS_FILE: Record<string, string> = {
   PIONEER: "class_vanguard.png",
   WARRIOR: "class_guard.png",

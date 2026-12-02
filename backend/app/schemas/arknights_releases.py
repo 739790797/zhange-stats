@@ -28,6 +28,7 @@ class ArknightsOperatorReferenceOut(BaseModel):
     base_stats: ArknightsOperatorBaseStatsOut | None = None
     max_levels: list[int | None] = Field(default_factory=list)
     skill_names: dict[str, str] = Field(default_factory=dict)
+    skill_icon_urls: dict[str, str] = Field(default_factory=dict)
 
 
 class ArknightsReleaseOperatorOut(BaseModel):

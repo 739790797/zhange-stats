@@ -20,7 +20,7 @@ from app.core.http_client import HttpRequestError, http_request
 from app.services.guide_raw.codec import unpack_raw_text
 from app.services.guide_raw.pipeline import GuideRawPipeline, RawSpec, load_row
 from app.services.job_run_progress import active_job_run_id, write_job_run
-from app.services.skland.arknights_assets import asset_url
+from app.services.skland.arknights_assets import operator_avatar_url
 from app.services.skland.arknights_catalog import list_operators
 from app.services.skland.arknights_operator_resources import load_operator_references
 from app.services.skland.client import PROFESSION_CN
@@ -38,10 +38,10 @@ _CLIENT_VERSION_HEADERS = ("版本名", "对应活动", "上线时间", "公告"
 _RELEASE_TIME = re.compile(r"([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日 ([0-9]{2}):([0-9]{2})")
 _CLIENT_VERSION = re.compile(r"[0-9]+(?:\.[0-9]+){2}")
 _VERSION_DATE = re.compile(r"([0-9]{4})年([0-9]{1,2})月([0-9]{1,2})日")
-# 这两个形态在本地 char_patch_table 而非 character_table，单独记录它们的头像和职业。
+# 这两个形态在本地 char_patch_table 而非 character_table，单独记录它们的干员 ID 和职业。
 _PATCH_FORMS = {
-    "阿米娅(近卫)": ("char_1001_amiya2", "char_1001_amiya2.png", "WARRIOR"),
-    "阿米娅(医疗)": ("char_1037_amiya3", "char_1037_amiya3_2.png", "MEDIC"),
+    "阿米娅(近卫)": ("char_1001_amiya2", "WARRIOR"),
+    "阿米娅(医疗)": ("char_1037_amiya3", "MEDIC"),
 }
 
 
@@ -458,11 +458,10 @@ def list_operator_releases(db: Session) -> dict:
         local = matches[0] if len(matches) == 1 else None
         patch = _PATCH_FORMS.get(name_key)
         char_id = local.char_id if local else None
-        avatar_url = local.avatar_url if local else None
         profession = local.profession if local else None
         if not matches and patch:
-            char_id, filename, profession = patch
-            avatar_url = asset_url("avatar", filename)
+            char_id, profession = patch
+        avatar_url = operator_avatar_url(char_id, local.avatar_url if local else None)
         profession_label = PROFESSION_CN.get(profession) if profession else None
 
         client_version = _version_for_release(release.released_at, snapshot.version_updates)

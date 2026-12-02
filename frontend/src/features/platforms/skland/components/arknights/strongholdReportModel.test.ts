@@ -13,7 +13,6 @@ import {
   initialReportView,
   reportBondBars,
   reportDuration,
-  reportPortraits,
 } from "./strongholdReportModel";
 
 const scope = {
@@ -134,19 +133,6 @@ describe("Stronghold report combat data", () => {
     expect(reportDuration(ended_at, "2026-11-24T19:00:00+08:00")).toBeNull();
     expect(reportDuration(null, ended_at)).toBeNull();
     expect(reportDuration("invalid", ended_at)).toBeNull();
-  });
-
-  it("uses only roster portraits and falls back from elite phase 2 to the base portrait", () => {
-    for (const phase of [0, 1, 3, null, undefined]) {
-      expect(reportPortraits("char_example", phase)).toEqual([
-        "/api/skland/arknights/assets/portrait/char_example_1.png",
-      ]);
-    }
-    expect(reportPortraits("char_example", 2)).toEqual([
-      "/api/skland/arknights/assets/portrait/char_example_2.png",
-      "/api/skland/arknights/assets/portrait/char_example_1.png",
-    ]);
-    expect(reportPortraits(null, 2)).toEqual([]);
   });
 });
 

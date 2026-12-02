@@ -30,7 +30,8 @@
 
 **明日方舟 / 终末地**
 
-- [yuanyan3060/ArknightsGameResource](https://github.com/yuanyan3060/ArknightsGameResource) — 干员 `character_table`
+- 明日方舟国服游戏表来自 [Kengxxiao/ArknightsGameData](https://github.com/Kengxxiao/ArknightsGameData)
+- 明日方舟站内 PNG 来自 [yuanyan3060/ArknightsGameResource](https://github.com/yuanyan3060/ArknightsGameResource)
 - [jacket-sikaha/game-schedule](https://github.com/jacket-sikaha/game-schedule) — 活动日历
 
 **签到上游对齐**

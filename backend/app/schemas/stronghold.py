@@ -98,12 +98,106 @@ class StrongholdChangelogFieldOut(BaseModel):
     after: StrongholdChangelogValue | None
 
 
+class StrongholdChangelogTraitOwnerOut(BaseModel):
+    chess_id: str
+    name: str
+    is_elite: bool
+
+
+class StrongholdChangelogTraitOwnersOut(BaseModel):
+    before: list[StrongholdChangelogTraitOwnerOut] = Field(default_factory=list)
+    after: list[StrongholdChangelogTraitOwnerOut] = Field(default_factory=list)
+
+
 class StrongholdChangelogChangeOut(BaseModel):
     category: StrongholdChangelogCategory
     item_id: str
     name: str
     kind: Literal["added", "removed", "modified"]
     fields: list[StrongholdChangelogFieldOut]
+    icon_url: str | None = None
+    avatar_char_id: str | None = None
+    trait_owners: StrongholdChangelogTraitOwnersOut | None = None
+    shop_level: int | None = Field(
+        default=None, gt=0, description="Operator shop level after the change, or before removal."
+    )
+
+
+StrongholdChangelogKind = Literal["added", "removed", "modified"]
+StrongholdChangelogPhase = Literal["normal", "elite", "both"]
+StrongholdChangelogDetailValue = str | int | float | bool | list[str]
+
+
+class StrongholdChangelogDetailOut(BaseModel):
+    label: str
+    before: StrongholdChangelogDetailValue | None
+    after: StrongholdChangelogDetailValue | None
+
+
+class StrongholdChangelogCardOut(BaseModel):
+    item_id: str
+    name: str
+    kind: StrongholdChangelogKind
+    icon_url: str | None = None
+    fields: list[StrongholdChangelogDetailOut] = Field(default_factory=list)
+
+
+class _StrongholdChangelogBondMember(BaseModel):
+    operator_id: str
+    char_id: str
+    name: str
+    shop_level: int
+    phase: StrongholdChangelogPhase
+
+
+class StrongholdChangelogBondMemberOut(_StrongholdChangelogBondMember):
+    kind: Literal["added", "removed"]
+
+
+class StrongholdChangelogBondRosterMemberOut(_StrongholdChangelogBondMember):
+    added_phase: StrongholdChangelogPhase | None = None
+    removed_phase: StrongholdChangelogPhase | None = None
+
+
+class StrongholdChangelogBondOut(StrongholdChangelogCardOut):
+    members: list[StrongholdChangelogBondMemberOut] = Field(default_factory=list)
+    roster: list[StrongholdChangelogBondRosterMemberOut] | None = Field(
+        default=None,
+        description="All assigned operators across both revisions. Null when historical data is unavailable.",
+    )
+
+
+class StrongholdChangelogItemOut(StrongholdChangelogCardOut):
+    skill_icon_id: str | None = None
+
+
+class StrongholdChangelogBondTagOut(BaseModel):
+    id: str
+    name: str
+    icon_url: str | None = None
+    kind: Literal["added", "removed", "retained"]
+
+
+class StrongholdChangelogOperatorPhaseOut(BaseModel):
+    phase: StrongholdChangelogPhase
+    bonds: list[StrongholdChangelogBondTagOut]
+    traits_before: list[str]
+    traits_after: list[str]
+    traits_changed: bool
+    fields: list[StrongholdChangelogDetailOut]
+
+
+class StrongholdChangelogOperatorOut(StrongholdChangelogCardOut):
+    char_id: str
+    shop_level: int
+    phases: list[StrongholdChangelogOperatorPhaseOut]
+
+
+class StrongholdChangelogSectionsOut(BaseModel):
+    strategy: list[StrongholdChangelogCardOut]
+    bond: list[StrongholdChangelogBondOut]
+    item: list[StrongholdChangelogItemOut]
+    operator: list[StrongholdChangelogOperatorOut]
 
 
 class StrongholdChangelogEntryOut(BaseModel):
@@ -112,6 +206,8 @@ class StrongholdChangelogEntryOut(BaseModel):
     version_label: str
     collected_at: datetime | None = Field(description="First collection time in Beijing time, when recorded.")
     changes: list[StrongholdChangelogChangeOut]
+    previous_version_id: str | None = None
+    sections: StrongholdChangelogSectionsOut | None = None
 
 
 class StrongholdChangelogOut(BaseModel):
@@ -153,6 +249,7 @@ class StrongholdOperatorOut(BaseModel):
     phase: int | None = None
     tier: int | None = None
     skill_id: str | None = None
+    skill_icon_url: str | None = Field(default=None, description="Local PNG fallback for the recorded skill ID.")
     module_id: str | None = None
     skill: StrongholdOperatorEffectOut | None = None
     module: StrongholdOperatorEffectOut | None = None

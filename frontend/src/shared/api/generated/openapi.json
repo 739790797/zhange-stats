@@ -4978,7 +4978,7 @@
           "skland"
         ],
         "summary": "Skland Arknights Asset",
-        "description": "方舟头像 / 物品图标 / 立绘，从本地资源仓克隆读取。",
+        "description": "从本地图片资源仓提供明日方舟 PNG。",
         "operationId": "skland_arknights_asset_api_skland_arknights_assets__kind___name__get",
         "parameters": [
           {
@@ -5002,11 +5002,9 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "PNG 图片",
             "content": {
-              "application/json": {
-                "schema": {}
-              }
+              "image/png": {}
             }
           },
           "422": {
@@ -5124,7 +5122,7 @@
           "skland"
         ],
         "summary": "Skland Arknights Catalog Sync",
-        "description": "管理员：从 ArknightsGameResource 同步 character_table。",
+        "description": "管理员：从 ArknightsGameData 同步国服 character_table。",
         "operationId": "skland_arknights_catalog_sync_api_skland_arknights_catalog_sync_post",
         "responses": {
           "200": {
@@ -20521,6 +20519,13 @@
             },
             "type": "object",
             "title": "Skill Names"
+          },
+          "skill_icon_urls": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Skill Icon Urls"
           }
         },
         "type": "object",
@@ -34853,6 +34858,276 @@
         ],
         "title": "StrongholdBossOut"
       },
+      "StrongholdChangelogBondMemberOut": {
+        "properties": {
+          "operator_id": {
+            "type": "string",
+            "title": "Operator Id"
+          },
+          "char_id": {
+            "type": "string",
+            "title": "Char Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "shop_level": {
+            "type": "integer",
+            "title": "Shop Level"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "elite",
+              "both"
+            ],
+            "title": "Phase"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operator_id",
+          "char_id",
+          "name",
+          "shop_level",
+          "phase",
+          "kind"
+        ],
+        "title": "StrongholdChangelogBondMemberOut"
+      },
+      "StrongholdChangelogBondOut": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "modified"
+            ],
+            "title": "Kind"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogDetailOut"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogBondMemberOut"
+            },
+            "type": "array",
+            "title": "Members"
+          },
+          "roster": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StrongholdChangelogBondRosterMemberOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roster",
+            "description": "All assigned operators across both revisions. Null when historical data is unavailable."
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "name",
+          "kind"
+        ],
+        "title": "StrongholdChangelogBondOut"
+      },
+      "StrongholdChangelogBondRosterMemberOut": {
+        "properties": {
+          "operator_id": {
+            "type": "string",
+            "title": "Operator Id"
+          },
+          "char_id": {
+            "type": "string",
+            "title": "Char Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "shop_level": {
+            "type": "integer",
+            "title": "Shop Level"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "elite",
+              "both"
+            ],
+            "title": "Phase"
+          },
+          "added_phase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "elite",
+                  "both"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added Phase"
+          },
+          "removed_phase": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "elite",
+                  "both"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Phase"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operator_id",
+          "char_id",
+          "name",
+          "shop_level",
+          "phase"
+        ],
+        "title": "StrongholdChangelogBondRosterMemberOut"
+      },
+      "StrongholdChangelogBondTagOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "retained"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "title": "StrongholdChangelogBondTagOut"
+      },
+      "StrongholdChangelogCardOut": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "modified"
+            ],
+            "title": "Kind"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogDetailOut"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "name",
+          "kind"
+        ],
+        "title": "StrongholdChangelogCardOut"
+      },
       "StrongholdChangelogChangeOut": {
         "properties": {
           "category": {
@@ -34888,6 +35163,51 @@
             },
             "type": "array",
             "title": "Fields"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "avatar_char_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Char Id"
+          },
+          "trait_owners": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdChangelogTraitOwnersOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shop_level": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shop Level",
+            "description": "Operator shop level after the change, or before removal."
           }
         },
         "type": "object",
@@ -34899,6 +35219,73 @@
           "fields"
         ],
         "title": "StrongholdChangelogChangeOut"
+      },
+      "StrongholdChangelogDetailOut": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "before",
+          "after"
+        ],
+        "title": "StrongholdChangelogDetailOut"
       },
       "StrongholdChangelogEntryOut": {
         "properties": {
@@ -34933,6 +35320,27 @@
             },
             "type": "array",
             "title": "Changes"
+          },
+          "previous_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version Id"
+          },
+          "sections": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdChangelogSectionsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -35020,6 +35428,182 @@
         ],
         "title": "StrongholdChangelogFieldOut"
       },
+      "StrongholdChangelogItemOut": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "modified"
+            ],
+            "title": "Kind"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogDetailOut"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "skill_icon_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Icon Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "name",
+          "kind"
+        ],
+        "title": "StrongholdChangelogItemOut"
+      },
+      "StrongholdChangelogOperatorOut": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "title": "Item Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "modified"
+            ],
+            "title": "Kind"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogDetailOut"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "char_id": {
+            "type": "string",
+            "title": "Char Id"
+          },
+          "shop_level": {
+            "type": "integer",
+            "title": "Shop Level"
+          },
+          "phases": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogOperatorPhaseOut"
+            },
+            "type": "array",
+            "title": "Phases"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "name",
+          "kind",
+          "char_id",
+          "shop_level",
+          "phases"
+        ],
+        "title": "StrongholdChangelogOperatorOut"
+      },
+      "StrongholdChangelogOperatorPhaseOut": {
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "elite",
+              "both"
+            ],
+            "title": "Phase"
+          },
+          "bonds": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogBondTagOut"
+            },
+            "type": "array",
+            "title": "Bonds"
+          },
+          "traits_before": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Traits Before"
+          },
+          "traits_after": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Traits After"
+          },
+          "traits_changed": {
+            "type": "boolean",
+            "title": "Traits Changed"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogDetailOut"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "phase",
+          "bonds",
+          "traits_before",
+          "traits_after",
+          "traits_changed",
+          "fields"
+        ],
+        "title": "StrongholdChangelogOperatorPhaseOut"
+      },
       "StrongholdChangelogOut": {
         "properties": {
           "entries": {
@@ -35035,6 +35619,89 @@
           "entries"
         ],
         "title": "StrongholdChangelogOut"
+      },
+      "StrongholdChangelogSectionsOut": {
+        "properties": {
+          "strategy": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogCardOut"
+            },
+            "type": "array",
+            "title": "Strategy"
+          },
+          "bond": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogBondOut"
+            },
+            "type": "array",
+            "title": "Bond"
+          },
+          "item": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogItemOut"
+            },
+            "type": "array",
+            "title": "Item"
+          },
+          "operator": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogOperatorOut"
+            },
+            "type": "array",
+            "title": "Operator"
+          }
+        },
+        "type": "object",
+        "required": [
+          "strategy",
+          "bond",
+          "item",
+          "operator"
+        ],
+        "title": "StrongholdChangelogSectionsOut"
+      },
+      "StrongholdChangelogTraitOwnerOut": {
+        "properties": {
+          "chess_id": {
+            "type": "string",
+            "title": "Chess Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "is_elite": {
+            "type": "boolean",
+            "title": "Is Elite"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chess_id",
+          "name",
+          "is_elite"
+        ],
+        "title": "StrongholdChangelogTraitOwnerOut"
+      },
+      "StrongholdChangelogTraitOwnersOut": {
+        "properties": {
+          "before": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogTraitOwnerOut"
+            },
+            "type": "array",
+            "title": "Before"
+          },
+          "after": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdChangelogTraitOwnerOut"
+            },
+            "type": "array",
+            "title": "After"
+          }
+        },
+        "type": "object",
+        "title": "StrongholdChangelogTraitOwnersOut"
       },
       "StrongholdCommunityOut": {
         "properties": {
@@ -36191,6 +36858,18 @@
               }
             ],
             "title": "Skill Id"
+          },
+          "skill_icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Icon Url",
+            "description": "Local PNG fallback for the recorded skill ID."
           },
           "module_id": {
             "anyOf": [

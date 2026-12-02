@@ -1,34 +1,16 @@
-"""森空岛方舟奖励解析与图标 URL。"""
+"""森空岛签到奖励解析。"""
 
 from app.services.skland.awards import (
     arknights_awards_from_sign_resp,
-    arknights_item_icon_url,
-    arknights_result_needs_award_icons,
+    arknights_result_needs_awards,
+    decorate_arknights_awards,
     endfield_awards_from_sign_resp,
-    enrich_arknights_award_icons,
     format_award_items,
 )
 from app.services.checkin.common import CheckinResult
 
 
-def test_arknights_item_icon_url() -> None:
-    assert arknights_item_icon_url("DIAMOND_SHD") == "/api/skland/arknights/assets/item/DIAMOND_SHD.png"
-    assert arknights_item_icon_url("") is None
-    assert arknights_item_icon_url("../x") is None
-    assert arknights_item_icon_url("a/b") is None
-
-
-def test_arknights_item_icon_url_by_resource_id() -> None:
-    """Skland type 多为分类（CARD_EXP），图标应按 itemId→iconId。"""
-    url = arknights_item_icon_url("CARD_EXP", resource_id="2002")
-    assert url is not None
-    assert url.endswith("/item/sprite_exp_card_t2.png")
-    skill = arknights_item_icon_url("MATERIAL", resource_id="3302")
-    assert skill is not None
-    assert skill.endswith("/item/MTL_SKILL2.png")
-
-
-def test_format_award_items_with_icons() -> None:
+def test_format_award_items_without_upstream_icon() -> None:
     text, items = format_award_items(
         [
             {
@@ -41,14 +23,13 @@ def test_format_award_items_with_icons() -> None:
                 "count": 80,
             }
         ],
-        with_icons=True,
     )
     assert text == "合成玉x80"
     assert len(items) == 1
     assert items[0]["name"] == "合成玉"
     assert items[0]["count"] == 80
     assert items[0]["resource_type"] == "DIAMOND_SHD"
-    assert items[0]["icon_url"].endswith("/item/DIAMOND_SHD.png")
+    assert "icon_url" not in items[0]
 
 
 def test_arknights_awards_from_sign_response() -> None:
@@ -62,6 +43,7 @@ def test_arknights_awards_from_sign_response() -> None:
                             "id": "4003",
                             "type": "DIAMOND_SHD",
                             "name": "合成玉",
+                            "icon": "https://example.com/arknights.png",
                         },
                         "count": 80,
                     }
@@ -70,16 +52,24 @@ def test_arknights_awards_from_sign_response() -> None:
         }
     )
     assert text == "合成玉x80"
-    assert items[0]["icon_url"]
+    assert items[0]["icon_url"] == "https://example.com/arknights.png"
 
 
-def test_enrich_arknights_award_icons() -> None:
-    enriched = enrich_arknights_award_icons([{"name": "合成玉", "count": 80, "resource_type": "DIAMOND_SHD"}])
-    assert enriched is not None
-    assert enriched[0]["icon_url"].endswith("/item/DIAMOND_SHD.png")
+def test_decorating_arknights_awards_keeps_official_icons_and_ignores_legacy_type_guesses() -> None:
+    old_url = "/api/skland/arknights/assets/item/DIAMOND_SHD.png"
+    official_url = "https://example.com/arknights.png"
+    awards = [
+        {"name": "合成玉", "count": 80, "resource_type": "DIAMOND_SHD", "icon_url": old_url},
+        {"name": "龙门币", "count": 100, "icon_url": official_url},
+    ]
+    assert decorate_arknights_awards(awards) == [
+        {"name": "合成玉", "count": 80, "resource_type": "DIAMOND_SHD"},
+        awards[1],
+    ]
+    assert awards[0]["icon_url"] == old_url
 
 
-def test_arknights_result_needs_award_icons() -> None:
+def test_arknights_result_needs_awards_only_for_text_only_result() -> None:
     bare = CheckinResult(
         game_code="arknights",
         game_name="明日方舟",
@@ -91,8 +81,8 @@ def test_arknights_result_needs_award_icons() -> None:
         awards_text="合成玉x80",
         awards=None,
     )
-    assert arknights_result_needs_award_icons(bare) is True
-    with_icon = CheckinResult(
+    assert arknights_result_needs_awards(bare) is True
+    structured = CheckinResult(
         game_code="arknights",
         game_name="明日方舟",
         role_uid="1",
@@ -106,11 +96,10 @@ def test_arknights_result_needs_award_icons() -> None:
                 "name": "合成玉",
                 "count": 80,
                 "resource_type": "DIAMOND_SHD",
-                "icon_url": "https://example.com/x.png",
             }
         ],
     )
-    assert arknights_result_needs_award_icons(with_icon) is False
+    assert arknights_result_needs_awards(structured) is False
 
 
 def test_endfield_awards_keep_resource_icon() -> None:
@@ -133,7 +122,7 @@ def test_endfield_awards_keep_resource_icon() -> None:
     assert items[0]["icon_url"] == "https://example.com/ef.png"
 
 
-def test_format_award_items_keeps_resource_icon_without_arknights() -> None:
+def test_format_award_items_keeps_resource_icon() -> None:
     _text, items = format_award_items(
         [
             {
@@ -146,6 +135,5 @@ def test_format_award_items_keeps_resource_icon_without_arknights() -> None:
                 "count": 3000,
             }
         ],
-        with_icons=False,
     )
     assert items[0]["icon_url"] == "https://example.com/ef.png"

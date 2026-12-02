@@ -799,18 +799,9 @@ class SklandCheckinAdapter(CheckinAdapterBase):
         return True
 
     def prepare_cached_results(self, results: list[CheckinResult]) -> list[CheckinResult] | None:
-        from app.services.skland.awards import (
-            arknights_result_needs_award_icons,
-            enrich_arknights_award_icons,
-        )
+        from app.services.skland.awards import arknights_result_needs_awards
 
-        need_icons = False
-        for r in results:
-            if r.game_code == GAME_ARKNIGHTS and r.awards:
-                r.awards = enrich_arknights_award_icons(r.awards)
-            if arknights_result_needs_award_icons(r):
-                need_icons = True
-        if need_icons:
+        if any(arknights_result_needs_awards(r) for r in results):
             return None
         for r in results:
             if r.game_code == GAME_ENDFIELD:
@@ -826,15 +817,24 @@ class SklandCheckinAdapter(CheckinAdapterBase):
 skland_adapter = SklandCheckinAdapter()
 
 
+def _decorate_arknights_results(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.services.skland.awards import decorate_arknights_awards
+
+    for result in payload.get("results") or []:
+        if result.get("game_code") == GAME_ARKNIGHTS and result.get("awards"):
+            result["awards"] = decorate_arknights_awards(result["awards"])
+    return payload
+
+
 def query_today_for_bind(db: Session, bind: SklandBind, *, force: bool = False) -> dict[str, Any]:
     """今日签到状态（编排层）。
 
     用户展示路径应传 force=True（打开页始终回源官方）；force=False 时调度可读今日
-    logs 成功态短路。方舟已签但缺结构化奖励图标时，prepare_cached_results 会强制回源补全。
+    logs 成功态短路。方舟已签但缺结构化奖励时，prepare_cached_results 会回源补全。
 
     缓存 cred 失效但 hg token 仍可用时：见 renew_session_after_auth_error（签到同用）。
     """
-    return _orch_query_today(skland_adapter, db, bind, force=force)
+    return _decorate_arknights_results(_orch_query_today(skland_adapter, db, bind, force=force))
 
 
 def run_checkin_for_bind(
@@ -848,7 +848,7 @@ def run_checkin_for_bind(
 
     role_keys: 仅签这些 (game_code, role_uid)；None 表示全部（手动立即签到）。
     """
-    return _orch_run_checkin(skland_adapter, db, bind, force=force, role_keys=role_keys)
+    return _decorate_arknights_results(_orch_run_checkin(skland_adapter, db, bind, force=force, role_keys=role_keys))
 
 
 def run_checkin_for_member(

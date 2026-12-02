@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  ARKNIGHTS_ITEM_ICON_BASE,
   awardsForDisplay,
   formatAwardsPlainText,
   isStatusAwardsText,
@@ -44,10 +43,17 @@ describe("resolveAwardIconUrl", () => {
     ).toBe("https://example.com/a.png");
   });
 
-  it("uses arknights item art only for ALL_CAPS types", () => {
-    expect(resolveAwardIconUrl({ name: "合成玉", resource_type: "DIAMOND_SHD" })).toBe(
-      `${ARKNIGHTS_ITEM_ICON_BASE}/DIAMOND_SHD.png`,
-    );
+  it("accepts a same-site Arknights item icon", () => {
+    expect(
+      resolveAwardIconUrl({
+        name: "合成玉",
+        icon_url: "/api/skland/arknights/assets/item/DIAMOND_SHD.png",
+      }),
+    ).toBe("/api/skland/arknights/assets/item/DIAMOND_SHD.png");
+  });
+
+  it("shows text when rewards lack an icon URL", () => {
+    expect(resolveAwardIconUrl({ name: "合成玉", resource_type: "DIAMOND_SHD" })).toBeNull();
     expect(resolveAwardIconUrl({ name: "积分", resource_type: "score" })).toBeNull();
     expect(resolveAwardIconUrl({ name: "情报拼图" })).toBeNull();
   });

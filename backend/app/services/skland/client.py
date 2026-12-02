@@ -15,7 +15,6 @@ from typing import Any
 
 from app.core.biz_logging import clear_log_until_change, log_until_change
 from app.core.http_client import HttpRequestError, http_request
-from app.services.skland.arknights_assets import ASSET_URL_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +25,6 @@ BINDING_URL = "https://zonai.skland.com/api/v1/game/player/binding"
 PLAYER_INFO_URL = "https://zonai.skland.com/api/v1/game/player/info"
 TEENAGER_URL = "https://zonai.skland.com/api/v1/user/teenager"
 ARKNIGHTS_ATTENDANCE_URL = "https://zonai.skland.com/api/v1/game/attendance"
-CHAR_AVATAR_CDN = f"{ASSET_URL_PREFIX}/avatar"
 PROFESSION_CN = {
     "PIONEER": "先锋",
     "WARRIOR": "近卫",

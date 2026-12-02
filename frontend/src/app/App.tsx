@@ -245,8 +245,8 @@ function UpstreamRepoSyncPrompt() {
       modal.confirm({
         title: "外部仓库尚未同步",
         content: canSync
-          ? "当前内容所需的外部数据仓还未同步。前往「任务配置」页，手动运行「外部仓库更新」后再试。"
-          : "当前内容所需的外部数据仓还未同步，请联系管理员前往「任务配置」页运行「外部仓库更新」。",
+          ? "当前内容所需的外部仓库还未同步。前往「任务配置」页，手动运行对应的同步任务后再试。"
+          : "当前内容所需的外部仓库还未同步，请联系管理员运行对应的同步任务。",
         okText: canSync ? "前往同步页面" : "知道了",
         cancelText: canSync ? "稍后" : undefined,
         cancelButtonProps: canSync ? undefined : { style: { display: "none" } },
@@ -266,14 +266,14 @@ function UpstreamRepoSyncPrompt() {
       }
       if (resourceUrl.origin !== window.location.origin) return;
       const repoId = upstreamRepoForResourcePath(resourceUrl.pathname);
-      if (!repoId) return;
+      if (!repoId || (repoId === "arknights-game-resource" && !canSync)) return;
 
       const now = Date.now();
       if ((resourceProbeCooldown.current.get(repoId) || 0) > now) return;
       resourceProbeCooldown.current.set(repoId, now + 5000);
       const apiPath = `${resourceUrl.pathname.replace(/^\/api/, "")}${resourceUrl.search}`;
       void client.head(apiPath).catch((error: unknown) => {
-        if (!isUpstreamRepoNotSyncedError(error)) {
+        if (repoId !== "arknights-game-resource" && !isUpstreamRepoNotSyncedError(error)) {
           resourceProbeCooldown.current.delete(repoId);
         }
       });

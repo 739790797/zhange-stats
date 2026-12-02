@@ -5,7 +5,6 @@ import type {
 } from "@/features/platforms/skland/api/strongholdApi";
 
 import { parseBeijing } from "@/shared/lib/time";
-import { portraitSrc } from "./assets";
 
 export type ReportPlayer = { id: string; own: boolean; records: StrongholdRecordDetail[] };
 
@@ -63,13 +62,6 @@ export function reportDuration(start?: string | null, end?: string | null) {
   const elapsed = (parseBeijing(end).valueOf() - parseBeijing(start).valueOf()) / 1000;
   if (!Number.isFinite(elapsed) || elapsed < 0) return null;
   return { minutes: Math.floor(elapsed / 60), seconds: Math.floor(elapsed % 60) };
-}
-
-export function reportPortraits(id?: string | null, phase?: number | null) {
-  if (!id) return [];
-  const key = encodeURIComponent(id);
-  const base = portraitSrc(key, 0);
-  return phase === 2 ? [portraitSrc(key, 2), base] : [base];
 }
 
 export function bondStatus(active?: boolean | null) {

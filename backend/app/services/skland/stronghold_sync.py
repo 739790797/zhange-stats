@@ -46,7 +46,6 @@ from app.services.skland.checkin import _looks_like_skland_auth_error, _session_
 from app.services.skland.client import GAME_ARKNIGHTS, SklandApiError, SklandRole, background_request_gate
 from app.services.skland.session_cache import invalidate_skland_session
 from app.services.skland.stronghold import StrongholdError, _lock_bind, persist_battles
-from app.services.skland.stronghold_changelog import collect_changelog
 from app.services.skland.stronghold_resources import (
     archive_assets,
     cached_source_versions,
@@ -56,6 +55,10 @@ from app.services.skland.stronghold_resources import (
     save_resources,
 )
 
+from app.services.skland.stronghold_semantic_changelog import (
+    accept_changelog_snapshot,
+    collect_semantic_changelog,
+)
 from app.services.upstream_repos import RepoError
 
 logger = logging.getLogger(__name__)
@@ -297,15 +300,28 @@ def _refresh_activity_catalog(db, control, now, cfg):
     except (OSError, RepoError, ValueError):
         versions = []
     grouped = {}
-    discovered = set()
-    for activity, version, meta, catalog in versions:
+    for activity, version, meta, catalog, snapshot in versions:
         row = ensure_version(db, activity, version, meta)
-        save_game_catalog(row, catalog, now, meta)
-        discovered.add((activity, version))
+        if save_game_catalog(row, catalog, now, meta) and snapshot is not None:
+            accept_changelog_snapshot(row, snapshot, now, activity_digest=meta["activity_digest"])
         grouped.setdefault(activity, []).append(row)
-    for row in db.scalars(select(StrongholdVersion).where(StrongholdVersion.catalog_history.is_not(None))):
-        if (row.season_id, row.version_id) not in discovered:
-            collect_changelog(row)
+    if grouped:
+        # Finish accepting the tick's snapshots before pairing adjacent releases, regardless of source ordering.
+        rows = db.scalars(select(StrongholdVersion).where(StrongholdVersion.season_id.in_(grouped)))
+        by_activity = {activity: [] for activity in grouped}
+        for row in rows:
+            by_activity[row.season_id].append(row)
+        for entries in by_activity.values():
+            ordered = sorted((row for row in entries if row.starts_at), key=lambda row: (row.starts_at, row.version_id))
+            for index, row in enumerate(ordered):
+                previous = ordered[index - 1] if index else None
+                if previous and (
+                    previous.starts_at == row.starts_at
+                    or index > 1
+                    and ordered[index - 2].starts_at == previous.starts_at
+                ):
+                    previous = None  # The ordering is ambiguous at this boundary.
+                collect_semantic_changelog(row, previous)
     for activity, entries in grouped.items():
         row = _activity(db, activity, now)
         starts = [entry.starts_at for entry in entries if entry.starts_at]

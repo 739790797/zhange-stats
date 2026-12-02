@@ -1,8 +1,8 @@
-"""Summarize changes between accepted, same-version Stronghold game catalogs."""
+"""Serve published Stronghold logs, including entries written by earlier versions."""
 
 from __future__ import annotations
 
-import re
+from collections import defaultdict
 from datetime import datetime
 
 from sqlalchemy import select
@@ -11,45 +11,16 @@ from sqlalchemy.orm import Session
 from app.core.timeutil import ensure
 from app.models.arknights_stronghold import StrongholdVersion
 from app.schemas.stronghold import (
-    StrongholdChangelogCategory,
     StrongholdChangelogChangeOut,
     StrongholdChangelogEntryOut,
-    StrongholdChangelogField,
-    StrongholdChangelogFieldOut,
     StrongholdChangelogOut,
-    StrongholdChangelogValue,
+    StrongholdChangelogSectionsOut,
+    StrongholdChangelogTraitOwnerOut,
+    StrongholdChangelogTraitOwnersOut,
 )
 from app.services.skland.stronghold_catalog_archive import read_catalog_revision, sealed_game_baseline, source_catalog
-
-_FIELDS: dict[StrongholdChangelogCategory, tuple[StrongholdChangelogField, ...]] = {
-    "strategy": ("name", "description", "initial_hp"),
-    "bond": ("name", "description", "activation_rule", "activation_count", "members"),
-    "operator": ("character", "is_elite", "tier", "skill_level", "module_level", "traits"),
-    "trait": ("name", "description"),
-}
-
-
-def complete_game_catalog(catalog: dict) -> bool:
-    # Display catalogs can still contain useful partial data. The diff needs all four source groups.
-    if any(not isinstance(catalog.get(group), dict) or not catalog[group] for group in _FIELDS):
-        return False
-    if any(not isinstance(item, dict) for group in _FIELDS for item in catalog[group].values()):
-        return False
-    operators = catalog["operator"].values()
-    return (
-        all(type(strategy.get("initial_hp")) is int for strategy in catalog["strategy"].values())
-        and all(
-            bond.get("show_operators") is False or isinstance(bond.get("operators"), list)
-            for bond in catalog["bond"].values()
-        )
-        and any(unit.get("primary_char_id") for unit in operators)
-        and all(
-            isinstance(unit.get("is_elite"), bool)
-            and isinstance(unit.get("traits"), list)
-            and (not unit.get("primary_char_id") or unit.get("name"))
-            for unit in operators
-        )
-    )
+from app.services.skland.stronghold_semantic_changelog import HISTORY_KEY, archived_bond_rosters, legacy_changes
+from app.services.skland.stronghold_source import _icon, _key, _number, _obj
 
 
 def _text(value: object) -> str | None:
@@ -58,132 +29,60 @@ def _text(value: object) -> str | None:
     return value.strip() or None
 
 
-def _ids(values: list) -> list[str]:
-    return sorted({value for value in values if isinstance(value, str) and value})
-
-
-def _fields(
-    category: StrongholdChangelogCategory, item: dict, catalog: dict
-) -> tuple[dict[StrongholdChangelogField, StrongholdChangelogValue | None], dict[str, str]]:
-    fields: dict[StrongholdChangelogField, StrongholdChangelogValue | None] = {}
-    names: dict[str, str] = {}
-    for field in _FIELDS[category]:
-        if field == "members":
-            members = item.get("operators")
-            if isinstance(members, list):
-                names = {
-                    member["char_id"]: member.get("name") or member["char_id"]
-                    for member in members
-                    if isinstance(member, dict) and isinstance(member.get("char_id"), str)
-                }
-                fields[field] = sorted(names)
+def _trait_owner_index(catalog: dict) -> dict[str, list[StrongholdChangelogTraitOwnerOut]]:
+    index = defaultdict(list)
+    for chess_id, unit in sorted(_obj(catalog.get("operator")).items()):
+        unit = _obj(unit)
+        name = _text(unit.get("name"))
+        is_elite = unit.get("is_elite")
+        traits = unit.get("traits")
+        if not name or not _key(unit.get("primary_char_id")) or not isinstance(is_elite, bool):
             continue
-        if field == "traits":
-            if isinstance(traits := item.get("traits"), list):
-                fields[field] = _ids(traits)
-                names = {key: catalog["trait"].get(key, {}).get("name") or key for key in fields[field]}
-            continue
-        value = item.get("primary_char_id") if field == "character" else item.get(field)
-        if isinstance(value, str):
-            value = _text(value)
-        if isinstance(value, (str, int, bool)):
-            fields[field] = value
-        elif field == "description" and field in item and value is None:
-            fields[field] = None  # The game projection records an explicitly empty description as null.
-    return fields, names
+        if isinstance(traits, list):
+            owner = StrongholdChangelogTraitOwnerOut(chess_id=chess_id, name=name, is_elite=is_elite)
+            for trait_id in sorted({value for value in traits if isinstance(value, str) and value}):
+                index[trait_id].append(owner)
+    return index
 
 
-def _display_value(
-    field: StrongholdChangelogField, value: StrongholdChangelogValue | None, item: dict, names: dict[str, str]
-) -> StrongholdChangelogValue | None:
-    if field in ("members", "traits") and isinstance(value, list):
-        return [names[key] for key in value]
-    if field == "character" and value:
-        return item.get("name") or value
-    return value
-
-
-def _comparison_value(value: StrongholdChangelogValue | None) -> StrongholdChangelogValue | None:
-    return re.sub(r"\s+", " ", value) if isinstance(value, str) else value
-
-
-def catalog_changes(before: dict, after: dict) -> list[StrongholdChangelogChangeOut]:
-    changes = []
-    for category, fields in _FIELDS.items():
-        old_items = before[category]
-        new_items = after[category]
-        for key in sorted(old_items.keys() | new_items.keys()):
-            old = old_items.get(key, {})
-            new = new_items.get(key, {})
-            left, left_names = _fields(category, old, before)
-            right, right_names = _fields(category, new, after)
-            kind = "added" if key not in old_items else "removed" if key not in new_items else "modified"
-            differences = []
-            for field in fields:
-                # An unresolved field in an existing item cannot establish a change.
-                if kind == "modified" and (field not in left or field not in right):
-                    continue
-                old_value, new_value = left.get(field), right.get(field)
-                if _comparison_value(old_value) == _comparison_value(new_value):
-                    continue
-                before_value = _display_value(field, old_value, old, left_names)
-                after_value = _display_value(field, new_value, new, right_names)
-                if before_value == after_value:
-                    before_value, after_value = old_value, new_value
-                differences.append(StrongholdChangelogFieldOut(field=field, before=before_value, after=after_value))
-            if differences or kind != "modified":
-                name = _text(new.get("name") or old.get("name")) or key
-                if category == "operator" and (new or old).get("is_elite"):
-                    name += "（精锐）"
-                changes.append(
-                    StrongholdChangelogChangeOut(
-                        category=category, item_id=key, name=name, kind=kind, fields=differences
-                    )
-                )
-    return changes
-
-
-def collect_changelog(row: StrongholdVersion) -> None:
-    """Persist differences on their revision, including verified pairs from older installs."""
-    history = row.catalog_history or {}
-    revisions = history.get("game", [])
-    updated = list(revisions)
-
-    def snapshot(index: int) -> dict:
-        if index < 0:
-            return sealed_game_baseline(row)
-        if digest := revisions[index].get("digest"):
-            return read_catalog_revision(digest)
-        return source_catalog(row.catalog, "game") if index == len(revisions) - 1 else {}
-
-    for index, revision in enumerate(revisions):
-        if "changelog" in revision:
-            continue
-        before = snapshot(index - 1)
-        if not complete_game_catalog(before):
-            continue
-        after = snapshot(index)
-        if not complete_game_catalog(after):
-            continue
-        changes = catalog_changes(before, after)
-        collected_at = revision.get("first_seen") or (revision.get("from") if revision.get("observed") else None)
-        updated[index] = {
-            **revision,
-            "changelog": {
-                "collected_at": collected_at,
-                "changes": [change.model_dump() for change in changes],
-            }
-            if changes
-            else None,
+def _with_display_metadata(
+    changes: list[StrongholdChangelogChangeOut], before: dict, after: dict
+) -> list[StrongholdChangelogChangeOut]:
+    old_owners = _trait_owner_index(before)
+    new_owners = _trait_owner_index(after)
+    enriched = []
+    for change in changes:
+        # A removal must use its prior snapshot, even if the ID exists in a later revision.
+        catalog = before if change.kind == "removed" else after
+        item = _obj(_obj(catalog.get(change.category)).get(change.item_id))
+        trait_owners = None
+        if change.category == "trait":
+            previous = old_owners.get(change.item_id, []) if change.kind != "added" else []
+            current = new_owners.get(change.item_id, []) if change.kind != "removed" else []
+            if previous or current:
+                trait_owners = StrongholdChangelogTraitOwnersOut(before=previous, after=current)
+        metadata: dict[str, object] = {
+            "icon_url": change.icon_url or _icon(item.get("icon_url")),
+            "trait_owners": change.trait_owners or trait_owners,
         }
+        if change.category == "operator":
+            metadata["avatar_char_id"] = change.avatar_char_id or _key(item.get("primary_char_id"))
+            metadata["shop_level"] = change.shop_level or _number(item.get("tier")) or None
+        enriched.append(change.model_copy(update=metadata))
+    return enriched
 
-    if updated != revisions:
-        row.catalog_history = {**history, "game": updated}
+
+def _revision_catalog(row: StrongholdVersion, revisions: list[dict], index: int) -> dict:
+    if index < 0:
+        return sealed_game_baseline(row)
+    if digest := revisions[index].get("digest"):
+        return read_catalog_revision(digest)
+    return source_catalog(row.catalog, "game") if index == len(revisions) - 1 else {}
 
 
 def changelog(db: Session) -> StrongholdChangelogOut:
     entries = []
-    # The saved diff is independent of the checkout and of the archived snapshot's availability.
+    # Published differences remain readable even when an old snapshot is unavailable.
     rows = db.execute(
         select(
             StrongholdVersion.season_id,
@@ -193,17 +92,104 @@ def changelog(db: Session) -> StrongholdChangelogOut:
         )
     )
     for activity, version, label, history in rows:
-        for index, revision in enumerate((history or {}).get("game", [])):
+        revisions = (history or {}).get("game", [])
+        row = None
+        for index, revision in enumerate(revisions):
             if entry := revision.get("changelog"):
                 collected_at = entry["collected_at"]
+                if sections := entry.get("sections"):
+                    snapshots = _obj(entry.get("semantic_snapshots"))
+                    entries.append(
+                        _semantic_entry(
+                            f"{activity}:{version}:{index}",
+                            version,
+                            label,
+                            collected_at,
+                            entry.get("previous_version_id"),
+                            sections,
+                            before_digest=snapshots.get("before_digest"),
+                            after_digest=snapshots.get("after_digest"),
+                        )
+                    )
+                    continue
+                raw_changes = entry["changes"]
+                changes = [StrongholdChangelogChangeOut.model_validate(change) for change in raw_changes]
+                # A manual cross-version comparison has different snapshots, supplied when it is published.
+                if not entry.get("source") and any(
+                    "icon_url" not in change or (change["category"] == "operator" and "shop_level" not in change)
+                    for change in raw_changes
+                ):
+                    if row is None:
+                        row = db.get(StrongholdVersion, (activity, version))
+                    if row is not None:
+                        changes = _with_display_metadata(
+                            changes,
+                            _revision_catalog(row, revisions, index - 1),
+                            _revision_catalog(row, revisions, index),
+                        )
                 entries.append(
                     StrongholdChangelogEntryOut(
                         id=f"{activity}:{version}:{index}",
                         version_id=version,
                         version_label=label,
                         collected_at=ensure(datetime.fromisoformat(collected_at)) if collected_at else None,
-                        changes=entry["changes"],
+                        changes=changes,
+                        previous_version_id=_obj(_obj(entry.get("source")).get("before")).get("version_id"),
+                    )
+                )
+        for index, revision in enumerate((history or {}).get(HISTORY_KEY, [])):
+            comparison = revision.get("comparison") or {}
+            if sections := comparison.get("sections"):
+                entries.append(
+                    _semantic_entry(
+                        f"{activity}:{version}:semantic:{index}",
+                        version,
+                        label,
+                        revision["observed_at"],
+                        comparison["previous_version_id"],
+                        sections,
+                        before_digest=comparison.get("before_digest"),
+                        after_digest=revision.get("digest"),
                     )
                 )
     entries.sort(key=lambda entry: (entry.collected_at or ensure(datetime.min), entry.id), reverse=True)
     return StrongholdChangelogOut(entries=entries)
+
+
+def _with_archived_rosters(raw_sections: dict, before_digest: str | None, after_digest: str | None) -> dict:
+    bonds = raw_sections.get("bond", [])
+    missing = {card["item_id"] for card in bonds if card.get("roster") is None}
+    if not missing or not before_digest or not after_digest:
+        return raw_sections
+    rosters = archived_bond_rosters(read_catalog_revision(before_digest), read_catalog_revision(after_digest), missing)
+    return {
+        **raw_sections,
+        "bond": [
+            {**card, "roster": rosters[card["item_id"]]} if card["item_id"] in rosters else card for card in bonds
+        ],
+    }
+
+
+def _semantic_entry(
+    entry_id: str,
+    version: str,
+    label: str,
+    collected_at: str | None,
+    previous_version: str | None,
+    raw_sections: dict,
+    *,
+    before_digest: str | None,
+    after_digest: str | None,
+) -> StrongholdChangelogEntryOut:
+    sections = StrongholdChangelogSectionsOut.model_validate(
+        _with_archived_rosters(raw_sections, before_digest, after_digest)
+    )
+    return StrongholdChangelogEntryOut(
+        id=entry_id,
+        version_id=version,
+        version_label=label,
+        collected_at=ensure(datetime.fromisoformat(collected_at)) if collected_at else None,
+        previous_version_id=previous_version if previous_version != version else None,
+        changes=legacy_changes(sections),
+        sections=sections,
+    )

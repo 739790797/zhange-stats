@@ -29,6 +29,7 @@ def test_arknights_repo_uses_interval_on_existing_daily_config(monkeypatch) -> N
     jobs = scheduler_config.load_scheduler_config()
 
     assert jobs["arknights_repo_sync"] == {"enabled": True, "interval_minutes": 60, "timeout_minutes": 95}
+    assert jobs["arknights_assets_repo_sync"] == {"enabled": True, "interval_minutes": 60, "timeout_minutes": 30}
     assert (jobs["endfield_repo_sync"]["hour"], jobs["endfield_repo_sync"]["minute"]) == (3, 50)
 
 
@@ -102,6 +103,7 @@ def test_git_repo_sync_timeout_is_saved_independently(monkeypatch) -> None:
         {
             "jobs": {
                 "arknights_repo_sync": {"timeout_minutes": 100},
+                "arknights_assets_repo_sync": {"interval_minutes": 120, "timeout_minutes": 90},
                 "endfield_repo_sync": {"timeout_minutes": 45},
             }
         },
@@ -114,3 +116,4 @@ def test_git_repo_sync_timeout_is_saved_independently(monkeypatch) -> None:
     assert saved["endfield_repo_sync"]["timeout_minutes"] == 45
     assert saved["tarkov_svg_repo_sync"]["timeout_minutes"] == 30
     assert stored["arknights_repo_sync"]["timeout_minutes"] == 100
+    assert stored["arknights_assets_repo_sync"] == {"enabled": True, "interval_minutes": 120, "timeout_minutes": 90}

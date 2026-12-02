@@ -6,10 +6,11 @@ from datetime import datetime
 from typing import Any
 
 from app.core.timeutil import BEIJING
+from app.services.checkin.common import award_item
 from app.services.skland.awards import (
-    award_dict,
     award_from_resource,
     format_award_items,
+    resource_icon_url,
     ts_is_beijing_day,
 )
 
@@ -77,7 +78,7 @@ def _cell_awards(
         return []
     # 单格可能是奖励数组
     if isinstance(cell, list):
-        text, items = format_award_items(cell, with_icons=True)
+        _, items = format_award_items(cell)
         if items:
             return items
         # 列表元素也可能是 resourceId / 简写对象
@@ -91,28 +92,19 @@ def _cell_awards(
 
     # 嵌套 awards
     if isinstance(cell.get("awards"), list):
-        _, items = format_award_items(cell["awards"], with_icons=True)
+        _, items = format_award_items(cell["awards"])
         if items:
             return items
 
     # 直接带 resource
     if isinstance(cell.get("resource"), dict):
-        _, items = format_award_items([cell], with_icons=True)
+        _, items = format_award_items([cell])
         if items:
             return items
 
     rid = cell.get("resourceId") or cell.get("awardId") or cell.get("id")
-    parsed = award_from_resource(resource_map, rid, cell.get("count"), with_icon=True)
+    parsed = award_from_resource(resource_map, rid, cell.get("count"), extra=cell)
     if parsed:
-        # 格子上可能自带 type
-        if not parsed.get("resource_type") and cell.get("type"):
-            parsed = award_dict(
-                name=parsed["name"],
-                count=parsed["count"],
-                resource_id=parsed.get("resource_id"),
-                resource_type=cell.get("type"),
-                with_icon=True,
-            )
         return [parsed]
 
     # 无 map：用格子自身 name/type
@@ -124,12 +116,12 @@ def _cell_awards(
         except (TypeError, ValueError):
             qty = 1
         return [
-            award_dict(
+            award_item(
                 name=name or "奖励",
                 count=qty,
                 resource_id=rid,
                 resource_type=rtype,
-                with_icon=True,
+                icon_url=resource_icon_url(cell),
             )
         ]
     return []

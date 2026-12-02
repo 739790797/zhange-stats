@@ -16,6 +16,7 @@ from app.models.job_run import JobRun
 SYNC_JOB_CATEGORIES: dict[str, str] = {
     "endfield_repo_sync": "repository",
     "arknights_repo_sync": "repository",
+    "arknights_assets_repo_sync": "repository",
     "tarkov_overlay_repo_sync": "repository",
     "tarkov_svg_repo_sync": "repository",
     "arknights_release_sync": "data_pipeline",

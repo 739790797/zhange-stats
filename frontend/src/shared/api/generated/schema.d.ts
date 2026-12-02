@@ -1698,7 +1698,7 @@ export interface paths {
         };
         /**
          * Skland Arknights Asset
-         * @description 方舟头像 / 物品图标 / 立绘，从本地资源仓克隆读取。
+         * @description 从本地图片资源仓提供明日方舟 PNG。
          */
         get: operations["skland_arknights_asset_api_skland_arknights_assets__kind___name__get"];
         put?: never;
@@ -1760,7 +1760,7 @@ export interface paths {
         put?: never;
         /**
          * Skland Arknights Catalog Sync
-         * @description 管理员：从 ArknightsGameResource 同步 character_table。
+         * @description 管理员：从 ArknightsGameData 同步国服 character_table。
          */
         post: operations["skland_arknights_catalog_sync_api_skland_arknights_catalog_sync_post"];
         delete?: never;
@@ -6157,6 +6157,10 @@ export interface components {
             max_levels?: (number | null)[];
             /** Skill Names */
             skill_names?: {
+                [key: string]: string;
+            };
+            /** Skill Icon Urls */
+            skill_icon_urls?: {
                 [key: string]: string;
             };
         };
@@ -12557,6 +12561,100 @@ export interface components {
             /** Killed */
             killed?: boolean | null;
         };
+        /** StrongholdChangelogBondMemberOut */
+        StrongholdChangelogBondMemberOut: {
+            /** Operator Id */
+            operator_id: string;
+            /** Char Id */
+            char_id: string;
+            /** Name */
+            name: string;
+            /** Shop Level */
+            shop_level: number;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "normal" | "elite" | "both";
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed";
+        };
+        /** StrongholdChangelogBondOut */
+        StrongholdChangelogBondOut: {
+            /** Item Id */
+            item_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed" | "modified";
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Fields */
+            fields?: components["schemas"]["StrongholdChangelogDetailOut"][];
+            /** Members */
+            members?: components["schemas"]["StrongholdChangelogBondMemberOut"][];
+            /**
+             * Roster
+             * @description All assigned operators across both revisions. Null when historical data is unavailable.
+             */
+            roster?: components["schemas"]["StrongholdChangelogBondRosterMemberOut"][] | null;
+        };
+        /** StrongholdChangelogBondRosterMemberOut */
+        StrongholdChangelogBondRosterMemberOut: {
+            /** Operator Id */
+            operator_id: string;
+            /** Char Id */
+            char_id: string;
+            /** Name */
+            name: string;
+            /** Shop Level */
+            shop_level: number;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "normal" | "elite" | "both";
+            /** Added Phase */
+            added_phase?: ("normal" | "elite" | "both") | null;
+            /** Removed Phase */
+            removed_phase?: ("normal" | "elite" | "both") | null;
+        };
+        /** StrongholdChangelogBondTagOut */
+        StrongholdChangelogBondTagOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Icon Url */
+            icon_url?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed" | "retained";
+        };
+        /** StrongholdChangelogCardOut */
+        StrongholdChangelogCardOut: {
+            /** Item Id */
+            item_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed" | "modified";
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Fields */
+            fields?: components["schemas"]["StrongholdChangelogDetailOut"][];
+        };
         /** StrongholdChangelogChangeOut */
         StrongholdChangelogChangeOut: {
             /**
@@ -12575,6 +12673,25 @@ export interface components {
             kind: "added" | "removed" | "modified";
             /** Fields */
             fields: components["schemas"]["StrongholdChangelogFieldOut"][];
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Avatar Char Id */
+            avatar_char_id?: string | null;
+            trait_owners?: components["schemas"]["StrongholdChangelogTraitOwnersOut"] | null;
+            /**
+             * Shop Level
+             * @description Operator shop level after the change, or before removal.
+             */
+            shop_level?: number | null;
+        };
+        /** StrongholdChangelogDetailOut */
+        StrongholdChangelogDetailOut: {
+            /** Label */
+            label: string;
+            /** Before */
+            before: string | number | boolean | string[] | null;
+            /** After */
+            after: string | number | boolean | string[] | null;
         };
         /** StrongholdChangelogEntryOut */
         StrongholdChangelogEntryOut: {
@@ -12591,6 +12708,9 @@ export interface components {
             collected_at: string | null;
             /** Changes */
             changes: components["schemas"]["StrongholdChangelogChangeOut"][];
+            /** Previous Version Id */
+            previous_version_id?: string | null;
+            sections?: components["schemas"]["StrongholdChangelogSectionsOut"] | null;
         };
         /** StrongholdChangelogFieldOut */
         StrongholdChangelogFieldOut: {
@@ -12604,10 +12724,95 @@ export interface components {
             /** After */
             after: string | number | boolean | string[] | null;
         };
+        /** StrongholdChangelogItemOut */
+        StrongholdChangelogItemOut: {
+            /** Item Id */
+            item_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed" | "modified";
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Fields */
+            fields?: components["schemas"]["StrongholdChangelogDetailOut"][];
+            /** Skill Icon Id */
+            skill_icon_id?: string | null;
+        };
+        /** StrongholdChangelogOperatorOut */
+        StrongholdChangelogOperatorOut: {
+            /** Item Id */
+            item_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed" | "modified";
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Fields */
+            fields?: components["schemas"]["StrongholdChangelogDetailOut"][];
+            /** Char Id */
+            char_id: string;
+            /** Shop Level */
+            shop_level: number;
+            /** Phases */
+            phases: components["schemas"]["StrongholdChangelogOperatorPhaseOut"][];
+        };
+        /** StrongholdChangelogOperatorPhaseOut */
+        StrongholdChangelogOperatorPhaseOut: {
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "normal" | "elite" | "both";
+            /** Bonds */
+            bonds: components["schemas"]["StrongholdChangelogBondTagOut"][];
+            /** Traits Before */
+            traits_before: string[];
+            /** Traits After */
+            traits_after: string[];
+            /** Traits Changed */
+            traits_changed: boolean;
+            /** Fields */
+            fields: components["schemas"]["StrongholdChangelogDetailOut"][];
+        };
         /** StrongholdChangelogOut */
         StrongholdChangelogOut: {
             /** Entries */
             entries: components["schemas"]["StrongholdChangelogEntryOut"][];
+        };
+        /** StrongholdChangelogSectionsOut */
+        StrongholdChangelogSectionsOut: {
+            /** Strategy */
+            strategy: components["schemas"]["StrongholdChangelogCardOut"][];
+            /** Bond */
+            bond: components["schemas"]["StrongholdChangelogBondOut"][];
+            /** Item */
+            item: components["schemas"]["StrongholdChangelogItemOut"][];
+            /** Operator */
+            operator: components["schemas"]["StrongholdChangelogOperatorOut"][];
+        };
+        /** StrongholdChangelogTraitOwnerOut */
+        StrongholdChangelogTraitOwnerOut: {
+            /** Chess Id */
+            chess_id: string;
+            /** Name */
+            name: string;
+            /** Is Elite */
+            is_elite: boolean;
+        };
+        /** StrongholdChangelogTraitOwnersOut */
+        StrongholdChangelogTraitOwnersOut: {
+            /** Before */
+            before?: components["schemas"]["StrongholdChangelogTraitOwnerOut"][];
+            /** After */
+            after?: components["schemas"]["StrongholdChangelogTraitOwnerOut"][];
         };
         /** StrongholdCommunityOut */
         StrongholdCommunityOut: {
@@ -12974,6 +13179,11 @@ export interface components {
             tier?: number | null;
             /** Skill Id */
             skill_id?: string | null;
+            /**
+             * Skill Icon Url
+             * @description Local PNG fallback for the recorded skill ID.
+             */
+            skill_icon_url?: string | null;
             /** Module Id */
             module_id?: string | null;
             skill?: components["schemas"]["StrongholdOperatorEffectOut"] | null;
@@ -22220,13 +22430,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description PNG 图片 */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/png": unknown;
                 };
             };
             /** @description Validation Error */

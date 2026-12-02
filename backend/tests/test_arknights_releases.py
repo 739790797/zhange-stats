@@ -152,6 +152,12 @@ def test_groups_by_client_version_and_keeps_theme_pool_and_acquisition_separate(
     db.add_all(
         [
             ArknightsOperator(name="干员 A", char_id="char_a", avatar_url="/api/local/a.png", profession="SNIPER"),
+            ArknightsOperator(
+                name="未有头像",
+                char_id="char_legacy",
+                avatar_url="/api/skland/arknights/assets/avatar/char_legacy.png",
+                profession="CASTER",
+            ),
             ArknightsOperator(name="同名", char_id="char_same1", avatar_url="/api/local/same1.png", profession="MEDIC"),
             ArknightsOperator(name="同名", char_id="char_same2", avatar_url="/api/local/same2.png", profession="TANK"),
         ]
@@ -215,10 +221,13 @@ def test_groups_by_client_version_and_keeps_theme_pool_and_acquisition_separate(
     standard = next(op for op in current["operators"] if op["name"] == "未有头像")
     assert standard["first_up_pool"] == "加入标准寻访"
     assert standard["acquisition_method"] == "标准寻访"
+    assert standard["char_id"] == "char_legacy"
+    assert standard["avatar_url"] == "/api/skland/arknights/assets/avatar/char_legacy.png"
     duplicate_name = next(op for op in current["operators"] if op["name"] == "同名")
     assert duplicate_name["avatar_url"] is None and duplicate_name["profession"] is None
     assert legacy["operators"][0]["name"] == "阿米娅（医疗）"
-    assert legacy["operators"][0]["avatar_url"].endswith("/char_1037_amiya3_2.png")
+    assert legacy["operators"][0]["char_id"] == "char_1037_amiya3"
+    assert legacy["operators"][0]["avatar_url"] == "/api/skland/arknights/assets/avatar/char_1037_amiya3.png"
     assert legacy["operators"][0]["profession_label"] == "医疗"
     assert launch["operators"][0]["name"] == "开服干员"
 

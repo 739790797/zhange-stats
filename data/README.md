@@ -10,13 +10,15 @@
 | `runtime/` | `DATA_DIR`：`.secret_key`、应用 JSONL 日志、更新锁 / `update-tmp`（下载校验与解包）、安装令牌 `setup-token`（向导完成即删）、SQLite 时的 `zhange.sqlite` |
 | `uploads/` | `UPLOAD_DIR`：站内头像 `avatars/`、酒馆配图/附件 `articles/` |
 | `models/` | 下载权重：TexTeller（公式识别）。截图识别下线后，旧的 RapidOCR / EasyOCR 权重与 `ocr_REVISION` / `key_ocr_REVISION` 启动时自动删除 |
-| `repos/` | 四个上游数据仓的浅克隆：EndfieldData、完整工作树的 ArknightsGameResource、Tarkov overlay、Tarkov SVG。ArknightsGameResource 不做部分克隆或稀疏检出，仅浅化 Git 历史；首次同步全量检出工作树，后续按 Git fetch 增量更新。Windows 大小写不敏感目录中的同名异大小写路径可能无法同时检出，Git 会记录警告。明日方舟的「外部仓库更新」默认每 60 分钟查询远端默认分支提交，变更时同步。其余仓库每天 03:50 同步。默认超时 30 分钟，可在任务配置中按仓库调整。读请求遇到缺仓会提示前往任务配置手动同步。失败时保留旧仓。此目录由 Git 忽略、备份排除，但仍可在管理端文件管理中常规浏览和管理 |
+| `repos/` | 上游仓的浅克隆，包括 EndfieldData、明日方舟游戏表和图片、Tarkov overlay 和 SVG。任务管理可按仓同步，周期和超时见[部署文档](../docs/deploy.md#上游数据仓)。此目录由 Git 忽略，备份排除，管理端文件管理可浏览和管理 |
 
 | `run/` | `run` / `restart` 的 pid 与 stdout（Windows 与无 systemd 的 Linux） |
 | `backups/` | `backup` 默认输出目录 |
 | `mariadb/` | Windows 便携 MariaDB（发行包 `dist/`、数据目录 `data/`、`provision.json`） |
 | `cache/` | pytest / Vite / pip / Hugging Face 缓存、`PYTHONPYCACHEPREFIX`、工作台 Playwright profile。启动时会把家目录里**战鸽能认出来的**权重拷进来（TexTeller 仓库）；不搬整个 `~/.cache/huggingface` |
 | `tmp/` | 备份 / 恢复暂存、进程 tempfile（`TMPDIR`） |
+
+明日方舟从 `repos/arknights-game-data/zh_CN/gamedata/excel/` 读取国服游戏表，从 `repos/arknights-game-resource/` 下的 `avatar/`、`portrait/`、`item/`、`skill/`、`enemy/`、`skin/` 读取 PNG。两个目录都检出各自分支的完整工作树，现有图片仓的正确克隆可直接复用。
 
 备份（`scripts/common/backup_util.py`）打包 `manifest.json`（版本、库引擎、Alembic 版本）、库（MySQL/MariaDB 为 `zhange.sql`；SQLite 用在线备份 API 拷一致副本）、`config/`、根 `.env`（若有）与 `runtime/`、`uploads/`、`models/`。`runtime/` 下跳过 `update-tmp/`、`update.lock`、`setup-token`、`tmp/`、`cache/`、`tarkov_pw_profile/`，`models/` 跳过下载中的 `*.part`，全程跳过 `__pycache__` 与符号链接；不打包 `cache/`、`repos/`、`run/`、`tmp/`、`mariadb/`、`backups/`。
 

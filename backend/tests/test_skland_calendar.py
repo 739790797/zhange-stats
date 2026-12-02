@@ -23,6 +23,7 @@ def test_parse_calendar_list_with_records() -> None:
                     "name": "初级作战记录",
                 },
                 "4003": {"id": "4003", "type": "DIAMOND_SHD", "name": "合成玉"},
+                "4001": {"id": "4001", "name": "龙门币", "icon": "https://example.com/gold.png"},
             },
             "calendar": [
                 {"resourceId": "4003", "count": 100},
@@ -31,10 +32,11 @@ def test_parse_calendar_list_with_records() -> None:
                         "id": "2002",
                         "type": "CARD_EXP",
                         "name": "初级作战记录",
+                        "icon": "https://example.com/record.png",
                     },
                     "count": 3,
                 },
-                {"resourceId": "4003", "count": 300},
+                {"resourceId": "4001", "type": "GOLD", "count": 300},
             ],
             "records": [
                 {"ts": claim1, "resourceId": "4003"},
@@ -51,10 +53,17 @@ def test_parse_calendar_list_with_records() -> None:
     assert out["days"][1]["claimed"] is True
     assert out["days"][2]["claimed"] is True
     assert out["days"][0]["awards"][0]["name"] == "合成玉"
-    assert out["days"][0]["awards"][0]["icon_url"].endswith("/DIAMOND_SHD.png")
+    assert "icon_url" not in out["days"][0]["awards"][0]
     assert out["days"][1]["awards"][0]["name"] == "初级作战记录"
-    assert out["days"][1]["awards"][0]["icon_url"].endswith("/sprite_exp_card_t2.png")
+    assert out["days"][1]["awards"][0]["icon_url"] == "https://example.com/record.png"
     assert out["days"][1]["awards"][0]["count"] == 3
+    assert out["days"][2]["awards"][0] == {
+        "name": "龙门币",
+        "count": 300,
+        "resource_id": "4001",
+        "resource_type": "GOLD",
+        "icon_url": "https://example.com/gold.png",
+    }
 
 
 def test_parse_calendar_dict_keys() -> None:

@@ -5,8 +5,8 @@ from __future__ import annotations
 import urllib.parse
 from typing import Any
 
+from app.services.skland.arknights_assets import operator_avatar_url
 from app.services.skland.client import (
-    CHAR_AVATAR_CDN,
     ENDFIELD_CARD_DETAIL_URL,
     PLAYER_INFO_URL,
     PROFESSION_CN,
@@ -45,10 +45,6 @@ def fetch_player_info(session: SklandSession, uid: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise SklandApiError("玩家数据为空")
     return data
-
-
-def _char_avatar_url(char_id: str) -> str:
-    return f"{CHAR_AVATAR_CDN}/{char_id}.png"
 
 
 _SPEC_CN = ("", "一", "二", "三")
@@ -176,7 +172,7 @@ def parse_arknights_box(data: dict[str, Any], *, uid: str) -> ArknightsBox:
                 potential_rank=potential_rank,
                 favor_percent=favor_percent,
                 skin_id=str(skin_id) if skin_id else None,
-                avatar_url=_char_avatar_url(char_id),
+                avatar_url=operator_avatar_url(char_id),
                 obtain_ts=obtain_ts,
                 main_skill_lvl=main_skill_lvl,
                 skills=skills,

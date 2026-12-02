@@ -115,13 +115,15 @@ Minecraft 页（Pelican 面板 + RCON）：状态、在线与性能须登录；�
 
 ## 上游资源仓、干员信息与终末地客栈求解
 
-EndfieldData、ArknightsGameResource、Tarkov overlay 与 Tarkov SVG 浅克隆保存在安装根 `data/repos/`，由任务管理各游戏下的「外部仓库更新」维护。同步周期见[部署文档](deploy.md#上游数据仓)。资源 API 只解析登记仓库中的相对路径；缺文件返回 404，仓库尚未同步返回带 `UPSTREAM_REPO_NOT_SYNCED` 的 503，前端统一提示并引导管理员前往任务配置手动同步；其他仓库错误返回 503。`data/repos/` 在管理端文件管理中属于普通目录，允许常规浏览和管理；备份不包含这些可重建副本。
+上游资源的浅克隆保存在安装根 `data/repos/`，由任务管理维护。资源 API 只解析登记仓库中的相对路径。缺文件返回 404，仓库尚未同步返回带 `UPSTREAM_REPO_NOT_SYNCED` 的 503，前端引导管理员同步对应仓库。其他仓库错误返回 503。`data/repos/` 在管理端文件管理中属于普通目录，备份排除这些可重建副本。同步周期见[部署文档](deploy.md#上游数据仓)。
+
+明日方舟 `GET` 和 `HEAD /api/skland/arknights/assets/{kind}/{name}` 受森空岛功能开关控制。文件限定为 `arknights-game-resource/` 中 `avatar`、`portrait`、`item`、`skill`、`enemy`、`skin` 六类目录下的单个 `.png` 文件名。非法路径或符号链接返回 404。服务端按请求读取本地图片文件，响应类型为 `image/png`。
 
 “烟火生缘”从本地 EndfieldData 读取客栈主题、菜单、厨师与五星目标数据，只受 `skland.endfield` 功能开关控制，不读取森空岛绑定凭证或养成盒数据。
 
 终末地「干员信息」使用只读 `GET /api/skland/endfield/catalog`，要求站点登录和终末地功能开关。请求从本地 EndfieldData 读取干员名称，依据 [国服版本索引](../backend/app/services/skland/endfield_releases.py) 分组，使用终末地官网的静态头像。随国服公告补录版本与首次获得的干员，已公告未开放的干员登记开放时间，角色表尚无条目时可补录官方名称。该接口不读取森空岛凭证或个人养成盒。
 
-明日方舟「干员信息」使用只读 `GET /api/skland/arknights/operator-releases`，要求站点登录和明日方舟功能开关，不读取个人信息或森空岛凭证。只有「干员上线时间同步」任务请求固定的 PRTS MediaWiki HTTPS API，不发送用户信息或 Cookie，不跟随跳转，限制正文与超时。经校验的干员上线表和客户端版本表原文作为同一份快照保存在 `guide_raws`，任一来源失败都不覆盖旧快照；浏览器只接收文本字段、本地头像地址和原文来源链接，不渲染 PRTS 的 HTML。客户端版本按来源页的上线日期匹配；「干员预告」「国服上线途径」「主要获得方式」分别展示为预告主题、首发寻访途径和主要获取方式。没有可靠版本匹配时保留「客户端版本未确认」，不推断版本号。检索列表从同一份上线快照和本地 ArknightsGameResource 表读取。
+明日方舟「干员信息」使用只读 `GET /api/skland/arknights/operator-releases`，要求站点登录和明日方舟功能开关，不读取个人信息或森空岛凭证。只有「干员上线时间同步」任务请求固定的 PRTS MediaWiki HTTPS API，不发送用户信息或 Cookie，不跟随跳转，限制正文与超时。经校验的干员上线表和客户端版本表原文作为同一份快照保存在 `guide_raws`，任一来源失败都不覆盖旧快照；浏览器使用 API 返回的文本、可用头像和来源链接。PRTS 原始 HTML 仅供服务端解析。客户端版本按来源页的上线日期匹配；「干员预告」「国服上线途径」「主要获得方式」分别展示为预告主题、首发寻访途径和主要获取方式。没有可靠版本匹配时保留「客户端版本未确认」，不推断版本号。检索列表从同一份上线快照和本地 ArknightsGameData 表读取。
 
 同页的 `GET /api/skland/arknights/operator-ownership` 仅返回当前登录用户所选明日方舟角色的获得状态和练度，响应标记为 `private, no-store`。服务端优先读取该角色的盒子快照，缺少时仅用当前用户的森空岛绑定补拉。角色 UID 必须属于该绑定的已同步角色列表，绑定变更会清除旧盒子快照。
 

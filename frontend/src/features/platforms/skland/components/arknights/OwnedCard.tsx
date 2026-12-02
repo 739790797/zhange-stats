@@ -1,11 +1,11 @@
-import { useState } from "react";
 import { Tooltip } from "antd";
 import type { ArknightsOperator, ArknightsOwnedChar } from "@/features/platforms/skland/api/types";
-import { eliteIconSrc, portraitSrc, professionIconSrc } from "./assets";
+import { eliteIconSrc, gameImageSrc, portraitSources, professionIconSrc } from "./assets";
 import { CARD_H, CARD_W, RARITY_ACCENT } from "./constants";
 import { evolveLabel, POTENTIAL_ROMAN } from "./operatorUtils";
 import { OwnedDetailTooltip } from "./OwnedDetailTooltip";
 import { StarRow } from "./StarRow";
+import { useImageFallback } from "./useImageFallback";
 
 export function OwnedCard({
   op,
@@ -20,13 +20,15 @@ export function OwnedCard({
   channelName?: string | null;
   roleName?: string | null;
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const [useAvatar, setUseAvatar] = useState(false);
   const accent = RARITY_ACCENT[op.rarity] || "#888";
   const phase = owned.evolve_phase ?? 0;
   const potential = Math.max(0, Math.min(5, owned.potential_rank | 0));
-  const avatar = owned.avatar_url || op.avatar_url;
-  const src = useAvatar ? avatar || undefined : portraitSrc(op.char_id, phase);
+  const { src, onError } = useImageFallback([
+    ...portraitSources(op.char_id, phase),
+    owned.avatar_url,
+    op.avatar_url,
+    gameImageSrc("avatar", op.char_id),
+  ]);
   const eliteLabel = evolveLabel(phase);
 
   const card = (
@@ -43,8 +45,9 @@ export function OwnedCard({
       }}
     >
       <div style={{ position: "absolute", inset: 0 }}>
-        {!imgFailed && src ? (
+        {src ? (
           <img
+            key={src}
             src={src}
             alt={op.name}
             style={{
@@ -53,13 +56,7 @@ export function OwnedCard({
               objectFit: "cover",
               objectPosition: "center top",
             }}
-            onError={() => {
-              if (!useAvatar && avatar) {
-                setUseAvatar(true);
-                return;
-              }
-              setImgFailed(true);
-            }}
+            onError={onError}
             loading="lazy"
             referrerPolicy="no-referrer"
           />

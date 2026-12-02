@@ -12,7 +12,7 @@ from app.services.skland.attendance import (
     checkin_arknights,
     query_role_today,
 )
-from app.services.skland.awards import arknights_result_needs_award_icons
+from app.services.skland.awards import arknights_result_needs_awards
 from app.services.skland.client import GAME_ARKNIGHTS
 
 
@@ -160,7 +160,7 @@ def test_bilibili_cached_awards_do_not_force_icon_refresh() -> None:
         awards_text="合成玉x80",
         awards=None,
     )
-    assert arknights_result_needs_award_icons(bare) is False
+    assert arknights_result_needs_awards(bare) is False
 
 
 def test_bilibili_missing_channel_master_id_no_game_id_fallback() -> None:

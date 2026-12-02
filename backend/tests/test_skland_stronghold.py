@@ -40,10 +40,12 @@ from app.models.member import Member
 from app.schemas.stronghold import StrongholdBattleData, StrongholdBondOut, StrongholdOperatorOut
 from app.models.skland import SklandBind
 from app.models.user import User
+from app.services import upstream_repos
 from app.services.checkin.role_prefs import PLATFORM_SKLAND, apply_role_memberships, ensure_prefs_for_roles
 from app.services.platform_features import invalidate_feature_cache, save_feature_flags
 from app.services.scheduler_config import load_scheduler_config
 from app.services.skland import checkin, stronghold, stronghold_resources, stronghold_source, stronghold_sync
+from app.services.skland.arknights_icon_ids import SKILL_TABLE_REL
 from app.services.skland.client import GAME_ARKNIGHTS, GAME_ENDFIELD, SklandApiError, SklandRole, SklandSession
 from app.services.skland.stronghold_source import RoleBattle, StrongholdBatch
 
@@ -300,8 +302,16 @@ def test_changelog_is_collected_by_resource_discovery_and_read_without_binding(e
     content = {
         "bandDataListDict": {"band_a": {"bandId": "band_a", "bandDesc": "【测试策略】启动", "totalHp": 24}},
         "bondInfoDict": {"bond_a": {"bondId": "bond_a", "name": "测试盟约", "chessIdList": ["chess_a"]}},
-        "charShopChessDatas": {"chess_a": {"charId": "char_a"}},
-        "charChessDataDict": {"chess_a": {"isGolden": False, "garrisonIds": ["trait_a"]}},
+        "charShopChessDatas": {
+            "chess_a": {"charId": "char_a", "chessLevel": 2},
+            "chess_b": {"charId": "char_b", "chessLevel": 3},
+        },
+        "charChessDataDict": {
+            "chess_a": {"isGolden": False, "garrisonIds": ["trait_a"], "bondIds": ["bond_a"]},
+            "chess_b": {"isGolden": False, "garrisonIds": None, "bondIds": []},
+        },
+        "trapShopChessDatas": {},
+        "trapChessDataDict": {},
         "garrisonDataDict": {"trait_a": {"eventTypeDesc": "特质甲", "description": "测试效果"}},
     }
     tables = {
@@ -313,11 +323,13 @@ def test_changelog_is_collected_by_resource_discovery_and_read_without_binding(e
             },
             "activity": {"AUTOCHESS": {"s1": {"v1": content}}},
         },
-        "character_table.json": {"char_a": {"name": "棋子甲"}},
+        "character_table.json": {"char_a": {"name": "棋子甲"}, "char_b": {"name": "棋子乙"}},
     }
 
-    def read_table(_, path):
-        key = path.rsplit("/", 1)[-1]
+    def read_table(repo_id, path):
+        assert repo_id == "arknights-game-data"
+        assert path.startswith("zh_CN/gamedata/excel/")
+        key = path.removeprefix("zh_CN/gamedata/excel/")
         if key not in tables:
             raise FileNotFoundError(key)
         return json.dumps(tables[key])
@@ -334,6 +346,10 @@ def test_changelog_is_collected_by_resource_discovery_and_read_without_binding(e
     collect(0)
     assert env.get(4, "/changelog") == {"entries": []}
     content["bandDataListDict"]["band_a"]["totalHp"] = 18
+    # A missing trait field is still incomplete, even after accepting explicit null in the baseline.
+    content["charChessDataDict"]["chess_b"].pop("garrisonIds")
+    collect(10)
+    content["charChessDataDict"]["chess_b"]["garrisonIds"] = None
     characters = tables.pop("character_table.json")
     collect(15)
     assert env.get(4, "/changelog") == {"entries": []}
@@ -358,8 +374,15 @@ def test_changelog_is_collected_by_resource_discovery_and_read_without_binding(e
             "name": "测试策略",
             "kind": "modified",
             "fields": [{"field": "initial_hp", "before": 24, "after": 18}],
+            "icon_url": "https://web.hycdn.cn/arknights/game/assets/auto_chess/band_icon/band_a.png",
+            "avatar_char_id": None,
+            "trait_owners": None,
+            "shop_level": None,
         }
     ]
+
+    assert entry["sections"]["strategy"][0]["fields"] == [{"label": "初始生命值", "before": 24, "after": 18}]
+    assert entry["sections"]["operator"] == []
 
 
 @pytest.mark.parametrize("order", [(1, 2), (2, 1), None])
@@ -1448,7 +1471,7 @@ def test_report_resolves_current_discovered_name_before_any_new_history_sync(env
     assert (old["role_name"], old["own_role_id"]) == ("渠道服博士#1259", role_ids[1, B])
 
 
-def test_game_catalog_enriches_only_the_matching_battle_version(env, monkeypatch):
+def test_game_catalog_enriches_only_the_matching_battle_version(env, monkeypatch, tmp_path):
     env.enable()
     game_data = {
         "autoChessData": {
@@ -1523,8 +1546,10 @@ def test_game_catalog_enriches_only_the_matching_battle_version(env, monkeypatch
             },
             "char_333_lane": {"name": "未上阵"},
         },
+        "char_patch_table.json": {"patchChars": {}},
         "skill_table.json": {
             "sk_test": {
+                "iconId": "shared[1]",
                 "levels": [
                     {"name": "技能名", "description": "等级一"},
                     {
@@ -1532,7 +1557,7 @@ def test_game_catalog_enriches_only_the_matching_battle_version(env, monkeypatch
                         "description": "攻击力+<@ba.vup>{attack@atk:0%}</>",
                         "blackboard": [{"key": "attack@atk", "value": 0.4}],
                     },
-                ]
+                ],
             }
         },
         "uniequip_table.json": {
@@ -1566,9 +1591,15 @@ def test_game_catalog_enriches_only_the_matching_battle_version(env, monkeypatch
         },
         "enemy_handbook_table.json": {"enemyData": {"enemy_test": {"name": "测试首领"}}},
     }
+    monkeypatch.setattr(upstream_repos, "resolve_install_dir", lambda: tmp_path)
+    data_repo = upstream_repos.repo_dir(upstream_repos.REPO_ARKNIGHTS)
+    (data_repo / ".git").mkdir(parents=True)
+    skill_table = data_repo / SKILL_TABLE_REL
+    skill_table.parent.mkdir(parents=True)
+    skill_table.write_text(json.dumps(tables["skill_table.json"]), encoding="utf-8")
     monkeypatch.setattr(stronghold_resources, "read_repo_text", lambda _, path: json.dumps(tables[path.split("/")[-1]]))
     with Session(env.engine, autoflush=False) as db:
-        ((activity, version, meta, catalog),) = stronghold_resources.discover_activity_versions()
+        ((activity, version, meta, catalog, _snapshot),) = stronghold_resources.discover_activity_versions()
         now = datetime(2026, 11, 24)
         row = stronghold_resources.ensure_version(db, activity, version, meta)
         stronghold_resources.save_game_catalog(row, catalog, now)
@@ -1656,6 +1687,7 @@ def test_game_catalog_enriches_only_the_matching_battle_version(env, monkeypatch
         "reference_level": 2,
         "icon_url": None,
     }
+    assert elite["skill_icon_url"] == "/api/skland/arknights/assets/skill/skill_icon_shared%5B1%5D.png"
     assert elite["module"]["name"] == "模组名"
     assert elite["module"]["description"] == "攻击力 +55\n获得1点技力并停顿"
     assert elite["module"]["icon_url"].endswith("/uniequip/uniequip_test.png")

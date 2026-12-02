@@ -3,7 +3,7 @@ import type {
   StrongholdBond,
   StrongholdRecordDetail,
 } from "@/features/platforms/skland/api/strongholdApi";
-import { GAME_RES } from "./constants";
+import { gameImageSrc } from "./assets";
 import { BattleIcon } from "./StrongholdBattleUI";
 import { EffectCaption, EffectContent } from "./StrongholdEffectPopup";
 import { belongsToBond, bondStatus, chessKey } from "./strongholdReportModel";
@@ -55,11 +55,7 @@ function BondMembers({
                 <li key={`${operator.id}-${i}`}>
                   <BattleIcon
                     className={styles.reportIcon}
-                    src={
-                      operator.char_id
-                        ? `${GAME_RES}/avatar/${encodeURIComponent(operator.char_id)}.png`
-                        : null
-                    }
+                    src={gameImageSrc("avatar", operator.char_id)}
                     fallback={<UserOutlined />}
                   />
                   <span>{operator.name ?? "干员名未收录"}</span>

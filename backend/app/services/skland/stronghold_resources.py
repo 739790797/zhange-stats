@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -19,7 +20,7 @@ from app.core.paths import resolve_install_dir
 from app.core.timeutil import ensure, to_naive
 from app.models.arknights_stronghold import StrongholdVersion
 from app.schemas.stronghold import StrongholdResourceRevisionOut, StrongholdVersionOut
-from app.services.skland.arknights_catalog import CHARACTER_TABLE_REL
+from app.services.skland.arknights_catalog import CHARACTER_TABLE_REL, EXCEL_DIR
 from app.services.skland.stronghold_catalog_archive import (
     CatalogRevision,
     CatalogSnapshot,
@@ -28,7 +29,7 @@ from app.services.skland.stronghold_catalog_archive import (
     remember_catalog,
     source_catalog,
 )
-from app.services.skland.stronghold_changelog import collect_changelog, complete_game_catalog
+from app.services.skland.stronghold_changelog_snapshot import IncompleteStrongholdSnapshot, parse_changelog_snapshot
 from app.services.skland.stronghold_operator_assets import list_values, module_reference, skill_reference
 from app.services.skland.stronghold_source import (
     BattleCatalog,
@@ -42,6 +43,8 @@ from app.services.skland.stronghold_source import (
     _scope,
 )
 from app.services.upstream_repos import REPO_ARKNIGHTS, RepoError, read_repo_text, repo_read_lock
+
+logger = logging.getLogger(__name__)
 
 _ASSET_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 _ASSET_BYTES = 4 * 1024 * 1024
@@ -99,6 +102,10 @@ def _game_catalog(
         status = _obj(unit.get("status"))
         char_id = _key(shop.get("charId"))
         character = _obj(characters.get(char_id))
+        # The CN source serializes an empty garrison vector as null. A missing field is still unknown.
+        garrison_ids = unit.get("garrisonIds")
+        if "garrisonIds" in unit and garrison_ids is None:
+            garrison_ids = []
         units[key] = {
             "is_elite": _flag(unit.get("isGolden")),
             "normal_chess_id": normal,
@@ -111,8 +118,8 @@ def _game_catalog(
             "tier": _number(shop.get("chessLevel")),
             "skill_level": _number(status.get("skillLevel")),
             "module_level": _number(status.get("equipLevel")),
-            "traits": [trait for item in list_values(unit.get("garrisonIds")) if (trait := _key(item))]
-            if isinstance(unit.get("garrisonIds"), list)
+            "traits": [trait for item in garrison_ids if (trait := _key(item))]
+            if isinstance(garrison_ids, list)
             else None,
         }
     for key, row in _obj(content.get("bondInfoDict")).items():
@@ -224,32 +231,42 @@ def _optional_game_table(path: str) -> dict:
         return {}
 
 
-def discover_activity_versions() -> list[tuple[str, str, dict, dict]]:
+def discover_activity_versions() -> list[tuple[str, str, dict, dict, dict | None]]:
     with repo_read_lock(REPO_ARKNIGHTS):
-        data = _obj(json.loads(read_repo_text(REPO_ARKNIGHTS, "gamedata/excel/activity_table.json")))
+        raw_activity = read_repo_text(REPO_ARKNIGHTS, f"{EXCEL_DIR}/activity_table.json")
+        data = _obj(json.loads(raw_activity))
         activities = _obj(_obj(data.get("activity")).get("AUTOCHESS"))
         if not activities:
             return []
         characters = _optional_game_table(CHARACTER_TABLE_REL)
-        skills = _optional_game_table("gamedata/excel/skill_table.json")
-        equipment = _optional_game_table("gamedata/excel/uniequip_table.json")
-        effects = _optional_game_table("gamedata/excel/battle_equip_table.json")
-        enemies = _obj(_optional_game_table("gamedata/excel/enemy_handbook_table.json").get("enemyData"))
+        skills = _optional_game_table(f"{EXCEL_DIR}/skill_table.json")
+        patches = _optional_game_table(f"{EXCEL_DIR}/char_patch_table.json")
+        equipment = _optional_game_table(f"{EXCEL_DIR}/uniequip_table.json")
+        effects = _optional_game_table(f"{EXCEL_DIR}/battle_equip_table.json")
+        enemies = _obj(_optional_game_table(f"{EXCEL_DIR}/enemy_handbook_table.json").get("enemyData"))
     shared = _obj(data.get("autoChessData"))
     versions = _obj(shared.get("versionInfoDict"))
     entries = []
+    activity_digest = sha256(raw_activity.encode("utf-8")).hexdigest()
     for entry in versions.values():
         entry = _obj(entry)
         activity = _scope(entry.get("activityId"))
         version = _key(entry.get("versionId"))
         if activity and version:
             content = _obj(_obj(activities.get(activity)).get(version))
+            snapshot = None
+            if content:
+                try:
+                    snapshot = parse_changelog_snapshot(shared, content, characters, skills, equipment, patches)
+                except IncompleteStrongholdSnapshot as exc:
+                    logger.debug("Incomplete Stronghold changelog snapshot %s:%s: %s", activity, version, exc)
             entries.append(
                 (
                     activity,
                     version,
-                    entry,
+                    {**entry, "activity_digest": activity_digest},
                     _game_catalog(shared, content, characters, skills, equipment, effects, enemies) if content else {},
+                    snapshot,
                 )
             )
     return entries
@@ -299,12 +316,34 @@ def _display_entry(row: dict, *, trait: bool = False) -> dict:
     }
 
 
-def save_game_catalog(row: StrongholdVersion, catalog: dict, now: datetime, metadata: dict | None = None) -> None:
+def _complete_display_catalog(catalog: dict) -> bool:
+    # Do not replace an established battle display catalog with a partial read.
+    groups = ("strategy", "bond", "operator", "trait")
+    if any(not isinstance(catalog.get(group), dict) or not catalog[group] for group in groups):
+        return False
+    if any(not isinstance(item, dict) for group in groups for item in catalog[group].values()):
+        return False
+    operators = catalog["operator"].values()
+    return (
+        all(type(strategy.get("initial_hp")) is int for strategy in catalog["strategy"].values())
+        and all(
+            bond.get("show_operators") is False or isinstance(bond.get("operators"), list)
+            for bond in catalog["bond"].values()
+        )
+        and any(unit.get("primary_char_id") for unit in operators)
+        and all(
+            isinstance(unit.get("is_elite"), bool)
+            and isinstance(unit.get("traits"), list)
+            and (not unit.get("primary_char_id") or unit.get("name"))
+            for unit in operators
+        )
+    )
+
+
+def save_game_catalog(row: StrongholdVersion, catalog: dict, now: datetime, metadata: dict | None = None) -> bool:
     frozen = row.ends_at is not None and row.ends_at <= now
-    if frozen or not catalog:
-        collect_changelog(row)  # Backfill the accepted revisions before enriching their display fields.
     if not catalog:
-        return
+        return False
     previous = row.catalog.get("game", {})
 
     # Keep already archived fields, but allow a parser upgrade or optional table to fill gaps in the same version.
@@ -329,16 +368,13 @@ def save_game_catalog(row: StrongholdVersion, catalog: dict, now: datetime, meta
         # Full game-table projections have authoritative membership lists, including removals.
         # Optional source tables can be temporarily missing. Wait for a complete replacement of an established catalog.
         if any(group in previous and group not in catalog for group in ("bond", "operator", "skill", "module")) or (
-            complete_game_catalog(previous) and not complete_game_catalog(catalog)
+            _complete_display_catalog(previous) and not _complete_display_catalog(catalog)
         ):
-            collect_changelog(row)
-            return
+            return False
         merged = catalog
     starts = resource_time((metadata or {}).get("startTime"))
     period_start = starts if row.starts_at and starts and row.starts_at < starts else None
-    accepted = remember_catalog(row, "game", merged, now, period_start=period_start, frozen=frozen)
-    if accepted and (not frozen or not previous):
-        collect_changelog(row)
+    return remember_catalog(row, "game", merged, now, period_start=period_start, frozen=frozen)
 
 
 def _catalog_entry(catalog: dict, group: str, key: str) -> dict:

@@ -44,6 +44,8 @@ from app.schemas.stronghold import (
     StrongholdSyncOut,
 )
 from app.services.skland import stronghold_source
+from app.services.skland.arknights_assets import skill_icon_url
+from app.services.skland.arknights_icon_ids import load_skill_icon_ids
 from app.services.skland.arknights_identity import (
     game_role_name,
     is_joined_arknights_role,
@@ -570,6 +572,7 @@ def _record_detail(db, record, bonds, *, role_name=None, author=None, player_gro
             )
         )
     roster = None if record.roster is None else [dict(operator) for operator in record.roster]
+    skill_icons = load_skill_icon_ids() if any(operator.get("skill_id") for operator in roster or []) else {}
     for operator in roster or []:
         unit = display_entry(version, "operator", operator["id"])
         operator.update(normal_chess_id=unit.get("normal_chess_id"), is_elite=unit.get("is_elite"))
@@ -590,6 +593,8 @@ def _record_detail(db, record, bonds, *, role_name=None, author=None, player_gro
             operator["traits"] = [{"id": key} for key in unit["traits"]]
         for group in ("skill", "module"):
             operator[group] = operator_effect(version, group, operator.get(f"{group}_id"), unit.get(f"{group}_level"))
+        if icon_id := skill_icons.get(operator.get("skill_id") or ""):
+            operator["skill_icon_url"] = skill_icon_url(icon_id)
         for field, group in (("equipment", "equipment"), ("traits", "trait")):
             if operator.get(field) is not None:
                 operator[field] = [{**item, **display_entry(version, group, item["id"])} for item in operator[field]]

@@ -9,7 +9,7 @@ from app.core.timeutil import now_naive
 
 
 class ArknightsOperator(Base):
-    """明日方舟干员图鉴（自 ArknightsGameResource character_table 同步）。"""
+    """明日方舟干员图鉴（自 ArknightsGameData 国服 character_table 同步）。"""
 
     __tablename__ = "arknights_operators"
 

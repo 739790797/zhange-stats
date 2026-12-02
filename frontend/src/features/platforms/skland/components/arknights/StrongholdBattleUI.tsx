@@ -7,9 +7,10 @@ import {
   SafetyOutlined,
   UserOutlined,
 } from "@ant-design/icons";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { StrongholdScope } from "@/features/platforms/skland/api/strongholdApi";
 import { modeLabels } from "./strongholdLabels";
+import { useImageFallback } from "./useImageFallback";
 import styles from "./ArknightsStronghold.module.css";
 
 const modeIcons = {
@@ -64,26 +65,29 @@ export function ResultMark({ result }: { result: boolean | null }) {
 
 export function BattleIcon({
   src,
+  fallbackSources = [],
   kind,
   className,
   fallback = <SafetyOutlined />,
 }: {
   src?: string | null;
+  fallbackSources?: readonly (string | null | undefined)[];
   kind?: "bond" | "strategy";
   className?: string;
   fallback?: ReactNode;
 }) {
-  const [failed, setFailed] = useState<string | null>(null);
+  const image = useImageFallback([src, ...fallbackSources]);
   return (
     <span className={className ?? styles.battleIcon} data-kind={kind} aria-hidden="true">
-      {src && src !== failed ? (
+      {image.src ? (
         <img
-          src={src}
+          key={image.src}
+          src={image.src}
           alt=""
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setFailed(src)}
+          onError={image.onError}
         />
       ) : (
         fallback

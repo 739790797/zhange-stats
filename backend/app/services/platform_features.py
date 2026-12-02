@@ -85,9 +85,16 @@ FEATURE_TREE: list[dict[str, Any]] = [
                     },
                     {
                         "id": "skland.arknights.repo_sync",
-                        "name": "外部仓库更新",
+                        "name": "游戏数据同步",
                         "kind": "job",
                         "job_id": "arknights_repo_sync",
+                        "schedule": "interval",
+                    },
+                    {
+                        "id": "skland.arknights.assets_repo_sync",
+                        "name": "图片资源同步",
+                        "kind": "job",
+                        "job_id": "arknights_assets_repo_sync",
                         "schedule": "interval",
                     },
                     {
@@ -315,6 +322,7 @@ JOB_FEATURE_IDS: dict[str, str] = {
     "arknights_box_sync": "skland.arknights.box_sync",
     "arknights_gacha_sync": "skland.arknights.gacha_sync",
     "arknights_repo_sync": "skland.arknights.repo_sync",
+    "arknights_assets_repo_sync": "skland.arknights.assets_repo_sync",
     "arknights_release_sync": "skland.arknights.release_sync",
     "game_schedule_arknights_sync": "skland.arknights.schedule_sync",
     "endfield_repo_sync": "skland.endfield.repo_sync",
@@ -411,6 +419,7 @@ def _apply_legacy_feature_flags(base: dict[str, bool], flags: dict[str, Any]) ->
         legacy_on = bool(flags.get("zhange", True)) and bool(flags.get("zhange.upstream_repos", True))
         for feature_id in (
             "skland.arknights.repo_sync",
+            "skland.arknights.assets_repo_sync",
             "skland.endfield.repo_sync",
             "guides.tarkov.overlay_repo_sync",
             "guides.tarkov.svg_repo_sync",

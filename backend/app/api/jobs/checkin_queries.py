@@ -35,6 +35,7 @@ from app.services.checkin.common import (
     status_label,
 )
 from app.services.platform_features import CHECKIN_PLATFORM_FEATURES, PLATFORM_SHORT_NAMES, is_feature_enabled
+from app.services.skland.awards import decorate_arknights_awards
 
 router = APIRouter()
 
@@ -47,6 +48,11 @@ def _game_code_sort_key(game_code: str | None) -> tuple[int, str]:
     if code in _COMMUNITY_GAME_CODES:
         return (0, code)
     return (1, code)
+
+
+def _display_awards(row: Any) -> list[dict[str, Any]]:
+    awards = loads_awards_json(getattr(row, "awards_json", None)) or []
+    return decorate_arknights_awards(awards) if row.game_code == "arknights" else awards
 
 
 @router.get("/jobs/checkin-logs", response_model=CheckinLogsPageOut)
@@ -436,7 +442,7 @@ def _role_today_status_meta(
                 channel_name=getattr(row, "channel_name", None),
                 game_code=str(row.game_code or ""),
             ),
-            "awards": loads_awards_json(getattr(row, "awards_json", None)) or [],
+            "awards": _display_awards(row),
             "game_name": row.game_name,
             "role_name": row.role_name,
             "channel_name": str(getattr(row, "channel_name", None) or "").strip() or None,
@@ -532,8 +538,7 @@ def query_checkin_logs(
     items = []
     for p, row in page_rows:
         member = members.get(row.member_id)
-        raw_awards = loads_awards_json(getattr(row, "awards_json", None)) or []
-        awards = [CheckinAwardItem(**a) if isinstance(a, dict) else a for a in raw_awards]
+        awards = [CheckinAwardItem(**a) if isinstance(a, dict) else a for a in _display_awards(row)]
         # 过滤非法条目：CheckinAwardItem 需要 name
         awards = [a for a in awards if getattr(a, "name", None)]
         awards_display = display_checkin_awards_summary(

@@ -95,8 +95,16 @@ JOB_CATALOG: list[dict[str, Any]] = [
     {
         "id": "arknights_repo_sync",
         "sync_category": SYNC_JOB_CATEGORIES["arknights_repo_sync"],
-        "name": "外部仓库更新",
-        "description": "检查并同步 ArknightsGameResource，按本地资源变化更新干员图鉴",
+        "name": "游戏数据同步",
+        "description": "同步 ArknightsGameData 国服游戏表并校验干员图鉴",
+        "kind": "interval",
+        "platform": "arknights_repo",
+    },
+    {
+        "id": "arknights_assets_repo_sync",
+        "sync_category": SYNC_JOB_CATEGORIES["arknights_assets_repo_sync"],
+        "name": "图片资源同步",
+        "description": "同步 ArknightsGameResource，提供本地头像、立绘、物品、技能、敌人与皮肤图片",
         "kind": "interval",
         "platform": "arknights_repo",
     },

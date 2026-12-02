@@ -16,6 +16,7 @@ from app.models.checkin_role_pref import CheckinRolePref
 from app.models.member import Member
 from app.models.skland import SklandAttendanceRaw, SklandBind, SklandCheckinLog
 from app.models.user import User
+from app.services.skland.arknights_assets import operator_avatar_url
 from app.services.skland.arknights_catalog import (
     ArknightsCatalogError,
     ensure_catalog,
@@ -455,7 +456,7 @@ def build_box_compare(
             "rarity": op.rarity,
             "profession": op.profession,
             "profession_label": op.profession_label,
-            "avatar_url": op.avatar_url,
+            "avatar_url": operator_avatar_url(op.char_id, op.avatar_url),
         }
         for op in operators
     ]

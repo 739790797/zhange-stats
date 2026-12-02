@@ -186,12 +186,6 @@ def _has_claim_today(resp: dict[str, Any], *, day) -> bool:
     return has_claim_today(resp, day=day)
 
 
-def _awards_from_claim_records(
-    resp: dict[str, Any], *, day, with_icons: bool = False
-) -> tuple[str | None, list[dict[str, Any]]]:
-    return awards_from_claim_records(resp, day=day, with_icons=with_icons)
-
-
 def _arknights_awards(
     resp: dict[str, Any],
 ) -> tuple[str | None, list[dict[str, Any]]]:
@@ -323,7 +317,7 @@ def fetch_today_awards(session: SklandSession, role: SklandRole) -> tuple[str | 
                     {"uid": role.uid, "gameId": game_id},
                 )
                 last_resp = resp
-                text, items = _awards_from_claim_records(resp, day=day, with_icons=True)
+                text, items = awards_from_claim_records(resp, day=day)
                 if text:
                     return text, items
             if last_resp is not None:
@@ -349,7 +343,7 @@ def fetch_today_awards(session: SklandSession, role: SklandRole) -> tuple[str | 
                     "serverId": str(role.server_id),
                 },
             )
-            return _awards_from_claim_records(resp, day=day, with_icons=False)
+            return awards_from_claim_records(resp, day=day)
     except SklandApiError as exc:
         logger.warning("fetch today awards failed: %s", exc.message)
         return None, []
@@ -391,7 +385,7 @@ def query_role_today(session: SklandSession, role: SklandRole) -> CheckinResult:
                 )
                 if _has_claim_today(resp, day=day):
                     signed = True
-                text, items = _awards_from_claim_records(resp, day=day, with_icons=True)
+                text, items = awards_from_claim_records(resp, day=day)
                 if text:
                     awards_text, awards_items = text, items
                     signed = True
@@ -414,7 +408,7 @@ def query_role_today(session: SklandSession, role: SklandRole) -> CheckinResult:
                     },
                 )
                 signed = _has_claim_today(resp, day=day)
-                awards_text, awards_items = _awards_from_claim_records(resp, day=day, with_icons=False)
+                awards_text, awards_items = awards_from_claim_records(resp, day=day)
                 if awards_text:
                     signed = True
     except SklandApiError as exc:

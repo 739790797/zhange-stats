@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.api.skland.helpers import _member_or_404
@@ -30,6 +29,7 @@ from app.schemas import (
 )
 from app.schemas.arknights_releases import ArknightsOperatorOwnershipOut, ArknightsOperatorReleasesOut
 from app.schemas.checkin import CheckinAwardItem
+from app.services.skland.arknights_assets import operator_avatar_url, read_asset
 from app.services.skland.arknights_box_compare import (
     build_box_compare,
     list_compare_candidates,
@@ -42,51 +42,46 @@ from app.services.skland.arknights_catalog import (
 )
 from app.services.skland.arknights_operator_ownership import ArknightsOwnershipRoleError, get_operator_ownership
 from app.services.skland.arknights_releases import ArknightsReleaseError, list_operator_releases
+from app.services.skland.awards import decorate_arknights_awards
 from app.services.skland.checkin import (
     get_arknights_attendance_calendar_for_member,
 )
-from app.services.skland.arknights_assets import resolve_asset
 from app.services.skland.client import SklandApiError
-from app.services.upstream_repos import (
-    RepoError,
-    RepoFileNotFound,
-    RepoPathError,
-)
+from app.services.upstream_repos import RepoError, RepoFileNotFound, RepoPathError
 
 router = APIRouter(tags=["skland"])
 
 
-@router.get("/arknights/assets/{kind}/{name}")
-def skland_arknights_asset(kind: str, name: str) -> FileResponse:
-    """方舟头像 / 物品图标 / 立绘，从本地资源仓克隆读取。"""
-    path = _resolve_arknights_asset(kind, name)
-    return FileResponse(path, media_type="image/png")
+_MEMBER_ID_RE = re.compile(r"[0-9]{1,12}")
+_ROLE_UID_RE = re.compile(r"[0-9A-Za-z_-]{1,32}")
+
+
+def _asset_response(kind: str, name: str, *, head_only: bool = False) -> Response:
+    try:
+        content, size = read_asset(kind, name, head_only=head_only)
+    except (RepoFileNotFound, RepoPathError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail="文件不存在") from exc
+    except (RepoError, OSError) as exc:
+        not_synced = upstream_repo_not_synced_http_error(exc)
+        if not_synced is not None:
+            raise not_synced from exc
+        raise HTTPException(status_code=503, detail="方舟图片仓暂不可用") from exc
+    return Response(content, media_type="image/png", headers={"Content-Length": str(size)})
+
+
+@router.get(
+    "/arknights/assets/{kind}/{name}",
+    response_class=Response,
+    responses={200: {"content": {"image/png": {}}, "description": "PNG 图片"}},
+)
+def skland_arknights_asset(kind: str, name: str) -> Response:
+    """从本地图片资源仓提供明日方舟 PNG。"""
+    return _asset_response(kind, name)
 
 
 @router.head("/arknights/assets/{kind}/{name}", include_in_schema=False)
 def skland_arknights_asset_head(kind: str, name: str) -> Response:
-    """图片加载失败时供浏览器轻量确认资源仓状态。"""
-    _resolve_arknights_asset(kind, name)
-    return Response(headers={"Content-Type": "image/png"})
-
-
-def _resolve_arknights_asset(kind: str, name: str):
-    try:
-        path = resolve_asset(kind, name)
-    except RepoFileNotFound as exc:
-        raise HTTPException(status_code=404, detail="文件不存在") from exc
-    except RepoPathError as exc:
-        raise HTTPException(status_code=404, detail="文件不存在") from exc
-    except RepoError as exc:
-        not_synced = upstream_repo_not_synced_http_error(exc)
-        if not_synced is not None:
-            raise not_synced from exc
-        raise HTTPException(status_code=503, detail="方舟资源仓暂不可用") from exc
-    return path
-
-
-_MEMBER_ID_RE = re.compile(r"[0-9]{1,12}")
-_ROLE_UID_RE = re.compile(r"[0-9A-Za-z_-]{1,32}")
+    return _asset_response(kind, name, head_only=True)
 
 
 @router.get(
@@ -113,7 +108,7 @@ def skland_arknights_attendance_calendar(
         ArknightsAttendanceDayOut(
             day=int(d["day"]),
             claimed=bool(d["claimed"]),
-            awards=[CheckinAwardItem(**a) for a in (d.get("awards") or [])],
+            awards=[CheckinAwardItem(**a) for a in decorate_arknights_awards(d.get("awards") or [])],
         )
         for d in (parsed.get("days") or [])
         if isinstance(d, dict)
@@ -167,7 +162,7 @@ def skland_arknights_catalog(
             rarity=op.rarity,
             profession=op.profession,
             profession_label=op.profession_label,
-            avatar_url=op.avatar_url,
+            avatar_url=operator_avatar_url(op.char_id, op.avatar_url),
         )
         for op in catalog
     ]
@@ -189,7 +184,7 @@ def skland_arknights_catalog_sync(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """管理员：从 ArknightsGameResource 同步 character_table。"""
+    """管理员：从 ArknightsGameData 同步国服 character_table。"""
     try:
         result = sync_from_upstream(db)
     except ArknightsCatalogError as exc:

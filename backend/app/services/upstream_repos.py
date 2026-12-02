@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import threading
@@ -21,24 +22,31 @@ from pathlib import Path
 from pathlib import PurePosixPath, PureWindowsPath
 
 from app.core.paths import resolve_install_dir
+from app.services.job_execution_lock import JobExecutionBusy, local_file_lock
 
 logger = logging.getLogger(__name__)
 
 REPO_ENDFIELD = "endfield-data"
-REPO_ARKNIGHTS = "arknights-game-resource"
+REPO_ARKNIGHTS = "arknights-game-data"
+REPO_ARKNIGHTS_ASSETS = "arknights-game-resource"
 REPO_TARKOV_OVERLAY = "tarkov-data-overlay"
 REPO_TARKOV_SVG = "tarkov-dev-svg-maps"
 
 REPO_SYNC_JOB_IDS = {
     REPO_ENDFIELD: "endfield_repo_sync",
     REPO_ARKNIGHTS: "arknights_repo_sync",
+    REPO_ARKNIGHTS_ASSETS: "arknights_assets_repo_sync",
     REPO_TARKOV_OVERLAY: "tarkov_overlay_repo_sync",
     REPO_TARKOV_SVG: "tarkov_svg_repo_sync",
 }
+_ARKNIGHTS_REPOS = (REPO_ARKNIGHTS, REPO_ARKNIGHTS_ASSETS)
+HOURLY_REPO_JOBS = {REPO_SYNC_JOB_IDS[repo_id]: repo_id for repo_id in _ARKNIGHTS_REPOS}
 
 DEFAULT_REPO_SYNC_TIMEOUT_MINUTES = 30
 MAX_REPO_SYNC_TIMEOUT_MINUTES = 1440
 DEFAULT_REPO_SYNC_TIMEOUT_SECONDS = DEFAULT_REPO_SYNC_TIMEOUT_MINUTES * 60
+_CHECKOUT_RECOVERY_SECONDS = 300
+_CHECKOUT_LOCK_WAIT_SECONDS = 5
 
 _REMOVE_RETRY_DELAYS_SEC = (0.1, 0.25, 0.5, 1.0)
 _ERROR_LIMIT = 300
@@ -57,7 +65,8 @@ class UpstreamRepo:
 
 REPOS: tuple[UpstreamRepo, ...] = (
     UpstreamRepo(REPO_ENDFIELD, "https://github.com/rmxlinux/EndfieldData.git"),
-    UpstreamRepo(REPO_ARKNIGHTS, "https://github.com/yuanyan3060/ArknightsGameResource.git"),
+    UpstreamRepo(REPO_ARKNIGHTS, "https://github.com/Kengxxiao/ArknightsGameData.git", branch="master"),
+    UpstreamRepo(REPO_ARKNIGHTS_ASSETS, "https://github.com/yuanyan3060/ArknightsGameResource.git"),
     UpstreamRepo(REPO_TARKOV_OVERLAY, "https://github.com/MiwiDots/tarkov-data-overlay.git"),
     UpstreamRepo(REPO_TARKOV_SVG, "https://github.com/the-hideout/tarkov-dev-svg-maps.git"),
 )
@@ -171,7 +180,23 @@ def read_repo_bytes(repo_id: str, relative: str) -> bytes:
 def repo_read_lock(repo_id: str) -> Iterator[None]:
     """Keep multiple local resource reads on the same checked-out commit."""
     with _REPO_LOCKS[get_repo(repo_id).repo_id]:
-        yield
+        if repo_id not in _ARKNIGHTS_REPOS:
+            yield
+            return
+        root = repo_dir(repo_id).parent
+        if not root.is_dir():
+            yield
+            return
+        # The admin starts syncs in a child process, so the thread lock alone
+        # cannot protect requests against a concurrent checkout and rollback.
+        path = root / f".{repo_id}.lock"
+        if _is_link(path):
+            raise RepoPathError("仓库锁不能是符号链接")
+        try:
+            with local_file_lock(path, wait_seconds=_CHECKOUT_LOCK_WAIT_SECONDS):
+                yield
+        except JobExecutionBusy as exc:
+            raise RepoError("本地仓库正在检出，请稍后重试") from exc
 
 
 def read_repo_text(repo_id: str, relative: str) -> str:
@@ -209,13 +234,31 @@ def _log_git_line(line: str, progress: dict[str, int]) -> None:
         logger.error("git: %s", message[:1000])
 
 
+def _kill_git_process_tree(proc: subprocess.Popen[bytes]) -> None:
+    # Git's transport helpers can keep stdout open after the main process dies.
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                timeout=5,
+                check=True,
+            )
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
 def _kill_git_on_timeout(proc: subprocess.Popen[bytes], timed_out: threading.Event) -> None:
-    if proc.poll() is None:
-        timed_out.set()
-        try:
-            proc.kill()
-        except OSError:
-            pass
+    timed_out.set()
+    _kill_git_process_tree(proc)
 
 
 def _default_run(
@@ -226,6 +269,7 @@ def _default_run(
 ) -> GitResult:
     if timeout_seconds <= 0:
         raise RepoTimeoutError(timeout_message)
+    process_options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
     try:
         proc = subprocess.Popen(
             args,
@@ -233,6 +277,7 @@ def _default_run(
             stderr=subprocess.STDOUT,
             env=_git_env(),
             bufsize=4096,
+            **process_options,
         )
     except FileNotFoundError as exc:
         raise RepoError("未找到 git") from exc
@@ -270,10 +315,7 @@ def _default_run(
     finally:
         timer.cancel()
         if proc.poll() is None:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            _kill_git_process_tree(proc)
             proc.wait()
         if proc.stdout is not None:
             proc.stdout.close()
@@ -329,6 +371,8 @@ def _retry_remove_readonly(func, path: str, exc_info: tuple) -> None:
 
 
 def _remove_staging(staging: Path) -> None:
+    if _is_link(staging) or staging.resolve().parent != repos_root().resolve():
+        raise RepoPathError("临时克隆目录越界")
     try:
         shutil.rmtree(staging, onerror=_retry_remove_readonly)
     except Exception as exc:
@@ -340,9 +384,11 @@ def _remove_staging(staging: Path) -> None:
         raise
 
 
-def _clone(dest: Path, spec: UpstreamRepo, run) -> None:
+def _clone(dest: Path, spec: UpstreamRepo, run) -> str:
     dest.parent.mkdir(parents=True, exist_ok=True)
     staging = dest.with_name(dest.name + ".clone")
+    if _is_link(staging):
+        raise RepoPathError("临时克隆目录不能是符号链接")
     if staging.exists():
         _remove_staging(staging)
     try:
@@ -362,10 +408,12 @@ def _clone(dest: Path, spec: UpstreamRepo, run) -> None:
                 ]
             )
         )
-        if not (staging / ".git").is_dir():
-            raise RepoError("克隆结果不是 git 目录")
-        with _REPO_LOCKS[spec.repo_id]:
+        commit = _head(staging, run)
+        if not commit:
+            raise RepoError("无法验证克隆的提交")
+        with repo_read_lock(spec.repo_id):
             staging.rename(repo_dir(spec.repo_id))
+        return commit
     except Exception:
         if staging.exists():
             try:
@@ -387,7 +435,7 @@ def _remote_head(spec: UpstreamRepo, run) -> str:
     raise RepoError("远端仓库未返回默认分支的提交")
 
 
-def _update(dest: Path, spec: UpstreamRepo, run, old_commit: str | None) -> None:
+def _update(dest: Path, spec: UpstreamRepo, run, recover, old_commit: str) -> str:
     _check(
         run(
             [
@@ -403,42 +451,60 @@ def _update(dest: Path, spec: UpstreamRepo, run, old_commit: str | None) -> None
             ]
         )
     )
-    with _REPO_LOCKS[spec.repo_id]:
+    revision = f"origin/{spec.branch}"
+    with repo_read_lock(spec.repo_id):
         dest = repo_dir(spec.repo_id)
-        result = run(["git", "-C", str(dest), "reset", "--hard", f"origin/{spec.branch}"])
-        if result.returncode == 0:
-            return
-        if old_commit:
-            rollback = run(["git", "-C", str(dest), "reset", "--hard", old_commit])
-            if rollback.returncode != 0:
-                logger.error(
-                    "upstream repo rollback failed: %s (%s)",
-                    dest.name,
-                    _trim(rollback.stderr or rollback.stdout),
-                )
-        raise RepoError(_trim(result.stderr or result.stdout))
+        index_lock = dest / ".git" / "index.lock"
+        index_was_locked = os.path.lexists(index_lock)
+        reset = ["git", "-C", str(dest), "reset", "--hard"]
+        try:
+            _check(run([*reset, revision]))
+            commit = _head(dest, run)
+            if not commit:
+                raise RepoError("无法验证检出的提交")
+            return commit
+        except (RepoError, OSError) as exc:
+            try:
+                # The Git process is already stopped. Clear only a lock left by this reset.
+                if isinstance(exc, RepoTimeoutError) and not index_was_locked:
+                    index_lock.unlink(missing_ok=True)
+                if spec.repo_id in _ARKNIGHTS_REPOS:
+                    # Include paths added by the interrupted checkout so Git can
+                    # remove them when restoring the old tree, even if HEAD never moved.
+                    _check(recover(["git", "-C", str(dest), "read-tree", "--reset", revision]))
+                _check(recover([*reset, old_commit]))
+            except (RepoError, OSError) as rollback_exc:
+                logger.error("upstream repo rollback failed: %s (%s)", dest.name, _trim(str(rollback_exc)))
+                raise RepoError(f"检出失败且无法恢复上次提交：{_trim(str(exc))}") from rollback_exc
+            raise
 
 
-def _sync_one(spec: UpstreamRepo, run, *, check_remote: bool) -> dict[str, object]:
+def _sync_one(spec: UpstreamRepo, run, recover, *, check_remote: bool) -> dict[str, object]:
     dest_path = repos_root() / spec.repo_id
     try:
         dest = repo_dir(spec.repo_id)
         if (dest / ".git").is_dir():
+            if spec.repo_id in _ARKNIGHTS_REPOS:
+                origin = run(["git", "-C", str(dest), "config", "--get", "remote.origin.url"])
+                _check(origin)
+                if origin.stdout.strip() != spec.url:
+                    raise RepoError("本地仓库的 origin 与登记的上游不一致")
             old_commit = _head(dest, run)
+            if not old_commit:
+                raise RepoError("无法读取本地仓库当前提交")
             if check_remote and _remote_head(spec, run) == old_commit:
                 return {"repo_id": spec.repo_id, "ok": True, "commit": old_commit, "updated": False, "error": None}
-            _update(dest, spec, run, old_commit)
+            commit = _update(dest, spec, run, recover, old_commit)
         elif dest.exists():
             raise RepoError("目录已存在但不是 git 克隆")
         else:
-            _clone(dest, spec, run)
-        commit = _head(dest, run)
+            commit = _clone(dest, spec, run)
         return {"repo_id": spec.repo_id, "ok": True, "commit": commit, "updated": True, "error": None}
     except (RepoError, OSError) as exc:
         message = exc.message if isinstance(exc, RepoError) else _trim(str(exc))
         try:
-            commit = _head(dest_path, run) if dest_path.exists() and not _is_link(dest_path) else None
-        except RepoError:
+            commit = _head(dest_path, recover) if dest_path.exists() and not _is_link(dest_path) else None
+        except (RepoError, OSError):
             commit = None
         return {
             "repo_id": spec.repo_id,
@@ -489,11 +555,22 @@ def sync_repo(
     spec = get_repo(repo_id)
     timeout_seconds = max(1.0, float(timeout_seconds))
     timeout_message = _timeout_message(timeout_seconds)
+
     with _REPO_SYNC_LOCKS[spec.repo_id]:
         # 排队时间不计入仓库时限；每条 git 命令共享同一绝对 deadline。
         deadline = time.monotonic() + timeout_seconds
         runner = _deadline_runner(run, deadline, timeout_message)
-        return _sync_one(spec, runner, check_remote=check_remote)
+        recovery_runner = None
+
+        def recover(args: list[str]) -> GitResult:
+            nonlocal recovery_runner
+            if recovery_runner is None:
+                recovery_runner = _deadline_runner(
+                    run, time.monotonic() + _CHECKOUT_RECOVERY_SECONDS, "恢复仓库提交超时"
+                )
+            return recovery_runner(args)
+
+        return _sync_one(spec, runner, recover, check_remote=check_remote)
 
 
 def sync_all(*, run=None) -> list[dict[str, object]]:

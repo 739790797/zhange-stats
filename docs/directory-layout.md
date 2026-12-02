@@ -65,7 +65,7 @@ zhange-stats/
 
 ## 上游数据仓
 
-`backend/app/services/upstream_repos.py` 将 EndfieldData、ArknightsGameResource、Tarkov overlay 与 Tarkov SVG 浅克隆到安装根 `data/repos/`。任务管理在对应游戏下分别展示「外部仓库更新」，同步周期见[部署文档](deploy.md#上游数据仓)。任务旁的 GitHub 图标打开对应仓库。每个仓库同步任务默认 30 分钟超时，可在任务配置页单独调整（1–1440 分钟）；超时会终止当前 Git 命令。同步锁按仓库隔离，某仓同步不会阻塞其他仓库的读取。缺仓时读请求返回统一提示，前端引导到任务配置手动触发同步。更新失败保留旧工作树。`data/repos/` 由 Git 忽略且备份排除，但仍属于文件管理器可浏览和管理的普通目录。服务端只读注册的仓库 ID 和仓库内相对路径。
+`backend/app/services/upstream_repos.py` 将 EndfieldData、ArknightsGameData、ArknightsGameResource、Tarkov overlay 与 Tarkov SVG 浅克隆到安装根 `data/repos/`。明日方舟分别管理 `arknights-game-data/` 和 `arknights-game-resource/`。同步锁按仓库隔离，服务端只读登记仓内的相对路径。`data/repos/` 由 Git 忽略且备份排除，仍可在管理端文件管理中浏览和管理。任务位置、周期、超时和失败恢复见[部署文档](deploy.md#上游数据仓)。
 
 ## 附录：历史搬家对照（已完成）
 
