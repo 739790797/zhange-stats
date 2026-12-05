@@ -17,6 +17,7 @@ from app.core.database import Base
 from app.core.migrate import _alembic_config
 from app.core.timeutil import now_naive
 from app.models.arknights_rogue import ArknightsRogueRaw
+from app.models.arknights_stronghold import StrongholdVersion
 from app.models.member import Member
 from app.models.skland import SklandBind
 
@@ -24,6 +25,14 @@ _PREVIOUS = "20261022_0129"
 _STRONGHOLD = "20261124_0130"
 _RECORDS = "20261124_0131"
 _SITE_DIARY = "20261124_0132"
+
+
+def _wipe_mariadb(engine: sa.Engine) -> None:
+    with engine.begin() as conn:
+        conn.exec_driver_sql("SET FOREIGN_KEY_CHECKS = 0")
+        for name in sa.inspect(conn).get_table_names():
+            conn.exec_driver_sql(f"DROP TABLE `{name}`")
+        conn.exec_driver_sql("SET FOREIGN_KEY_CHECKS = 1")
 
 
 def test_sqlite_stronghold_upgrade_downgrade_preserve_legacy_rows(tmp_path, monkeypatch):
@@ -116,6 +125,8 @@ def test_diary_upgrade_keeps_pending_records_and_survives_unbind(tmp_path, monke
     single_id = "1" * 32
     pending_id = "2" * 32
     try:
+        if dialect == "mariadb":
+            _wipe_mariadb(engine)
         Base.metadata.create_all(engine, tables=previous_tables)
         command.stamp(cfg, _PREVIOUS)
         command.upgrade(cfg, _RECORDS)
@@ -182,7 +193,14 @@ def test_diary_upgrade_keeps_pending_records_and_survives_unbind(tmp_path, monke
                 assert "ix_arknights_stronghold_record_aliases_record_id" not in names
         command.upgrade(cfg, "20261124_0133")
         with engine.begin() as conn:
-            versions = sa.Table("arknights_stronghold_versions", sa.MetaData(), autoload_with=conn)
+            # MariaDB reflects JSON columns as LONGTEXT + CHECK(json_valid(...)); declare JSON types explicitly.
+            versions = sa.Table(
+                "arknights_stronghold_versions",
+                sa.MetaData(),
+                sa.Column("catalog", sa.JSON(), nullable=False),
+                sa.Column("assets", sa.JSON(), nullable=False),
+                autoload_with=conn,
+            )
             conn.execute(
                 versions.insert().values(
                     season_id="s1", version_id="V3_1", label="规程", catalog={"game": {}}, assets={}
@@ -217,7 +235,7 @@ def test_diary_upgrade_keeps_pending_records_and_survives_unbind(tmp_path, monke
                 ).scalar_one()
                 == 2
             )
-            versions = sa.Table("arknights_stronghold_versions", sa.MetaData(), autoload_with=conn)
+            versions = StrongholdVersion.__table__
             assert conn.execute(sa.select(versions.c.version_id, versions.c.catalog)).one() == ("V3_1", {"game": {}})
             assert conn.execute(sa.select(versions.c.catalog_history)).scalar_one() is None
             conn.execute(SklandBind.__table__.delete().where(SklandBind.id == 1))
@@ -227,8 +245,6 @@ def test_diary_upgrade_keeps_pending_records_and_survives_unbind(tmp_path, monke
                 assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
     finally:
         if dialect == "mariadb":
-            Base.metadata.drop_all(engine)
-            with engine.begin() as conn:
-                conn.exec_driver_sql("DROP TABLE IF EXISTS alembic_version")
+            _wipe_mariadb(engine)
         engine.dispose()
         get_settings.cache_clear()

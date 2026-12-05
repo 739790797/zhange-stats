@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.skland import router
@@ -58,7 +58,7 @@ T0 = "2026-11-23T12:00:00Z"
 def env(request, monkeypatch, tmp_path):
     if request.param == "mariadb":
         # A dedicated, empty test database. Never edit the actual application database.
-        engine = create_engine(os.environ["ZHANGE_TEST_STRONGHOLD_MYSQL_URL"])
+        engine = _build_engine(os.environ["ZHANGE_TEST_STRONGHOLD_MYSQL_URL"])
     else:
         engine = _build_engine(f"sqlite:///{tmp_path / 'stronghold.sqlite'}")
 
