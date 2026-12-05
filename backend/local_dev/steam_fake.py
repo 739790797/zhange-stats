@@ -4,7 +4,6 @@
 只伪造用户在线/游玩轨迹；游戏 icon / 商店信息等仍走真实请求链路。
 """
 
-
 from __future__ import annotations
 
 import logging
@@ -124,9 +123,7 @@ FAKE_GAMES: list[tuple[str, str]] = [
     ("239140", "消逝的光芒"),
 ]
 
-_FREE_APP_IDS = frozenset(
-    {"570", "730", "440", "578080", "1172470", "1422450", "945360"}
-)
+_FREE_APP_IDS = frozenset({"570", "730", "440", "578080", "1172470", "1422450", "945360"})
 
 # 少量已知 client icon hash；其余留给前端/接口补全
 _ICON_HASHES: dict[str, str] = {
@@ -199,7 +196,6 @@ _SURVIVAL = frozenset(
         "440",
     }
 )
-
 
 
 @dataclass(frozen=True)
@@ -325,8 +321,7 @@ def _cdn_images(app_id: str) -> tuple[str, str, str | None]:
     capsule = f"{base}/capsule_231x87.jpg"
     icon_hash = _ICON_HASHES.get(app_id)
     icon = (
-        "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/"
-        f"apps/{app_id}/{icon_hash}.jpg"
+        f"https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/{app_id}/{icon_hash}.jpg"
         if icon_hash
         else None
     )
@@ -383,9 +378,7 @@ def _history_start(now: datetime) -> datetime:
     return first_this.replace(month=first_this.month - 1)
 
 
-def ensure_fake_user(
-    db: Session, username: str, display_name: str, steam_id: str, avatar_url: str
-) -> Member:
+def ensure_fake_user(db: Session, username: str, display_name: str, steam_id: str, avatar_url: str) -> Member:
     user = db.query(User).filter(User.username == username).first()
     if user is None:
         user = User(
@@ -418,11 +411,7 @@ def ensure_fake_user(
             db.add(member)
             db.flush()
 
-    conflict = (
-        db.query(Member)
-        .filter(Member.steam_id == steam_id, Member.id != member.id)
-        .first()
-    )
+    conflict = db.query(Member).filter(Member.steam_id == steam_id, Member.id != member.id).first()
     if conflict is not None:
         conflict.steam_id = None
         db.flush()
@@ -558,9 +547,7 @@ def _seed_day_for_member(
     day = day.replace(hour=0, minute=0, second=0, microsecond=0)
     is_weekend = day.weekday() >= 5
     wake_lo, wake_hi = persona.weekend_wake if is_weekend else persona.weekday_wake
-    sleep_lo, sleep_hi = (
-        persona.weekend_sleep if is_weekend else persona.weekday_sleep
-    )
+    sleep_lo, sleep_hi = persona.weekend_sleep if is_weekend else persona.weekday_sleep
     windows = persona.weekend_windows if is_weekend else persona.weekday_windows
 
     sleep_at = _jittered_time(day, sleep_lo, sleep_hi, rng)
@@ -691,9 +678,7 @@ def _seed_day_for_member(
     if cursor < day_cap:
         # 收尾：先可能短暂在线，再在各自 sleep 点下线（每人时刻不同）
         remain = day_cap - cursor
-        if remain > timedelta(minutes=15) and rng.random() < (
-            0.4 if persona.key == "streamer" else 0.22
-        ):
+        if remain > timedelta(minutes=15) and rng.random() < (0.4 if persona.key == "streamer" else 0.22):
             wind = min(
                 timedelta(minutes=rng.randint(8, 35)),
                 remain - timedelta(minutes=3),
@@ -768,9 +753,7 @@ def _seed_history_for_member(
     return created
 
 
-def wipe_steam_records(
-    db: Session, *, member_ids: list[int] | None = None
-) -> dict[str, int]:
+def wipe_steam_records(db: Session, *, member_ids: list[int] | None = None) -> dict[str, int]:
     """清空游玩 / 在线离线记录（默认全部；可限定成员）。"""
     pq = db.query(PlaySession)
     sq = db.query(PresenceSegment)
@@ -792,26 +775,14 @@ def wipe_non_admin_users(db: Session) -> dict[str, int]:
     settings = get_settings()
     if settings.is_production:
         raise RuntimeError("APP_ENV=production：拒绝清空非 admin 用户（只用于本地开发库）")
-    keep_users = (
-        db.query(User)
-        .filter(
-            (User.username == settings.ADMIN_USERNAME)
-            | (User.role == UserRole.admin)
-        )
-        .all()
-    )
+    keep_users = db.query(User).filter((User.username == settings.ADMIN_USERNAME) | (User.role == UserRole.admin)).all()
     keep_ids = {u.id for u in keep_users}
     keep_member_ids: set[int] = set()
     if keep_ids:
-        keep_member_ids = {
-            m.id
-            for m in db.query(Member).filter(Member.user_id.in_(keep_ids)).all()
-        }
+        keep_member_ids = {m.id for m in db.query(Member).filter(Member.user_id.in_(keep_ids)).all()}
 
     if keep_member_ids:
-        drop_members = (
-            db.query(Member).filter(~Member.id.in_(keep_member_ids)).all()
-        )
+        drop_members = db.query(Member).filter(~Member.id.in_(keep_member_ids)).all()
     else:
         drop_members = db.query(Member).all()
     drop_member_ids = [m.id for m in drop_members]
@@ -826,32 +797,20 @@ def wipe_non_admin_users(db: Session) -> dict[str, int]:
 
     if drop_member_ids:
         deleted["play_sessions"] = (
-            db.query(PlaySession)
-            .filter(PlaySession.member_id.in_(drop_member_ids))
-            .delete(synchronize_session=False)
+            db.query(PlaySession).filter(PlaySession.member_id.in_(drop_member_ids)).delete(synchronize_session=False)
         )
         deleted["presence_segments"] = (
             db.query(PresenceSegment)
             .filter(PresenceSegment.member_id.in_(drop_member_ids))
             .delete(synchronize_session=False)
         )
-        deleted["members"] = (
-            db.query(Member)
-            .filter(Member.id.in_(drop_member_ids))
-            .delete(synchronize_session=False)
-        )
+        deleted["members"] = db.query(Member).filter(Member.id.in_(drop_member_ids)).delete(synchronize_session=False)
 
     if keep_ids:
-        deleted["users"] = (
-            db.query(User)
-            .filter(~User.id.in_(keep_ids))
-            .delete(synchronize_session=False)
-        )
+        deleted["users"] = db.query(User).filter(~User.id.in_(keep_ids)).delete(synchronize_session=False)
     else:
         deleted["users"] = db.query(User).delete(synchronize_session=False)
-    deleted["register_challenges"] = db.query(RegisterChallenge).delete(
-        synchronize_session=False
-    )
+    deleted["register_challenges"] = db.query(RegisterChallenge).delete(synchronize_session=False)
 
     db.commit()
     return deleted
@@ -867,9 +826,7 @@ def wipe_fake_users(db: Session) -> dict[str, int]:
 
     member_q = db.query(Member)
     if user_ids:
-        members = member_q.filter(
-            (Member.user_id.in_(user_ids)) | (Member.steam_id.in_(steam_ids))
-        ).all()
+        members = member_q.filter((Member.user_id.in_(user_ids)) | (Member.steam_id.in_(steam_ids))).all()
     else:
         members = member_q.filter(Member.steam_id.in_(steam_ids)).all()
     member_ids = [m.id for m in members]
@@ -884,32 +841,20 @@ def wipe_fake_users(db: Session) -> dict[str, int]:
 
     if member_ids:
         deleted["play_sessions"] = (
-            db.query(PlaySession)
-            .filter(PlaySession.member_id.in_(member_ids))
-            .delete(synchronize_session=False)
+            db.query(PlaySession).filter(PlaySession.member_id.in_(member_ids)).delete(synchronize_session=False)
         )
         deleted["presence_segments"] = (
             db.query(PresenceSegment)
             .filter(PresenceSegment.member_id.in_(member_ids))
             .delete(synchronize_session=False)
         )
-        deleted["members"] = (
-            db.query(Member)
-            .filter(Member.id.in_(member_ids))
-            .delete(synchronize_session=False)
-        )
+        deleted["members"] = db.query(Member).filter(Member.id.in_(member_ids)).delete(synchronize_session=False)
 
     if user_ids:
-        deleted["users"] = (
-            db.query(User)
-            .filter(User.id.in_(user_ids))
-            .delete(synchronize_session=False)
-        )
+        deleted["users"] = db.query(User).filter(User.id.in_(user_ids)).delete(synchronize_session=False)
 
     deleted["job_runs"] = (
-        db.query(JobRun)
-        .filter(JobRun.message.like(f"{FAKE_JOB_MESSAGE_PREFIX}%"))
-        .delete(synchronize_session=False)
+        db.query(JobRun).filter(JobRun.message.like(f"{FAKE_JOB_MESSAGE_PREFIX}%")).delete(synchronize_session=False)
     )
 
     db.commit()
@@ -928,12 +873,7 @@ def _sync_fake_user_avatars(db: Session) -> int:
 
 def _demo_members(db: Session) -> list[Member]:
     demo_ids = {u[2] for u in FAKE_USERS}
-    return (
-        db.query(Member)
-        .filter(Member.steam_id.in_(demo_ids))
-        .order_by(Member.id.asc())
-        .all()
-    )
+    return db.query(Member).filter(Member.steam_id.in_(demo_ids)).order_by(Member.id.asc()).all()
 
 
 def regenerate_fake_history(db: Session) -> dict[str, int]:
@@ -975,17 +915,11 @@ def regenerate_fake_history(db: Session) -> dict[str, int]:
     }
 
 
-def ensure_local_fake_data(
-    db: Session, *, force_history: bool = False
-) -> dict[str, int]:
+def ensure_local_fake_data(db: Session, *, force_history: bool = False) -> dict[str, int]:
     """幂等补齐本地演示数据。可被启动 lifespan / 脚本调用。"""
     now = _now()
     apps = ensure_fake_steam_apps(db)
-    existing = (
-        db.query(User.username)
-        .filter(User.username.in_([u[0] for u in FAKE_USERS]))
-        .count()
-    )
+    existing = db.query(User.username).filter(User.username.in_([u[0] for u in FAKE_USERS])).count()
     if existing >= len(FAKE_USERS) and not force_history:
         _sync_fake_user_avatars(db)
         db.commit()
@@ -1015,9 +949,7 @@ def ensure_local_fake_data(
 
     history = 0
     for m in members:
-        history += _seed_history_for_member(
-            db, m, now, force=force_history
-        )
+        history += _seed_history_for_member(db, m, now, force=force_history)
 
     db.commit()
     return {

@@ -203,7 +203,14 @@ export function ArticleToolbar({
     const { from, to } = editor.state.selection;
     const selected = editor.state.doc.textBetween(from, to);
     if (findQuery && selected === findQuery) {
-      editor.chain().focus().insertContent(replaceWith).run();
+      editor
+        .chain()
+        .focus()
+        .command(({ tr }) => {
+          tr.insertText(replaceWith, from, to);
+          return true;
+        })
+        .run();
     }
     findNext();
   };
@@ -214,11 +221,16 @@ export function ArticleToolbar({
       setFindHint("未找到");
       return;
     }
-    let chain = editor.chain().focus();
-    for (const range of [...ranges].reverse()) {
-      chain = chain.insertContentAt(range, replaceWith);
-    }
-    chain.run();
+    editor
+      .chain()
+      .focus()
+      .command(({ tr }) => {
+        for (const range of [...ranges].reverse()) {
+          tr.insertText(replaceWith, range.from, range.to);
+        }
+        return true;
+      })
+      .run();
     setFindHint(`已替换 ${ranges.length} 处`);
   };
 

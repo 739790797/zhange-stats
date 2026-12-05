@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovTraders } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { tarkovTraderHref } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import styles from "./TarkovTraderPanel.module.css";
 
@@ -48,7 +48,11 @@ export function TarkovTradersHubPanel() {
             width={72}
             height={72}
             onError={(event) => {
-              if (item.image_link && event.currentTarget.src !== item.image_link) {
+              if (!item.image_link || event.currentTarget.dataset.fallbackSrc === item.image_link) {
+                return;
+              }
+              event.currentTarget.dataset.fallbackSrc = item.image_link;
+              if (event.currentTarget.src !== item.image_link) {
                 event.currentTarget.src = item.image_link;
               }
             }}

@@ -118,7 +118,7 @@ def test_deletes_cascade_and_a_new_member_starts_clean(tmp_path: Path) -> None:
     engine = _build_engine(f"sqlite:///{tmp_path / 'zhange.sqlite'}")
     try:
         Base.metadata.create_all(engine)
-        with Session(engine) as db:
+        with Session(engine, autoflush=False) as db:
             user = User(username="u1", display_name="U1", password_hash="x")
             db.add(user)
             db.flush()
@@ -142,7 +142,7 @@ def test_deletes_cascade_and_a_new_member_starts_clean(tmp_path: Path) -> None:
         with engine.begin() as conn:
             conn.execute(sa.delete(User.__table__))
 
-        with Session(engine) as db:
+        with Session(engine, autoflush=False) as db:
             assert db.scalar(select(func.count()).select_from(Member)) == 0
             assert db.scalar(select(func.count()).select_from(PlaySession)) == 0
             assert db.scalar(select(TarkovRaidRoom.host_user_id)) is None
@@ -154,3 +154,70 @@ def test_deletes_cascade_and_a_new_member_starts_clean(tmp_path: Path) -> None:
             assert _count_sessions(db.connection(), newcomer.id) == 0
     finally:
         engine.dispose()
+
+
+def test_mysql_engine_and_migration_engine_set_beijing_session_timezone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CR-002: MySQL/MariaDB 连接（包括应用引擎与迁移引擎）必须执行 SET time_zone = '+08:00'。"""
+    from app.core import database as db_mod
+
+    executed: list[str] = []
+
+    class _FakeCursor:
+        def execute(self, sql: str) -> None:
+            executed.append(sql)
+
+        def close(self) -> None:
+            return None
+
+    class _FakeDBAPIConn:
+        def cursor(self) -> _FakeCursor:
+            return _FakeCursor()
+
+    def _fire_added_connect_listeners(engine, before_count: int) -> None:
+        listeners = list(engine.pool.dispatch.connect)
+        added = listeners[before_count:]
+        assert added, "expected connect listener to be registered"
+        for fn in added:
+            fn(_FakeDBAPIConn(), None)
+
+    # 验证 _build_engine 对 mysql/mariadb 方言自动挂上会话时区钩子
+    before_counts: list[int] = []
+
+    def _fake_create_engine(_url: str, **_kw):
+        eng = sa.create_engine("sqlite:///:memory:")
+        monkeypatch.setattr(eng.dialect, "name", "mysql")
+        before_counts.append(len(list(eng.pool.dispatch.connect)))
+        return eng
+
+    monkeypatch.setattr(db_mod, "create_engine", _fake_create_engine)
+    app_engine = db_mod._build_engine("mysql+pymysql://u:p@127.0.0.1:3306/zhange")
+    try:
+        _fire_added_connect_listeners(app_engine, before_counts[0])
+        assert executed == ["SET time_zone = '+08:00'"]
+    finally:
+        app_engine.dispose()
+
+    executed.clear()
+    mig_engine = sa.create_engine("sqlite:///:memory:")
+    try:
+        # 模拟 MariaDB/MySQL 方言名称，验证 prepare_migration_engine 也挂上时区钩子
+        monkeypatch.setattr(mig_engine.dialect, "name", "mysql")
+        before_mig = len(list(mig_engine.pool.dispatch.connect))
+        prepare_migration_engine(mig_engine)
+        _fire_added_connect_listeners(mig_engine, before_mig)
+        assert executed == ["SET time_zone = '+08:00'"]
+    finally:
+        mig_engine.dispose()
+
+
+def test_all_current_timestamp_columns_define_python_default() -> None:
+    """CR-002: 所有声明了 CURRENT_TIMESTAMP server_default 的 ORM 列都必须有 Python 端 default，避免依赖 DB 会话时区。"""
+    missing: list[str] = []
+    for table in Base.metadata.tables.values():
+        for col in table.columns:
+            if col.server_default is None:
+                continue
+            arg = str(getattr(col.server_default, "arg", ""))
+            if "CURRENT_TIMESTAMP" in arg.upper() and col.default is None:
+                missing.append(f"{table.name}.{col.name}")
+    assert missing == []

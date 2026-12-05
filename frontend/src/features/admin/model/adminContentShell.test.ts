@@ -20,12 +20,6 @@ describe("adminContentShell", () => {
     expect(adminContentShell("/settings/jobs")).toBe("wide");
     expect(adminContentShell("/settings/task-config")).toBe("wide");
     expect(adminContentShell("/settings/logs")).toBe("wide");
-    expect(adminContentShell("/settings/files")).toBe("wide");
-  });
-
-  it("uses the default shell for /guides/minecraft", () => {
-    expect(adminContentShell("/guides/minecraft")).toBeNull();
-    expect(adminContentShell("/guides/minecraft/extra")).toBeNull();
   });
 
   it("uses flush shell for tavern feed, posts, and editor", () => {

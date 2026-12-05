@@ -198,26 +198,23 @@ function TreeNode({
         className={`${styles.node} ${kindClass}${
           active ? ` ${styles.nodeOn}` : prereq ? ` ${styles.nodePrereq}` : ""
         }`}
-        role="button"
-        tabIndex={0}
-        aria-label={`${node.stationName} ${node.roman}`}
-        aria-current={chosen ? "true" : undefined}
-        aria-pressed={chosen}
-        onFocus={() => onHover(node.key)}
-        onBlur={(event) => onLeave(event.relatedTarget)}
-        onClick={onSelect}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            onSelect();
-          }
-        }}
       >
-        {node.imageLink ? <img className={styles.icon} src={node.imageLink} alt="" /> : null}
-        <span className={styles.body}>
-          <span className={styles.name}>{node.stationName}</span>
-          <span className={styles.roman}>{node.roman}</span>
-        </span>
+        <button
+          type="button"
+          className={styles.selectBtn}
+          aria-label={`${node.stationName} ${node.roman}`}
+          aria-current={chosen ? "true" : undefined}
+          aria-pressed={chosen}
+          onFocus={() => onHover(node.key)}
+          onBlur={(event) => onLeave(event.relatedTarget)}
+          onClick={onSelect}
+        >
+          {node.imageLink ? <img className={styles.icon} src={node.imageLink} alt="" /> : null}
+          <span className={styles.body}>
+            <span className={styles.name}>{node.stationName}</span>
+            <span className={styles.roman}>{node.roman}</span>
+          </span>
+        </button>
         {onChangeLevel && (ready || canDown) ? (
           <span className={styles.actions}>
             {ready ? (
@@ -225,10 +222,7 @@ function TreeNode({
                 type="link"
                 size="small"
                 disabled={pending}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onChangeLevel(station, 1);
-                }}
+                onClick={() => onChangeLevel(station, 1)}
               >
                 建造
               </Button>
@@ -238,10 +232,7 @@ function TreeNode({
                 type="link"
                 size="small"
                 disabled={pending}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onChangeLevel(station, -1);
-                }}
+                onClick={() => onChangeLevel(station, -1)}
               >
                 取消
               </Button>

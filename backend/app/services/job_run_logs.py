@@ -20,14 +20,20 @@ from app.models.job_run_log import JobRunLog
 
 MAX_JOB_RUN_LOGS = 10_000
 MAX_JOB_RUN_LOG_LINE_BYTES = 4_096
+# 扫描正则与 JSON 前先按字符截断，避免超大日志行引发 O(N^2) CPU 抖动
+_MAX_PRE_SANITIZE_CHARS = 16_384
 _SECRET_ASSIGNMENT = re.compile(
-    r"(?i)\b(password|passwd|secret|token|authorization|cookie|api[\s_-]?key|access[\s_-]?key)"
+    r"(?i)\b([a-z0-9_.-]*(?:password|passwd|secret|token|authorization|cookie|api[\s_-]?key|access[\s_-]?key|private[\s_-]?key|credential))"
     r"(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)"
 )
-_SECRET_QUERY = re.compile(r"(?i)([?&](?:token|key|secret|password|code|authorization)=)[^&\s]+")
+_SECRET_QUERY = re.compile(
+    r"(?i)([?&][a-z0-9_.-]*(?:token|key|secret|password|passwd|code|authorization|cookie|cred)=)[^&#\s]+"
+)
+_URL_CREDENTIALS = re.compile(r"([a-z][a-z0-9+.-]{0,31}://)([^\s/@:]+:[^\s/@]+|[^\s/@:]*:[^\s/@]+)@", re.I)
 _BEARER_TOKEN = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
 _ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _TRUNCATION_MESSAGE = "达到单次执行日志上限，后续日志已省略"
+_JSON_DECODER = json.JSONDecoder()
 
 
 @dataclass(frozen=True)
@@ -41,9 +47,10 @@ class JobRunLogEvent:
 class JobRunLogCaptureHandler(logging.Handler):
     """Buffer app log records for one scheduled run and flush them at completion."""
 
-    def __init__(self, run_id: int) -> None:
+    def __init__(self, run_id: int, *, max_events: int = MAX_JOB_RUN_LOGS) -> None:
         super().__init__(level=logging.INFO)
         self.run_id = run_id
+        self._max_events = max(1, int(max_events))
         self._events: list[JobRunLogEvent] = []
         self._lock = threading.Lock()
         self.setFormatter(logging.Formatter("%(message)s"))
@@ -52,10 +59,16 @@ class JobRunLogCaptureHandler(logging.Handler):
         context = current_log_context()
         if str(context.get("job_run_id") or "") != str(self.run_id):
             return
+        with self._lock:
+            # 最多缓存到上限，避免长任务持续刷屏导致内存无界增长；落库时自动追加截断提示行
+            if len(self._events) >= self._max_events:
+                return
         message = self.format(record)
         if record.exc_info:
             message = f"{message}\n{self.formatter.formatException(record.exc_info)}"
         with self._lock:
+            if len(self._events) >= self._max_events:
+                return
             self._events.append(
                 JobRunLogEvent(
                     level=record.levelname,
@@ -72,19 +85,32 @@ class JobRunLogCaptureHandler(logging.Handler):
 
 
 def sanitize_job_log_message(value: str) -> str:
-    message = _ANSI_ESCAPE.sub("", str(value)).replace("\x00", "")
+    raw = str(value)
+    clipped = len(raw) > _MAX_PRE_SANITIZE_CHARS
+    if clipped:
+        raw = raw[:_MAX_PRE_SANITIZE_CHARS]
+    message = _ANSI_ESCAPE.sub("", raw).replace("\x00", "")
+    message = _URL_CREDENTIALS.sub(r"\1[已隐藏]@", message)
     message = _BEARER_TOKEN.sub("Bearer [已隐藏]", message)
     message = _SECRET_ASSIGNMENT.sub(r"\1\2[已隐藏]", message)
     message = _SECRET_QUERY.sub(r"\1[已隐藏]", message)
-    for index, char in enumerate(message):
-        if char not in "{[":
-            continue
+    pos = 0
+    while pos < len(message):
+        idx_obj = message.find("{", pos)
+        idx_arr = message.find("[", pos)
+        candidates = [i for i in (idx_obj, idx_arr) if i != -1]
+        if not candidates:
+            break
+        index = min(candidates)
         try:
-            json.loads(message[index:])
-        except (json.JSONDecodeError, TypeError):
+            _, end = _JSON_DECODER.raw_decode(message, index)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            pos = index + 1
             continue
-        message = f"{message[:index]}[结构化上游响应已省略]"
-        break
+        message = f"{message[:index]}[结构化上游响应已省略]{message[end:]}"
+        pos = index + len("[结构化上游响应已省略]")
+    if clipped and not message.endswith("…"):
+        message += "…"
     encoded = message.encode("utf-8")
     if len(encoded) > MAX_JOB_RUN_LOG_LINE_BYTES:
         ellipsis_bytes = len("…".encode("utf-8"))

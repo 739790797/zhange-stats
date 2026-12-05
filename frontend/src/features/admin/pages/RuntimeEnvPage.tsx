@@ -140,20 +140,31 @@ function HealthChip({ item }: { item?: RuntimeHealthService }) {
 function CardActions({
   onTest,
   testLoading,
+  onClear,
+  clearLabel,
+  clearLoading,
   saveLoading,
   saveDisabled,
 }: {
   onTest?: () => void;
   testLoading?: boolean;
+  onClear?: () => void;
+  clearLabel?: string;
+  clearLoading?: boolean;
   saveLoading: boolean;
   saveDisabled?: boolean;
 }) {
   return (
     <div style={{ marginTop: "auto", paddingTop: 8 }}>
-      <Space>
+      <Space wrap>
         {onTest ? (
           <Button htmlType="button" loading={testLoading} onClick={onTest}>
             测试连接
+          </Button>
+        ) : null}
+        {onClear ? (
+          <Button danger htmlType="button" loading={clearLoading} onClick={onClear}>
+            {clearLabel || "清空"}
           </Button>
         ) : null}
         <Button type="primary" htmlType="submit" loading={saveLoading} disabled={saveDisabled}>
@@ -295,6 +306,19 @@ export default function RuntimeEnvPage() {
     });
   };
   const envAllLocked = ENV_FIELDS.every(envLocked);
+
+  const confirmClearRedis = () => {
+    Modal.confirm({
+      title: "确认清空 Redis 配置？",
+      content: "清空并重启后，限流、验证码与锁将回退为单进程内存模式。",
+      okText: "确认清空",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: () => {
+        saveRedis.mutate({ clear_redis_url: true });
+      },
+    });
+  };
 
   const onTested = (res: Awaited<ReturnType<typeof testRuntimeDatabase>>) => {
     if (res.ok) {
@@ -458,8 +482,19 @@ export default function RuntimeEnvPage() {
                       </Form.Item>
                     </Col>
                     <Col span={12}>
-                      <Form.Item name="password" label="密码">
-                        <Input.Password autoComplete="new-password" />
+                      <Form.Item
+                        name="password"
+                        label="密码"
+                        extra={
+                          data?.db_password_set
+                            ? "已保存密码，留空保持不变；变更主机、端口或用户名须重新填写"
+                            : undefined
+                        }
+                      >
+                        <Input.Password
+                          placeholder={data?.db_password_set ? "已设置（留空保持不变）" : undefined}
+                          autoComplete="new-password"
+                        />
                       </Form.Item>
                     </Col>
                   </Row>
@@ -505,8 +540,17 @@ export default function RuntimeEnvPage() {
               initialValues={REDIS_CONN_DEFAULTS}
               style={formStyle}
               onFinish={(values) => {
+                const redisUrl = redisUrlFromForm(values);
+                if (!redisUrl) {
+                  if (data?.redis_url_set) {
+                    confirmClearRedis();
+                  } else {
+                    message.info("未配置 Redis");
+                  }
+                  return;
+                }
                 saveRedis.mutate({
-                  redis_url: redisUrlFromForm(values),
+                  redis_url: redisUrl,
                 });
               }}
             >
@@ -531,8 +575,19 @@ export default function RuntimeEnvPage() {
                   </Form.Item>
                 </Col>
               </Row>
-              <Form.Item name="password" label="密码">
-                <Input.Password autoComplete="new-password" />
+              <Form.Item
+                name="password"
+                label="密码"
+                extra={
+                  data?.redis_password_set
+                    ? "已保存密码，留空保持不变；变更主机、端口或 TLS 须重新填写"
+                    : undefined
+                }
+              >
+                <Input.Password
+                  placeholder={data?.redis_password_set ? "已设置（留空保持不变）" : undefined}
+                  autoComplete="new-password"
+                />
               </Form.Item>
               <Row gutter={8}>
                 <Col span={12}>
@@ -550,6 +605,9 @@ export default function RuntimeEnvPage() {
                 <CardActions
                   onTest={() => testRedis.mutate()}
                   testLoading={testRedis.isPending}
+                  onClear={data?.redis_url_set ? confirmClearRedis : undefined}
+                  clearLabel="清空 Redis"
+                  clearLoading={saveRedis.isPending}
                   saveLoading={saveRedis.isPending}
                 />
               )}

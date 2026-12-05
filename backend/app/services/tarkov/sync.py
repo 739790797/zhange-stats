@@ -38,6 +38,7 @@ FULL_SYNC_LOCK_WAIT_SEC = 600.0
 FULL_SYNC_STARTED_MESSAGE = "已开始全量同步，进度见任务管理"
 
 _full_sync_active = threading.Event()
+_full_sync_state_lock = threading.Lock()
 _full_sync_started_at = 0.0
 _full_sync_generation = 0
 
@@ -318,21 +319,10 @@ def _download_overlay_once(
     return cache["payload"], cache.get("upstream_at")
 
 
-def _sync_current_mode(
-    db: Session,
-    *,
-    lang: str = "zh",
-    tracker: _SyncProgress | None = None,
-    overlay_cache: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    mode = parse_game_mode()
-    logger.info("tarkov full site dump (%s)", mode)
-    if tracker is not None:
-        tracker.set_mode(mode)
-    domains: list[dict[str, Any]] = []
-    dump_specs = upstream_svc.site_dump_specs(lang=lang)
-    dump_total = len(dump_specs)
-
+def _make_dump_download_handler(
+    tracker: _SyncProgress | None,
+    dump_total: int,
+) -> Callable[[dict[str, Any]], None]:
     def on_download(event: dict[str, Any]) -> None:
         if tracker is None:
             return
@@ -369,6 +359,13 @@ def _sync_current_mode(
             files_total=total,
         )
 
+    return on_download
+
+
+def _make_dump_persist_handler(
+    tracker: _SyncProgress | None,
+    dump_total: int,
+) -> Callable[[dict[str, Any]], None]:
     def on_persist(event: dict[str, Any]) -> None:
         if tracker is None:
             return
@@ -382,6 +379,26 @@ def _sync_current_mode(
             files_done=max(0, int(event.get("index") or 1) - 1),
             files_total=event.get("total") or dump_total,
         )
+
+    return on_persist
+
+
+def _sync_current_mode(
+    db: Session,
+    *,
+    lang: str = "zh",
+    tracker: _SyncProgress | None = None,
+    overlay_cache: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    mode = parse_game_mode()
+    logger.info("tarkov full site dump (%s)", mode)
+    if tracker is not None:
+        tracker.set_mode(mode)
+    domains: list[dict[str, Any]] = []
+    dump_specs = upstream_svc.site_dump_specs(lang=lang)
+    dump_total = len(dump_specs)
+    on_download = _make_dump_download_handler(tracker, dump_total)
+    on_persist = _make_dump_persist_handler(tracker, dump_total)
 
     try:
         if tracker is not None:
@@ -614,9 +631,31 @@ def _create_full_sync_run() -> int:
 
 def _begin_full_sync() -> None:
     global _full_sync_started_at, _full_sync_generation
-    _full_sync_active.set()
-    _full_sync_started_at = time.monotonic()
-    _full_sync_generation += 1
+    with _full_sync_state_lock:
+        _full_sync_active.set()
+        _full_sync_started_at = time.monotonic()
+        _full_sync_generation += 1
+
+
+def _end_full_sync() -> None:
+    with _full_sync_state_lock:
+        _full_sync_active.clear()
+
+
+def _snapshot_full_sync_state() -> tuple[bool, int]:
+    with _full_sync_state_lock:
+        return _full_sync_active.is_set(), _full_sync_generation
+
+
+def _try_begin_full_sync_if_generation(expected_generation: int) -> bool:
+    global _full_sync_started_at, _full_sync_generation
+    with _full_sync_state_lock:
+        if _full_sync_generation != expected_generation:
+            return False
+        _full_sync_active.set()
+        _full_sync_started_at = time.monotonic()
+        _full_sync_generation += 1
+        return True
 
 
 def full_sync_job_wrapper() -> None:
@@ -624,20 +663,19 @@ def full_sync_job_wrapper() -> None:
 
     已有整站同步在跑（或等锁期间刚跑过一轮）就跳过；只是单栏目回源占着锁则等它结束。
     """
-    if _full_sync_active.is_set():
+    active, observed_generation = _snapshot_full_sync_state()
+    if active:
         logger.info("tarkov full sync skipped: another full sync is running")
         return
-    observed_generation = _full_sync_generation
     try:
         with sync_lock.exclusive(wait=FULL_SYNC_LOCK_WAIT_SEC):
-            if _full_sync_generation != observed_generation:
+            if not _try_begin_full_sync_if_generation(observed_generation):
                 logger.info("tarkov full sync skipped: another full sync ran meanwhile")
                 return
-            _begin_full_sync()
             try:
                 _run_full_sync(_create_full_sync_run())
             finally:
-                _full_sync_active.clear()
+                _end_full_sync()
     except sync_lock.TarkovSyncBusy:
         logger.warning(
             "tarkov full sync skipped: sync lock still busy after %ss",
@@ -659,7 +697,7 @@ def start_full_sync() -> int:
             daemon=True,
         ).start()
     except BaseException:
-        _full_sync_active.clear()
+        _end_full_sync()
         sync_lock.unclaim()
         if run_id is not None:
             _write_job_run(
@@ -674,13 +712,13 @@ def start_full_sync() -> int:
 
 
 def _full_sync_thread(run_id: int) -> None:
-    try:
-        with sync_lock.held(), log_context(job=FULL_SYNC_JOB_KEY):
+    with sync_lock.held(), log_context(job=FULL_SYNC_JOB_KEY):
+        try:
             logger.info("tarkov full sync begin run_id=%s", run_id)
             _run_full_sync(run_id)
             logger.info("tarkov full sync finished run_id=%s", run_id)
-    finally:
-        _full_sync_active.clear()
+        finally:
+            _end_full_sync()
 
 
 def _run_full_sync(run_id: int) -> None:

@@ -21,10 +21,6 @@ _APP_SET = frozenset(
         "arknights_stronghold_matches.ended_at",
         "arknights_stronghold_records.ended_at",
         "arknights_stronghold_roles.synced_at",
-        "minecraft_perf_rollups.bucket_at",
-        "minecraft_perf_samples.sampled_at",
-        "minecraft_presence_segments.last_seen_at",
-        "minecraft_presence_segments.started_at",
         "oauth_exchange_tickets.expires_at",
         "play_sessions.last_seen_at",
         "play_sessions.started_at",
@@ -33,7 +29,6 @@ _APP_SET = frozenset(
         "register_challenges.expires_at",
         "rum_samples.recorded_at",
         "tarkov_user_task_cleareds.cleared_at",
-        "user_files.created_at",
     }
 )
 
@@ -80,7 +75,7 @@ def test_python_defaults_write_beijing_wall_clock() -> None:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
     try:
-        with Session(engine) as db:
+        with Session(engine, autoflush=False) as db:
             before = now_naive()
             member = Member(nickname="m")
             db.add(member)

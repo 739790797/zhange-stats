@@ -19,7 +19,6 @@ from app.core.migrate import _alembic_config
 from app.models.articles import Article
 from app.models.checkin_role_pref import CheckinRolePref
 from app.models.member import Member
-from app.models.minecraft import MinecraftServerProfile
 from app.models.play_session import PlaySession
 from app.models.system_config import SystemConfig
 from app.models.tarkov import TarkovRaidRoom
@@ -62,7 +61,7 @@ def _session(member_id: int) -> PlaySession:
 
 
 def test_orphans_follow_their_on_delete_action(plain_engine) -> None:
-    with Session(plain_engine) as db:
+    with Session(plain_engine, autoflush=False) as db:
         db.add(User(id=1, username="u1", display_name="U1", password_hash="x"))
         db.add(Member(id=1, nickname="kept", user_id=1))
         # user 99 is gone: the member cascades, then its sessions on the next pass
@@ -143,23 +142,28 @@ def test_interrupted_register_challenges_rebuild_is_finished(plain_engine) -> No
 
 
 def test_minecraft_public_address_moves_into_integrations(plain_engine) -> None:
-    with Session(plain_engine) as db:
-        db.add(MinecraftServerProfile(id=1, mc_version="1.20.1"))
+    with plain_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE IF NOT EXISTS minecraft_server_profiles ("
+            "id INTEGER PRIMARY KEY, mc_version VARCHAR(32) NOT NULL, "
+            "public_host VARCHAR(255), public_port INTEGER)"
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO minecraft_server_profiles (id, mc_version, public_host, public_port) "
+            "VALUES (1, '1.20.1', ' mc.example.com ', 25566)"
+        )
+    with Session(plain_engine, autoflush=False) as db:
         db.add(SystemConfig(key="integrations", value=json.dumps({"github_token": "t"})))
         db.commit()
-    with plain_engine.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE minecraft_server_profiles ADD COLUMN public_host VARCHAR(255)")
-        conn.exec_driver_sql("ALTER TABLE minecraft_server_profiles ADD COLUMN public_port INTEGER")
-        conn.exec_driver_sql(
-            "UPDATE minecraft_server_profiles SET public_host = ' mc.example.com ', public_port = 25566 WHERE id = 1"
-        )
 
     _upgrade_from_0118()
 
     cols = {c["name"] for c in sa.inspect(plain_engine).get_columns("minecraft_server_profiles")}
     assert not cols & {"public_host", "public_port"}
-    with Session(plain_engine) as db:
-        assert db.get(MinecraftServerProfile, 1).mc_version == "1.20.1"
+    with plain_engine.connect() as conn:
+        mc_version = conn.exec_driver_sql("SELECT mc_version FROM minecraft_server_profiles WHERE id = 1").scalar_one()
+    assert mc_version == "1.20.1"
+    with Session(plain_engine, autoflush=False) as db:
         stored = json.loads(db.get(SystemConfig, "integrations").value)
     assert stored == {
         "github_token": "t",
@@ -177,3 +181,37 @@ def test_create_all_era_arknights_indexes_are_added(plain_engine) -> None:
 
     names = {ix["name"] for ix in sa.inspect(plain_engine).get_indexes("arknights_operators")}
     assert {"ix_arknights_operators_profession", "ix_arknights_operators_rarity"} <= names
+
+
+def test_migration_0137_drops_and_downgrades_minecraft_tables(plain_engine) -> None:
+    with plain_engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE IF NOT EXISTS minecraft_server_profiles ("
+            "id INTEGER PRIMARY KEY, mc_version VARCHAR(32) NOT NULL DEFAULT '1.21.1', "
+            "mod_loader VARCHAR(32) NOT NULL DEFAULT 'vanilla', mod_loader_version VARCHAR(64) NOT NULL DEFAULT '', "
+            "whitelist_enabled BOOLEAN NOT NULL DEFAULT 0, mods_json TEXT NOT NULL DEFAULT '[]', "
+            "rules_markdown TEXT NOT NULL DEFAULT '', notice_markdown TEXT NOT NULL DEFAULT '', "
+            "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+        )
+    cfg = _alembic_config()
+    command.stamp(cfg, "20261201_0136")
+    command.upgrade(cfg, "20261204_0137")
+    assert "minecraft_server_profiles" not in set(sa.inspect(plain_engine).get_table_names())
+    command.downgrade(cfg, "20261201_0136")
+    assert "minecraft_server_profiles" in set(sa.inspect(plain_engine).get_table_names())
+    command.upgrade(cfg, "20261204_0137")
+    assert "minecraft_server_profiles" not in set(sa.inspect(plain_engine).get_table_names())
+
+
+def test_migration_0132_downgrade_discovers_fk_names_dynamically(plain_engine) -> None:
+    cfg = _alembic_config()
+    command.stamp(cfg, "20261124_0132")
+    # 模拟未采用固定名字的外键约束（例如历史自动命名），downgrade 不应因硬编码名字崩溃
+    command.downgrade(cfg, "20261124_0131")
+    insp = sa.inspect(plain_engine)
+    assert "arknights_stronghold_views" in set(insp.get_table_names())
+    assert "bind_id" in {c["name"] for c in insp.get_columns("arknights_stronghold_roles")}
+    command.upgrade(cfg, "20261124_0132")
+    insp_after = sa.inspect(plain_engine)
+    assert "arknights_stronghold_views" not in set(insp_after.get_table_names())
+    assert "member_id" in {c["name"] for c in insp_after.get_columns("arknights_stronghold_roles")}

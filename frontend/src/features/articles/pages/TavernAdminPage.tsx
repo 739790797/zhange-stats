@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Popconfirm, Select, Space, Table, Tabs, Tag, Transfer, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   deleteArticle,
   fetchAdminArticles,
@@ -70,11 +70,9 @@ export default function TavernAdminPage() {
             编辑
           </Button>
           {row.status === "published" ? (
-            <Link to={tavernArticlePath(row.slug)}>
-              <Button type="link" size="small">
-                查看
-              </Button>
-            </Link>
+            <Button type="link" size="small" onClick={() => navigate(tavernArticlePath(row.slug))}>
+              查看
+            </Button>
           ) : null}
           <Popconfirm
             title="删除这篇文章？删除后无法恢复。"

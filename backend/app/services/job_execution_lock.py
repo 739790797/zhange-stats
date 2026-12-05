@@ -34,7 +34,7 @@ def _lock_file_path(job_id: str) -> Path:
 
 
 @contextmanager
-def local_file_lock(path: Path, *, wait_seconds: float = 0) -> Iterator[None]:
+def local_file_lock(path: Path, *, wait_seconds: float = 0, shared: bool = False) -> Iterator[None]:
     """Lock one local resource across processes, with optional bounded waiting."""
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = path.open("a+b")
@@ -52,7 +52,8 @@ def local_file_lock(path: Path, *, wait_seconds: float = 0) -> Iterator[None]:
         else:
             import fcntl
 
-            acquire = lambda: fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mode = (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
+            acquire = lambda: fcntl.flock(handle.fileno(), mode)
             unlock = lambda: fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
         deadline = time.monotonic() + wait_seconds
@@ -105,6 +106,9 @@ def job_execution_lock(job_id: str) -> Iterator[None]:
     try:
         acquired = lock.acquire(blocking=False)
     except Exception as exc:  # noqa: BLE001
+        from app.core.redis_client import mark_redis_unavailable
+
+        mark_redis_unavailable(redis, exc)
         raise JobExecutionLockUnavailable("Redis 锁服务不可用，拒绝启动同步任务") from exc
     if not acquired:
         raise JobExecutionBusy(f"任务 {job_id} 正在执行")

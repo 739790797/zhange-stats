@@ -2,6 +2,7 @@ import { escapeHtml } from "@/shared/lib/escapeHtml";
 import { formatRequestError } from "@/shared/api/formatRequestError";
 import { logMapLabel } from "@/features/guides/tarkov/model/tarkovGameLogs";
 import { tarkovRaidRoomHref } from "@/features/guides/tarkov/model/tarkovHomeNav";
+import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
 import {
   colorForTaskIndex,
   colorForUserId,
@@ -143,6 +144,10 @@ export function raidRoomWsCloseReason(code: number): string | null {
       return "连接被拒绝（已不在座或无权访问），房间实时同步已停止";
     case 4404:
       return "房间已解散或不存在，实时同步已停止";
+    case 4429:
+      return "连接数达到上限或触发限流，房间实时同步已停止，请关闭多余标签页后刷新";
+    case 1009:
+      return "实时消息超过大小上限，房间实时同步已停止，请刷新页面";
     default:
       return null;
   }
@@ -894,7 +899,12 @@ export function raidRoomLiveSig(room: RaidRoomSnapshotLike | null | undefined): 
     .map((row) => `${row.user_id}:${row.task_id}`)
     .sort()
     .join(",");
-  const marks = (room.marks || []).map((row) => row.id).join(",");
+  const marks = (room.marks || [])
+    .map(
+      (row) =>
+        `${row.id}:${row.kind}:${row.map_slug ?? ""}:${row.floor ?? ""}:${row.x}:${row.z}:${row.x2 ?? ""}:${row.z2 ?? ""}:${row.label ?? ""}:${row.points?.length ?? 0}`,
+    )
+    .join(",");
   const dones = (room.objective_dones || [])
     .map((row) => `${row.user_id}:${row.task_id}:${row.objective_id}`)
     .sort()
@@ -911,12 +921,23 @@ export function raidRoomLiveSig(room: RaidRoomSnapshotLike | null | undefined): 
     .map((row) => `${row.user_id}:${row.map_slug}`)
     .sort()
     .join(",");
+  const members = (room.members || [])
+    .map((row) => `${row.user_id}:${row.display_name ?? ""}`)
+    .sort()
+    .join(",");
+  const progress = (room.task_progress || [])
+    .map((row) => `${row.user_id}:${row.uploaded ? 1 : 0}:${row.started_count ?? 0}`)
+    .sort()
+    .join(",");
   return [
+    room.seq ?? "",
     room.map_slug,
     views,
     room.host_user_id ?? "",
     room.title || "",
     room.member_count ?? "",
+    members,
+    progress,
     claims,
     marks,
     dones,
@@ -953,8 +974,9 @@ export function applyRoomWsEvent<T extends RaidRoomSnapshotLike>(
   event: RaidRoomWsEvent<T>,
   userId?: number | null,
 ): (T & { is_host: boolean; is_member: boolean; can_edit: boolean }) | null {
+  const effectiveSeq = Number(event.seq || event.snapshot?.seq || 0);
   // 比手上更旧的帧直接丢：服务端按提交顺序发，但重连 / 补推仍可能交错。
-  if (current && event.seq && !isNewerRoomSnapshot(event, current)) {
+  if (current && effectiveSeq && !isNewerRoomSnapshot({ seq: effectiveSeq }, current)) {
     return withRaidRoomViewerFlags(current, userId);
   }
   const online = event.online_user_ids;
@@ -967,7 +989,7 @@ export function applyRoomWsEvent<T extends RaidRoomSnapshotLike>(
       )
     : null;
   const withPresence = (room: T) => {
-    const next = event.seq ? { ...room, seq: event.seq } : room;
+    const next = effectiveSeq ? { ...room, seq: effectiveSeq } : room;
     if (!online && !clientMap) return withRaidRoomViewerFlags(next, userId);
     const ids = online ? new Set(online) : null;
     const patch = <
@@ -996,15 +1018,13 @@ export function applyRoomWsEvent<T extends RaidRoomSnapshotLike>(
     );
   };
   if (event.snapshot) {
-    const base =
-      current && raidRoomLiveSig(current) === raidRoomLiveSig(event.snapshot)
-        ? current
-        : event.snapshot;
-    if (online) return withPresence(base);
+    const base = event.snapshot;
+    if (online || clientMap) return withPresence(base);
+    const nextBase = effectiveSeq ? { ...base, seq: effectiveSeq } : base;
     if (current) {
-      return withRaidRoomViewerFlags(keepRaidRoomPresence(base, current), userId);
+      return withRaidRoomViewerFlags(keepRaidRoomPresence(nextBase, current), userId);
     }
-    return withRaidRoomViewerFlags(base, userId);
+    return withRaidRoomViewerFlags(nextBase, userId);
   }
   if (!current) return null;
   const kind = event.event || "";
@@ -1076,16 +1096,16 @@ export function parseStrokePoints(raw: unknown): StrokePoint[] {
   const points: StrokePoint[] = [];
   for (const item of raw) {
     if (Array.isArray(item) && item.length >= 2) {
-      const x = Number(item[0]);
-      const z = Number(item[1]);
-      if (Number.isFinite(x) && Number.isFinite(z)) points.push({ x, z });
+      const x = toFiniteNumber(item[0]);
+      const z = toFiniteNumber(item[1]);
+      if (x !== null && z !== null) points.push({ x, z });
       continue;
     }
     if (item && typeof item === "object") {
       const rec = item as { x?: unknown; z?: unknown };
-      const x = Number(rec.x);
-      const z = Number(rec.z);
-      if (Number.isFinite(x) && Number.isFinite(z)) points.push({ x, z });
+      const x = toFiniteNumber(rec.x);
+      const z = toFiniteNumber(rec.z);
+      if (x !== null && z !== null) points.push({ x, z });
     }
   }
   return points;
@@ -1216,8 +1236,7 @@ export function collectPlayerFixMarks(
 }
 
 function finiteCoord(raw: unknown): number | null {
-  const value = Number(raw);
-  return Number.isFinite(value) ? value : null;
+  return toFiniteNumber(raw);
 }
 
 export function parsePlayerFixEvent(

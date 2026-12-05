@@ -52,6 +52,26 @@ export function emptyQuestLogCatalog(): QuestLogCatalog {
   };
 }
 
+const PRE_NORMALIZED_KNOWN_SETS = new WeakSet<ReadonlySet<string>>();
+const NORMALIZED_KNOWN_CACHE = new WeakMap<
+  ReadonlySet<string>,
+  { size: number; normalized: Set<string> }
+>();
+
+function normalizedKnownIds(raw: ReadonlySet<string> | undefined): ReadonlySet<string> | undefined {
+  if (!raw) return undefined;
+  if (PRE_NORMALIZED_KNOWN_SETS.has(raw)) return raw;
+  const hit = NORMALIZED_KNOWN_CACHE.get(raw);
+  if (hit && hit.size === raw.size) return hit.normalized;
+  const normalized = new Set<string>();
+  for (const id of raw) {
+    const key = normalizeQuestId(id);
+    if (key) normalized.add(key);
+  }
+  NORMALIZED_KNOWN_CACHE.set(raw, { size: raw.size, normalized });
+  return normalized;
+}
+
 export function buildQuestLogCatalog(
   items: ReadonlyArray<{
     id?: string | null;
@@ -70,6 +90,7 @@ export function buildQuestLogCatalog(
     knownIds.add(id);
     if (item.restartable) restartableIds.add(id);
   }
+  PRE_NORMALIZED_KNOWN_SETS.add(knownIds);
   return {
     knownIds,
     restartableIds,
@@ -390,6 +411,25 @@ function markDone(
   }
 }
 
+function normalizeClearedDoneMap(
+  raw?: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> | undefined {
+  if (!raw || raw.size === 0) return undefined;
+  const out = new Map<string, string>();
+  for (const [rawId, rawAt] of raw) {
+    const id = normalizeQuestId(rawId);
+    if (!id) continue;
+    const at = (rawAt || "").trim();
+    const prev = out.get(id);
+    if (prev == null) {
+      out.set(id, at);
+    } else if (at) {
+      out.set(id, prev ? laterBeijingClock(prev, at) : at);
+    }
+  }
+  return out.size > 0 ? out : undefined;
+}
+
 export function applyQuestLogState(
   doneIds: Iterable<string>,
   startedIds: Iterable<string>,
@@ -398,17 +438,16 @@ export function applyQuestLogState(
   failedIds: Iterable<string> = [],
   clearedDone?: ReadonlyMap<string, string>,
 ): { done: string[]; started: string[]; failed: string[] } {
+  const normalizedCleared = normalizeClearedDoneMap(clearedDone);
   const catalog: QuestLogCatalog | undefined =
     knownIds && typeof knownIds === "object" && "mutexById" in knownIds
       ? knownIds
       : knownIds instanceof Set
         ? { ...emptyQuestLogCatalog(), knownIds }
         : undefined;
-  const known = catalog?.knownIds
-    ? new Set([...catalog.knownIds].map(normalizeQuestId))
-    : knownIds instanceof Set
-      ? new Set([...knownIds].map(normalizeQuestId))
-      : undefined;
+  const known = normalizedKnownIds(
+    catalog?.knownIds ?? (knownIds instanceof Set ? knownIds : undefined),
+  );
   const nextDone = asIdSet(doneIds);
   const nextFailed = asIdSet(failedIds);
   const nextStarted = asIdSet(startedIds);
@@ -417,6 +456,12 @@ export function applyQuestLogState(
     nextFailed.delete(id);
   }
   for (const id of nextFailed) nextStarted.delete(id);
+
+  const normalizedLogById = new Map<string, QuestLogState | FoldedQuestEntry>();
+  for (const [rawId, rawState] of logState) {
+    const taskId = normalizeQuestId(rawId);
+    if (taskId) normalizedLogById.set(taskId, rawState);
+  }
 
   const walking = new Set<string>();
   for (const [rawId, rawState] of logState) {
@@ -437,7 +482,7 @@ export function applyQuestLogState(
     const restartable = isRestartable(taskId, catalog);
     if (folded.everCompleted) {
       const completedAt = logCompletedAt(folded);
-      if (shouldHonorClearedDone(taskId, completedAt, clearedDone)) {
+      if (shouldHonorClearedDone(taskId, completedAt, normalizedCleared)) {
         nextDone.delete(taskId);
         if (folded.kind === "completed") {
           walking.clear();
@@ -451,7 +496,7 @@ export function applyQuestLogState(
           nextFailed,
           catalog,
           walking,
-          clearedDone,
+          normalizedCleared,
           completedAt || folded.at,
         );
         walking.clear();
@@ -478,10 +523,10 @@ export function applyQuestLogState(
     nextStarted.delete(id);
     nextFailed.delete(id);
   }
-  if (clearedDone) {
-    for (const [id, at] of clearedDone) {
+  if (normalizedCleared) {
+    for (const [id] of normalizedCleared) {
       if (!id) continue;
-      const folded = logState.get(id);
+      const folded = normalizedLogById.get(id);
       const eventAt = folded == null || typeof folded === "string" ? "" : folded.at || "";
       const completionAt =
         folded == null ? "" : logCompletedAt(typeof folded === "string" ? folded : folded);
@@ -489,9 +534,9 @@ export function applyQuestLogState(
         typeof folded === "object"
           ? Boolean(folded.everCompleted) || folded.kind === "completed"
           : folded === "completed";
-      const clearWins = shouldHonorClearedDone(id, completionAt || eventAt, new Map([[id, at]]));
+      const clearWins = shouldHonorClearedDone(id, completionAt || eventAt, normalizedCleared);
       if (nextDone.has(id) && (!ever || clearWins)) nextDone.delete(id);
-      if (clearWins && shouldHonorClearedDone(id, eventAt, new Map([[id, at]]))) {
+      if (clearWins && shouldHonorClearedDone(id, eventAt, normalizedCleared)) {
         nextStarted.delete(id);
         nextFailed.delete(id);
       }
@@ -801,27 +846,27 @@ export function buildQuestLogSyncReview(
     if (id) byId.set(id, item);
   }
   const ordered = [...events].sort((a, b) => (a.at || "").localeCompare(b.at || ""));
-  let done = [...(base.done || [])];
-  let started = [...(base.started || [])];
-  let failed = [...(base.failed || [])];
+  let doneSet = new Set(base.done || []);
+  let startedSet = new Set(base.started || []);
+  let failedSet = new Set(base.failed || []);
   const rows: QuestLogSyncReviewRow[] = [];
   for (const event of ordered) {
     const taskId = normalizeQuestId(event.taskId);
     if (!taskId) continue;
     const item = byId.get(taskId);
-    const from = resolveTaskStatus(taskId, new Set(done), new Set(started), item, new Set(failed));
+    const from = resolveTaskStatus(taskId, doneSet, startedSet, item, failedSet);
     const next = applyQuestLogStateFromEvents(
-      done,
-      started,
+      doneSet,
+      startedSet,
       [event],
       opts?.catalog,
-      failed,
+      failedSet,
       opts?.clearedDone,
     );
-    done = next.done;
-    started = next.started;
-    failed = next.failed;
-    const to = resolveTaskStatus(taskId, new Set(done), new Set(started), item, new Set(failed));
+    doneSet = new Set(next.done);
+    startedSet = new Set(next.started);
+    failedSet = new Set(next.failed);
+    const to = resolveTaskStatus(taskId, doneSet, startedSet, item, failedSet);
     rows.push({
       at: event.at || "",
       line: formatQuestLogEventLine(event),

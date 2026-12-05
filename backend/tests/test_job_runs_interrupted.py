@@ -12,7 +12,7 @@ from app.services.job_runs_prune import INTERRUPTED_MESSAGE, mark_interrupted_jo
 def _session():
     engine = create_engine("sqlite:///:memory:")
     JobRun.__table__.create(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def test_marks_queued_and_running_rows() -> None:

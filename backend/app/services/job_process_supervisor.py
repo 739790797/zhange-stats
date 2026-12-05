@@ -9,7 +9,8 @@ import signal
 import subprocess
 import sys
 import threading
-from queue import Empty, Queue
+import time
+from queue import Empty, Full, Queue
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,9 @@ _LOCK = threading.Lock()
 _PROCESSES: dict[int, "ManagedSyncProcess"] = {}
 _STOPPING = threading.Event()
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_MAX_OUTPUT_QUEUE = 1000
+_MAX_PROCESS_RUNTIME_SEC = 2 * 60 * 60.0
+_GRANDCHILD_DRAIN_TIMEOUT_SEC = 2.0
 
 
 @dataclass
@@ -109,51 +113,135 @@ def _finalize_child(job_id: str, run_id: int, return_code: int) -> None:
         )
 
 
+def _enqueue_bounded_output(
+    output: Queue[str | None],
+    stop_reading: threading.Event,
+    item: str | None,
+) -> None:
+    while not stop_reading.is_set():
+        try:
+            output.put(item, timeout=0.25)
+            return
+        except Full:
+            if item is None:
+                try:
+                    output.get_nowait()
+                except Empty:
+                    pass
+            continue
+    if item is None:
+        try:
+            output.put_nowait(None)
+        except Full:
+            pass
+
+
+def _read_process_stdout(
+    process: subprocess.Popen[str],
+    output: Queue[str | None],
+    stop_reading: threading.Event,
+) -> None:
+    try:
+        if process.stdout is not None:
+            for line in process.stdout:
+                if stop_reading.is_set():
+                    break
+                _enqueue_bounded_output(output, stop_reading, line)
+    except (OSError, ValueError):
+        pass
+    finally:
+        _enqueue_bounded_output(output, stop_reading, None)
+
+
+def _drain_monitored_output(
+    entry: ManagedSyncProcess,
+    output: Queue[str | None],
+    stop_reading: threading.Event,
+    started_at: float,
+) -> bool:
+    process = entry.process
+    events: list[JobRunLogEvent] = []
+    stream_finished = False
+    timed_out = False
+    exited_at: float | None = None
+    while not stream_finished:
+        try:
+            line = output.get(timeout=0.25)
+        except Empty:
+            line = ""
+        if line is None:
+            stream_finished = True
+        elif line:
+            event = _parse_log_line(line)
+            if event.message:
+                events.append(event)
+        if events and (len(events) >= 25 or stream_finished or not line):
+            append_job_run_logs(entry.run_id, events)
+            events = []
+        if stream_finished:
+            break
+        now = time.monotonic()
+        if process.poll() is not None:
+            if exited_at is None:
+                exited_at = now
+            elif now - exited_at >= _GRANDCHILD_DRAIN_TIMEOUT_SEC:
+                logger.warning(
+                    "sync child exited but stdout remained open (grandchild pipe?); stopping reader run_id=%s",
+                    entry.run_id,
+                )
+                stop_reading.set()
+                break
+        elif now - started_at > _MAX_PROCESS_RUNTIME_SEC:
+            timed_out = True
+            stop_reading.set()
+            logger.error(
+                "sync process timed out after %.0fs job_id=%s run_id=%s",
+                _MAX_PROCESS_RUNTIME_SEC,
+                entry.job_id,
+                entry.run_id,
+            )
+            _terminate_process(process, timeout=2)
+            break
+    if events:
+        append_job_run_logs(entry.run_id, events)
+    return timed_out
+
+
 def _monitor_process(entry: ManagedSyncProcess) -> None:
     process = entry.process
-    output: Queue[str | None] = Queue()
-
-    def _read_output() -> None:
-        try:
-            if process.stdout is not None:
-                for line in process.stdout:
-                    output.put(line)
-        finally:
-            output.put(None)
-
+    output: Queue[str | None] = Queue(maxsize=_MAX_OUTPUT_QUEUE)
+    stop_reading = threading.Event()
     reader = threading.Thread(
-        target=_read_output,
+        target=_read_process_stdout,
+        args=(process, output, stop_reading),
         name=f"sync-process-output-{entry.run_id}",
         daemon=True,
     )
     reader_started = False
+    started_at = time.monotonic()
     try:
         reader.start()
         reader_started = True
-        events: list[JobRunLogEvent] = []
-        stream_finished = False
-        while not stream_finished:
-            try:
-                line = output.get(timeout=0.25)
-            except Empty:
-                line = ""
-            if line is None:
-                stream_finished = True
-            elif line:
-                event = _parse_log_line(line)
-                if event.message:
-                    events.append(event)
-            if events and (len(events) >= 25 or stream_finished or not line):
-                append_job_run_logs(entry.run_id, events)
-                events = []
-        return_code = process.wait()
-        _finalize_child(entry.job_id, entry.run_id, return_code)
+        timed_out = _drain_monitored_output(entry, output, stop_reading, started_at)
+        if timed_out:
+            write_job_run(
+                entry.run_id,
+                entry.job_id,
+                status="error",
+                message="同步进程执行超时，已强制终止",
+                stats={"phase": "error", "result": {"summary": "同步进程执行超时，已强制终止"}},
+                finished=True,
+            )
+        else:
+            return_code = process.wait()
+            _finalize_child(entry.job_id, entry.run_id, return_code)
     except Exception as exc:  # noqa: BLE001
         logger.exception(
             "sync process monitor failed job_id=%s run_id=%s",
             entry.job_id,
             entry.run_id,
         )
+        stop_reading.set()
         _terminate_process(process, timeout=2)
         write_job_run(
             entry.run_id,
@@ -164,12 +252,9 @@ def _monitor_process(entry: ManagedSyncProcess) -> None:
             finished=True,
         )
     finally:
+        stop_reading.set()
         if process.poll() is None:
             _terminate_process(process, timeout=2)
-        if reader_started:
-            reader.join(timeout=1)
-        if process.stdout is not None:
-            process.stdout.close()
         with _LOCK:
             _PROCESSES.pop(entry.run_id, None)
         if entry.on_finish is not None:
@@ -177,6 +262,14 @@ def _monitor_process(entry: ManagedSyncProcess) -> None:
                 entry.on_finish()
             except Exception:  # noqa: BLE001
                 logger.exception("sync process completion callback failed run_id=%s", entry.run_id)
+        if reader_started:
+            reader.join(timeout=1)
+        # 若孙进程仍占着 stdout 管道，reader 阻塞在 readline 内；此时调用 stdout.close() 会死锁。
+        if process.stdout is not None and not (reader_started and reader.is_alive()):
+            try:
+                process.stdout.close()
+            except OSError:
+                pass
 
 
 def launch_sync_job_process(

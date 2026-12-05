@@ -6,11 +6,9 @@ import {
   type TarkovWorkbenchGunsmithTask,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
-import {
-  taskVisibleForFaction,
-  useTarkovPmcFaction,
-} from "@/features/guides/tarkov/model/tarkovPmcFaction";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
+import { taskVisibleForFaction } from "@/features/guides/tarkov/model/tarkovPmcFaction";
+import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
 import styles from "./TarkovWorkbenchBuild.module.css";
 
 type Props = {

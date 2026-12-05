@@ -74,7 +74,6 @@ const IntegrationsSettingsPage = lazyWithReload(
 );
 const AuthSettingsPage = lazyWithReload(() => import("@/features/admin/pages/AuthSettingsPage"));
 const EmailSettingsPage = lazyWithReload(() => import("@/features/admin/pages/EmailSettingsPage"));
-const FileManagerPage = lazyWithReload(() => import("@/features/admin/pages/FileManagerPage"));
 const TaskConfigPage = lazyWithReload(() => import("@/features/admin/pages/TaskConfigPage"));
 const ScheduledJobsPage = lazyWithReload(() => import("@/features/admin/pages/ScheduledJobsPage"));
 const PlatformLogsPage = lazyWithReload(() => import("@/features/admin/pages/PlatformLogsPage"));
@@ -149,7 +148,6 @@ const TarkovCollectionPage = lazyWithReload(
 const TarkovProgressionPage = lazyWithReload(
   () => import("@/features/guides/tarkov/pages/TarkovProgressionPage"),
 );
-// const MinecraftPage = lazyWithReload(() => import("@/features/guides/minecraft/pages/MinecraftPage"));
 const TavernListPage = lazyWithReload(() => import("@/features/articles/pages/TavernListPage"));
 const TavernArticlePage = lazyWithReload(
   () => import("@/features/articles/pages/TavernArticlePage"),
@@ -438,14 +436,16 @@ export default function App() {
                   <Route path="tasks" element={<TarkovTasksPage />} />
                   <Route path="tasks/:taskId" element={<TarkovTaskDetailPage />} />
                   <Route path="raid-prep" element={<TarkovRaidPrepPage />} />
-                  <Route
-                    path="raid-prep/pulse-demo"
-                    element={
-                      <AdminPage>
-                        <TarkovRaidPulseDemoPage />
-                      </AdminPage>
-                    }
-                  />
+                  {import.meta.env.DEV ? (
+                    <Route
+                      path="raid-prep/pulse-demo"
+                      element={
+                        <AdminPage>
+                          <TarkovRaidPulseDemoPage />
+                        </AdminPage>
+                      }
+                    />
+                  ) : null}
                   <Route path="raid-prep/rooms/:publicId" element={<TarkovRaidRoomPage />} />
                   <Route path="maps" element={<TarkovMapsPage />} />
                   <Route path="maps/:mapSlug" element={<TarkovMapDetailPage />} />
@@ -521,16 +521,6 @@ export default function App() {
                   />
                   <Route path="/members" element={<HomeRedirect />} />
                   <Route path="/daily" element={<MyDailyPage />} />
-                  {/* Minecraft 页面已停用。
-                <Route
-                  path="/guides/minecraft"
-                  element={
-                    <PlatformRoute featureId="guides.minecraft">
-                      <MinecraftPage />
-                    </PlatformRoute>
-                  }
-                />
-                */}
                   <Route path="/profile" element={<ProfileSettingsPage />} />
                   <Route
                     path="/members/:id/profile"
@@ -552,7 +542,6 @@ export default function App() {
                     <Route path="/settings/integrations" element={<IntegrationsSettingsPage />} />
                     <Route path="/settings/auth" element={<AuthSettingsPage />} />
                     <Route path="/settings/email" element={<EmailSettingsPage />} />
-                    <Route path="/settings/files" element={<FileManagerPage />} />
                     <Route path="/settings/task-config" element={<TaskConfigPage />} />
                     <Route path="/settings/jobs" element={<ScheduledJobsPage />} />
                     <Route path="/settings/logs" element={<PlatformLogsPage />} />

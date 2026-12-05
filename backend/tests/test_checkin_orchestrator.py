@@ -423,7 +423,7 @@ def _job_db_with_binds(member_ids: list[int]):
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     for mid in member_ids:
         db.add(Member(id=mid, nickname=f"m{mid}"))
         db.add(SklandBind(member_id=mid, token_enc="x", auto_checkin=True))
@@ -584,3 +584,72 @@ def test_registry_has_checkin_platforms() -> None:
         PLATFORM_KUJIEQU,
         PLATFORM_MIHOYO,
     }
+
+
+def test_cross_midnight_spillover_writes_log_and_attempts_to_yesterday() -> None:
+    """23:50 排班在次日 00:10 执行时，日志与终态账本必须落在昨天，不得污染次日。"""
+    from datetime import datetime, timedelta
+
+    from app.core.ephemeral_kv import reset_ephemeral_kv_for_tests
+    from app.core.timeutil import BEIJING
+    from app.models.checkin_role_pref import CheckinRolePref
+    from app.models.skland import SklandCheckinLog
+    from app.services.checkin.attempts import TERMINAL_DONE, load_attempts
+    from app.services.checkin.role_prefs import collect_checkin_job_targets
+
+    class _LogBindAdapter(_BindAdapter):
+        platform = "spillover-fake"
+        skip_policy = SkipPolicy.ALWAYS_RUN
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.log_model = SklandCheckinLog
+
+        def mark_as_skipped(self, bind, results, *, force, checkin_date) -> bool:
+            return True
+
+    reset_ephemeral_kv_for_tests()
+    adapter = _LogBindAdapter()
+    db = _job_db_with_binds([1])
+    db.add(
+        CheckinRolePref(
+            platform=adapter.platform,
+            member_id=1,
+            game_code="g",
+            role_uid="1",
+            included=True,
+            enabled=True,
+            checkin_hour=23,
+            checkin_minute=50,
+        )
+    )
+    db.commit()
+
+    run_at = datetime(2026, 9, 24, 0, 10, tzinfo=BEIJING)
+    yesterday = (run_at - timedelta(days=1)).date()
+    today_date = run_at.date()
+
+    stats = run_checkin_job(adapter, db, due_only=True, now=run_at)
+    assert stats == {"total": 1, "ok": 0, "failed": 0, "skipped": 1}
+
+    # 日志写入昨天，而非次日
+    logs = db.query(SklandCheckinLog).all()
+    assert len(logs) == 1
+    assert logs[0].checkin_date == yesterday
+
+    # TERMINAL_DONE 写入昨天账本，次日账本为空
+    assert load_attempts(adapter.platform, 1, now=run_at, ledger_date=yesterday)["g/1"].terminal == TERMINAL_DONE
+    assert load_attempts(adapter.platform, 1, now=run_at, ledger_date=today_date) == {}
+
+    # 到了次日 23:50，该角色依然能正常入队签到
+    next_slot = datetime(2026, 9, 24, 23, 50, tzinfo=BEIJING)
+    due = collect_checkin_job_targets(
+        db,
+        platform=adapter.platform,
+        bind_model=adapter.bind_model,
+        due_only=True,
+        log_model=adapter.log_model,
+        now=next_slot,
+    )
+    assert due == {1: {("g", "1")}}
+    reset_ephemeral_kv_for_tests()

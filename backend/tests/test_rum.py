@@ -24,7 +24,7 @@ from app.services.rum import (
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     RumSample.__table__.create(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def test_percentile_nearest() -> None:
@@ -213,7 +213,6 @@ def test_ingest_is_one_bulk_insert_and_clips_fields() -> None:
 
 def test_classify_rum_biz_matches_sidebar() -> None:
     assert classify_rum_biz("api", "GET /api/guides/tarkov/items/{id}") == "tarkov"
-    assert classify_rum_biz("api", "GET /api/guides/minecraft/status") == "minecraft"
     assert classify_rum_biz("api", "GET /api/steam/now") == "steam"
     assert classify_rum_biz("api", "POST /api/profile/steam/preview") == "steam"
     assert classify_rum_biz("api", "GET /api/skland/status") == "skland"

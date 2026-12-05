@@ -4,8 +4,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovSiteSearch } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
-import { useTarkovPmcFaction } from "@/features/guides/tarkov/model/tarkovPmcFaction";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
+import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
 import { transparentThumbUrl } from "@/features/guides/tarkov/model/tarkovItemImages";
 import {
   TARKOV_HOME_ITEM_GROUPS,

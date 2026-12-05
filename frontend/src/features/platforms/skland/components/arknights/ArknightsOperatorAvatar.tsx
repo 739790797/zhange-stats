@@ -39,6 +39,7 @@ export function ArknightsOperatorAvatar({
           alt=""
           loading="lazy"
           decoding="async"
+          referrerPolicy="no-referrer"
           onError={faceImage.onError}
         />
       ) : (
@@ -117,7 +118,11 @@ function SkillIcon({ icon, id, index }: { icon?: string; id: string; index: numb
   const { src, onError } = useImageFallback([icon, gameImageSrc("skill", id)]);
   return (
     <span className={styles.skillIcon} aria-hidden="true">
-      {src ? <img key={src} src={src} alt="" onError={onError} /> : index + 1}
+      {src ? (
+        <img key={src} src={src} alt="" referrerPolicy="no-referrer" onError={onError} />
+      ) : (
+        index + 1
+      )}
     </span>
   );
 }

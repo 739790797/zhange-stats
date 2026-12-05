@@ -1,5 +1,6 @@
 import logging
 import sqlite3
+import threading
 from collections.abc import Generator
 
 from fastapi import HTTPException, status
@@ -17,6 +18,7 @@ logger = logging.getLogger("zhange.db")
 SQLITE_BUSY_TIMEOUT_MS = 10_000
 _WAL_LOG_KEY = "db.sqlite_wal"
 
+_engine_lock = threading.RLock()
 _engine: Engine | None = None
 _SessionLocal: sessionmaker | None = None
 
@@ -69,8 +71,24 @@ def _install_sqlite_pragmas(engine: Engine, *, file_db: bool) -> None:
     event.listen(engine, "connect", _on_connect)
 
 
+def _install_mysql_session_timezone(engine: Engine) -> None:
+    """会话时区固定为北京，使 CURRENT_TIMESTAMP 与业务写入一致（仅 MySQL / MariaDB）。"""
+
+    def _on_connect(dbapi_conn, connection_record) -> None:
+        cursor = dbapi_conn.cursor()
+        try:
+            cursor.execute("SET time_zone = '+08:00'")
+        finally:
+            cursor.close()
+
+    event.listen(engine, "connect", _on_connect)
+
+
 def prepare_migration_engine(engine: Engine) -> None:
     """Alembic engine: SQLite batch mode rebuilds tables via DROP TABLE, which would cascade with FKs on."""
+    if engine.dialect.name in ("mysql", "mariadb"):
+        _install_mysql_session_timezone(engine)
+        return
     if engine.dialect.name != "sqlite":
         return
 
@@ -95,7 +113,7 @@ def _build_engine(url: str) -> Engine:
         if ":memory:" in url:
             kwargs["poolclass"] = StaticPool
         kwargs["connect_args"] = connect_args
-    elif url.startswith("mysql"):
+    elif url.startswith(("mysql", "mariadb")):
         kwargs.update(
             pool_recycle=3600,
             pool_size=max(1, int(settings.DB_POOL_SIZE)),
@@ -106,22 +124,11 @@ def _build_engine(url: str) -> Engine:
     else:
         kwargs["pool_recycle"] = 3600
     built = create_engine(url, **kwargs)
-    if url.startswith("sqlite"):
+    if built.dialect.name == "sqlite":
         _install_sqlite_pragmas(built, file_db=_sqlite_is_file(url))
+    elif built.dialect.name in ("mysql", "mariadb"):
+        _install_mysql_session_timezone(built)
     return built
-
-
-@event.listens_for(Engine, "connect")
-def _set_session_timezone(dbapi_conn, connection_record) -> None:
-    """会话时区固定为北京，使 CURRENT_TIMESTAMP 与业务写入一致（仅 MySQL）。"""
-    dialect = getattr(getattr(connection_record, "dialect", None), "name", "") or ""
-    if dialect != "mysql":
-        return
-    cursor = dbapi_conn.cursor()
-    try:
-        cursor.execute("SET time_zone = '+08:00'")
-    finally:
-        cursor.close()
 
 
 def configure_engine(url: str | None = None) -> Engine:
@@ -129,31 +136,50 @@ def configure_engine(url: str | None = None) -> Engine:
     resolved = (url or resolve_database_url() or "").strip()
     if not resolved:
         raise DatabaseNotConfigured("database is not configured")
-    if _engine is not None:
+    built = _build_engine(resolved)
+    factory = sessionmaker(autocommit=False, autoflush=False, bind=built)
+    with _engine_lock:
+        old = _engine
+        _engine = built
+        _SessionLocal = factory
+    if old is not None:
         try:
-            _engine.dispose()
+            old.dispose()
         except Exception:  # noqa: BLE001
             pass
-    _engine = _build_engine(resolved)
-    _SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_engine)
-    return _engine
+    return built
+
+
+def reset_engine() -> None:
+    """释放当前引擎并清空全局引用，供安装向导回滚或进程停机使用。"""
+    global _engine, _SessionLocal
+    with _engine_lock:
+        old = _engine
+        _engine = None
+        _SessionLocal = None
+    if old is not None:
+        try:
+            old.dispose()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def get_engine() -> Engine:
-    global _engine
-    if _engine is not None:
-        return _engine
-    if not database_is_configured():
-        raise DatabaseNotConfigured("database is not configured")
-    return configure_engine()
+    with _engine_lock:
+        if _engine is not None:
+            return _engine
+        if not database_is_configured():
+            raise DatabaseNotConfigured("database is not configured")
+        return configure_engine()
 
 
 def get_sessionmaker() -> sessionmaker:
-    global _SessionLocal
-    if _SessionLocal is None:
-        get_engine()
-    assert _SessionLocal is not None
-    return _SessionLocal
+    with _engine_lock:
+        if _SessionLocal is None:
+            get_engine()
+        if _SessionLocal is None:
+            raise DatabaseNotConfigured("database is not configured")
+        return _SessionLocal
 
 
 class _EngineProxy:

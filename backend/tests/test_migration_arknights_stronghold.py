@@ -36,7 +36,7 @@ def test_sqlite_stronghold_upgrade_downgrade_preserve_legacy_rows(tmp_path, monk
             table for table in Base.metadata.sorted_tables if not table.name.startswith("arknights_stronghold_")
         ]
         Base.metadata.create_all(engine, tables=previous_tables)
-        with Session(engine) as db:
+        with Session(engine, autoflush=False) as db:
             db.add(Member(id=1, nickname="历史角色"))
             db.flush()
             db.add(SklandBind(id=1, member_id=1, token_enc="fixture"))

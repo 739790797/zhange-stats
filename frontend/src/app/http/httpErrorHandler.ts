@@ -6,6 +6,8 @@ import {
 } from "./upstreamRepoSyncPrompt";
 
 type HttpErrorLike = {
+  code?: string;
+  name?: string;
   config?: { url?: string; baseURL?: string; method?: string };
   response?: {
     headers?: Record<string, string | undefined>;
@@ -16,7 +18,13 @@ type HttpErrorLike = {
 
 export function handleHttpError(error: unknown): Promise<never> {
   const details = (error && typeof error === "object" ? error : {}) as HttpErrorLike;
-  recordAxiosRum(details.config, Number(details.response?.status || 0));
+  const isCanceled =
+    details.code === "ERR_CANCELED" ||
+    details.name === "CanceledError" ||
+    details.name === "AbortError";
+  if (!isCanceled) {
+    recordAxiosRum(details.config, Number(details.response?.status || 0));
+  }
   const headers = details.response?.headers;
   const rid = headers?.["x-request-id"] || headers?.["X-Request-ID"];
   if (rid && error && typeof error === "object") {

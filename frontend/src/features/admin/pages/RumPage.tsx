@@ -1,27 +1,22 @@
 import { ReloadOutlined } from "@ant-design/icons";
-import { Bar, DualAxes } from "@ant-design/plots";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, Col, Radio, Row, Space, Statistic, Typography, theme } from "antd";
 import { useMemo, useState } from "react";
 import { fetchRumSummary } from "@/features/admin/api/rumApi";
 import { AdminPageHeader } from "@/features/admin/components/AdminPageHeader";
+import { RumP50P95Bar, RumTrendDualChart } from "@/features/admin/components/RumSvgCharts";
 import { apiError } from "@/shared/api/apiError";
 import { formatRumMs } from "@/features/admin/lib/formatRumMs";
 import {
   RUM_BIZ_ALL,
   rumBarHeight,
   rumBarPoints,
-  rumBarTooltipTitle,
   rumBizBarPoints,
   rumBizFilterOptions,
   rumRowsForBiz,
   rumTrendDomain,
   rumTrendPoints,
-  type RumBarPoint,
 } from "@/features/admin/model/rumCharts";
-
-/* DualAxes 用 children 配双轴，不是 React 子节点 */
-/* oxlint-disable react/no-children-prop */
 
 const HOUR_OPTIONS = [
   { value: 1, label: "1 小时" },
@@ -45,53 +40,6 @@ function formatAxisTick(ms: number, hours: number) {
   const clock = `${parts.hour}:${parts.minute}`;
   if (hours <= 24) return clock;
   return `${parts.month}-${parts.day} ${clock}`;
-}
-
-function RumP50P95Bar({
-  data,
-  height,
-  token,
-}: {
-  data: RumBarPoint[];
-  height: number;
-  token: { colorPrimary: string; colorWarning: string };
-}) {
-  return (
-    <Bar
-      data={data}
-      height={height}
-      autoFit
-      xField="label"
-      yField="ms"
-      colorField="metric"
-      group
-      legend={{ color: {} }}
-      scale={{
-        color: {
-          relations: [
-            ["p50", token.colorPrimary],
-            ["p95", token.colorWarning],
-          ],
-        },
-      }}
-      axis={{
-        x: { title: false },
-        y: {
-          title: false,
-          labelFormatter: (v: number) => formatRumMs(v),
-        },
-      }}
-      tooltip={{
-        title: rumBarTooltipTitle,
-        items: [
-          {
-            field: "ms",
-            valueFormatter: (v: number) => formatRumMs(v),
-          },
-        ],
-      }}
-    />
-  );
 }
 
 export default function RumPage() {
@@ -237,89 +185,13 @@ export default function RumPage() {
         style={{ marginBottom: 16 }}
       >
         {hasTrend ? (
-          <DualAxes
+          <RumTrendDualChart
             height={280}
-            autoFit
             data={trend}
-            xField="t"
-            legend={false}
-            scale={{
-              x: {
-                type: "linear",
-                domainMin: xMin,
-                domainMax: xMax,
-                tickCount: 6,
-                nice: false,
-              },
-            }}
-            axis={{
-              x: {
-                title: false,
-                labelFormatter: (value: number) => formatAxisTick(Number(value), hours),
-              },
-            }}
-            tooltip={{
-              title: (d: { t?: number }) => formatAxisTick(Number(d?.t), hours),
-            }}
-            children={[
-              {
-                type: "interval",
-                yField: "count",
-                scale: {
-                  y: { domainMin: 0, independent: true, nice: true, key: "count" },
-                },
-                axis: { y: { title: "次数", position: "left" } },
-                style: { fill: token.colorPrimary, fillOpacity: 0.35 },
-                tooltip: {
-                  items: [
-                    { field: "api_count", name: "接口次数" },
-                    { field: "img_count", name: "第三方图次数" },
-                  ],
-                },
-              },
-              {
-                type: "line",
-                yField: "api_p95",
-                scale: {
-                  y: { domainMin: 0, independent: true, nice: true, key: "p95" },
-                },
-                axis: {
-                  y: {
-                    title: "p95",
-                    position: "right",
-                    labelFormatter: (v: number) => formatRumMs(v),
-                  },
-                },
-                style: { stroke: token.colorPrimary, lineWidth: 2 },
-                tooltip: {
-                  items: [
-                    {
-                      field: "api_p95",
-                      name: "接口 p95",
-                      valueFormatter: (v: number) => formatRumMs(v),
-                    },
-                  ],
-                },
-              },
-              {
-                type: "line",
-                yField: "img_p95",
-                scale: {
-                  y: { domainMin: 0, independent: true, nice: true, key: "p95" },
-                },
-                axis: { y: false },
-                style: { stroke: token.colorWarning, lineWidth: 2 },
-                tooltip: {
-                  items: [
-                    {
-                      field: "img_p95",
-                      name: "第三方图 p95",
-                      valueFormatter: (v: number) => formatRumMs(v),
-                    },
-                  ],
-                },
-              },
-            ]}
+            xMin={xMin}
+            xMax={xMax}
+            formatTick={(value) => formatAxisTick(value, hours)}
+            token={token}
           />
         ) : (
           <Typography.Text type="secondary">

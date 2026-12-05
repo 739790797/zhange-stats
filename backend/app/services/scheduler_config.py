@@ -23,7 +23,6 @@ RETIRED_ARKNIGHTS_CATALOG_JOB_ID = "arknights_catalog_sync"
 
 JOB_IDS = (
     "steam_presence",
-    # "minecraft_presence",
     "skland_checkin",
     "arknights_box_sync",
     STRONGHOLD_SYNC_JOB_ID,
@@ -43,7 +42,14 @@ JOB_IDS = (
 
 UPSTREAM_REPO_JOB_IDS = tuple(REPO_SYNC_JOB_IDS.values())
 _RETIRED_SCHEDULER_KEYS = frozenset(
-    {"ror2_wiki_sync", "ror2_weblate_sync", "ror2_lang_sync", RETIRED_ARKNIGHTS_CATALOG_JOB_ID}
+    {
+        "ror2_wiki_sync",
+        "ror2_weblate_sync",
+        "ror2_lang_sync",
+        "minecraft_presence",
+        "minecraft_rcon_perf",
+        RETIRED_ARKNIGHTS_CATALOG_JOB_ID,
+    }
 )
 
 ARKNIGHTS_REPO_JOB_ID = REPO_SYNC_JOB_IDS[REPO_ARKNIGHTS]
@@ -81,7 +87,6 @@ def _clamp_repo_sync_timeout(value: Any, default: int = DEFAULT_REPO_SYNC_TIMEOU
 def _code_defaults() -> dict[str, dict[str, Any]]:
     return {
         "steam_presence": {"enabled": True, "interval_minutes": 3},
-        # "minecraft_presence": {"enabled": True, "interval_minutes": 1},
         "skland_checkin": {"enabled": True, "hour": 0, "minute": 1},
         STRONGHOLD_SYNC_JOB_ID: {
             "enabled": True,

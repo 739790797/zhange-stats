@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
+from collections.abc import Callable
 
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from app.core.security import bump_token_version, hash_password
@@ -39,8 +42,36 @@ from app.models.tarkov import (
 )
 from app.models.user import User, UserRole
 from app.services.auth_config import admins_remaining, lock_admin_ids
-from app.services.avatar_store import delete_avatar_file, is_custom_avatar_url
+from app.services.avatar_store import delete_avatar_file, is_custom_avatar_url, unlink_avatar_file
 from app.services.member_sync import delete_member_cascade
+from app.services.skland.session_cache import invalidate_skland_session
+
+logger = logging.getLogger(__name__)
+_POST_COMMIT_INFO_KEY = "_zhange_post_commit_callbacks"
+_POST_COMMIT_HOOKED_KEY = "_zhange_post_commit_hooked"
+
+
+def _schedule_after_commit(db: Session, callback: Callable[[], None]) -> None:
+    callbacks: list[Callable[[], None]] = db.info.setdefault(_POST_COMMIT_INFO_KEY, [])
+    callbacks.append(callback)
+    if db.info.get(_POST_COMMIT_HOOKED_KEY):
+        return
+    db.info[_POST_COMMIT_HOOKED_KEY] = True
+
+    def _run_callbacks(session: Session) -> None:
+        pending: list[Callable[[], None]] = session.info.pop(_POST_COMMIT_INFO_KEY, [])
+        for fn in pending:
+            try:
+                fn()
+            except Exception:  # noqa: BLE001
+                logger.exception("post-commit account cleanup callback failed")
+
+    def _clear_callbacks(session: Session) -> None:
+        session.info.pop(_POST_COMMIT_INFO_KEY, None)
+
+    event.listen(db, "after_commit", _run_callbacks)
+    event.listen(db, "after_rollback", _clear_callbacks)
+
 
 ANONYMIZED_DISPLAY_NAME = "已注销用户"
 JOB_KEY = "account_anonymize"
@@ -101,9 +132,14 @@ def anonymize_user_account(
         db.delete(author)
 
     member = db.query(Member).filter(Member.user_id == user.id).first()
+    member_id: int | None = None
+    unlink_avatar_member_id: int | None = None
     if member is not None:
+        member_id = member.id
         if is_custom_avatar_url(member.avatar_url):
-            delete_avatar_file(member.id, db=db)
+            # 仅在事务内标记删除；物理删盘延后到 commit 成功之后，避免回滚丢图
+            delete_avatar_file(member.id, db=db, unlink=False)
+            unlink_avatar_member_id = member.id
         delete_member_cascade(db, member)
 
     for model in PERSONAL_TARKOV_MODELS:
@@ -112,7 +148,16 @@ def anonymize_user_account(
     for model in (ArknightsGachaPull, ArknightsGachaOfficialPull, ArknightsGachaSyncState):
         db.query(model).filter(model.profile_id.in_(gacha_profile_ids)).delete(synchronize_session=False)
     db.query(ArknightsGachaProfile).filter(ArknightsGachaProfile.user_id == user.id).delete(synchronize_session=False)
-    # 房间行入座时抄了一份显示名，历史留着但名字换掉
+    # 房间行入座时抄了一份显示名，历史留着但名字换掉；同时在提交后立即驱逐该账号在各房间的在线 WS 连接
+    room_public_ids = [
+        str(pid)
+        for (pid,) in db.query(TarkovRaidRoom.public_id)
+        .join(TarkovRaidRoomMember, TarkovRaidRoomMember.room_id == TarkovRaidRoom.id)
+        .filter(TarkovRaidRoomMember.user_id == user.id)
+        .distinct()
+        .all()
+        if pid
+    ]
     db.query(TarkovRaidRoomMember).filter(TarkovRaidRoomMember.user_id == user.id).update(
         {TarkovRaidRoomMember.display_name: ANONYMIZED_DISPLAY_NAME},
         synchronize_session=False,
@@ -121,6 +166,18 @@ def anonymize_user_account(
         {TarkovRaidRoom.host_display_name: ANONYMIZED_DISPLAY_NAME},
         synchronize_session=False,
     )
+    target_user_id = user.id
+
+    def _post_commit_cleanup() -> None:
+        if unlink_avatar_member_id is not None:
+            unlink_avatar_file(unlink_avatar_member_id)
+        if member_id is not None:
+            invalidate_skland_session(member_id)
+        if room_public_ids:
+            from app.services.tarkov.raid_room_hub import hub as raid_room_hub
+
+            for pid in room_public_ids:
+                raid_room_hub.evict(pid, target_user_id, code=4401)
 
     now = now_naive()
     email = (user.email or "").strip().lower()
@@ -147,4 +204,5 @@ def anonymize_user_account(
     )
     db.add(job)
     db.flush()
+    _schedule_after_commit(db, _post_commit_cleanup)
     return user

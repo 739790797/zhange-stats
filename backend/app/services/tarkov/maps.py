@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.core.url_safety import safe_http_url
 from app.services.tarkov.game_mode import cache_key
 from app.services.tarkov.parse_cache import ModeCache
 from app.services.tarkov.bosses import (
@@ -127,7 +128,10 @@ def clear_maps_caches() -> None:
 
 def _load_bundle(db: Session) -> MapsBundle:
     """解码整份 dump（0.4s / 43MB）后只留 payload、目录行与标点，按表头缓存。"""
+    from app.services.tarkov import upstream as upstream_svc
+
     source, payload, synced_at, note = load_maps_payload(db)
+    locale_at = upstream_svc.locale_synced(db, "maps")
     bundle = MapsBundle(
         source=source,
         synced_at=synced_at,
@@ -136,17 +140,20 @@ def _load_bundle(db: Session) -> MapsBundle:
         markers=_markers_from_maps_payload(payload),
         hub_rows=parse_map_rows(payload, loot_loose=False, loot_containers=False),
     )
-    _bundle_cache.put(cache_key(synced_at or "", _MAPS_CACHE_VER), bundle)
+    _bundle_cache.put(cache_key(synced_at or "", locale_at, _MAPS_CACHE_VER), bundle)
     return bundle
 
 
 def maps_bundle(db: Session) -> MapsBundle:
-    """按 maps raw 表头命中；未命中才解码整份 dump 并重建。"""
+    """按 maps raw + locale 表头命中；未命中才解码整份 dump 并重建。"""
+    from app.services.tarkov import upstream as upstream_svc
+
     if get_maps_raw(db) is None:
         ensure_maps(db)
     row = get_maps_raw(db)
     token = cache_key(
         (row.synced_at.isoformat() if row is not None and row.synced_at else ""),
+        upstream_svc.locale_synced(db, "maps"),
         _MAPS_CACHE_VER,
     )
     hit = _bundle_cache.get(token)
@@ -1787,7 +1794,7 @@ def parse_map_rows(
                     str(raw.get("description") or ""),
                 )
                 or "",
-                "wiki_link": str(raw.get("wiki") or ""),
+                "wiki_link": safe_http_url(raw.get("wiki")),
                 "raid_duration": duration,
                 "players": str(raw.get("players") or ""),
                 "min_player_level": _as_int(raw.get("minPlayerLevel"), 0) or 0,
@@ -1852,11 +1859,13 @@ def _find_map(rows: list[dict[str, Any]], slug: str) -> dict[str, Any] | None:
 
 
 def maps_cache_token(db: Session) -> str:
-    """maps raw 的 synced_at，给图鉴 ETag 用；不解析 dump。"""
+    """maps raw 与 locale 的 synced_at，给图鉴 ETag 用；不解析 dump。"""
+    from app.services.tarkov import upstream as upstream_svc
+
     row = get_maps_raw(db)
-    if row is None or row.synced_at is None:
-        return ""
-    return row.synced_at.isoformat()
+    synced = row.synced_at.isoformat() if row is not None and row.synced_at is not None else ""
+    locale_at = upstream_svc.locale_synced(db, "maps")
+    return f"{synced}|{locale_at}" if locale_at else synced
 
 
 _HUB_FIELDS = (

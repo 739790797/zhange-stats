@@ -13,25 +13,53 @@ from app.core.cors import resolve_cors_origin_regex
 
 def _normalize_base(url: str | None) -> str:
     value = (url or "").strip().rstrip("/")
-    if not value:
+    if not value or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
         return ""
-    parsed = urlparse(value if "://" in value else f"http://{value}")
+    try:
+        parsed = urlparse(value if "://" in value else f"http://{value}")
+    except ValueError:
+        return ""
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return ""
-    return f"{parsed.scheme}://{parsed.netloc}"
+    if parsed.username is not None or parsed.password is not None:
+        return ""
+    try:
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return ""
+    if not hostname:
+        return ""
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    netloc = f"{host_part}:{port}" if port is not None else host_part
+    return f"{parsed.scheme}://{netloc.lower()}"
+
+
+def _header_list(headers: object, name: str) -> list[str]:
+    getlist = getattr(headers, "getlist", None)
+    if callable(getlist):
+        raw = getlist(name)
+    else:
+        getter = getattr(headers, "get", None)
+        raw = [getter(name)] if callable(getter) else []
+    return [part.strip() for line in raw if line for part in str(line).split(",") if part.strip()]
 
 
 def _forwarded_proto(request: Request) -> str:
-    raw = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
-    if raw in ("http", "https"):
-        return raw
+    if get_settings().TRUST_X_FORWARDED_FOR:
+        values = _header_list(request.headers, "x-forwarded-proto")
+        if values:
+            last = values[-1].lower()
+            if last in ("http", "https"):
+                return last
     return request.url.scheme or "http"
 
 
 def _forwarded_host(request: Request) -> str:
-    raw = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
-    if raw:
-        return raw
+    if get_settings().TRUST_X_FORWARDED_FOR:
+        values = _header_list(request.headers, "x-forwarded-host")
+        if values:
+            return values[-1]
     return (request.headers.get("host") or request.url.netloc or "").strip()
 
 
@@ -43,7 +71,7 @@ def resolve_backend_base(request: Request) -> str:
     host = _forwarded_host(request)
     if not host:
         return ""
-    return f"{_forwarded_proto(request)}://{host}".rstrip("/")
+    return _normalize_base(f"{_forwarded_proto(request)}://{host}")
 
 
 def frontend_allowlist(request: Request, *, backend: str | None = None) -> list[str]:

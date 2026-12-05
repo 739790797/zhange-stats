@@ -22,13 +22,15 @@ import re
 import secrets
 import shutil
 import socket
+import stat
 import string
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote, unquote, urlparse
 from urllib.request import Request, urlopen
@@ -145,17 +147,39 @@ def read_json_file(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _write_text_atomic_private(path: Path, content: str, *, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(tmp, mode)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+        try:
+            os.chmod(path, mode)
+        except OSError:
+            pass
+    except BaseException:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def write_json_file(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         path.parent.chmod(0o700)
     except OSError:
         pass
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
+    _write_text_atomic_private(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", mode=0o600)
 
 
 def read_configured_database_url(root: Path) -> str:
@@ -218,12 +242,25 @@ def choose_database_name(env: dict[str, str], parsed: DbUrl | None, *, placehold
     return "zhange_stats"
 
 
+def validate_mirror_url(url: str) -> str:
+    text = (url or "").strip()
+    if not text or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise ProvisionError(f"非法的镜像 URL: {url!r}")
+    parsed = urlparse(text)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise ProvisionError(f"ZHANGE_MARIADB_MIRROR 必须使用 https:// 地址: {url!r}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ProvisionError("ZHANGE_MARIADB_MIRROR 不允许包含账号或密码")
+    return text
+
+
 def zip_urls() -> list[str]:
     extra = (os.environ.get("ZHANGE_MARIADB_MIRROR") or "").strip()
     version_rel = f"mariadb-{MARIADB_VERSION}/winx64-packages/{MARIADB_ZIP}"
     urls: list[str] = []
     if extra:
-        urls.append(extra if extra.lower().endswith(".zip") else extra.rstrip("/") + "/" + MARIADB_ZIP)
+        validated = validate_mirror_url(extra)
+        urls.append(validated if validated.lower().endswith(".zip") else validated.rstrip("/") + "/" + MARIADB_ZIP)
     urls.extend(
         [
             f"https://mirrors.tuna.tsinghua.edu.cn/mariadb/{version_rel}",
@@ -279,11 +316,16 @@ def safe_extract_zip(archive: Path, dest: Path) -> None:
     resolved_dest = dest.resolve()
     with zipfile.ZipFile(archive) as zf:
         for info in zf.infolist():
+            mode = info.external_attr >> 16
+            if stat.S_ISLNK(mode):
+                raise ProvisionError(f"压缩包包含不允许的符号链接: {info.filename}")
             name = info.filename.replace("\\", "/")
-            parts = Path(name).parts
-            if name.startswith("/") or ".." in parts:
+            if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
                 raise ProvisionError(f"压缩包路径不合法: {name}")
-            target = (dest / name).resolve()
+            parts = PurePosixPath(name).parts
+            if ".." in parts:
+                raise ProvisionError(f"压缩包路径不合法: {name}")
+            target = (resolved_dest / name).resolve()
             try:
                 target.relative_to(resolved_dest)
             except ValueError as exc:
@@ -334,12 +376,7 @@ def write_my_ini(*, ini: Path, basedir: Path, datadir: Path, port: int) -> None:
 
 
 def write_secret_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    _write_text_atomic_private(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n", mode=0o600)
 
 
 def load_secret_json(path: Path) -> dict:
@@ -373,18 +410,18 @@ def pid_alive(pid: int) -> bool:
 
 def start_mysqld(mysqld: Path, ini: Path, pid_file: Path, err_log: Path) -> None:
     err_log.parent.mkdir(parents=True, exist_ok=True)
-    err_handle = err_log.open("ab", buffering=0)
     creationflags = 0
     if os.name == "nt":
         creationflags = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "DETACHED_PROCESS", 0)
-    proc = subprocess.Popen(
-        [str(mysqld), f"--defaults-file={ini}"],
-        stdout=err_handle,
-        stderr=subprocess.STDOUT,
-        cwd=str(mysqld.parent),
-        creationflags=creationflags,
-        close_fds=True,
-    )
+    with err_log.open("ab", buffering=0) as err_handle:
+        proc = subprocess.Popen(
+            [str(mysqld), f"--defaults-file={ini}"],
+            stdout=err_handle,
+            stderr=subprocess.STDOUT,
+            cwd=str(mysqld.parent),
+            creationflags=creationflags,
+            close_fds=True,
+        )
     pid_file.write_text(str(proc.pid) + "\n", encoding="ascii")
     log(f"已启动 mysqld pid={proc.pid}")
 
@@ -438,33 +475,51 @@ def run_sql(
     socket: bool = False,
     timeout: int = 30,
 ) -> subprocess.CompletedProcess[str]:
+    # SQL 通过 stdin 传入，密码通过 0o600 临时 defaults-extra-file 传入，避免进入进程 argv 或环境泄露
     cmd = [str(client)]
-    if socket:
-        cmd += ["--protocol=socket", "-u", user]
-    else:
-        cmd += [
-            "--protocol=tcp",
-            "-h",
-            host,
-            "-P",
-            str(int(port)),
-            "-u",
-            user,
-        ]
-    cmd += ["-N", "-s", "-e", sql]
-    env = os.environ.copy()
-    if password:
-        env["MYSQL_PWD"] = password
-    else:
+    extra_file: Path | None = None
+    try:
+        if password:
+            fd, raw_path = tempfile.mkstemp(prefix="zhange-my-", suffix=".cnf")
+            extra_file = Path(raw_path)
+            escaped = password.replace("\\", "\\\\").replace('"', '\\"')
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(f'[client]\npassword="{escaped}"\n')
+            try:
+                os.chmod(extra_file, 0o600)
+            except OSError:
+                pass
+            cmd.append(f"--defaults-extra-file={extra_file}")
+        if socket:
+            cmd += ["--protocol=socket", "-u", user]
+        else:
+            cmd += [
+                "--protocol=tcp",
+                "-h",
+                host,
+                "-P",
+                str(int(port)),
+                "-u",
+                user,
+            ]
+        cmd += ["-N", "-s"]
+        env = os.environ.copy()
         env.pop("MYSQL_PWD", None)
-    return subprocess.run(
-        cmd,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+        return subprocess.run(
+            cmd,
+            input=sql + "\n",
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    finally:
+        if extra_file is not None:
+            try:
+                extra_file.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def ping_creds(
@@ -597,7 +652,7 @@ def linux_has_server_pkg() -> bool:
 def linux_install_mariadb() -> bool:
     """Install via apt. Returns True if this call performed the install."""
     if hasattr(os, "geteuid") and os.geteuid() != 0:
-        raise ProvisionError("自动安装 MariaDB 需要 root：sudo bash scripts/linux/install.sh")
+        raise ProvisionError("自动安装 MariaDB 需要 root：sudo python3 scripts/common/provision_mariadb.py")
     if not shutil.which("apt-get"):
         raise ProvisionError("当前系统没有 apt，请自备 MariaDB 并填写 config/database.json")
     already = linux_has_server_pkg()
@@ -750,11 +805,11 @@ def init_windows_datadir(basedir: Path, datadir: Path, root_password: str, port:
     if install_db is None:
         raise ProvisionError("发行包里没有 mariadb-install-db.exe")
     log("初始化数据目录")
+    # 便携实例首次初始化不设明文 CLI --password=，由紧接着的本机 bootstrap 阶段通过 stdin 安全设置 root/app 密码
     result = subprocess.run(
         [
             str(install_db),
             f"--datadir={datadir}",
-            f"--password={root_password}",
             f"--port={int(port)}",
         ],
         cwd=str(install_db.parent),
@@ -804,26 +859,7 @@ def provision_windows_portable(
         port = pick_windows_port(3306)
     root_password = str(secret.get("root_password") or generate_password())
     app_password = str(secret.get("app_password") or generate_password())
-    init_windows_datadir(basedir, paths["data"], root_password, port)
-    write_my_ini(ini=paths["ini"], basedir=basedir, datadir=paths["data"], port=port)
-    ensure_portable_running(
-        mysqld=mysqld,
-        ini=paths["ini"],
-        pid_file=paths["pid"],
-        err_log=paths["err"],
-        host="127.0.0.1",
-        port=port,
-    )
-    if not ping_creds("127.0.0.1", port, "root", root_password, clients=extra_clients):
-        raise ProvisionError("便携 MariaDB 已启动，但 root 密码不匹配（见 data/mariadb/provision.json）")
-    exec_bootstrap(
-        client,
-        bootstrap_sql(database, APP_USER, app_password),
-        user="root",
-        password=root_password,
-        host="127.0.0.1",
-        port=port,
-    )
+    # 在初始化 datadir 之前先持久化 provision.json，避免初始化成功但后续步骤失败导致 root 密码永久丢失
     write_secret_json(
         paths["provision"],
         {
@@ -834,6 +870,45 @@ def provision_windows_portable(
             "root_password": root_password,
             "app_password": app_password,
         },
+    )
+    init_windows_datadir(basedir, paths["data"], root_password, port)
+    write_my_ini(ini=paths["ini"], basedir=basedir, datadir=paths["data"], port=port)
+    ensure_portable_running(
+        mysqld=mysqld,
+        ini=paths["ini"],
+        pid_file=paths["pid"],
+        err_log=paths["err"],
+        host="127.0.0.1",
+        port=port,
+    )
+    root_login_password = root_password
+    if not ping_creds("127.0.0.1", port, "root", root_password, clients=extra_clients):
+        if ping_creds("127.0.0.1", port, "root", "", clients=extra_clients):
+            # 首次无密码初始化（或上次在设密前中断后重试）时，立刻通过 stdin 设置 root 密码，避免 --password= 暴露于 argv
+            root_sql = (
+                f"ALTER USER 'root'@'localhost' IDENTIFIED BY {sql_str(root_password)};"
+                f"CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED BY {sql_str(root_password)};"
+                f"ALTER USER 'root'@'127.0.0.1' IDENTIFIED BY {sql_str(root_password)};"
+                "GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION;"
+                "FLUSH PRIVILEGES;"
+            )
+            exec_bootstrap(
+                client,
+                root_sql,
+                user="root",
+                password="",
+                host="127.0.0.1",
+                port=port,
+            )
+        else:
+            raise ProvisionError("便携 MariaDB 已启动，但 root 密码不匹配（见 data/mariadb/provision.json）")
+    exec_bootstrap(
+        client,
+        bootstrap_sql(database, APP_USER, app_password),
+        user="root",
+        password=root_login_password,
+        host="127.0.0.1",
+        port=port,
     )
     new_url = build_database_url(APP_USER, app_password, "127.0.0.1", port, database)
     if rewrite_url:

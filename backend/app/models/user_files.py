@@ -1,4 +1,4 @@
-"""用户附件登记（user_files）：流水号 + 相对路径，与管理端 file_manager 分开。"""
+"""用户附件登记（user_files）：流水号 + 相对路径。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.core.timeutil import now_naive
 
 
 class UserFile(Base):
@@ -32,4 +33,4 @@ class UserFile(Base):
     )
     visibility: Mapped[str] = mapped_column(String(16), nullable=False, default="public")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="stored")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now_naive)

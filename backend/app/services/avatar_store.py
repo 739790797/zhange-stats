@@ -16,6 +16,7 @@ from app.services.user_files.store import (
     mark_deleted,
     public_file_url,
     replace_bytes,
+    unlink_rel_path,
 )
 
 ALLOWED_CONTENT_TYPES = {
@@ -103,12 +104,26 @@ def save_avatar_bytes(
     return public_avatar_url(member_id)
 
 
-def delete_avatar_file(member_id: int, *, db: Session, commit: bool = False) -> None:
+def delete_avatar_file(
+    member_id: int,
+    *,
+    db: Session,
+    commit: bool = False,
+    unlink: bool = True,
+) -> None:
     try:
         rel = avatar_rel_path(member_id)
     except UserFileError:
         return
-    mark_deleted(db, rel, unlink=True, commit=commit)
+    mark_deleted(db, rel, unlink=unlink, commit=commit)
+
+
+def unlink_avatar_file(member_id: int) -> None:
+    try:
+        rel = avatar_rel_path(member_id)
+    except UserFileError:
+        return
+    unlink_rel_path(rel)
 
 
 def save_avatar_upload(

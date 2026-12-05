@@ -23,6 +23,8 @@ import { articleAttachmentHtml } from "./articleImages";
 import {
   ARTICLE_MATH_BLOCK_CLASS,
   ARTICLE_MATH_INLINE_CLASS,
+  getLoadedKatex,
+  loadKatex,
   normalizeArticleMath,
   renderArticleMathHtml,
 } from "./articleMath";
@@ -62,6 +64,23 @@ function elementText(element: unknown): string {
 }
 
 function paintArticleMath(dom: HTMLElement, latex: string, display: boolean) {
+  dom.dataset.latex = latex;
+  dom.dataset.display = display ? "1" : "0";
+  if (!getLoadedKatex()) {
+    dom.textContent = latex || "?";
+    dom.classList.remove("article-math-error");
+    dom.removeAttribute("title");
+    void loadKatex()
+      .then(() => {
+        if (dom.dataset.latex === latex && dom.dataset.display === (display ? "1" : "0")) {
+          paintArticleMath(dom, latex, display);
+        }
+      })
+      .catch(() => {
+        /* KaTeX 加载失败时保留原始公式文本 */
+      });
+    return;
+  }
   const { html, error } = renderArticleMathHtml(latex, display);
   if (error) {
     dom.textContent = latex || "?";

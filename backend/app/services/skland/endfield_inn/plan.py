@@ -65,7 +65,7 @@ def _expansions_for_level(tables: dict[str, Any], level: int, expansion_ids: lis
             continue
         row = tables["expansions"].get(expansion_id)
         if not isinstance(row, dict):
-            raise InnInvalidInput(f"未知扩建：{expansion_id}")
+            raise InnInvalidInput("包含未知扩建")
         unlock_level = int(row.get("unlockLevel") or 0)
         if unlock_level > level:
             raise InnInvalidInput(f"扩建 {expansion_id} 需客栈 {unlock_level} 级")
@@ -727,7 +727,7 @@ def build_inn_query(
     progress: dict[str, int] = {}
     for progress_topic_id, raw_stars in (topic_stars or {}).items():
         if progress_topic_id not in tables["topics"]:
-            raise InnInvalidInput(f"未知主题星级：{progress_topic_id}")
+            raise InnInvalidInput("包含未知主题星级")
         if isinstance(raw_stars, bool):
             raise InnInvalidInput("主题星级须为 0 至 5 星")
         try:

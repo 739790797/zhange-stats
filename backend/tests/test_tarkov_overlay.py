@@ -341,7 +341,7 @@ def test_crafts_add_appends_missing_and_parse_sees_it() -> None:
 def test_disabled_overlay_task_hidden_from_progress_not_deleted() -> None:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     user = User(
         username="a",
         display_name="甲",
@@ -444,7 +444,7 @@ def test_overlay_status_reports_age_and_staleness(monkeypatch) -> None:
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     old = datetime.now(timezone.utc) - timedelta(days=90)
     overlay_svc._last_success.clear()
     with game_mode_scope("pvp"):

@@ -40,7 +40,6 @@ export const ADMIN_HUBS: readonly AdminHub[] = [
       { path: "/settings/rum", label: "用户等待" },
       { path: "/settings/system", label: "系统更新" },
       { path: "/settings/logs", label: "平台日志" },
-      { path: "/settings/files", label: "文件管理" },
     ],
   },
   {

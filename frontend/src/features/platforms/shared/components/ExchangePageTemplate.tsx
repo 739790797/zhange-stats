@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiError } from "@/shared/api/apiError";
-import { Alert, Card, Empty, Space, Typography } from "antd";
+import { Alert, Button, Card, Empty, Space, Typography } from "antd";
 import type { ReactNode } from "react";
 import { bindTokenErrorMessage, isBindTokenBroken } from "@/features/daily/model/checkinStatus";
 import { isInitialQueryPending } from "@/shared/lib/queryCache";
@@ -71,24 +71,41 @@ export function ExchangePageTemplate<TShop>({
 }: ExchangePageTemplateProps<TShop>) {
   const statusQuery = useQuery({
     queryKey: statusQueryKey,
-    queryFn: fetchStatus,
+    queryFn: () => fetchStatus(),
     retry: false,
     staleTime: 30_000,
   });
 
+  const statusError = statusQuery.isError && !statusQuery.data;
   const bound = Boolean(statusQuery.data?.bound);
   const tokenBroken = isBindTokenBroken(statusQuery.data);
-  const canUse = bound && !tokenBroken;
+  const canUse = !statusError && bound && !tokenBroken;
 
   const shopQuery = useQuery({
     queryKey: shopQueryKey,
-    queryFn: fetchShop,
+    queryFn: () => fetchShop(),
     enabled: canUse,
     retry: false,
   });
 
   if (isInitialQueryPending(statusQuery)) {
     return <Card loading />;
+  }
+
+  if (statusError) {
+    return (
+      <Alert
+        type="error"
+        showIcon
+        message={`加载${bindName}绑定状态失败`}
+        description={apiError(statusQuery.error, "请稍后重试")}
+        action={
+          <Button size="small" onClick={() => void statusQuery.refetch()}>
+            重试
+          </Button>
+        }
+      />
+    );
   }
 
   if (!bound || tokenBroken) {
@@ -119,6 +136,11 @@ export function ExchangePageTemplate<TShop>({
         showIcon
         message="加载兑换商城失败"
         description={apiError(shopQuery.error, "请稍后重试")}
+        action={
+          <Button size="small" onClick={() => void shopQuery.refetch()}>
+            重试
+          </Button>
+        }
       />
     );
   }

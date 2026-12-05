@@ -15,7 +15,7 @@ import {
   message,
 } from "antd";
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import dayjs, { type Dayjs } from "dayjs";
 import type { components } from "@/shared/api/generated/schema";
 import {
@@ -235,6 +235,7 @@ function RoleAutoCheckinControls({
         checked={enabled}
         loading={saving}
         onChange={(v) => {
+          const prev = enabled;
           setEnabled(v);
           if (!v) {
             setEditing(false);
@@ -244,6 +245,8 @@ function RoleAutoCheckinControls({
               enabled: false,
               checkin_hour: hour,
               checkin_minute: minute,
+            }).catch(() => {
+              setEnabled(prev);
             });
           } else {
             void onSave({
@@ -252,7 +255,11 @@ function RoleAutoCheckinControls({
               enabled: true,
               checkin_hour: hour,
               checkin_minute: minute,
-            }).then(() => setEditing(false));
+            })
+              .then(() => setEditing(false))
+              .catch(() => {
+                setEnabled(prev);
+              });
           }
         }}
       />
@@ -329,6 +336,7 @@ export function CheckinPageTemplate({
   renderResultExtra,
   onSelectRoles,
 }: CheckinPageTemplateProps) {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [checkingKey, setCheckingKey] = useState<string | null>(null);
@@ -595,9 +603,9 @@ export function CheckinPageTemplate({
                     选择角色
                   </Button>
                 ) : (
-                  <Link to="/profile">
-                    <Button type="primary">去个人中心选择角色</Button>
-                  </Link>
+                  <Button type="primary" onClick={() => navigate("/profile")}>
+                    去个人中心选择角色
+                  </Button>
                 )
               ) : null}
             </Empty>

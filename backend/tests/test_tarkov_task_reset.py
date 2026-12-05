@@ -17,7 +17,7 @@ from app.services.tarkov import task_dones as dones
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def _user(db: Session, username: str = "a") -> User:
@@ -84,7 +84,7 @@ def test_clear_survives_as_server_state_not_client_state() -> None:
     _seed(db, user)
     dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
     db.commit()
-    fresh = sessionmaker(bind=db.get_bind())()
+    fresh = sessionmaker(bind=db.get_bind(), autoflush=False)()
     assert dones.task_boundary(fresh, user.id, game_mode="pvp")["pending_clear_at"] == ("2026-10-13 15:00:00")
 
 

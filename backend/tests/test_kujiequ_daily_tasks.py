@@ -177,3 +177,16 @@ def test_parse_commodity_physical_not_exchangeable() -> None:
     )
     assert item is not None
     assert item.can_exchange is False
+
+
+def test_kujiequ_mark_as_skipped_requires_all_game_roles_succeeded() -> None:
+    from app.services.checkin.common import CheckinResult
+    from app.services.kujiequ.checkin import KujiequCheckinAdapter
+
+    adapter = KujiequCheckinAdapter()
+    community_already = CheckinResult("kujiequ", "库街区", "1", "社区", "社区", "already", "已签")
+    game_err = CheckinResult("ww", "鸣潮", "100", "漂泊者", "官服", "error", "网络失败")
+    game_ok = CheckinResult("ww", "鸣潮", "100", "漂泊者", "官服", "ok", "成功")
+
+    assert adapter.mark_as_skipped(None, [community_already, game_err], force=False, checkin_date=None) is False  # type: ignore[arg-type]
+    assert adapter.mark_as_skipped(None, [community_already, game_ok], force=False, checkin_date=None) is True  # type: ignore[arg-type]

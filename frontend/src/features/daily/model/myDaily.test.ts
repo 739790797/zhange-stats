@@ -260,4 +260,51 @@ describe("overlayDailyLiveStatus", () => {
     expect(overlaid[0].today_status_label).toBe("未签");
     expect(overlaid[0].channel_name).toBe("官服");
   });
+
+  it("clears stale awards and status when live today_results omits them", () => {
+    const overlaid = overlayDailyLiveStatus(
+      [
+        task({
+          task_key: "a",
+          game_code: "arknights",
+          role_uid: "1",
+          today_status: "ok",
+          today_status_label: "已签",
+          today_awards_text: "旧奖励×1",
+          today_awards: [{ name: "旧奖励" }],
+        }),
+        task({
+          task_key: "b",
+          game_code: "arknights",
+          role_uid: "2",
+          today_status: "ok",
+          today_awards_text: "过期奖励",
+          today_awards: [{ name: "过期奖励" }],
+        }),
+      ],
+      {
+        skland: {
+          bound: true,
+          token_ok: true,
+          today_results: [
+            {
+              game_code: "arknights",
+              role_uid: "1",
+              status: "pending",
+              status_label: null,
+              awards_text: null,
+              awards: undefined,
+            },
+          ],
+        },
+      },
+    );
+    expect(overlaid[0].today_status).toBe("pending");
+    expect(overlaid[0].today_status_label).toBeNull();
+    expect(overlaid[0].today_awards_text).toBeNull();
+    expect(overlaid[0].today_awards).toEqual([]);
+    expect(overlaid[1].today_status).toBeNull();
+    expect(overlaid[1].today_awards_text).toBeNull();
+    expect(overlaid[1].today_awards).toEqual([]);
+  });
 });

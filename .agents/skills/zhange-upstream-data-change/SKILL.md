@@ -11,7 +11,7 @@ description: 修改上游资源仓、外部数据同步、raw 缓存、解析或
 
 ## 必要步骤
 
-1. 阅读 [`data/README.md`](../../../data/README.md)、[工程约定](../../../docs/engineering-guidelines.md) 和 [开发/部署说明](../../../docs/develop.md)，确认资源仓登记、路径、计划任务、备份与文件管理边界。
+1. 阅读 [`data/README.md`](../../../data/README.md)、[工程约定](../../../docs/engineering-guidelines.md) 和 [开发/部署说明](../../../docs/develop.md)，确认资源仓登记、路径、计划任务与备份边界。
 2. 检查 `backend/app/services/upstream_repos.py` 及目标域现有 client/pipeline。复用统一浅克隆和更新流程；读请求只解析登记的本地仓，不按请求运行 Git，也不新增逐文件 raw URL 下载路径。
 3. 明确原始数据的权威来源、解析纯度、缓存/`force`/stale 语义和失败行为。同步失败时保留最后一份可用 checkout/raw；不完整来源或公式保持未知，不猜测补齐。
 4. 测试只用本地 fixture、临时目录和注入的 Git runner；禁止 pytest 访问真实上游网络、GitHub 或执行 Git。

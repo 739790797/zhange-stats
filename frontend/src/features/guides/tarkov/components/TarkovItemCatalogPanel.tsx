@@ -9,7 +9,7 @@ import {
   type TarkovCatalogItem,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   CATALOG_CLIENT_SORT_SLUGS,
   boolProp,
@@ -220,12 +220,13 @@ export function TarkovItemCatalogPanel({ page }: Props) {
       clientSort ? "all" : pageNo,
       clientSort ? "all" : pageSize,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       clientSort
         ? fetchTarkovItemCatalogAll({
             categoryIds,
             types,
             q,
+            signal,
           })
         : fetchTarkovItemCatalog({
             categoryIds,

@@ -41,14 +41,14 @@
 - 成员资料：`GET /api/members/{id}/profile` 登录即可看，但只有本人和管理员拿全量。其他登录用户只拿显示名 / 昵称、头像、加入时间、各平台与 QQ 是否已绑、Steam 昵称与头像；登录名、邮箱、`user_id`、SteamID、QQ 昵称与头像、各平台手机号掩码与自动签到开关一律为空
 - 注销账号：个人中心邮箱验证码；**anonymize** 保留 `users.id`（联机房间历史外键不炸），清空邮箱/口令/显示名，解绑平台与头像（`user_files` 标 `deleted` 并清盘），删酒馆草稿、该用户的明日方舟抽卡档案与记录，以及全部 `tarkov_user_*` 表里的行（任务进度、钥匙、收集、资料、地图筛选、藏身处、战局摘要、raid-prep；新增此类表须加进 `PERSONAL_TARKOV_MODELS`，有测试兜底）。联机房间的成员 / 标点 / 钥匙行留作房间历史，但入座时抄下的显示名（`tarkov_raid_room_members.display_name`、`tarkov_raid_rooms.host_display_name`）换成「已注销用户」。同时 `token_version` 加 1，所有设备立即登出。注销或降级管理员时先锁住管理员行、改完再复核，并发操作也至少留一名管理员。管理员代删同一套 service，写 `job_runs`
 - 平台凭证 Fernet 加密存库。QQ 回调不要把 JWT 放进 URL
-- 凭证密钥：新密文用 `SECRET_KEY` 的 HKDF 子密钥（`key_derivation.PURPOSE_FERNET`），旧版 `sha256(SECRET_KEY)` 密文仍能解，前缀都是 `enc:v1:`。解不开（`SECRET_KEY` 换过或密文坏了）按空凭证处理，并在故障状态变化时打一条 WARNING，不打密文内容。管理端「集成密钥」「邮箱设置」的密钥只写：响应里恒为空串，另给 `*_set`（长 token 再给末 4 位 `*_hint`，口令不给）；保存时留空保留原值，`clear_<字段>: true` 才清空。Pelican / RCON「测试连接」只在地址与已存地址相同时才带上已存密钥，改了地址须重填
+- 凭证密钥：新密文用 `SECRET_KEY` 的 HKDF 子密钥（`key_derivation.PURPOSE_FERNET`），旧版 `sha256(SECRET_KEY)` 密文仍能解，前缀都是 `enc:v1:`。解不开（`SECRET_KEY` 换过或密文坏了）按空凭证处理，并在故障状态变化时打一条 WARNING，不打密文内容。管理端「集成密钥」「邮箱设置」的密钥只写：响应里恒为空串，另给 `*_set`（长 token 再给末 4 位 `*_hint`，口令不给）；保存时留空保留原值，`clear_<字段>: true` 才清空
 - 请求 ID：中间件生成或转发 `X-Request-ID`，写入日志上下文并回写响应头。何时打 logger 见 [`logging.md`](logging.md)
 - CSP：默认 `Content-Security-Policy-Report-Only`（`report-uri /api/csp-report`）；`CSP_ENFORCE=true` 后 enforce。`/api/csp-report` 公开：请求体 ≤64KB（超限 413）；不逐条打日志，按「指令 + 被拦来源（只留 scheme://host）」进程内计数，首条立即、之后至多每分钟一条 WARNING 汇总（前 10 项 + 其余条数），不记完整 URL 与 query。`/uploads/*` 不论 `CSP_ENFORCE` 都带强制 `Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox`：上传文件即使被当成顶层文档打开也跑不了脚本，`<img>` 引用与浏览器的图片 / PDF / 纯文本查看不受影响；响应自带强制 CSP 时中间件不再叠站点策略（Report-Only 也不叠）
 - 浏览器 RUM：`POST /api/client-rum` 公开（访客可报，便于统计攻略页），不校验 CSRF（`sendBeacon` 带不了自定义头），不落用户 id。限流 60 批/IP/10 分钟，每批最多 80 条，请求体 ≤256KB，一批一条批量 INSERT；URL 归并后去掉 query。管理端 `GET /api/settings/rum` 需管理员，接口按侧栏业务分类。样本 14 天后由 `job_runs_prune` 删除
-- 请求体上限：`BodyLimitMiddleware`（栈最内层，在 SetupRequired 之后）对 `/api/*` 默认 8MB；上传接口按各自业务上限另留 1MB 表单余量（文件管理 256MB、Minecraft 文件 64MB、头像 5MB、酒馆附件 10MB、公式识别 2MB），`/api/client-errors` 64KB。`Content-Length` 超限直接 413，不读 body；无长度的分块请求边读边数，超限即 413。反代 `client_max_body_size` 应不小于最大上传
+- 请求体上限：`BodyLimitMiddleware`（栈最内层，在 SetupRequired 之后）对 `/api/*` 默认 8MB；上传接口按各自业务上限另留 1MB 表单余量（头像 5MB、酒馆附件 10MB、公式识别 2MB），`/api/client-errors` 64KB。`Content-Length` 超限直接 413，不读 body；无长度的分块请求边读边数，超限即 413。反代 `client_max_body_size` 应不小于最大上传
 - 安装向导：未配库，或库里没有管理员且从未完成过初始化时，服务在 `DATA_DIR`（默认 `data/runtime/`）写一次性令牌文件 `setup-token`（启动或首次打开向导时生成，权限 600），日志只用 WARNING 打文件路径，不打令牌。`POST /api/setup/database`、`POST /api/setup/admin` 须带请求头 `X-Setup-Token`（该文件内容），缺失或不对回 403；`GET /api/setup/status` 的 `token_required` 告诉前端要不要填。建好首位管理员即删令牌文件，并在进程内补跑库就绪后的启动步骤（调度等），不必重启。已有管理员或写过完成标记（`system_configs` 的 `setup_completed`）一律 409。连库失败只回「无法连接数据库，请检查主机、端口、库名与账号密码」，驱动原文去掉口令后只进服务端日志。连上了但所选库有 `users` 却没有 `alembic_version`（Alembic 之前的旧库，或别的应用在用的库）回 409 带修复说明；建表或迁移失败回 500「建表或迁移失败，已撤回这次数据库选择；详情见服务日志」。这两种情况都撤回刚写的 `config/database.json`（原来没有就删掉，原来有就原样放回），下次启动不会去连那个库，向导可以换库重试；同一时刻只处理一次选库提交
 - 完成过初始化后管理员全没了（例如手工改库）：向导不再开放，启动打 WARNING。恢复二选一：在库里删掉 `system_configs` 中 `key='setup_completed'` 的行后重启，再走向导（令牌文件路径见日志）；或临时设进程环境变量 `ALLOW_ENV_ADMIN_SEED=true` 与 `ADMIN_*` 重启播种管理员（同名用户已存在则只提为管理员、不改口令），恢复后去掉
-- 生产在管理端「运行环境」或 `config/app.json` 设置 `APP_ENV=production`（安装脚本**不会**代写）：管理员弱口令默认**拒绝启动**（对库内管理员做常见弱口令探测）。本地 `development` 仅 WARNING；可在管理端「安全设置」覆盖。在「运行环境」保存 `APP_ENV=production` 前，服务端按生产口径先跑同样两项启动体检（`ALLOW_EMAIL_CODE_LOG`、管理员弱口令，弱口令是否拒绝按「安全设置」与 `REJECT_WEAK_ADMIN_PASSWORD`，都没设时按生产默认拒绝）；会让重启失败就 400「生产环境启动体检未通过（保存后重启会拒绝启动）：…」列出原因，什么都不写
+- 生产环境：Linux systemd 模板（`scripts/linux/zhange-stats.service`）默认仅监听 `UVICORN_HOST=127.0.0.1` 并启用 `ProtectSystem=strict`、`PrivateTmp=yes`、`RestrictSUIDSGID=yes` 等沙箱加固；可在 `config/systemd.env`、管理端「运行环境」或 `config/app.json` 中设置 `APP_ENV=production`（Windows 脚本默认 `development`，不会自动代写生产标记）。`APP_ENV=production` 下管理员弱口令默认**拒绝启动**（对库内管理员做常见弱口令探测）。本地 `development` 仅 WARNING；可在管理端「安全设置」覆盖。在「运行环境」保存 `APP_ENV=production` 前，服务端按生产口径先跑同样两项启动体检（`ALLOW_EMAIL_CODE_LOG`、管理员弱口令，弱口令是否拒绝按「安全设置」与 `REJECT_WEAK_ADMIN_PASSWORD`，都没设时按生产默认拒绝）；会让重启失败就 400「生产环境启动体检未通过（保存后重启会拒绝启动）：…」列出原因，什么都不写
 - 运行环境（`APP_ENV`、`REDIS_URL`、CORS、`CSP_ENFORCE`、`TRUST_X_FORWARDED_FOR`、`RATE_LIMIT_ENABLED`、`DATABASE_URL`）：进程环境变量优先于 `config/*.json`。由环境变量设定的项在管理端「运行环境」只读（`GET /api/settings/runtime-env` 的 `env_locked` 列出字段名），`PUT` 改这些值回 409（原样带回不算改），须在服务器上改环境变量后重启。`redis_url` 只回 `scheme://主机:端口/库号`，账号口令与查询串都不回（redis-py 也从查询串读 `password=`），是否配置、是否带口令看 `redis_url_set` / `redis_password_set`。保存时留空保留原值，`clear_redis_url: true` 才清空；回传的脱敏地址主机、端口与已存的一致（且没带账号口令或查询串）就沿用已存的账号口令与查询串，换了主机或端口按提交的原样存，已存口令不跟去别的服务器。「测试 Redis」同样只在主机端口一致时补上已存口令
 - 限流与短时 KV（扫码会话、森空岛 cred 缓存、塔科夫联机 join/大厅）：生产建议在运行环境设 `REDIS_URL`；本地无 Redis 时进程内降级。多 `app` 实例须共享同一 Redis。滑动窗口限流受 `RATE_LIMIT_ENABLED` 控制（默认开，超限 429；只在排障或压测时临时关）。默认**不**信任 `X-Forwarded-For`（防伪造绕过）；置于受信反代后可在运行环境打开 `TRUST_X_FORWARDED_FOR`，此时取该头**最右一段**（紧邻反代看到的对端），客户端自己塞进去的前几段不算数
 - 账号相关限流（`auth_limiter`，窗口都是 10 分钟）：登录 20/IP（账号维度只走下方失败退避，别人乱输锁不住本人）；QQ 登录发起 20/IP，换票 30/IP；QQ 绑定发起 20/IP、10/账号；注册发码与注销发码共用 10/IP、5/邮箱（注销另限 5/账号），重发、找回发码同样 10/IP、5/邮箱；绑定邮箱发码 10/IP、5/账号、5/邮箱；注册 10/IP、10/邮箱；邮箱验证 20/IP、10/邮箱；重置口令 10/IP、10/邮箱；绑定邮箱 20/IP、10/账号、10/邮箱；关联已有账号 20/IP、10/账号（校验目标口令另与登录共用失败退避）；注销 10/IP、10/账号；改密、改用户名各 10/账号
@@ -67,13 +67,13 @@
 - **限流**（`platform_limiter`；生产靠 `REDIS_URL`）：评论 20/IP/10 分钟、10/账号/10 分钟；发稿 / 改稿 / 配图与附件 40/IP/10 分钟、20/账号/10 分钟；公式识别 10/IP/10 分钟、6/账号/10 分钟。公式识别另在进程内同时只跑 1 路，占不到就 429「已有识别任务在运行，请稍后再试」，不解图
 - **正文**：`body_format=html` 入库前经 `nh3` 消毒（去 script / 事件 / `javascript:`），并只保留文章排版 class（对齐 / 缩进 / 调色板 / 高亮 / 公式源）；Markdown 仍由前端 `rehype-sanitize` 渲染。公式只存 LaTeX（`article-math` / `article-math-block`），阅读页再用 KaTeX（`trust: false`）渲染，不入库 KaTeX HTML。识别图只进内存，不落 `uploads/`
 - **封面**：只允许 `http(s)` 或站内 `/uploads/...`
-- **配图 / 附件**：只挂载 `/uploads/articles`（与头像一样，不暴露整个 upload 根目录）。图片按内容识别 JPG/PNG/WebP/GIF（≤5MB）；附件只收白名单扩展（文档/压缩包等，≤10MB）且校验魔数，拒绝 exe / html / svg。上传在工作线程里读，最多读到上限多 1 字节即判超限，不把整份读进内存。图片（含公式识别图、头像）先看文件头声明的尺寸，超过 2000 万像素直接 400「图片尺寸过大」、不解像素；解码只认 PNG / JPEG / WebP / GIF / BMP，EPS 等格式一律不解。落盘进 `user_files`（流水号 `serial` + 相对路径）；公开 URL 仍是 UUID 路径，**不要**把流水号写进 StaticFiles 路径。管理端「文件管理」只扫盘，不按流水号删文件
+- **配图 / 附件**：只挂载 `/uploads/articles`（与头像一样，不暴露整个 upload 根目录）。图片按内容识别 JPG/PNG/WebP/GIF（≤5MB）；附件只收白名单扩展（文档/压缩包等，≤10MB）且校验魔数，拒绝 exe / html / svg。上传在工作线程里读，最多读到上限多 1 字节即判超限，不把整份读进内存。图片（含公式识别图、头像）先看文件头声明的尺寸，超过 2000 万像素直接 400「图片尺寸过大」、不解像素；解码只认 PNG / JPEG / WebP / GIF / BMP，EPS 等格式一律不解。落盘进 `user_files`（流水号 `serial` + 相对路径）；公开 URL 仍是 UUID 路径，**不要**把流水号写进 StaticFiles 路径
 - **站内头像**：裁剪为正方形 JPEG 后覆盖写 `avatars/{member_id}.jpg`，登记同一张 `user_files`（`namespace=avatars`）。公开 URL 仍是 `/uploads/avatars/{id}.jpg?v=`，**不要**把流水号写进路径。删头像或注销标 `deleted` 并清盘
 - 功能开关 `tavern`（任务配置「战鸽数据」；与站点模型更新同组）；关闭后公开 API 403、侧栏「社区」隐藏
 
 ## 塔科夫图鉴与工具
 
-公开页 `/guides/tarkov`（未登录可看首页、物品/弹药/地图/商人/BOSS、任务目录与详情、搜索、藏身处目录百科、钥匙分类百科、工作台读枪/算属性/枪匠求解/社区方案、三狗状态、联机大厅列表与房间预览）。个人中心六个 Tab、出图代理、创建/加入房间与房间 WS 须登录；页内用登录卡，不整站踢去 `/login`。Minecraft 仍须登录。
+公开页 `/guides/tarkov`（未登录可看首页、物品/弹药/地图/商人/BOSS、任务目录与详情、搜索、藏身处目录百科、钥匙分类百科、工作台读枪/算属性/枪匠求解/社区方案、三狗状态、联机大厅列表与房间预览）。个人中心六个 Tab、出图代理、创建/加入房间与房间 WS 须登录；页内用登录卡，不整站踢去 `/login`。
 
 - **本地文件**：浏览器仅通过用户授权的目录句柄读取游戏日志、截图文件名与元数据。日志路径页分别恢复两类目录授权，读取失败时允许重试或更换目录。网页可见时定期检查已授权的截图目录，定位只需读权限。删除旧截图须开启清理并取得写权限。原始日志与截图留在本机，站点仅接收解析后的状态与战局摘要，房间定位只发送所需的坐标信息。
 - **读权限**：图鉴 GET、搜索、工作台 `allowed-items` / `calculate` / `community-builds` / `gunsmith-solve`、三狗 GET、大厅列表与房间预览不要求登录 Cookie / Bearer。仍 `require_feature("guides.tarkov")`。非成员（含未登录）`GET` 房间只回预览，不含棋盘/人员。图鉴 GET 合了 overlay 的栏目（物品目录 / 任务 / 商人 / 钥匙分类 / 3×4 收集）ETag 都带上 overlay 版本，否则只更新 overlay 时浏览器会一直吃旧 304
@@ -100,22 +100,9 @@
 - **房间画板上限**：单张图钉点 80 / 直线 80 / 笔画 240 / 文字 80，另加**整房总量 600**；快照随地图数增长会被整房上限挡住
 - **日志**：客户端本机解析；同步后在浏览器审阅（日志行、任务名、状态变更），原文不入库。库表 `tarkov_user_raid_logs` 只存摘要。离线战局手选地图只在本机 localStorage。截图坐标只广播数字，不传图片；最近一次坐标留在进程内存，供同房间晚加入的入座成员（含同一账号的其他设备）从 WS snapshot 拿到，不落库
 
-## Minecraft
-
-Minecraft 页（Pelican 面板 + RCON）：状态、在线与性能须登录；文件、模组、启动指令与控制台只给管理员。
-
-- **控制台 WebSocket**：握手 `Origin` 规则同「塔科夫联机」；首帧 10 秒内带令牌，否则 4401；非管理员或功能关闭 4403，未配置 Pelican 4000。浏览器单帧 ≤16KB，超长帧不解析直接 1009 断开；单条命令 ≤1024 字符且不含换行 / 空字符，否则不转发
-- **上传**：≤64MB，在工作线程里最多读到上限多 1 字节即判超限，不把整份读进内存
-- **模组安装 / 核心下载**：先让面板拉到同目录临时名 `*.zhange-part`（加载器只认 `*.jar`），再经签名 URL 读回校验：Modrinth 给了 sha512 就比对；没给的模组与 Arclight 核心至少确认是完整 jar（逐条目 CRC、解压总量 ≤1GB，核心还须带 MANIFEST）。校验通过才替换同名文件，新文件落位后才删旧版本；失败只删临时文件，旧文件不动。经签名 URL 读 jar 一律边读边数，超过上限（模组 96MB、核心 128MB）立即断开
-- **RCON**：回包长度按原版分片上限（4096 字符，UTF-8 下最多 3 倍字节）校验，超长即断开重连；多片回包用哨兵包收齐，不靠超时猜末片；空闲连接上读到残留数据就丢掉重连，不复用读位置不可信的连接
-
-## 文件管理
-
-管理端「运行维护 → 文件管理」只给管理员：统计本站运行时 / 模型 / 缓存 / 依赖占用，并在**安装根**内增删改查（其下的 `data/` / venv / `node_modules` / 备份等点进去即可）。占用桶与磁盘采样都只计安装根内路径；站外缓存、家目录、`ZHANGE_BACKUP_DIR` 指向站外时不进目录树、不计入占用。进程内会把 Hugging Face / pip / tempfile 指到安装根 `data/cache` 与 `data/tmp`，避免写到用户家目录。启动时把家目录里战鸽能认的权重（TexTeller hub）拷进安装根；不搬整个 `~/.cache/huggingface`（可能混有其它工具）。**禁止**把查询参数当成任意绝对路径；越出安装根返回 400。`.secret_key`（含写入中途的 `.secret_key.*` 临时文件）、`.env`（不含 `.env.example`）、密钥类后缀、明文带口令/密钥的 `config/database.json` / `config/integrations.json` / `config/email.json`（含 `write_json` 的 `.<名>.*.tmp`）、`data/mariadb/data` 与 `data/mariadb/provision.json`、以及站点备份 `zhange-*.tar.gz` / `zhange.sql` 列出时置灰：MariaDB 数据目录不可进入，这些文件不可下载、修改、上传覆盖、重命名或删除；也不能新建同名敏感项。用 SQLite 时，当前配置的库文件（默认 `data/runtime/zhange.sqlite`）及同名 `-wal` / `-shm` / `-journal` 同样置灰，也不可下载：WAL 下最近的提交还在 `-wal` 里，单拷主文件不是一致快照，删掉或换掉旁路文件会丢这些提交，库里还有口令散列与加密的平台凭证；要副本请跑 `backup` 脚本（走 SQLite 在线备份接口），删 `data/runtime/` 等目录时这几份原样留下。判定同时看请求路径和 `resolve` 之后的真实路径。符号链接与 Windows 目录联接（junction）在 `resolve` 之前逐级判定：列表里不列出；请求路径上任一级是链接一律 400（浏览、下载、读写、上传、新建、重命名、删除，含链接本身），在链接的名字上新建、上传或改名过去回 409，删除目录时其中的链接原样留下、不跟进，所以链接不能把 `config/`、MariaDB 数据目录或备份换个名字绕过去。`.git`、`config/` 等普通目录可进入、可删（`config/` 是活站点设置，删了站点会停；其中的 `app.json` 等普通设置可编辑）。删除普通目录时跳过其中的敏感子项（删 `config/` 会留下上面三份）。文本编辑 ≤2MB，上传 ≤256MB：上传接口在工作线程里把表单临时文件按块流式写到目标目录的 `.zhange-write-*.part`，边写边计数，超限 413，写完 fsync 再 `os.replace` 落位（覆盖时保留原权限位）；超限或出错不留半截文件，也不动原文件。编辑保存与新建文件走同一套原子写。塔科夫图鉴 dump 在数据库，Minecraft 服文件在 Pelican，都不走这套本机浏览。Pelican 的 401/403 以 502 返回，避免前端把面板密钥问题当成战鸽会话失效而整站登出。用户上传元数据在 `user_files`（按流水号查路径；酒馆 UUID、头像覆盖 `member_id.jpg`），不要和管理端盘点混成一个「文件服务」；从盘上删附件不会改登记表。
-
 ## 上游资源仓、干员信息与终末地客栈求解
 
-上游资源的浅克隆保存在安装根 `data/repos/`，由任务管理维护。资源 API 只解析登记仓库中的相对路径。缺文件返回 404，仓库尚未同步返回带 `UPSTREAM_REPO_NOT_SYNCED` 的 503，前端引导管理员同步对应仓库。其他仓库错误返回 503。`data/repos/` 在管理端文件管理中属于普通目录，备份排除这些可重建副本。同步周期见[部署文档](deploy.md#上游数据仓)。
+上游资源的浅克隆保存在安装根 `data/repos/`，由任务管理维护。资源 API 只解析登记仓库中的相对路径。缺文件返回 404，仓库尚未同步返回带 `UPSTREAM_REPO_NOT_SYNCED` 的 503，前端引导管理员同步对应仓库。其他仓库错误返回 503。备份排除这些可重建副本（在线文件管理功能与 Minecraft 模块已下线移除）。同步周期见[部署文档](deploy.md#上游数据仓)。
 
 明日方舟 `GET` 和 `HEAD /api/skland/arknights/assets/{kind}/{name}` 受森空岛功能开关控制。文件限定为 `arknights-game-resource/` 中 `avatar`、`portrait`、`item`、`skill`、`enemy`、`skin` 六类目录下的单个 `.png` 文件名。非法路径或符号链接返回 404。服务端按请求读取本地图片文件，响应类型为 `image/png`。
 

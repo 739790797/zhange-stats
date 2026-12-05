@@ -7,6 +7,7 @@ import { fetchArknightsOperatorReleases } from "@/features/platforms/skland/api/
 import { apiError } from "@/shared/api/apiError";
 import type { components } from "@/shared/api/generated/schema";
 import { LOCAL_QUERY_STALE_MS } from "@/shared/lib/queryCache";
+import { safeHttpUrl } from "@/shared/lib/safeHttpUrl";
 import { formatBeijing } from "@/shared/lib/time";
 import arkStyles from "./Arknights.module.css";
 import { ArknightsOperatorAvatar } from "./ArknightsOperatorAvatar";
@@ -180,16 +181,28 @@ export function ArknightsReleaseCatalog() {
       ) : (
         <>
           <div className={styles.source}>
-            <a href={catalog.data.source_url} target="_blank" rel="noopener noreferrer">
-              干员上线、预告与获取资料：PRTS Wiki <ExportOutlined aria-hidden="true" />
-            </a>
-            <a
-              href={catalog.data.client_version_source_url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              客户端版本时间线：PRTS Wiki <ExportOutlined aria-hidden="true" />
-            </a>
+            {(() => {
+              const sourceHref = safeHttpUrl(catalog.data.source_url);
+              const clientHref = safeHttpUrl(catalog.data.client_version_source_url);
+              return (
+                <>
+                  {sourceHref ? (
+                    <a href={sourceHref} target="_blank" rel="noopener noreferrer">
+                      干员上线、预告与获取资料：PRTS Wiki <ExportOutlined aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <span>干员上线、预告与获取资料：PRTS Wiki</span>
+                  )}
+                  {clientHref ? (
+                    <a href={clientHref} target="_blank" rel="noopener noreferrer">
+                      客户端版本时间线：PRTS Wiki <ExportOutlined aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <span>客户端版本时间线：PRTS Wiki</span>
+                  )}
+                </>
+              );
+            })()}
             {catalog.data.synced_at && (
               <time dateTime={catalog.data.synced_at}>
                 资料更新于 {formatBeijing(catalog.data.synced_at, "YYYY-MM-DD HH:mm")}

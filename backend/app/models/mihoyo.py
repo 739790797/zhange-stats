@@ -93,9 +93,7 @@ class MihoyoAttendanceRaw(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    member_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
     game_code: Mapped[str] = mapped_column(String(32), nullable=False)
     role_uid: Mapped[str] = mapped_column(String(64), nullable=False)
     role_name: Mapped[str | None] = mapped_column(String(128), nullable=True)

@@ -69,10 +69,20 @@ def _release(
 def _serve_release_downloads(monkeypatch: pytest.MonkeyPatch, blobs_by_url: dict[str, bytes]) -> list[str]:
     fetched: list[str] = []
 
-    async def fake_download(url: str, dest: Path, proxy: str | None = None) -> None:
+    async def fake_download(
+        url: str,
+        dest: Path,
+        proxy: str | None = None,
+        *,
+        max_bytes: int | None = None,
+    ) -> None:
+        del proxy
         fetched.append(url)
+        data = blobs_by_url[url]
+        if max_bytes is not None and len(data) > max_bytes:
+            raise RuntimeError(f"下载体积超过上限 {max_bytes}")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(blobs_by_url[url])
+        dest.write_bytes(data)
 
     monkeypatch.setattr(u, "_download", fake_download)
     return fetched
@@ -1133,9 +1143,7 @@ def test_download_release_files_verifies_sha256sums_and_prefers_source(tmp_path:
     assert len(fetched) == 3
 
 
-def test_download_release_files_zipball_fallback_warns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-):
+def test_download_release_files_refuses_missing_source_asset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     static = _targz({"index.html": "ui"})
     target = _release(
         "0.3.1",
@@ -1144,10 +1152,8 @@ def test_download_release_files_zipball_fallback_warns(
     )
     assert target.static_asset_url
     _serve_release_downloads(monkeypatch, {target.static_asset_url: static, target.zipball_url: b"PK"})
-    caplog.set_level(logging.WARNING, logger=u.logger.name)
-    source, _ = asyncio.run(u.download_release_files(target, tmp_path / "work", proxy=None))
-    assert source is not None and source.name == "source.zip"
-    assert "zipball" in caplog.text
+    with pytest.raises(u.ChecksumMismatch, match="源码包资产"):
+        asyncio.run(u.download_release_files(target, tmp_path / "work", proxy=None))
 
 
 def test_download_release_files_refuses_missing_static_or_digest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -1366,3 +1372,79 @@ def test_host_update_main_static_only(monkeypatch: pytest.MonkeyPatch):
     assert calls == [{"proxy": None}]
     assert u.host_update_main(["--static-only", "--version", "v1.0.0"]) == 1
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "bad_proxy",
+    [
+        "http://ghproxy.example",
+        "https://127.0.0.1:8443",
+        "https://169.254.169.254/latest",
+        "https://10.0.0.1",
+        "https://localhost/proxy",
+        "https://user:pass@ghproxy.example",
+        "https://ghproxy.example?a=1",
+        "https://ghproxy.example#frag",
+        "https://ghproxy.example\r\nX-Injected: 1",
+    ],
+)
+def test_validate_proxy_url_rejects_ssrf_and_malformed(bad_proxy: str) -> None:
+    with pytest.raises(ValueError):
+        u.validate_proxy_url(bad_proxy)
+
+
+def test_validate_proxy_url_accepts_public_https() -> None:
+    assert u.validate_proxy_url("https://ghproxy.example/") == "https://ghproxy.example"
+    assert u.validate_proxy_url("  ") is None
+
+
+def test_extract_zip_rejects_zipslip_and_symlinks(tmp_path: Path) -> None:
+    slip = tmp_path / "slip.zip"
+    with zipfile.ZipFile(slip, "w") as zf:
+        zf.writestr("../escaped.txt", "boom")
+    with pytest.raises(RuntimeError, match="不安全路径"):
+        u.extract_source_archive(slip, tmp_path / "out1")
+    assert not (tmp_path / "escaped.txt").exists()
+
+    sym = tmp_path / "sym.zip"
+    with zipfile.ZipFile(sym, "w") as zf:
+        info = zipfile.ZipInfo("root/link")
+        info.external_attr = 0o120777 << 16
+        zf.writestr(info, "/etc/passwd")
+    with pytest.raises(RuntimeError, match="符号链接"):
+        u.extract_source_archive(sym, tmp_path / "out2")
+
+
+def test_download_rejects_mismatched_content_range_and_enforces_size_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dest = tmp_path / "file.bin"
+    dest.write_bytes(b"hello")
+    calls = {"n": 0}
+    mode = {"case": "bad_range"}
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        if mode["case"] == "huge":
+            return httpx.Response(200, content=b"x" * 64, headers={"Content-Length": "64"})
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(
+                206,
+                content=b"WRONG",
+                headers={"Content-Range": "bytes 0-4/10", "Content-Length": "5"},
+            )
+        return httpx.Response(200, content=b"helloworld", headers={"Content-Length": "10"})
+
+    _patch_download_client(monkeypatch, handler)
+    asyncio.run(u._download("https://example.com/file.bin", dest))
+    assert dest.read_bytes() == b"helloworld"
+    assert calls["n"] == 2
+
+    mode["case"] = "huge"
+    with pytest.raises(RuntimeError, match="上限"):
+        asyncio.run(u._download("https://example.com/huge.bin", tmp_path / "huge.bin", max_bytes=32))
+
+
+def test_incoming_whitelist_cannot_traverse_into_protected_paths(tmp_path: Path) -> None:
+    assert u._union_rel_paths(("backend/../.env", "../escape", "C:/Windows/win.ini", "VERSION")) == ("VERSION",)
+    assert u._is_protected("backend/../.env") is True

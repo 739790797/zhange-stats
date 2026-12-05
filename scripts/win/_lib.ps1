@@ -117,7 +117,7 @@ function Stop-ProcessTree([int]$ProcessId, [int]$GraceSeconds = 4) {
 
   foreach ($procId in $tree) {
     if (Test-PidAlive $procId) {
-      cmd.exe /c "taskkill /F /T /PID $procId >NUL 2>&1" | Out-Null
+      & taskkill.exe /F /T /PID $procId 2>&1 | Out-Null
     }
   }
 }
@@ -151,9 +151,14 @@ function Wait-HttpReady([string]$Url, [int[]]$OkCodes, [int]$TimeoutSeconds = 45
 function Get-UvicornRelatedPids {
   $pids = @()
   try {
+    $repoEsc = [regex]::Escape("$RepoRoot")
+    $venvEsc = [regex]::Escape("$VenvDir")
+    $portPat = "--port\s+$BackendPort(\s|$)"
     $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
     $uvicorn = @($all | Where-Object {
-      $_.CommandLine -and $_.CommandLine -match 'uvicorn app\.main:app'
+      $_.CommandLine -and
+      $_.CommandLine -match 'uvicorn\s+app\.main:app' -and
+      ($_.CommandLine -match $repoEsc -or $_.CommandLine -match $venvEsc -or $_.CommandLine -match $portPat)
     })
     foreach ($p in $uvicorn) {
       $pids += [int]$p.ProcessId
@@ -202,7 +207,7 @@ function Stop-ServiceByPortAndPid(
     Write-Host "[$Name] force-clear listener pid=$procId"
     $tree = @($procId) + (Get-DescendantPids $procId)
     foreach ($t in ($tree | Select-Object -Unique)) {
-      cmd.exe /c "taskkill /F /T /PID $t >NUL 2>&1" | Out-Null
+      & taskkill.exe /F /T /PID $t 2>&1 | Out-Null
       try { Stop-Process -Id $t -Force -ErrorAction SilentlyContinue } catch {}
     }
   }

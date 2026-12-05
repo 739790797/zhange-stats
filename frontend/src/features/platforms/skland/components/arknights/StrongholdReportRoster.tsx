@@ -81,7 +81,15 @@ function Portrait({ operator }: { operator: Operator }) {
   return (
     <div className={tile.art} aria-hidden="true">
       {src ? (
-        <img key={src} src={src} alt="" loading="lazy" decoding="async" onError={onError} />
+        <img
+          key={src}
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={onError}
+        />
       ) : (
         <UserOutlined />
       )}
@@ -308,7 +316,11 @@ function OperatorCard({
     Object.prototype.hasOwnProperty.call(PROFESSION_CLASS_FILE, operator.profession)
       ? professionIconSrc(operator.profession)
       : undefined;
-  const occupation = operator.profession ? occupationNames[operator.profession] : undefined;
+  const occupation =
+    operator.profession &&
+    Object.prototype.hasOwnProperty.call(occupationNames, operator.profession)
+      ? occupationNames[operator.profession]
+      : undefined;
   const branch =
     operator.branch_id && operator.branch_name ? decal(`branch_${operator.branch_id}`) : undefined;
   const phase = validPhase(operator.phase);

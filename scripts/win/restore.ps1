@@ -20,10 +20,18 @@ $util = Join-Path $RepoRoot "scripts\common\backup_util.py"
 $spec = Get-ProvisionPython
 New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
 $work = Join-Path $TmpDir ("zhange-restore-" + [guid]::NewGuid().ToString())
+$stageId = [guid]::NewGuid().ToString("N").Substring(0, 12)
+$swapped = New-Object System.Collections.ArrayList
+$stagedNew = New-Object System.Collections.ArrayList
+$restoreCommitted = $false
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 try {
   Invoke-Python $spec @($util, "unpack", "--archive", $archive, "--dest", $work)
   Invoke-Python $spec @($util, "inspect", "--root", "$RepoRoot", "--dir", $work)
+
+  $hostDbConfig = Join-Path $RepoRoot "config\database.json"
+  $hadHostDbConfig = Test-Path $hostDbConfig
+  $useArchiveDbConfig = $env:ZHANGE_RESTORE_USE_ARCHIVE_DB_CONFIG -eq "1"
 
   Write-Host "[restore] stopping app"
   Invoke-Stop
@@ -34,39 +42,84 @@ try {
   }
 
   $configSrc = Join-Path $work "config"
-  if (Test-Path $configSrc) {
-    $configDest = Join-Path $RepoRoot "config"
-    if (Test-Path $configDest) { Remove-Item $configDest -Recurse -Force }
-    Copy-Item $configSrc $configDest -Recurse
-  }
-  if (Test-Path (Join-Path $work ".env")) {
-    Copy-Item (Join-Path $work ".env") (Join-Path $RepoRoot ".env") -Force
+  if ((Test-Path $configSrc) -and -not $useArchiveDbConfig) {
+    $archiveDbConfig = Join-Path $configSrc "database.json"
+    if ($hadHostDbConfig) {
+      Write-Host "[restore] preserving host config/database.json (set ZHANGE_RESTORE_USE_ARCHIVE_DB_CONFIG=1 to overwrite)"
+      Copy-Item $hostDbConfig $archiveDbConfig -Force
+    } elseif ($env:DATABASE_URL -and (Test-Path $archiveDbConfig)) {
+      Write-Host "[restore] DATABASE_URL is set; skipping archived config/database.json"
+      Remove-Item $archiveDbConfig -Force
+    }
   }
 
-  function Copy-Tree([string]$Src, [string]$Dest) {
+  function Swap-Path([string]$Src, [string]$Dest) {
     if (-not (Test-Path $Src)) { return }
     $parent = Split-Path $Dest -Parent
     if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
-    Copy-Item $Src $Dest -Recurse
+    $staged = "$Dest.restore-new.$stageId"
+    $backup = "$Dest.pre-restore.$stageId"
+    if (Test-Path $staged) { Remove-Item $staged -Recurse -Force }
+    if (Test-Path $backup) { Remove-Item $backup -Recurse -Force }
+    [void]$stagedNew.Add($staged)
+    Copy-Item $Src $staged -Recurse -Force
+    $hadExisting = Test-Path $Dest
+    if ($hadExisting) {
+      Move-Item $Dest $backup
+    }
+    [void]$swapped.Add(@{ Dest = $Dest; Backup = $backup; HadExisting = $hadExisting })
+    Move-Item $staged $Dest
+  }
+
+  if (Test-Path $configSrc) {
+    Swap-Path $configSrc (Join-Path $RepoRoot "config")
+  }
+  if (Test-Path (Join-Path $work ".env")) {
+    Swap-Path (Join-Path $work ".env") (Join-Path $RepoRoot ".env")
   }
 
   $dataRoot = Join-Path $RepoRoot "data"
   New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
-  Copy-Tree (Join-Path $work "data\runtime") (Join-Path $dataRoot "runtime")
-  Copy-Tree (Join-Path $work "data\uploads") (Join-Path $dataRoot "uploads")
-  Copy-Tree (Join-Path $work "data\models") (Join-Path $dataRoot "models")
+  Swap-Path (Join-Path $work "data\runtime") (Join-Path $dataRoot "runtime")
+  Swap-Path (Join-Path $work "data\uploads") (Join-Path $dataRoot "uploads")
+  Swap-Path (Join-Path $work "data\models") (Join-Path $dataRoot "models")
   if (-not (Test-Path (Join-Path $work "data\runtime"))) {
-    Copy-Tree (Join-Path $work "var\data") (Join-Path $dataRoot "runtime")
+    Swap-Path (Join-Path $work "var\data") (Join-Path $dataRoot "runtime")
   }
   if (-not (Test-Path (Join-Path $work "data\uploads"))) {
-    Copy-Tree (Join-Path $work "var\uploads") (Join-Path $dataRoot "uploads")
+    Swap-Path (Join-Path $work "var\uploads") (Join-Path $dataRoot "uploads")
   }
 
-  Write-Host "[restore] starting app"
-  Ensure-ZhangeDeps
-  Invoke-Start
-  Write-Host "[restore] done"
+  $restoreCommitted = $true
+  foreach ($entry in $swapped) {
+    if ($entry.HadExisting -and (Test-Path $entry.Backup)) {
+      Remove-Item $entry.Backup -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+
+  if ($env:ZHANGE_RESTORE_NO_START -eq "1") {
+    Write-Host "[restore] ZHANGE_RESTORE_NO_START=1 set; skipping automatic start"
+  } else {
+    Write-Host "[restore] starting app"
+    Ensure-ZhangeDeps
+    Invoke-Start
+    Write-Host "[restore] done"
+  }
+} catch {
+  if (-not $restoreCommitted -and $swapped.Count -gt 0) {
+    Write-Warning "[restore] restore failed; rolling back swapped paths"
+    for ($i = $swapped.Count - 1; $i -ge 0; $i--) {
+      $entry = $swapped[$i]
+      if (Test-Path $entry.Dest) { Remove-Item $entry.Dest -Recurse -Force -ErrorAction SilentlyContinue }
+      if ($entry.HadExisting -and (Test-Path $entry.Backup)) {
+        Move-Item $entry.Backup $entry.Dest -ErrorAction SilentlyContinue
+      }
+    }
+  }
+  throw
 } finally {
+  foreach ($staged in $stagedNew) {
+    if (Test-Path $staged) { Remove-Item $staged -Recurse -Force -ErrorAction SilentlyContinue }
+  }
   Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }

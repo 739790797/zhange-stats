@@ -19,13 +19,6 @@ export const PROFESSION_CLASS_FILE: Record<string, string> = {
   SPECIAL: "class_specialist.png",
 };
 
-export { OPERATOR_COMPARE_MAX as COMPARE_MAX } from "@/features/platforms/skland/components/operatorInfo/constants";
-/** 更接近游戏编队卡比例 */
-export const CARD_W = 120;
-export const CARD_H = 156;
-export const LABEL_W = 176;
-export const ROLE_UID_STORAGE_KEY = "zhange.arknights.roleUidByMember";
-
 export const RARITY_CN: Record<number, string> = {
   6: "六星",
   5: "五星",

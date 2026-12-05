@@ -9,14 +9,17 @@ const BIND_ROW_ICON_GAP = 8;
 export function BindStatusTitle({
   name,
   bound,
-  /** 已绑定时：false 表示凭证探测失败（失效） */
+  /** 已绑定时：false 表示凭证探测确认失效 */
   credentialOk,
+  /** 已绑定时：探测请求本身出错（网络/5xx），不应误报为凭证失效 */
+  probeError = false,
   leading,
   children,
 }: {
   name: string;
   bound: boolean;
   credentialOk?: boolean | null;
+  probeError?: boolean;
   leading?: ReactNode;
   children?: ReactNode;
 }) {
@@ -25,6 +28,8 @@ export function BindStatusTitle({
     statusTag = <Tag>未绑定</Tag>;
   } else if (credentialOk === false) {
     statusTag = <Tag color="error">凭证失效</Tag>;
+  } else if (probeError) {
+    statusTag = <Tag color="warning">探测异常</Tag>;
   } else {
     statusTag = <Tag color="success">已绑定</Tag>;
   }

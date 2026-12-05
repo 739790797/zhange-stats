@@ -9,9 +9,15 @@ venv/
 
 # Env / site config (runtime leftover .env ignored; templates in scripts/config.example)
 .env
-.env.production
+.env.*
+!.env.example
 /config/
 *.local
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+zhange-*.tar.gz
 
 # Node
 node_modules/
@@ -28,7 +34,6 @@ Thumbs.db
 /data/*
 !/data/README.md
 /var/*
-!/var/README.md
 /uploads/
 /static/
 /static.new/
@@ -42,6 +47,9 @@ backend/uploads/
 frontend/uploads/
 uploads/
 **/.secret_key
+**/.secret_key.*
+**/setup-token
+**/setup-token.*
 
 # Playwright MCP local dumps
 .playwright-mcp/

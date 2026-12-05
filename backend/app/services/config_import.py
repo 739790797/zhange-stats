@@ -25,9 +25,6 @@ _SECRET_KEYS = (
     "steam_api_key",
     "qq_app_key",
     "github_token",
-    "pelican_client_token",
-    "pelican_application_token",
-    "minecraft_rcon_password",
 )
 
 _APP_STR_KEYS = (
@@ -80,14 +77,6 @@ _IMPORT_GROUPS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("steam_api_key",),
         ("qq_app_id", "qq_app_key"),
         ("github_token",),
-        (
-            "pelican_base_url",
-            "pelican_client_token",
-            "pelican_application_token",
-            "pelican_server_uuid",
-        ),
-        ("minecraft_rcon_host", "minecraft_rcon_port", "minecraft_rcon_password"),
-        ("minecraft_public_host", "minecraft_public_port"),
     ),
     "auth": (
         ("access_token_expire_minutes",),

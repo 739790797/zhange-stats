@@ -47,7 +47,7 @@ def test_versioned_stats_only_publish_measured_percentages() -> None:
 def test_manual_run_reuses_queued_row_and_records_warning(monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:")
     JobRun.__table__.create(bind=engine)
-    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
     monkeypatch.setattr(job_run_progress, "SessionLocal", factory)
 
     db = factory()

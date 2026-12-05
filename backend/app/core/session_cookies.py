@@ -36,9 +36,14 @@ def csrf_tokens_match(cookie: str | None, header: str | None) -> bool:
 def request_is_https(request: Request) -> bool:
     if request.url.scheme == "https":
         return True
-    # 反代终结 TLS 时看首段 X-Forwarded-Proto；伪造成 https 只会让伪造者自己的 Cookie 存不下
-    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0]
-    return proto.strip().lower() == "https"
+    if not get_settings().TRUST_X_FORWARDED_FOR:
+        return False
+    # 受信反代把客户端侧协议追加在最右；左侧由客户端自填可伪造
+    headers = request.headers
+    getlist = getattr(headers, "getlist", None)
+    raw = getlist("x-forwarded-proto") if callable(getlist) else [headers.get("x-forwarded-proto")]
+    values = [part.strip().lower() for line in raw if line for part in str(line).split(",") if part.strip()]
+    return bool(values and values[-1] == "https")
 
 
 def cookie_secure(request: Request, *, setup_response: bool = False) -> bool:
@@ -91,6 +96,8 @@ def clear_session_cookies(response: Response, request: Request) -> None:
         httponly=False,
         samesite="lax",
     )
+    clear_qq_oauth_nonce_cookie(response, request)
+    clear_steam_openid_nonce_cookie(response, request)
 
 
 def _set_nonce_cookie(response: Response, request: Request, name: str, path: str, nonce: str, max_age: int) -> None:

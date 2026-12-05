@@ -107,4 +107,37 @@ describe("articleHotkeys", () => {
     expect(onFind).toHaveBeenCalledTimes(1);
     unbind();
   });
+
+  it("does not swallow native undo/redo/reload inside inputs", () => {
+    const onSave = vi.fn();
+    const unbind = bindArticleHotkeys({
+      getEditor: () => null,
+      onSave,
+      onFind: () => undefined,
+      onLink: () => undefined,
+    });
+    const input = document.createElement("input");
+    document.body.append(input);
+    for (const key of ["z", "y", "r"]) {
+      const evKey = new KeyboardEvent("keydown", {
+        key,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      input.dispatchEvent(evKey);
+      expect(evKey.defaultPrevented).toBe(false);
+    }
+    const saveEv = new KeyboardEvent("keydown", {
+      key: "s",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(saveEv);
+    expect(saveEv.defaultPrevented).toBe(true);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    input.remove();
+    unbind();
+  });
 });

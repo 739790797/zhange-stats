@@ -186,6 +186,22 @@ class Settings(BaseSettings):
         self._secret_key = value
 
 
+_OPTIONAL_BOOL_APP_JSON_ATTRS = frozenset({"ALLOW_IN_APP_UPDATE"})
+
+
+def _parse_app_json_bool(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
 def _apply_app_json(settings: Settings) -> None:
     data = read_json("app") or {}
     if not data:
@@ -218,12 +234,10 @@ def _apply_app_json(settings: Settings) -> None:
             continue
         value = data[json_key]
         current = getattr(settings, attr, None)
-        if isinstance(current, bool):
-            if isinstance(value, bool):
-                setattr(settings, attr, value)
-            else:
-                text = str(value).strip().lower()
-                setattr(settings, attr, text in ("1", "true", "yes", "on"))
+        if isinstance(current, bool) or attr in _OPTIONAL_BOOL_APP_JSON_ATTRS:
+            parsed = _parse_app_json_bool(value)
+            if parsed is not None:
+                setattr(settings, attr, parsed)
         elif isinstance(current, int) and not isinstance(current, bool):
             try:
                 setattr(settings, attr, int(value))

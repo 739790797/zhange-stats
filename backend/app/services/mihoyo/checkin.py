@@ -278,15 +278,15 @@ def run_exchange_for_member(
     biz = game_biz or target.game_biz
     uid = str(role_uid or "").strip()
     reg = str(region or "").strip()
-    if uid and not reg:
-        try:
-            for role in list_game_roles(working):
-                if role.role_uid == uid:
-                    reg = role.region
-                    biz = biz or role.game_biz
-                    break
-        except MihoyoApiError:
-            pass
+    if uid:
+        roles = list_game_roles(working)
+        matched = next((role for role in roles if role.role_uid == uid), None)
+        if matched is None:
+            raise MihoyoApiError("所选游戏角色不属于当前绑定的米游社账号")
+        if reg and matched.region and reg != matched.region:
+            raise MihoyoApiError("角色区服与当前绑定角色不匹配")
+        reg = matched.region or reg
+        biz = biz or matched.game_biz
     exchange_goods(
         working,
         goods_id=target.goods_id,
@@ -392,11 +392,7 @@ class MihoyoCheckinAdapter(CheckinAdapterBase):
         _ = (bind, checkin_date)
         return bool(
             community.status == "already"
-            and all(
-                r.status in ("already", "ok")
-                for r in results
-                if r.game_code != GAME_CODE and is_success_status(r.status)
-            )
+            and all(is_success_status(r.status) for r in results if r.game_code != GAME_CODE)
         )
 
 
@@ -487,19 +483,34 @@ def get_mihoyo_attendance_calendar_for_member(
     if bind is None:
         raise MihoyoApiError("尚未绑定米游社")
 
-    stored = _session_for_bind(db, bind)
-    working = stored.creds
-    try:
-        roles = [r for r in list_game_roles(working) if r.game_code == game_code]
-    except MihoyoApiError as exc:
-        raise MihoyoApiError(friendly_error_message(exc.message)) from exc
-    _store_creds(db, bind, stored)
-    db.commit()
+    stored: Any = None
+    target_uid = str(role_uid or "").strip()
+
+    def _load_live_roles() -> list[Any]:
+        nonlocal stored
+        if stored is None:
+            stored = _session_for_bind(db, bind)
+        try:
+            live = [r for r in list_game_roles(stored.creds) if r.game_code == game_code]
+        except MihoyoApiError as exc:
+            raise MihoyoApiError(friendly_error_message(exc.message)) from exc
+        _store_creds(db, bind, stored)
+        db.commit()
+        return live
+
+    roles: list[Any] | None = None
+    if not force:
+        from app.services.box_role_cache import mihoyo_attendance_roles_from_raws
+
+        cached_roles = mihoyo_attendance_roles_from_raws(db, member.id, game_code)
+        if cached_roles and (not target_uid or any(r.role_uid == target_uid for r in cached_roles)):
+            roles = cached_roles
+    if roles is None:
+        roles = _load_live_roles()
 
     if not roles:
         raise MihoyoApiError("未找到该游戏绑定角色")
 
-    target_uid = str(role_uid or "").strip()
     role = next((r for r in roles if r.role_uid == target_uid), None) if target_uid else roles[0]
     if role is None:
         raise MihoyoApiError("角色不在当前米游社绑定列表中")
@@ -530,7 +541,21 @@ def get_mihoyo_attendance_calendar_for_member(
         # 交还连接再打上游
         db.commit()
         try:
-            bundle = fetch_game_attendance_bundle(working, role)
+            if (
+                not str(getattr(role, "game_biz", "") or "").strip()
+                or not str(getattr(role, "region", "") or "").strip()
+            ):
+                live_roles = _load_live_roles()
+                if live_roles:
+                    roles = live_roles
+                    refreshed = next((r for r in roles if r.role_uid == role.role_uid), None)
+                    if refreshed is None:
+                        raise MihoyoApiError("角色不在当前米游社绑定列表中")
+                    role = refreshed
+            if stored is None:
+                stored = _session_for_bind(db, bind)
+                db.commit()
+            bundle = fetch_game_attendance_bundle(stored.creds, role)
             raw_json = json.dumps(bundle, ensure_ascii=False)
             note_raw_payload(
                 "mihoyo_attendance_raw",

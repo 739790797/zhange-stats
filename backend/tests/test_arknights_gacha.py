@@ -172,9 +172,9 @@ def gacha_client(monkeypatch):
         CheckinRolePref.__table__,
     ]
     Base.metadata.create_all(engine, tables=BaseTables)
-    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
     users = {}
-    with Session(engine) as db:
+    with Session(engine, autoflush=False) as db:
         for user_id, name in ((1, "alice"), (2, "bob")):
             user = User(id=user_id, username=name, display_name=name, password_hash="placeholder")
             db.add(user)

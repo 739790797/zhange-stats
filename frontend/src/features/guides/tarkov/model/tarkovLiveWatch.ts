@@ -15,39 +15,27 @@ import {
   type QuestLogSyncReview,
   type QuestProgressDelta,
 } from "@/features/guides/tarkov/model/tarkovTaskLogSync";
+import {
+  notifyTarkovTaskProgress,
+  sameIdLists,
+  TARKOV_TASK_PROGRESS_EVENT,
+  type TarkovTaskProgressDetail,
+} from "@/features/guides/tarkov/model/tarkovTaskProgressEvents";
 import { formatBeijing } from "@/shared/lib/time";
 
-export const TARKOV_LIVE_DIRS_EVENT = "zhange-tarkov-live-dirs";
-export const TARKOV_TASK_PROGRESS_EVENT = "zhange-tarkov-task-progress";
-
-export type TarkovTaskProgressDetail = {
-  mode: TarkovGameMode;
-  done: string[];
-  started: string[];
-  failed?: string[];
-  syncedAt?: string;
-  changed?: boolean;
-  /** 相对上一轮新完成的整任务 id；小步骤仍靠账号进度账 / 手勾，日志事件只有整任务。 */
-  completedIds?: string[];
-  /** 账号小步骤勾选；省略则监听方不要清空本地步骤。 */
-  objectives?: Array<{ task_id: string; objective_id: string }>;
-  /** user 手改；log 日志回放；hydrate 账号对账。日志不得挡住账号增量合并。 */
-  source?: "user" | "log" | "hydrate";
+export {
+  notifyTarkovTaskProgress,
+  sameIdLists,
+  TARKOV_TASK_PROGRESS_EVENT,
+  type TarkovTaskProgressDetail,
 };
+
+export const TARKOV_LIVE_DIRS_EVENT = "zhange-tarkov-live-dirs";
 
 export type LogPollCursor = {
   folder: string;
   fingerprint: string;
 };
-
-export function notifyTarkovTaskProgress(detail: TarkovTaskProgressDetail) {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent<TarkovTaskProgressDetail>(TARKOV_TASK_PROGRESS_EVENT, {
-      detail,
-    }),
-  );
-}
 
 export function formatPollClock(input: number | string | Date | null | undefined): string {
   if (input == null || input === "") return "—";
@@ -60,13 +48,6 @@ export function formatLiveWatchShotLine(at: number | string | Date | null | unde
 
 export function formatLiveWatchLogLine(at: number | string | Date | null | undefined): string {
   return `最近日志：${formatPollClock(at)}`;
-}
-
-export function sameIdLists(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false;
-  const a = [...left].sort();
-  const b = [...right].sort();
-  return a.every((id, index) => id === b[index]);
 }
 
 /** `next` 里多出来的 id，保序。 */

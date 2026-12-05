@@ -108,3 +108,11 @@ export function autosaveTitle(title: string): string {
 export function autosaveWriteStatus(current: string | null | undefined): "draft" | "published" {
   return current === "published" ? "published" : "draft";
 }
+
+export function manualSaveWriteStatus(
+  action: "save" | "publish",
+  current: string | null | undefined,
+): "draft" | "published" {
+  if (action === "publish") return "published";
+  return autosaveWriteStatus(current);
+}

@@ -5,7 +5,7 @@ import { fetchTarkovTaskDetail } from "@/features/guides/tarkov/api/guidesApi";
 import { TarkovItemsBreadcrumb } from "@/features/guides/tarkov/components/TarkovItemsBreadcrumb";
 import { TarkovTaskDetailPanel } from "@/features/guides/tarkov/components/TarkovTaskDetailPanel";
 import { TARKOV_HOME_PATH, TARKOV_TASKS_PATH } from "@/features/guides/tarkov/model/tarkovHomeNav";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import styles from "@/features/guides/tarkov/components/TarkovItemsPageShell.module.css";
 
 export default function TarkovTaskDetailPage() {

@@ -34,7 +34,7 @@ def _job_db(monkeypatch, tmp_path):
         connection.execute("PRAGMA foreign_keys=ON")
 
     Base.metadata.create_all(bind=engine, tables=[JobRun.__table__, JobRunLog.__table__])
-    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
     monkeypatch.setattr(job_run_logs, "SessionLocal", factory)
     monkeypatch.setattr(job_runner, "SessionLocal", factory)
     from app.services import job_run_progress
@@ -173,6 +173,20 @@ def test_job_run_logs_are_sanitized_capped_and_cursor_readable(monkeypatch, tmp_
         job_run_logs.sanitize_job_log_message('upstream response: {"data":"private"}')
         == "upstream response: [结构化上游响应已省略]"
     )
+    assert (
+        job_run_logs.sanitize_job_log_message('upstream {"a":1} trailing ok')
+        == "upstream [结构化上游响应已省略] trailing ok"
+    )
+    redacted = job_run_logs.sanitize_job_log_message(
+        "access_token=tok123 refresh_token=ref456 https://api.example/cb?client_secret=sec789 "
+        "mysql+pymysql://zhange:dbpass@127.0.0.1:3306/zhange"
+    )
+    assert "tok123" not in redacted
+    assert "ref456" not in redacted
+    assert "sec789" not in redacted
+    assert "dbpass" not in redacted
+    huge_malformed = "{" * 50_000
+    assert len(job_run_logs.sanitize_job_log_message(huge_malformed).encode("utf-8")) <= 4_096
     assert len(job_run_logs.sanitize_job_log_message("终" * 2_000).encode("utf-8")) <= 4_096
     engine.dispose()
 
@@ -194,7 +208,6 @@ def test_job_run_pruning_cascades_to_logs(monkeypatch, tmp_path) -> None:
     db.close()
     job_run_logs.append_job_run_logs(run_id, [job_run_logs.JobRunLogEvent("INFO", "sync", "old output")])
     monkeypatch.setattr(job_runs_prune, "prune_checkin_logs", lambda *_a, **_k: {})
-    monkeypatch.setattr(job_runs_prune, "maintain_perf_archive", lambda *_a, **_k: {})
     monkeypatch.setattr(job_runs_prune, "prune_rum_samples", lambda *_a, **_k: 0)
     monkeypatch.setattr(job_runs_prune, "prune_expired_auth_rows", lambda *_a, **_k: {})
 

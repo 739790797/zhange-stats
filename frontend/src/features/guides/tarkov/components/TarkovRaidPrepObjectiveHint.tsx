@@ -1,7 +1,7 @@
 import { Popover } from "antd";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useTarkovMapOverlayContainer } from "@/features/guides/tarkov/model/tarkovMapFullscreen";
+import { useTarkovMapOverlayContainer } from "@/features/guides/tarkov/components/mapViewer/tarkovMapFullscreenContext";
 import {
   formatRaidPrepAltMapsLead,
   formatRaidPrepKeyNeedLine,

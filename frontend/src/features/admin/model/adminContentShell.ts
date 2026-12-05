@@ -5,10 +5,6 @@ import { TAVERN_ADMIN_PATH, TAVERN_PATH } from "@/features/articles/model/tavern
 export type AdminContentShell = "form" | "wide" | "reading" | "flush";
 
 export function adminContentShell(pathname: string): AdminContentShell | null {
-  // Minecraft 页面已停用。
-  // if (pathname === "/guides/minecraft" || pathname.startsWith("/guides/minecraft/")) {
-  //   return "wide";
-  // }
   if (pathname === TAVERN_ADMIN_PATH || pathname.startsWith(`${TAVERN_ADMIN_PATH}/`)) {
     return "wide";
   }

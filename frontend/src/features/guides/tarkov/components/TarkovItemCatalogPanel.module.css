@@ -14,7 +14,7 @@
 .sidebar {
   position: sticky;
   top: 12px;
-  max-height: calc(100vh - 120px);
+  max-height: calc(100dvh - 120px);
   overflow: auto;
   padding: 0 12px 8px 0;
   border-right: 1px solid var(--hb-border, #3a3d30);

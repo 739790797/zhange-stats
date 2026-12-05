@@ -20,5 +20,5 @@ ignore = [
 ]
 
 [lint.per-file-ignores]
-"tests/**" = ["B011", "B017", "ASYNC"]
+"tests/**" = ["B011", "ASYNC"]
 "app/**/__init__.py" = ["F401"]

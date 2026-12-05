@@ -343,12 +343,20 @@ def _reachable_slots(
     installed: dict[str, str],
 ) -> list[wb.WbSlot]:
     out: list[wb.WbSlot] = []
+    visited_items: set[str] = set()
+    visited_slots: set[str] = set()
 
     def walk(item_id: str) -> None:
+        if item_id in visited_items:
+            return
+        visited_items.add(item_id)
         item = index.items.get(item_id)
         if not item:
             return
         for slot in item.slots:
+            if slot.id in visited_slots:
+                continue
+            visited_slots.add(slot.id)
             out.append(slot)
             child = installed.get(slot.id, "")
             if child:
@@ -358,7 +366,16 @@ def _reachable_slots(
     return out
 
 
-def _prune_slot(index: wb.WorkbenchIndex, installed: dict[str, str], slot_id: str) -> None:
+def _prune_slot(
+    index: wb.WorkbenchIndex,
+    installed: dict[str, str],
+    slot_id: str,
+    _visited: set[str] | None = None,
+) -> None:
+    seen = _visited if _visited is not None else set()
+    if slot_id in seen:
+        return
+    seen.add(slot_id)
     old = installed.pop(slot_id, None)
     if not old:
         return
@@ -366,7 +383,7 @@ def _prune_slot(index: wb.WorkbenchIndex, installed: dict[str, str], slot_id: st
     if not item:
         return
     for slot in item.slots:
-        _prune_slot(index, installed, slot.id)
+        _prune_slot(index, installed, slot.id, seen)
 
 
 def _slot_of_item(installed: dict[str, str], item_id: str) -> str:
@@ -546,75 +563,50 @@ def _score_state(
     )
 
 
-def solve_spec(
+def _place_required_category_group(
     index: wb.WorkbenchIndex,
     gun: wb.WbItem,
-    spec: dict[str, Any],
-    ammo_id: str | None = None,
-) -> dict[str, Any]:
-    ammo = wb.compatible_ammo_id(gun, ammo_id) or (gun.default_ammo_id or None)
-    installed = wb._pairs_map(wb.map_factory_pairs(index, gun.id))
-    for row in spec.get("required_items") or []:
-        ident = _named_id(row)
-        if not ident:
-            continue
-        if ident in set(_installed_ids(index, gun, installed)):
-            continue
-        nxt = _place_item(index, gun, installed, ident)
-        if nxt is None:
-            name = str(row.get("name") or ident)
-            return {
-                "status": "infeasible",
-                "reason": f"无法安装必装件 {name}",
-                "pairs": _pairs_list(installed),
-                "checklist": evaluate_build(index, gun, installed, spec, ammo),
-            }
-        installed = nxt
-    for group in spec.get("required_category_groups") or []:
-        ids = _group_ids(group)
-        if not ids:
-            continue
-        present_items = [index.items[iid] for iid in _installed_ids(index, gun, installed) if iid in index.items]
-        if any(_item_matches_group(item, ids) for item in present_items):
-            continue
-        options: list[tuple[float, float, str, str]] = []
-        for slot in _reachable_slots(index, gun, installed):
-            for item_id in slot.allowed_ids:
-                item = index.items.get(item_id)
-                if not item or not _item_matches_group(item, ids):
-                    continue
-                options.append((item.recoil_mod, -item.ergo, slot.id, item_id))
-        options.sort()
-        placed = False
-        for _rec, _ergo, slot_id, item_id in options:
-            nxt = _set_item(index, installed, slot_id, item_id)
-            if item_id in set(_installed_ids(index, gun, nxt)):
-                installed = nxt
-                placed = True
-                break
-        if not placed:
-            label = " / ".join(str(row.get("name") or row.get("id") or "") for row in group)
-            return {
-                "status": "infeasible",
-                "reason": f"无法安装类别 {label}".strip(),
-                "pairs": _pairs_list(installed),
-                "checklist": evaluate_build(index, gun, installed, spec, ammo),
-            }
+    installed: dict[str, str],
+    group: list[dict[str, Any]],
+) -> dict[str, str] | None:
+    ids = _group_ids(group)
+    if not ids:
+        return installed
+    present_items = [index.items[iid] for iid in _installed_ids(index, gun, installed) if iid in index.items]
+    if any(_item_matches_group(item, ids) for item in present_items):
+        return installed
+    options: list[tuple[float, float, str, str]] = []
+    for slot in _reachable_slots(index, gun, installed):
+        for item_id in slot.allowed_ids:
+            item = index.items.get(item_id)
+            if not item or not _item_matches_group(item, ids):
+                continue
+            options.append((item.recoil_mod, -item.ergo, slot.id, item_id))
+    options.sort()
+    for _rec, _ergo, slot_id, item_id in options:
+        nxt = _set_item(index, installed, slot_id, item_id)
+        if item_id in set(_installed_ids(index, gun, nxt)):
+            return nxt
+    return None
 
+
+def _search_best_build(
+    index: wb.WorkbenchIndex,
+    gun: wb.WbItem,
+    installed: dict[str, str],
+    spec: dict[str, Any],
+    ammo: str | None,
+) -> dict[str, str]:
     best = dict(installed)
     best_score = _score_state(index, gun, best, spec, ammo)
     for _ in range(_SEARCH_ITERS):
         improved = False
-        slots = _reachable_slots(index, gun, best)
-        for slot in slots:
+        for slot in _reachable_slots(index, gun, best):
             current = best.get(slot.id, "")
             candidates = _candidate_ids(slot, index)
             if current and current not in candidates:
                 candidates.insert(0, current)
-            if not slot.required:
-                trial_ids = [""] + candidates
-            else:
-                trial_ids = candidates
+            trial_ids = ([""] + candidates) if not slot.required else candidates
             for item_id in trial_ids:
                 if item_id == current:
                     continue
@@ -629,21 +621,60 @@ def solve_spec(
                 break
         if not improved:
             break
+    return best
 
+
+def _format_infeasible_reason(check: dict[str, Any]) -> str:
+    bits: list[str] = []
+    if check["missing_items"]:
+        bits.append("缺少必装件")
+    if check["missing_categories"]:
+        bits.append("缺少指定类别")
+    if check["unmet_constraints"]:
+        bits.append("属性未达标")
+    if check["conflicts"]:
+        bits.append("配件冲突")
+    return "、".join(bits) or "当前过滤下无解"
+
+
+def solve_spec(
+    index: wb.WorkbenchIndex,
+    gun: wb.WbItem,
+    spec: dict[str, Any],
+    ammo_id: str | None = None,
+) -> dict[str, Any]:
+    ammo = wb.compatible_ammo_id(gun, ammo_id) or (gun.default_ammo_id or None)
+    installed = wb._pairs_map(wb.map_factory_pairs(index, gun.id))
+    for row in spec.get("required_items") or []:
+        ident = _named_id(row)
+        if not ident or ident in set(_installed_ids(index, gun, installed)):
+            continue
+        nxt = _place_item(index, gun, installed, ident)
+        if nxt is None:
+            name = str(row.get("name") or ident)
+            return {
+                "status": "infeasible",
+                "reason": f"无法安装必装件 {name}",
+                "pairs": _pairs_list(installed),
+                "checklist": evaluate_build(index, gun, installed, spec, ammo),
+            }
+        installed = nxt
+    for group in spec.get("required_category_groups") or []:
+        nxt = _place_required_category_group(index, gun, installed, group)
+        if nxt is None:
+            label = " / ".join(str(row.get("name") or row.get("id") or "") for row in group)
+            return {
+                "status": "infeasible",
+                "reason": f"无法安装类别 {label}".strip(),
+                "pairs": _pairs_list(installed),
+                "checklist": evaluate_build(index, gun, installed, spec, ammo),
+            }
+        installed = nxt
+
+    best = _search_best_build(index, gun, installed, spec, ammo)
     check = evaluate_build(index, gun, best, spec, ammo)
     status = "optimal" if check["ok"] else "infeasible"
-    reason = ""
-    if not check["ok"]:
-        bits: list[str] = []
-        if check["missing_items"]:
-            bits.append("缺少必装件")
-        if check["missing_categories"]:
-            bits.append("缺少指定类别")
-        if check["unmet_constraints"]:
-            bits.append("属性未达标")
-        if check["conflicts"]:
-            bits.append("配件冲突")
-        reason = "、".join(bits) or "当前过滤下无解"
+    reason = "" if check["ok"] else _format_infeasible_reason(check)
     return {
         "status": status,
         "reason": reason,

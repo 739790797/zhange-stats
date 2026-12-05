@@ -26,7 +26,7 @@ from app.services.tarkov import raid_rooms as rooms
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def _user(db: Session, username: str, display: str) -> User:
@@ -1916,7 +1916,7 @@ def test_touch_member_commits_so_heartbeats_survive() -> None:
         poolclass=StaticPool,
     )
     Base.metadata.create_all(bind=engine)
-    maker = sessionmaker(bind=engine)
+    maker = sessionmaker(bind=engine, autoflush=False)
     writer = maker()
     reader = maker()
     try:
@@ -2139,3 +2139,40 @@ def test_run_in_room_tx_retries_deadlock_once() -> None:
     assert len(calls) == 2
     assert rooms._is_deadlock_error(OperationalError("x", {}, Exception(1213, "Deadlock")))
     assert rooms._is_deadlock_error(OperationalError("x", {}, Exception(1020, "Record has changed"))) is False
+
+
+def test_room_lock_pruning_never_evicts_in_use_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CR-022: 房间锁数量超过阈值时只清理 refs<=0 的空闲锁，绝不把正在持有的锁从注册表驱逐。"""
+    monkeypatch.setattr(rooms, "_ROOM_LOCKS_MAX", 2)
+    with rooms._ROOM_LOCKS_LOCK:
+        saved = dict(rooms._ROOM_LOCKS)
+        rooms._ROOM_LOCKS.clear()
+    try:
+        with rooms.room_lock("ab12cd34"):
+            with rooms.room_lock("ab12cd35"):
+                with rooms.room_lock("ab12cd36"):
+                    with rooms._ROOM_LOCKS_LOCK:
+                        # 3 个正在持有的锁都必须仍在注册表中，避免并发请求创建第二把锁实例
+                        assert {"ab12cd34", "ab12cd35", "ab12cd36"} <= set(rooms._ROOM_LOCKS)
+        # 全部释放后（refs 归零会被 _unref 清理），新锁进入时注册表不超过上限且保留当前持有的锁
+        with rooms.room_lock("ab12cd37"):
+            with rooms._ROOM_LOCKS_LOCK:
+                assert len(rooms._ROOM_LOCKS) <= 2
+                assert "ab12cd37" in rooms._ROOM_LOCKS
+    finally:
+        with rooms._ROOM_LOCKS_LOCK:
+            rooms._ROOM_LOCKS.clear()
+            rooms._ROOM_LOCKS.update(saved)
+
+
+def test_run_in_room_tx_normalizes_mixed_case_public_id() -> None:
+    """CR-022: 大小写混合的 public_id 必须落到同一规范化锁键，防止锁分裂。"""
+    db = _session()
+    seen_keys: list[str] = []
+
+    def probe() -> None:
+        held = rooms._held_room_keys()
+        seen_keys.extend(sorted(held))
+
+    rooms.run_in_room_tx(db, probe, key="  AB12CD34  ")
+    assert seen_keys == ["ab12cd34"]

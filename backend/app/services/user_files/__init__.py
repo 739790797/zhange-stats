@@ -1,4 +1,4 @@
-"""用户附件登记：落盘 + 流水号，不与管理端 file_manager 合并。"""
+"""用户附件登记：落盘 + 流水号。"""
 
 from app.services.user_files.store import (
     APPEND_NAMESPACES,

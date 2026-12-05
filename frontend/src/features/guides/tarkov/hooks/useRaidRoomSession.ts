@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   tarkovRaidRoomWsUrl,
@@ -24,7 +24,7 @@ import {
   type RaidRoomWsEvent,
 } from "@/features/guides/tarkov/model/tarkovRaidRooms";
 import { raidPrepMapsEquivalent } from "@/features/guides/tarkov/model/tarkovRaidPrep";
-import { useRaidRoomLiveStore } from "@/features/guides/tarkov/model/tarkovRaidRoomLiveStore";
+import { useRaidRoomLiveStore } from "@/features/guides/tarkov/providers/tarkovRaidRoomLiveStore";
 
 /** 房间 WS 帧：房间快照之外还夹带各人实时状态（相位 / 坐标 / 草图）。 */
 type RaidRoomSocketPayload = RaidRoomWsEvent<TarkovRaidRoomDetail> & {
@@ -113,10 +113,10 @@ export function useRaidRoomSession({
 
     const connect = () => {
       if (stopped) return;
+      let authenticated = false;
       ws = new WebSocket(tarkovRaidRoomWsUrl(publicId));
       wsRef.current = ws;
       ws.onopen = () => {
-        retry = 0;
         ws?.send(
           JSON.stringify({
             event: "auth",
@@ -131,13 +131,22 @@ export function useRaidRoomSession({
         } catch {
           return;
         }
+        if (payload.event === "snapshot") {
+          authenticated = true;
+          retry = 0;
+          setWsStopReason("");
+        }
         handleMessage(payload);
       };
       ws.onclose = (event) => {
+        const wasLive = authenticated;
+        authenticated = false;
         setWsLive(false);
         if (stopped) return;
-        void refetchRef.current();
         const reason = raidRoomWsCloseReason(event.code);
+        if (wasLive && event.code !== 4401 && event.code !== 4429) {
+          void refetchRef.current();
+        }
         if (reason) {
           setWsStopReason(reason);
           return;
@@ -259,25 +268,28 @@ export function useRaidRoomSession({
   }, [token, publicId, isMember, navigate, mapIdRef, setRoom]);
 
   /** 本机相位广播：同一相位（kind + 局号 + 时间戳 + 连接代次）只发一次。 */
-  const sendLogPhase = (phase: RaidRoomLogPhaseInput) => {
-    const ws = wsRef.current;
-    if (!isMember || !phase || !wsLive || !ws || ws.readyState !== WebSocket.OPEN) {
-      return;
-    }
-    const sig = raidRoomLogPhaseSig(phase, wsGen);
-    if (lastLogPhaseSigRef.current === sig) return;
-    lastLogPhaseSigRef.current = sig;
-    ws.send(
-      JSON.stringify({
-        event: "log_phase",
-        kind: phase.kind,
-        map_id: phase.mapId,
-        map_label: phase.mapLabel,
-        raid_id: phase.raidId,
-        at: phase.at,
-      }),
-    );
-  };
+  const sendLogPhase = useCallback(
+    (phase: RaidRoomLogPhaseInput) => {
+      const ws = wsRef.current;
+      if (!isMember || !phase || !wsLive || !ws || ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      const sig = raidRoomLogPhaseSig(phase, wsGen);
+      if (lastLogPhaseSigRef.current === sig) return;
+      lastLogPhaseSigRef.current = sig;
+      ws.send(
+        JSON.stringify({
+          event: "log_phase",
+          kind: phase.kind,
+          map_id: phase.mapId,
+          map_label: phase.mapLabel,
+          raid_id: phase.raidId,
+          at: phase.at,
+        }),
+      );
+    },
+    [isMember, wsGen, wsLive],
+  );
 
   return {
     wsRef,

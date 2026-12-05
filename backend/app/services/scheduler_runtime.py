@@ -28,8 +28,6 @@ from app.services.integrations_config import get_steam_api_key
 from app.services.job_runs_prune import prune_job_wrapper
 from app.services.job_run_progress import category_for_job
 from app.services.job_runner import scheduled_sync_job
-
-# from app.services.minecraft.presence import poll_job_wrapper as minecraft_presence_job
 from app.services.platform_features import JOB_FEATURE_IDS, is_feature_enabled
 from app.services.scheduler_config import (
     GACHA_SYNC_JOB_ID,
@@ -114,8 +112,6 @@ def resolve_job_callable(
         return wrap_scheduled_job(job_id, stronghold_sync_job_wrapper)
     if job_id == GACHA_SYNC_JOB_ID:
         return wrap_scheduled_job(job_id, partial(gacha_sync_job_wrapper, force=True))
-    # if job_id == "minecraft_presence":
-    #     return wrap_scheduled_job(job_id, minecraft_presence_job)
     if job_id in CHECKIN_MANUAL_HANDLERS:
         handler = CHECKIN_MANUAL_HANDLERS[job_id]
 
@@ -232,9 +228,6 @@ def register_scheduler_jobs(
             )
             started = True
 
-        # Minecraft 页面已停用：卸掉在线时长轮询，不再注册。
-        _remove_job(scheduler, "minecraft_presence")
-
         # 平台签到：功能开启时每分钟巡检（用户 auto_checkin + HH:MM）
         for job_id, func in CHECKIN_DUE_HANDLERS.items():
             if not _job_feature_allowed(db, job_id):
@@ -278,8 +271,6 @@ def register_scheduler_jobs(
                 misfire_grace_time=SYSTEM_CRON_MISFIRE_GRACE_SECONDS,
             )
             started = True
-
-        _remove_job(scheduler, "minecraft_rcon_perf")
 
         if started and not scheduler.running:
 

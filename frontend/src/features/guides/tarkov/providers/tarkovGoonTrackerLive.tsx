@@ -4,6 +4,8 @@ import { tarkovGoonsWsUrl, type TarkovGoonTracker } from "@/features/guides/tark
 import { useAuthStore } from "@/features/auth/model/authStore";
 import {
   TarkovGoonTrackerLiveContext,
+  goonWsCloseIsTerminal,
+  goonWsRetryDelayMs,
   goonsQueryKey,
 } from "@/features/guides/tarkov/providers/tarkovGoonTrackerLiveShared";
 
@@ -42,7 +44,6 @@ export function TarkovGoonTrackerProvider({ children }: { children: ReactNode })
       if (stopped) return;
       ws = new WebSocket(tarkovGoonsWsUrl());
       ws.onopen = () => {
-        retry = 0;
         ws?.send(JSON.stringify({ event: "auth" }));
       };
       ws.onmessage = (event) => {
@@ -54,6 +55,7 @@ export function TarkovGoonTrackerProvider({ children }: { children: ReactNode })
         }
         if (payload.event === "pong") return;
         if (payload.event === "goons" || payload.pvp || payload.pve) {
+          retry = 0;
           setLive(true);
           applyBundle(queryClient, payload);
           if (ws?.readyState === WebSocket.OPEN) {
@@ -61,11 +63,12 @@ export function TarkovGoonTrackerProvider({ children }: { children: ReactNode })
           }
         }
       };
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         setLive(false);
         if (stopped) return;
+        if (goonWsCloseIsTerminal(event.code)) return;
+        const wait = goonWsRetryDelayMs(retry);
         retry += 1;
-        const wait = Math.min(12_000, 800 * 2 ** Math.min(retry, 4));
         retryTimer = window.setTimeout(connect, wait);
       };
       ws.onerror = () => {

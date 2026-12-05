@@ -3,8 +3,10 @@
 **SPA fallback 不算契约。** `/{full_path:path}` 只在 `STATIC_DIR` 指向已存在的目录、
 且 `main` 已 import 之后才会注册。本机 `config/app.json` 的 `STATIC_DIR` 一般写着本地的
 `static/`（目录存在，哪怕空），CI 的 checkout 没有 `static/` —— 两边导出的 spec 会差出这条
-路由，`openapi-drift` 就会红。这里生成前先把 STATIC_DIR 收成空串，让本机与 CI 的产物一致。
+路由，`openapi-drift` 就会红。这里在生成前直接从 `app.router.routes` 摘掉 `/{full_path:path}`
+并清掉 `app.openapi_schema` 缓存，让本机与 CI 的产物一致。
 """
+
 from __future__ import annotations
 
 import json
@@ -19,9 +21,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.core.config import get_settings  # noqa: E402
 from app.main import app  # noqa: E402
 
-OUTPUT = (
-    BACKEND_ROOT.parent / "frontend" / "src" / "shared" / "api" / "generated" / "openapi.json"
-)
+OUTPUT = BACKEND_ROOT.parent / "frontend" / "src" / "shared" / "api" / "generated" / "openapi.json"
 
 
 def hide_spa_fallback() -> None:
@@ -45,8 +45,9 @@ def main() -> None:
     schema = app.openapi()
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text(
-        json.dumps(schema, ensure_ascii=False, indent=2) + "\n",
+        json.dumps(schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
+        newline="\n",
     )
     print(f"OpenAPI schema written to {OUTPUT}")
 

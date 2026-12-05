@@ -1,7 +1,7 @@
 /** 地图运行时句柄与 Leaflet 图层 pane：拆出的图层模块与组件共用。 */
 
 import type L from "leaflet";
-import type { TarkovMapCanvasMarkerLayer } from "@/features/guides/tarkov/model/tarkovMapCanvasMarkerLayer";
+import type { TarkovMapCanvasMarkerLayer } from "@/features/guides/tarkov/components/mapViewer/tarkovMapCanvasMarkerLayer";
 
 export type MapRuntime = {
   map: L.Map;

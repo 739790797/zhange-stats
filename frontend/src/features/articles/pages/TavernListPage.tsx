@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MessageOutlined } from "@ant-design/icons";
 import { Button, Input, Pagination, Popconfirm, Space, Spin, Tag, message } from "antd";
@@ -11,7 +11,6 @@ import {
   fetchMineArticles,
 } from "@/features/articles/api/articlesApi";
 import { FeatureUnavailableResult } from "@/shared/ui/FeatureUnavailableResult";
-import { ArticleVersionsModal } from "@/features/articles/components/ArticleVersionsModal";
 import styles from "@/features/articles/components/TavernHome.module.css";
 import { apiError, isApiForbidden } from "@/shared/api/apiError";
 import {
@@ -27,6 +26,12 @@ import {
 import { formatBeijing } from "@/shared/lib/time";
 import { useDocumentTitle } from "@/shared/hooks/documentTitle";
 import { useAuthStore } from "@/features/auth/model/authStore";
+
+const ArticleVersionsModal = lazy(() =>
+  import("@/features/articles/components/ArticleVersionsModal").then((m) => ({
+    default: m.ArticleVersionsModal,
+  })),
+);
 
 export default function TavernListPage() {
   const navigate = useNavigate();
@@ -178,11 +183,13 @@ export default function TavernListPage() {
                     版本
                   </Button>
                   {row.status === "published" ? (
-                    <Link to={tavernArticlePath(row.slug)}>
-                      <Button type="link" size="small">
-                        阅读
-                      </Button>
-                    </Link>
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => navigate(tavernArticlePath(row.slug))}
+                    >
+                      阅读
+                    </Button>
                   ) : null}
                   <Popconfirm
                     title="删除这篇文章？删除后无法恢复。"
@@ -324,12 +331,16 @@ export default function TavernListPage() {
           </div>
         </>
       )}
-      <ArticleVersionsModal
-        articleId={versionRow?.id ?? null}
-        title={versionRow?.title}
-        open={versionRow != null}
-        onClose={() => setVersionRow(null)}
-      />
+      {versionRow != null ? (
+        <Suspense fallback={null}>
+          <ArticleVersionsModal
+            articleId={versionRow.id}
+            title={versionRow.title}
+            open
+            onClose={() => setVersionRow(null)}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

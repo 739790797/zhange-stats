@@ -108,7 +108,7 @@ def env(request, monkeypatch, tmp_path):
     app.include_router(router)
     app.dependency_overrides[get_db] = session
 
-    with Session(engine) as db:
+    with Session(engine, autoflush=False) as db:
         for idx, name in enumerate(("甲", "乙", "丙", "观众", "重复绑定"), start=1):
             user = User(id=idx, username=f"user-{idx}", display_name=name, password_hash="placeholder")
             db.add(user)
@@ -440,7 +440,7 @@ def test_joint_scene_match_is_unique_and_keeps_both_perspectives(env, order):
     assert all("uid" not in v and "scene_id" not in v and "source_view_key" not in v for v in report["views"])
     assert env.request(4, "GET", f"/views/{report['views'][0]['id']}").status_code == 404
     assert env.get(1, f"/reports/{match['id']}")["my_record_id"] == report["views"][0]["id"]
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         assert db.scalar(select(func.count()).select_from(StrongholdMatch)) == 1
         assert db.scalar(select(func.count()).select_from(StrongholdRecord)) == 2
 
@@ -487,7 +487,7 @@ def test_legacy_id_backfills_and_aliases_without_losing_perspectives(env):
     env.persist(1, *A)
     old = env.get(4)["matches"][0]["id"]
     view = _ids(env, 1)[0]
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         orphan = db.get(StrongholdMatch, old)
         orphan.scene_key, orphan.source_key, orphan.version_id = None, "legacy-digest", None
         db.get(StrongholdRecord, view).version_id = None
@@ -534,7 +534,7 @@ def test_legacy_unscoped_match_is_reused_only_for_its_own_activity(env):
     env.rows.update({A: [_battle(A, "a")], B: [_battle(B, "b")], C: [_battle(C, "c", season="s2")]})
     env.persist(1, *A)
     (old,) = env.get(4)["matches"]
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         unscoped = sha256(b"scene:scene-a").hexdigest()
         match = db.get(StrongholdMatch, old["id"])
         match.source_key = match.scene_key = unscoped
@@ -543,7 +543,7 @@ def test_legacy_unscoped_match_is_reused_only_for_its_own_activity(env):
     assert env.persist(2, *B).new_matches == 0
     env.persist(3, *C)
     (view_id,) = _ids(env, 3)
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         view = db.get(StrongholdRecord, view_id)
         wrong_match = db.get(StrongholdMatch, view.match_id)
         view.match_id = old["id"]
@@ -600,7 +600,7 @@ def test_relink_keeps_newest_duplicate_and_both_public_links(env, legacy_is_newe
     env.persist(1, *A)
     (old_match,) = env.get(4)["matches"]
     (old_view,) = _ids(env, 1)
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         match = db.get(StrongholdMatch, old_match["id"])
         match.scene_key, match.source_key = None, "pre-scene-source-key"
         db.commit()
@@ -625,7 +625,7 @@ def test_unbind_replace_and_rebind_preserve_history_and_prevent_reinsert(env, mo
     first = env.persist(1, *A)
     old_diary = env.get(4)
     old_record = _ids(env, 1)
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         checkin.unbind_skland(db, db.get(Member, 1))
         assert db.get(SklandBind, 1) is None
     assert _ids(env, 1) == old_record
@@ -635,7 +635,7 @@ def test_unbind_replace_and_rebind_preserve_history_and_prevent_reinsert(env, mo
     monkeypatch.setattr(checkin, "list_roles", lambda *_: [_role(A)])
     monkeypatch.setattr(checkin, "after_bind", lambda *_: None)
     for token in ("rebound", "replaced"):
-        with Session(env.engine) as db:
+        with Session(env.engine, autoflush=False) as db:
             checkin.bind_skland(db, db.get(Member, 1), token)
         env.set_joined(1, A[1], True)
         assert env.get(1, "/me")["sync_status"][0]["state"] == "queued"
@@ -681,7 +681,7 @@ def test_diary_filters_apply_to_every_metric_and_use_beijing_end_date(env):
     env.rows[B] = [_battle(B, "joint-b", rounds=None, bonds=[_bond(layer=0, scope="unknown")], team_passed=False)]
     for member, role, expected in [(1, A, 3), (1, ALT_A, 1), (2, B, 1)]:
         assert env.persist(member, *role).new_records == expected
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         version = db.get(StrongholdVersion, ("s1", "V3_1"))
         version.catalog = {"bond": {"never": {"name": "未出现盟约"}}}
         db.commit()
@@ -968,7 +968,7 @@ def test_diary_strategy_counts_and_attributes_distinct_views_across_pages(env):
     env.rows[B] = [shared, _battle(B, "conflict", scene="conflict", strategy_id="frequent")]
     env.persist(5, *B)
     label = "游戏内策略名"
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         version = db.get(StrongholdVersion, ("s1", "V3_1"))
         version.catalog = {
             "game": {"strategy": {"frequent": {"name": label}, "unused": {"name": "未使用策略"}}},
@@ -1021,7 +1021,7 @@ def test_diary_covenants_include_version_catalog_and_distinguish_zero_from_missi
         ),
     ]
     env.persist(1, *A)
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         version = db.get(StrongholdVersion, ("s1", "V3_1"))
         version.catalog = {
             "bond": {"active": {"name": "版本盟约", "description": "版本盟约效果"}, "inactive": {"name": "未激活"}},
@@ -1142,7 +1142,7 @@ def test_report_groups_four_game_roles_by_channel_and_uid_without_exposing_uid(e
     other = env.get(4, f"/reports/{match['id']}")
     assert other["my_record_id"] is None and all(not view["is_own"] for view in other["views"])
 
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         db.get(User, 3).anonymized_at = now_naive()
         db.commit()
     visible = env.get(2, f"/reports/{match['id']}")["views"]
@@ -1220,7 +1220,7 @@ def test_unknown_mode_and_outcome_do_not_use_the_new_match_placeholder(env):
     assert env.request(4, "GET", "/community", params={"result": "unknown"}).status_code == 422
     assert env.get(1, "/me", params={"result": "unknown"})["records"][0]["completed"] is None
 
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         legacy = db.get(StrongholdMatch, match["id"])
         legacy.source_key = "pre-scene-source-key"
         legacy.scene_key = None
@@ -1235,7 +1235,7 @@ def test_anonymized_site_member_drops_out_of_history(env):
     env.rows[A] = [_battle(A, "solo", mode="single")]
     assert env.persist(1, *A).new_records == 1
     match = env.get(4)["matches"][0]
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         db.get(User, 1).anonymized_at = now_naive()
         db.commit()
     assert env.get(4)["total"] == 0
@@ -1256,14 +1256,14 @@ def test_latest_version_follows_opening_time_not_selected_date_or_matching_resul
         _battle(A, "newer-play", scene="newer-play", version="A_recent"),
     ]
     env.persist(1, *A)
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         future = stronghold_resources.ensure_version(db, "s1", "future")
         future.starts_at = datetime(2026, 11, 24)
         db.commit()
     fallback = env.get(4, params=params)
     assert fallback["selected_version_key"] == "s1:A_recent" and fallback["total"] == 1
 
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         db.get(StrongholdVersion, ("s1", "Z_older")).starts_at = datetime(2026, 11, 20)
         current = stronghold_resources.ensure_version(db, "s1", "A_open")
         current.starts_at = datetime(2026, 11, 22)
@@ -1365,7 +1365,7 @@ def test_old_reports_resolve_full_names_from_box_and_checkin_without_crossing_ro
     for member, pair in ((1, A), (1, ALT_A), (2, B), (5, B)):
         env.rows[pair] = [_battle(pair, f"role-{member}", bonds=[_bond(layer=10)])]
         env.persist(member, *pair)
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         db.add(
             ArknightsBoxSnapshot(
                 member_id=1,
@@ -1434,7 +1434,7 @@ def test_report_resolves_current_discovered_name_before_any_new_history_sync(env
         env.rows[pair] = [_battle(pair, str(member))]
         role_ids[member, pair] = env.persist(member, *pair).role_id
 
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         for member, pair, name, current in (
             (1, A, "官服博士#0197", True),
             (1, B, "渠道服博士#1259", True),
@@ -1705,7 +1705,7 @@ def test_game_catalog_enriches_only_the_matching_battle_version(env, monkeypatch
 
 def test_frozen_game_catalog_backfills_operators_without_replacing_snapshot(env):
     now = datetime(2026, 11, 24)
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         row = stronghold_resources.ensure_version(db, "s1", "archived")
         row.ends_at = now - timedelta(days=5)
         archived_effects = {"strategy": {"band": {"description": "历史效果"}}}
@@ -1722,7 +1722,7 @@ def test_frozen_game_catalog_backfills_operators_without_replacing_snapshot(env)
 
 def test_frozen_catalog_fills_missing_bond_affiliation_and_preserves_module_effects(env):
     now = datetime(2026, 11, 24)
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         row = stronghold_resources.ensure_version(db, "s1", "archived")
         row.ends_at = now - timedelta(days=1)
         row.catalog = {"game": {"bond": {"precise": {"description": "原始效果", "operators": None}}}}
@@ -1788,7 +1788,7 @@ def test_background_sync_handles_unarchived_versions_of_discarded_snapshots(env,
     assert (record["version_key"], record["pass_round"]) == ("s1:new", 18)
     own = next(row for row in env.get(1, "/me")["sync_status"] if row["uid"] == A[1])
     assert own["state"] == "idle"
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         assert db.get(StrongholdVersion, ("s1", "old")) is None
 
 
@@ -1847,7 +1847,7 @@ def test_rate_limit_stops_site_traffic_and_invalid_auth_pauses_binding(env, monk
     env.tick()
     env.tick()
     assert len(attempts) == 1
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         assert db.get(StrongholdSyncControl, 1).retry_until == now[0] + timedelta(minutes=10)
     now[0] += timedelta(minutes=10)
     monkeypatch.setattr(stronghold_source, "official_source", lambda *_, **__: StrongholdBatch([], False))
@@ -1924,7 +1924,7 @@ def test_scheduled_sync_records_upstream_requests_and_commits(env, task_history,
     resource_commit = next(i for i, text in enumerate(messages) if "版本资源同步已提交入库" in text)
     assert history_request < history_commit < resource_request < resource_commit
     assert "新对局=1 新战绩=1" in messages[history_commit]
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         assert db.scalar(select(func.count()).select_from(StrongholdRecord)) == 1
         version = db.get(StrongholdVersion, (activity, "v1"))
         assert version is not None and version.catalog
@@ -1967,7 +1967,7 @@ def test_manual_sync_uses_queued_run_and_does_not_log_rolled_back_writes(env, ta
 
     def run_child(job_id, run_id, *, on_finish):
         try:
-            with Session(env.engine) as db:
+            with Session(env.engine, autoflush=False) as db:
                 handler = resolve_sync_job_handler(job_id, db)
             assert execute_sync_job(job_id, handler, run_id=run_id, capture_logs=True) == (run_id, "warning")
         finally:
@@ -1986,7 +1986,7 @@ def test_manual_sync_uses_queued_run_and_does_not_log_rolled_back_writes(env, ta
     assert any("向森空岛发起请求 战绩 garrison/info" in text for text in messages)
     assert any("战绩同步失败" in text for text in messages)
     assert all("战绩已提交入库" not in text for text in messages)
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         assert db.scalar(select(func.count()).select_from(StrongholdRecord)) == 0
 
 
@@ -2003,7 +2003,7 @@ def test_missing_game_data_repo_uses_known_activity(env, monkeypatch):
     env.tick()
     env.tick()
     assert env.get(4)["coverage"]["matches"] == 1
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         assert db.get(StrongholdActivity, stronghold_source._ACTIVITY_ID) is not None
 
 
@@ -2069,7 +2069,7 @@ def test_history_uses_the_same_version_catalog_at_battle_start(env, monkeypatch,
     actual_bond = "official_bond"
     monkeypatch.setattr(stronghold, "now_naive", lambda: datetime(2026, 11, 24, 12))
 
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         row = ensure_version(db, "s1", "V3_1", {"startTime": "2026-11-01T16:00:00+08:00"})
         save_game_catalog(row, old, catalog_seen)
         for now, desc in [(catalog_seen, "旧战报说明"), (new_catalog_seen, "新战报说明")]:
@@ -2144,7 +2144,7 @@ def test_diary_effect_history_follows_the_date_range_and_preserves_range_totals(
     second = {"id": "bishop", "char_id": "char_second", "name": "乙干员"}
     third = {"id": "knight", "char_id": "char_third", "name": "丙干员"}
     unchanged_operator = {"id": "queen", "char_id": "char_queen"}
-    with Session(env.engine) as db:
+    with Session(env.engine, autoflush=False) as db:
         row = stronghold_resources.ensure_version(db, "s1", "range", {"startTime": opening.isoformat()})
         for time, description, operator in (
             (opening, "首版效果", first),

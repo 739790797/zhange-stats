@@ -19,20 +19,40 @@ CLOSE_ORIGIN_FORBIDDEN = 4403
 
 def _normalize_origin(value: str | None) -> str:
     text = (value or "").strip().rstrip("/")
-    if not text:
+    if not text or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in text):
         return ""
-    parsed = urlparse(text if "://" in text else f"http://{text}")
+    try:
+        parsed = urlparse(text if "://" in text else f"http://{text}")
+    except ValueError:
+        return ""
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return ""
-    return f"{parsed.scheme}://{parsed.netloc.lower()}"
+    if parsed.username is not None or parsed.password is not None:
+        return ""
+    try:
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return ""
+    if not hostname:
+        return ""
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    netloc = f"{host_part}:{port}" if port is not None else host_part
+    return f"{parsed.scheme}://{netloc.lower()}"
 
 
 def _request_hosts(websocket: WebSocket) -> set[str]:
     hosts: set[str] = set()
-    for name in ("host", "x-forwarded-host"):
-        raw = (websocket.headers.get(name) or "").split(",")[0].strip().lower()
-        if raw:
-            hosts.add(raw)
+    host = (websocket.headers.get("host") or "").strip().lower()
+    if host:
+        hosts.add(host)
+    if get_settings().TRUST_X_FORWARDED_FOR:
+        headers = websocket.headers
+        getlist = getattr(headers, "getlist", None)
+        raw = getlist("x-forwarded-host") if callable(getlist) else [headers.get("x-forwarded-host")]
+        values = [part.strip().lower() for line in raw if line for part in str(line).split(",") if part.strip()]
+        if values:
+            hosts.add(values[-1])
     return hosts
 
 

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
-import re
 import secrets
 import threading
 import time
@@ -17,87 +15,93 @@ from sqlalchemy import exists, func, or_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from app.core.security import hash_password, verify_password
+from app.core.security import hash_password
 from app.core.timeutil import now_naive, to_naive
 from app.models.tarkov import (
     TarkovRaidRoom,
     TarkovRaidRoomKeyBring,
-    TarkovRaidRoomObjectiveDone,
     TarkovRaidRoomMark,
     TarkovRaidRoomMember,
+    TarkovRaidRoomObjectiveDone,
     TarkovRaidRoomTaskClaim,
 )
 from app.models.user import User
-from app.services.tarkov.key_owns import list_owns_for_users
 from app.services.tarkov.game_mode import (
     current_game_mode,
     game_mode_scope,
     parse_game_mode,
 )
-from app.services.tarkov.tasks import MAP_SLUG_EQUIV_GROUPS
+from app.services.tarkov.key_owns import list_owns_for_users
+from app.services.tarkov.raid_rooms_marks import (
+    _mark_count as _mark_count,
+    add_mark as add_mark,
+    clear_marks as clear_marks,
+    move_text_mark as move_text_mark,
+    remove_mark as remove_mark,
+    undo_own_mark as undo_own_mark,
+)
+from app.services.tarkov.raid_rooms_parsing import (
+    JOIN_RATE_LIMIT as JOIN_RATE_LIMIT,
+    JOIN_RATE_WINDOW_SEC as JOIN_RATE_WINDOW_SEC,
+    LIVE_RAID_PHASE_KINDS as LIVE_RAID_PHASE_KINDS,
+    LOBBY_RATE_LIMIT as LOBBY_RATE_LIMIT,
+    LOBBY_RATE_WINDOW_SEC as LOBBY_RATE_WINDOW_SEC,
+    MARK_PIN as MARK_PIN,
+    MAX_MEMBERS,
+    MAX_ROOM_MARKS as MAX_ROOM_MARKS,
+    MAX_ROOM_TITLE_LEN,
+    MAX_STROKE_POINTS as MAX_STROKE_POINTS,
+    MAX_TEXT_LEN as MAX_TEXT_LEN,
+    MAX_TEXTS as MAX_TEXTS,
+    MAX_UNIQUE_KEYS,
+    MAX_UNIQUE_OBJECTIVES,
+    MAX_UNIQUE_TASKS,
+    MEMBER_IDLE_SECONDS,
+    MEMBER_TOUCH_MIN_INTERVAL_SEC,
+    PUBLIC_ID_LEN,
+    RESERVED_PUBLIC_IDS,
+    ROOM_GET_RATE_LIMIT as ROOM_GET_RATE_LIMIT,
+    ROOM_GET_RATE_WINDOW_SEC as ROOM_GET_RATE_WINDOW_SEC,
+    SLOT_PUBLIC_IDS as SLOT_PUBLIC_IDS,
+    VIEW_MAP_PHASE_KINDS,
+    RaidRoomError,
+    _assert_join_password,
+    _clean_create_visibility,
+    _clip_lobby_page,
+    _display_name,
+    _is_deadlock_error as _is_deadlock_error,
+    _is_record_changed_error as _is_record_changed_error,
+    _is_retryable_error,
+    _iso,
+    _item_id,
+    _load_started_ids,
+    _lobby_occupant,
+    _objective_id,
+    _room_password_set,
+    _serialize_room_preview,
+    _task_id,
+    _with_view_map,
+    active_started_ids,
+    build_raid_room_map_overlap,
+    clean_create_visibility as clean_create_visibility,
+    is_retryable_db_error as is_retryable_db_error,
+    is_slot_public_id,
+    join_rate_limit_keys as join_rate_limit_keys,
+    lobby_rate_limit_keys as lobby_rate_limit_keys,
+    normalize_public_id,
+    normalize_raid_id,
+    normalize_room_map_slug,
+    parse_draw_draft as parse_draw_draft,
+    parse_log_phase as parse_log_phase,
+    parse_player_fix as parse_player_fix,
+    room_display_title,
+    serialize_mark,
+    slot_index as slot_index,
+    slot_public_id as slot_public_id,
+    slot_title as slot_title,
+)
 
 logger = logging.getLogger(__name__)
-
-MARK_PIN = "pin"
-MARK_LINE = "line"
-MARK_STROKE = "stroke"
-MARK_TEXT = "text"
-
-SLOT_COUNT = 5
-SLOT_MODES = ("pvp", "pve")
-_SLOT_ID_RE = re.compile(r"^(?:pve-)?([1-5])$")
-_PUBLIC_ID_RE = re.compile(r"^(?:(?:pve-)?[1-5]|[a-z0-9]{8,16})$")
-RESERVED_PUBLIC_IDS = frozenset({"solo"})
-PUBLIC_ID_LEN = 8
-MAX_MEMBERS = 8
-MEMBER_IDLE_SECONDS = 2 * 60
-# WS 心跳最快 15s 一跳：同一个人别再按心跳频率写库，留足余量仍远小于空闲回收窗口。
-MEMBER_TOUCH_MIN_INTERVAL_SEC = 45.0
-# MariaDB 1020：本事务读过的行被别的事务改掉了，重读重试即可（不是并发冲突，也不是唯一键冲突）。
-_RECORD_CHANGED_ERRNO = 1020
-# MariaDB 1213：死锁，InnoDB 已回滚本事务，整笔重跑即可。
-_DEADLOCK_ERRNO = 1213
-MAX_ROOM_TITLE_LEN = 40
-MIN_ROOM_PASSWORD_LEN = 4
-MAX_ROOM_PASSWORD_LEN = 32
-LOBBY_PAGE_SIZE_DEFAULT = 10
-LOBBY_PAGE_SIZE_MAX = 50
-JOIN_RATE_LIMIT = 10
-JOIN_RATE_WINDOW_SEC = 600
-LOBBY_RATE_LIMIT = 40
-LOBBY_RATE_WINDOW_SEC = 60
-ROOM_GET_RATE_LIMIT = 60
-ROOM_GET_RATE_WINDOW_SEC = 60
-WRITE_RATE_LIMIT = 120
-WRITE_RATE_WINDOW_SEC = 60
-MAX_ROOM_MARKS = 600
-MAX_UNIQUE_TASKS = 40
-MAX_STARTED_TASKS = 400
-MAX_STARTED_DONE = 800
-OVERLAP_TASK_CAP = 80
-MAX_UNIQUE_KEYS = 80
-MAX_UNIQUE_OBJECTIVES = 200
-MAX_PINS = 80
-MAX_LINES = 80
-MAX_STROKES = 240
-MAX_TEXTS = 80
-MAX_TEXT_LEN = 40
-MAX_STROKE_POINTS = 160
-TASK_ID_MAX = 64
-FLOOR_MAX = 64
-COORD_MIN = -20000.0
-COORD_MAX = 20000.0
-LINE_MIN_LEN = 0.5
-STROKE_ROUND = 2
-_MAP_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
-
-
-class RaidRoomError(Exception):
-    def __init__(self, message: str, status_code: int = 400) -> None:
-        super().__init__(message)
-        self.message = message
-        self.status_code = status_code
-
 
 _T = TypeVar("_T")
 _EFFECTS_KEY = "tarkov_raid_room_effects"
@@ -177,11 +181,11 @@ def room_lock(public_id: str) -> _RoomLock:
 
 
 def _prune_room_locks_locked() -> None:
-    """只丢掉没人持有的空闲锁；持有中（refs > 1）的一律留着，否则临界区失效。"""
+    """只丢掉引用计数已归零（refs <= 0）的空闲条目；refs >= 1 表示正被持有或等待，绝不可驱逐。"""
     for key, (_lock, refs) in list(_ROOM_LOCKS.items()):
         if len(_ROOM_LOCKS) <= _ROOM_LOCKS_MAX:
             break
-        if refs <= 1:
+        if refs <= 0:
             _ROOM_LOCKS.pop(key, None)
 
 
@@ -194,14 +198,16 @@ def _effects(db: Session) -> dict[str, list[Any]]:
 
 
 def _queue_evict(db: Session, public_id: str, user_id: int) -> None:
-    pair = (str(public_id), int(user_id))
+    pid = normalize_public_id(str(public_id)) or str(public_id).strip().lower()
+    pair = (pid, int(user_id))
     evicts = _effects(db)["evict"]
     if pair not in evicts:
         evicts.append(pair)
 
 
 def _queue_close(db: Session, public_id: str, final_event: dict[str, Any] | None) -> None:
-    _effects(db)["close"].append((str(public_id), final_event))
+    pid = normalize_public_id(str(public_id)) or str(public_id).strip().lower()
+    _effects(db)["close"].append((pid, final_event))
 
 
 def take_room_effects(db: Session) -> dict[str, list[Any]]:
@@ -221,35 +227,6 @@ def apply_room_effects(effects: dict[str, list[Any]]) -> None:
         hub.evict(public_id, user_id)
     for public_id, final_event in effects.get("close") or []:
         hub.close_room(public_id, payload=final_event)
-
-
-def _errno_of(exc: Exception) -> int | None:
-    orig = getattr(exc, "orig", None)
-    args = getattr(orig, "args", None) or ()
-    if not args:
-        return None
-    try:
-        return int(args[0])
-    except (TypeError, ValueError):
-        return None
-
-
-def _is_record_changed_error(exc: Exception) -> bool:
-    """是否 MariaDB 1020：同一行被另一笔事务改过（Record has changed since last read）。
-
-    只按错误号判定，不认文案。这不是数据冲突而是「重读该行再重试即可」的瞬时错，
-    但默认会冒成裸 500（starlette 纯文本 Internal Server Error），用户只看到「服务暂时不可用」。
-    """
-    return _errno_of(exc) == _RECORD_CHANGED_ERRNO
-
-
-def _is_deadlock_error(exc: Exception) -> bool:
-    """是否 MariaDB 1213 死锁：InnoDB 已经整笔回滚本事务，重跑一次即可。"""
-    return _errno_of(exc) == _DEADLOCK_ERRNO
-
-
-def _is_retryable_error(exc: Exception) -> bool:
-    return _is_record_changed_error(exc) or _is_deadlock_error(exc)
 
 
 def run_in_room_tx(
@@ -279,7 +256,7 @@ def run_in_room_tx(
     """
     if snapshot_read:
         return fn()
-    names = {key or "create"}
+    names = {normalize_public_id(key) or "create"}
     for extra in extra_keys() if extra_keys is not None else ():
         normalized = normalize_public_id(str(extra or ""))
         if normalized:
@@ -298,7 +275,7 @@ class _MissingRoomLocks(Exception):
 
     def __init__(self, keys: Iterable[str]) -> None:
         super().__init__("missing room locks")
-        self.keys = {str(key) for key in keys}
+        self.keys = {normalize_public_id(str(key)) or "create" for key in keys}
 
 
 def _require_room_locks(*public_ids: str) -> None:
@@ -364,145 +341,6 @@ def snapshot_seq(public_id: str) -> int:
     return hub.current_seq(public_id)
 
 
-def normalize_room_map_slug(raw: str) -> str:
-    """与联机大厅页短 id 对齐（streets / lab / night-factory 等）。"""
-    key = (raw or "").strip().lower()
-    if not key:
-        return ""
-    for group in MAP_SLUG_EQUIV_GROUPS:
-        if key in group:
-            return group[0]
-    if _MAP_SLUG_RE.fullmatch(key):
-        return key
-    return ""
-
-
-def slot_public_id(slot: int, game_mode: str = "pvp") -> str:
-    n = int(slot)
-    if n < 1 or n > SLOT_COUNT:
-        return ""
-    if parse_game_mode(game_mode) == "pve":
-        return f"pve-{n}"
-    return str(n)
-
-
-def slot_index(public_id: str) -> int:
-    matched = _SLOT_ID_RE.fullmatch((public_id or "").strip().lower())
-    return int(matched.group(1)) if matched else 0
-
-
-SLOT_PUBLIC_IDS = tuple(slot_public_id(n, mode) for mode in SLOT_MODES for n in range(1, SLOT_COUNT + 1))
-
-
-def is_slot_public_id(public_id: str) -> bool:
-    return (public_id or "").strip().lower() in SLOT_PUBLIC_IDS
-
-
-def normalize_public_id(raw: str) -> str:
-    key = (raw or "").strip().lower()
-    if not key or key in RESERVED_PUBLIC_IDS:
-        return ""
-    return key if _PUBLIC_ID_RE.fullmatch(key) else ""
-
-
-def join_rate_limit_keys(ip: str, user_id: int, public_id: str) -> tuple[str, str]:
-    pid = normalize_public_id(public_id) or (public_id or "").strip().lower() or "invalid"
-    return (
-        f"tarkov-raid-join:ip:{ip}:{pid}",
-        f"tarkov-raid-join:uid:{int(user_id)}:{pid}",
-    )
-
-
-def lobby_rate_limit_keys(ip: str, user_id: int) -> tuple[str, str]:
-    return (
-        f"tarkov-raid-lobby:ip:{ip}",
-        f"tarkov-raid-lobby:uid:{int(user_id)}",
-    )
-
-
-def room_display_title(room: TarkovRaidRoom) -> str:
-    title = (room.title or "").strip()
-    if title:
-        return title
-    if is_slot_public_id(room.public_id):
-        return slot_title(slot_index(room.public_id))
-    return "房间"
-
-
-def _room_password_set(room: TarkovRaidRoom) -> bool:
-    return bool((room.password_hash or "").strip())
-
-
-def _is_public_lobby_room(room: TarkovRaidRoom) -> bool:
-    return bool(room.listed) and not _room_password_set(room)
-
-
-def _clip_lobby_page(page: int | None, page_size: int | None) -> tuple[int, int]:
-    p = 1 if page is None else int(page)
-    if p < 1:
-        p = 1
-    size = LOBBY_PAGE_SIZE_DEFAULT if page_size is None else int(page_size)
-    if size < 1:
-        size = 1
-    if size > LOBBY_PAGE_SIZE_MAX:
-        size = LOBBY_PAGE_SIZE_MAX
-    return p, size
-
-
-def _clean_create_visibility(listed: bool, password: str | None) -> tuple[bool, str]:
-    raw = (password or "").strip()
-    if listed:
-        if raw:
-            raise RaidRoomError("公开房间不能设密码", 400)
-        return True, ""
-    if raw and len(raw) < MIN_ROOM_PASSWORD_LEN:
-        raise RaidRoomError(f"密码至少 {MIN_ROOM_PASSWORD_LEN} 个字符", 400)
-    if len(raw) > MAX_ROOM_PASSWORD_LEN:
-        raise RaidRoomError(f"密码最多 {MAX_ROOM_PASSWORD_LEN} 个字符", 400)
-    return False, raw
-
-
-def clean_create_visibility(listed: bool, password: str | None) -> tuple[bool, str]:
-    """建房时确定公开 / 私密并校验口令长度（供路由在事务外先算密码哈希）。"""
-    return _clean_create_visibility(listed, password)
-
-
-def _assert_join_password(room: TarkovRaidRoom, password: str | None) -> None:
-    hashed = (room.password_hash or "").strip()
-    if not hashed:
-        return
-    plain = (password or "").strip()
-    if not plain:
-        raise RaidRoomError("需要房间密码", 403)
-    try:
-        ok = verify_password(plain, hashed)
-    except Exception:  # noqa: BLE001
-        ok = False
-    if not ok:
-        raise RaidRoomError("房间密码错误", 403)
-
-
-def slot_title(slot: int) -> str:
-    return f"{slot}号房"
-
-
-def _iso(dt: datetime | None) -> str | None:
-    if dt is None:
-        return None
-    return to_naive(dt).isoformat(timespec="seconds")
-
-
-def _load_started_ids(row: TarkovRaidRoomMember) -> tuple[bool, list[str]]:
-    uploaded = row.task_progress_at is not None
-    raw_text = getattr(row, "started_task_ids_json", None) or "[]"
-    try:
-        parsed = json.loads(raw_text)
-    except (TypeError, json.JSONDecodeError):
-        parsed = []
-    ids = _task_id_list(parsed if isinstance(parsed, list) else [], cap=MAX_STARTED_TASKS)
-    return uploaded, ids
-
-
 def _overlap_payload(
     db: Session,
     room: TarkovRaidRoom,
@@ -549,297 +387,6 @@ def _overlap_payload(
         )
     overlap = build_raid_room_map_overlap(overlap_input, catalogs, map_order) if map_order else []
     return progress, overlap
-
-
-def _display_name(user: User) -> str:
-    name = (user.display_name or "").strip()
-    return name or user.username
-
-
-def _task_id(raw: str) -> str:
-    text = (raw or "").strip()
-    if not text or len(text) > TASK_ID_MAX:
-        raise RaidRoomError("任务无效")
-    return text
-
-
-def _task_id_list(raw: list[str] | None, *, cap: int) -> list[str]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for item in raw or []:
-        tid = str(item or "").strip()
-        if not tid or len(tid) > TASK_ID_MAX or tid in seen:
-            continue
-        seen.add(tid)
-        out.append(tid)
-        if len(out) >= cap:
-            break
-    return out
-
-
-def active_started_ids(
-    started_ids: list[str] | None,
-    done_ids: list[str] | None,
-) -> list[str]:
-    """进行中去掉已完成，保序。"""
-    done = set(_task_id_list(done_ids, cap=MAX_STARTED_DONE))
-    return [tid for tid in _task_id_list(started_ids, cap=MAX_STARTED_TASKS) if tid not in done]
-
-
-def catalog_task_meta(raw: Any, tid: str) -> tuple[str, str]:
-    """目录项：旧格式是任务名，新格式是 {name, trader_slug}。"""
-    if isinstance(raw, dict):
-        name = str(raw.get("name") or "").strip() or tid
-        trader = str(raw.get("trader_slug") or "").strip()
-        return name, trader
-    text = str(raw or "").strip()
-    return (text or tid), ""
-
-
-def build_raid_room_map_overlap(
-    occupants: list[dict[str, Any]],
-    catalogs: dict[str, dict[str, Any]],
-    map_order: list[str],
-) -> list[dict[str, Any]]:
-    """按图汇总各人进行中任务数。occupants: user_id / uploaded / started_ids。"""
-    occupant_count = len(occupants)
-    rows: list[dict[str, Any]] = []
-    order_index = {slug: i for i, slug in enumerate(map_order)}
-    for slug in map_order:
-        names = catalogs.get(slug) or {}
-        catalog_ids = set(names)
-        cells: list[dict[str, Any]] = []
-        task_users: dict[str, list[int]] = {}
-        with_tasks = 0
-        synced = 0
-        for occ in occupants:
-            uid = int(occ.get("user_id") or 0)
-            uploaded = bool(occ.get("uploaded"))
-            if uploaded:
-                synced += 1
-            started = _task_id_list(occ.get("started_ids"), cap=MAX_STARTED_TASKS)
-            hit = [tid for tid in started if tid in catalog_ids] if uploaded else []
-            if uploaded and hit:
-                with_tasks += 1
-            cells.append(
-                {
-                    "user_id": uid,
-                    "count": len(hit),
-                    "uploaded": uploaded,
-                }
-            )
-            if uploaded:
-                for tid in hit:
-                    task_users.setdefault(tid, []).append(uid)
-        ranked = sorted(
-            task_users.items(),
-            key=lambda item: (
-                catalog_task_meta(names.get(item[0]), item[0])[0],
-                item[0],
-            ),
-        )
-        tasks_out = []
-        for tid, uids in ranked[:OVERLAP_TASK_CAP]:
-            name, trader_slug = catalog_task_meta(names.get(tid), tid)
-            tasks_out.append(
-                {
-                    "id": tid,
-                    "name": name,
-                    "trader_slug": trader_slug,
-                    "user_ids": uids,
-                }
-            )
-        rows.append(
-            {
-                "map_slug": slug,
-                "with_tasks_count": with_tasks,
-                "synced_count": synced,
-                "occupant_count": occupant_count,
-                "cells": cells,
-                "tasks": tasks_out,
-            }
-        )
-    rows.sort(
-        key=lambda row: (
-            -int(row["with_tasks_count"]),
-            -sum(int(cell["count"]) for cell in row["cells"]),
-            order_index.get(str(row["map_slug"]), 99),
-            str(row["map_slug"]),
-        )
-    )
-    return rows
-
-
-def _item_id(raw: str) -> str:
-    text = (raw or "").strip()
-    if not text or len(text) > TASK_ID_MAX:
-        raise RaidRoomError("钥匙无效")
-    return text
-
-
-def _objective_id(raw: str) -> str:
-    text = (raw or "").strip()
-    if not text or len(text) > TASK_ID_MAX:
-        raise RaidRoomError("目标无效")
-    return text
-
-
-def _floor(raw: str | None) -> str:
-    text = (raw or "").strip()
-    if len(text) > FLOOR_MAX:
-        raise RaidRoomError("楼层无效")
-    return text
-
-
-def _coord(value: Any, name: str) -> float:
-    try:
-        number = float(value)
-    except (TypeError, ValueError) as exc:
-        raise RaidRoomError(f"{name} 无效") from exc
-    if not math.isfinite(number) or number < COORD_MIN or number > COORD_MAX:
-        raise RaidRoomError(f"{name} 无效")
-    return number
-
-
-def _round_coord(value: float) -> float:
-    return round(value, STROKE_ROUND)
-
-
-_MARK_LABEL_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
-
-
-def normalize_mark_label(raw: Any) -> str:
-    if raw is None:
-        raw = ""
-    if not isinstance(raw, str):
-        raise RaidRoomError("文字无效")
-    text = _MARK_LABEL_CTRL_RE.sub(" ", raw)
-    text = re.sub(r"\s+", " ", text).strip()
-    if not text:
-        raise RaidRoomError("文字不能为空")
-    if len(text) > MAX_TEXT_LEN:
-        raise RaidRoomError("文字过长")
-    return text
-
-
-def normalize_stroke_points(raw: Any) -> list[list[float]]:
-    if not isinstance(raw, list) or not raw:
-        raise RaidRoomError("笔画无效")
-    if len(raw) > MAX_STROKE_POINTS:
-        raise RaidRoomError("笔画点过多", 409)
-    points: list[list[float]] = []
-    for item in raw:
-        if not isinstance(item, (list, tuple)) or len(item) < 2:
-            raise RaidRoomError("笔画无效")
-        points.append([_round_coord(_coord(item[0], "x")), _round_coord(_coord(item[1], "z"))])
-    return points
-
-
-def parse_draw_draft(payload: dict[str, Any]) -> dict[str, Any] | None:
-    """校验实时涂鸦草稿；空 points 表示抬笔。无效输入返回 None。"""
-    try:
-        floor = _floor(str(payload.get("floor") or ""))
-    except RaidRoomError:
-        return None
-    raw_points = payload.get("points")
-    if raw_points is None or raw_points == []:
-        return {"floor": floor, "points": []}
-    try:
-        return {"floor": floor, "points": normalize_stroke_points(raw_points)}
-    except RaidRoomError:
-        return None
-
-
-PLAYER_FIX_NAME_MAX = 200
-
-
-def parse_player_fix(payload: dict[str, Any]) -> dict[str, Any] | None:
-    """校验截图坐标广播；只传数字，不传图片。无效输入返回 None。"""
-    try:
-        x = _round_coord(_coord(payload.get("x"), "x"))
-        y = _round_coord(_coord(payload.get("y"), "y"))
-        z = _round_coord(_coord(payload.get("z"), "z"))
-    except RaidRoomError:
-        return None
-    yaw_raw = payload.get("yaw")
-    yaw: float | None
-    if yaw_raw is None or yaw_raw == "":
-        yaw = None
-    else:
-        try:
-            yaw_num = float(yaw_raw)
-        except (TypeError, ValueError):
-            return None
-        if not math.isfinite(yaw_num):
-            return None
-        yaw = round(yaw_num, STROKE_ROUND)
-    map_id = normalize_room_map_slug(str(payload.get("map_id") or ""))
-    if not map_id:
-        return None
-    file_name = str(payload.get("file_name") or "").strip().replace("\n", " ")
-    if len(file_name) > PLAYER_FIX_NAME_MAX:
-        file_name = file_name[:PLAYER_FIX_NAME_MAX]
-    return {
-        "x": x,
-        "y": y,
-        "z": z,
-        "yaw": yaw,
-        "map_id": map_id,
-        "file_name": file_name,
-    }
-
-
-LOG_PHASE_KINDS = frozenset(
-    {
-        "map_loading",
-        "matching",
-        "match_found",
-        "raid_starting",
-        "raid_started",
-        "matching_aborted",
-        "raid_exited",
-    }
-)
-LOG_PHASE_KIND_MAX = 32
-LOG_PHASE_AT_MAX = 32
-LOG_PHASE_RAID_ID_MAX = 16
-LOG_PHASE_MAP_LABEL_MAX = 32
-
-
-LIVE_RAID_PHASE_KINDS = frozenset({"match_found", "raid_starting", "raid_started"})
-VIEW_MAP_PHASE_KINDS = frozenset(
-    {
-        "map_loading",
-        "matching",
-        "match_found",
-        "raid_starting",
-        "raid_started",
-    }
-)
-
-
-def normalize_raid_id(raw: Any) -> str:
-    return str(raw or "").strip().upper()[:LOG_PHASE_RAID_ID_MAX]
-
-
-def parse_log_phase(payload: dict[str, Any]) -> dict[str, Any] | None:
-    """校验本机日志相位广播。无效 kind 返回 None。"""
-    kind = str(payload.get("kind") or "").strip()
-    if kind not in LOG_PHASE_KINDS or len(kind) > LOG_PHASE_KIND_MAX:
-        return None
-    raid_id = str(payload.get("raid_id") or "").strip().upper()[:LOG_PHASE_RAID_ID_MAX]
-    at = str(payload.get("at") or "").strip()[:LOG_PHASE_AT_MAX]
-    map_id = normalize_room_map_slug(str(payload.get("map_id") or ""))
-    map_label = str(payload.get("map_label") or "").strip().replace("\n", " ")
-    if len(map_label) > LOG_PHASE_MAP_LABEL_MAX:
-        map_label = map_label[:LOG_PHASE_MAP_LABEL_MAX]
-    return {
-        "kind": kind,
-        "map_id": map_id,
-        "map_label": map_label,
-        "raid_id": raid_id,
-        "at": at,
-    }
 
 
 def allocate_public_id(db: Session) -> str:
@@ -1166,73 +713,6 @@ def _user_names(db: Session, user_ids: set[int], fallback: dict[int, str]) -> di
     return names
 
 
-def serialize_mark(row: TarkovRaidRoomMark, author_name: str) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "id": row.id,
-        "kind": row.kind,
-        "map_slug": row.map_slug or "",
-        "floor": row.floor or "",
-        "x": row.x,
-        "z": row.z,
-        "author_user_id": row.author_user_id,
-        "author_display_name": author_name,
-        "created_at": _iso(row.created_at),
-        "label": row.label or "",
-    }
-    if row.kind == MARK_LINE:
-        payload["x2"] = row.x2
-        payload["z2"] = row.z2
-    if row.kind == MARK_STROKE:
-        payload["x2"] = row.x2
-        payload["z2"] = row.z2
-        payload["points"] = row.points_json or [[row.x, row.z]]
-    return payload
-
-
-def _serialize_room_preview(
-    room: TarkovRaidRoom,
-    *,
-    member_count: int,
-    is_host: bool,
-) -> dict[str, Any]:
-    """非成员可读字段：标题 / 模式 / 人数 / 是否要密码。不含地图、查看图、棋盘与人员名单。"""
-    return {
-        "public_id": room.public_id,
-        "title": room_display_title(room),
-        "map_slug": "",
-        "view_maps": [],
-        "game_mode": parse_game_mode(room.game_mode or "pvp"),
-        "listed": bool(room.listed),
-        "has_password": _room_password_set(room),
-        "host_user_id": None,
-        "host_display_name": "",
-        "created_at": _iso(room.created_at),
-        "member_count": int(member_count),
-        "max_members": MAX_MEMBERS,
-        "is_host": bool(is_host),
-        "is_member": False,
-        "can_edit": False,
-        "occupants": [],
-        "members": [],
-        "claims": [],
-        "key_brings": [],
-        "key_owns": [],
-        "objective_dones": [],
-        "marks": [],
-        "task_progress": [],
-        "map_overlap": [],
-    }
-
-
-def _with_view_map(rows: list[dict[str, Any]], user_id: int, map_slug: str) -> list[dict[str, Any]]:
-    """把某人的查看图换成新值后重排；payload 与 hub 自己返回的形状一致。"""
-    out = [row for row in rows if int(row["user_id"]) != int(user_id)]
-    if map_slug:
-        out.append({"user_id": int(user_id), "map_slug": str(map_slug)})
-    out.sort(key=lambda row: int(row["user_id"]))
-    return out
-
-
 def serialize_room(
     db: Session,
     room: TarkovRaidRoom,
@@ -1404,35 +884,6 @@ def serialize_room(
         "marks": [serialize_mark(row, names.get(row.author_user_id) or f"用户{row.author_user_id}") for row in marks],
         "task_progress": progress,
         "map_overlap": map_overlap,
-    }
-
-
-_LOBBY_RAID = frozenset({"match_found", "raid_starting", "raid_started"})
-_LOBBY_MATCHING = frozenset({"map_loading", "matching"})
-
-
-def _lobby_occupant(
-    row: TarkovRaidRoomMember,
-    *,
-    host_id: int | None,
-    online: bool,
-    phase: dict[str, Any] | None,
-    view_map: str,
-) -> dict[str, Any]:
-    kind = str((phase or {}).get("kind") or "")
-    phase_map = str((phase or {}).get("map_id") or "")
-    if kind in _LOBBY_RAID or kind in _LOBBY_MATCHING:
-        shown = phase_map or view_map
-    else:
-        shown = view_map
-    return {
-        "user_id": row.user_id,
-        "display_name": row.display_name,
-        "is_host": row.user_id == host_id,
-        "online": online,
-        "joined_at": _iso(row.joined_at),
-        "map_slug": shown,
-        "phase_kind": kind,
     }
 
 
@@ -1749,15 +1200,21 @@ def prune_idle_rooms(
     if not room_ids:
         return
     online_map = online_by_public_id or {}
-    rows = db.query(TarkovRaidRoom).filter(TarkovRaidRoom.id.in_(room_ids)).all()
-    for row in rows:
-        with room_lock(row.public_id):
-            _prune_room_members(
-                db,
-                row,
-                stamp=stamp,
-                online_user_ids=online_map.get(row.public_id),
-            )
+    # 只取标量 (id, public_id)，避免循环内 commit 过期 ORM 对象并在锁外并发删除时抛 ObjectDeletedError。
+    targets = [
+        (int(rid), str(pid))
+        for rid, pid in (
+            db.query(TarkovRaidRoom.id, TarkovRaidRoom.public_id).filter(TarkovRaidRoom.id.in_(room_ids)).all()
+        )
+    ]
+    for room_id, pid in targets:
+        _prune_room_by_id(
+            db,
+            room_id,
+            pid,
+            stamp=stamp,
+            online_user_ids=online_map.get(pid),
+        )
 
 
 def list_live_rooms(
@@ -1910,6 +1367,28 @@ def room_prune_due(*, now: float | None = None) -> bool:
         return True
 
 
+def _publish_idle_prune_leave(
+    public_id: str,
+    removed: list[int],
+    snapshot: dict[str, Any],
+) -> None:
+    from app.services.tarkov.raid_room_hub import hub
+
+    pid = normalize_public_id(public_id) or str(public_id).strip().lower()
+    hub.publish(
+        pid,
+        {
+            "event": "member_leave",
+            "snapshot": snapshot,
+            "user_id": int(removed[-1]),
+            "user_ids": [int(uid) for uid in removed],
+            "reason": "idle",
+            "online_user_ids": list(hub.online_user_ids(pid)),
+            "online_clients": hub.online_clients(pid),
+        },
+    )
+
+
 def _prune_room_members(
     db: Session,
     room: TarkovRaidRoom,
@@ -1918,6 +1397,7 @@ def _prune_room_members(
     online_user_ids: set[int] | None,
 ) -> None:
     """回收过期座位；回收不到东西时不写库，读路径才能保持只读。"""
+    pid = str(room.public_id)
     removed = prune_stale_members(
         db,
         room,
@@ -1927,8 +1407,47 @@ def _prune_room_members(
     if not removed:
         discard_room_effects(db)
         return
+    snapshot = serialize_room(db, room, viewer=None, online_user_ids=online_user_ids) if _room_alive(db, room) else None
     db.commit()
     apply_room_effects(take_room_effects(db))
+    if snapshot is not None:
+        _publish_idle_prune_leave(pid, removed, snapshot)
+
+
+def _prune_room_by_id(
+    db: Session,
+    room_id: int,
+    public_id: str,
+    *,
+    stamp: datetime,
+    online_user_ids: set[int] | None,
+) -> None:
+    """按房间锁内重读行并回收过期座位；处理并发删除与 MariaDB 1020/1213 瞬时写冲突。"""
+    pid = normalize_public_id(public_id) or str(public_id).strip().lower()
+    with room_lock(pid):
+        for attempt in range(2):
+            room = db.query(TarkovRaidRoom).filter(TarkovRaidRoom.id == room_id).first()
+            if room is None:
+                discard_room_effects(db)
+                return
+            try:
+                _prune_room_members(
+                    db,
+                    room,
+                    stamp=stamp,
+                    online_user_ids=online_user_ids,
+                )
+                return
+            except OperationalError as exc:
+                db.rollback()
+                discard_room_effects(db)
+                if attempt or not _is_retryable_error(exc):
+                    logger.warning("prune_idle_rooms skipped room=%s after db conflict", pid, exc_info=True)
+                    return
+            except Exception:
+                db.rollback()
+                discard_room_effects(db)
+                raise
 
 
 def get_room(
@@ -1946,15 +1465,20 @@ def get_room(
     """
     stamp = to_naive(now or now_naive())
     room = _get_room(db, public_id)
+    room_id = int(room.id)
+    room_pid = str(room.public_id)
     if prune:
-        with room_lock(room.public_id):
-            _prune_room_members(
-                db,
-                room,
-                stamp=stamp,
-                online_user_ids=online_user_ids,
-            )
-    if not _room_alive(db, room):
+        _prune_room_by_id(
+            db,
+            room_id,
+            room_pid,
+            stamp=stamp,
+            online_user_ids=online_user_ids,
+        )
+        room = db.query(TarkovRaidRoom).filter(TarkovRaidRoom.id == room_id).first()
+        if room is None:
+            raise RaidRoomError("房间不存在", 404)
+    elif not _room_alive(db, room):
         raise RaidRoomError("房间不存在", 404)
     if user is None:
         return _serialize_room_preview(
@@ -2561,204 +2085,3 @@ def unmark_objective_done(
         db.flush()
         removed = True
     return serialize_room(db, room, viewer=user), removed
-
-
-def _mark_count(db: Session, room_id: int, kind: str, map_slug: str) -> int:
-    return int(
-        db.query(func.count())
-        .select_from(TarkovRaidRoomMark)
-        .filter(
-            TarkovRaidRoomMark.room_id == room_id,
-            TarkovRaidRoomMark.kind == kind,
-            TarkovRaidRoomMark.map_slug == map_slug,
-        )
-        .scalar()
-        or 0
-    )
-
-
-def add_mark(
-    db: Session,
-    public_id: str,
-    user: User,
-    *,
-    kind: str,
-    floor: str | None,
-    x: Any,
-    z: Any,
-    x2: Any = None,
-    z2: Any = None,
-    points: Any = None,
-    label: str | None = None,
-    now: datetime | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    stamp = to_naive(now or now_naive())
-    room = _get_room(db, public_id)
-    _require_active_member(db, room, user, now=now)
-    slug = _require_view_map(room.public_id, user.id)
-    mark_kind = (kind or "").strip().lower()
-    if mark_kind not in {MARK_PIN, MARK_LINE, MARK_STROKE, MARK_TEXT}:
-        raise RaidRoomError("记号类型无效")
-    if mark_kind == MARK_PIN and _mark_count(db, room.id, MARK_PIN, slug) >= MAX_PINS:
-        raise RaidRoomError("钉点已满", 409)
-    if mark_kind == MARK_LINE and _mark_count(db, room.id, MARK_LINE, slug) >= MAX_LINES:
-        raise RaidRoomError("直线已满", 409)
-    if mark_kind == MARK_STROKE and _mark_count(db, room.id, MARK_STROKE, slug) >= MAX_STROKES:
-        raise RaidRoomError("笔画已满", 409)
-    if mark_kind == MARK_TEXT and _mark_count(db, room.id, MARK_TEXT, slug) >= MAX_TEXTS:
-        raise RaidRoomError("文字已满", 409)
-    if (
-        db.query(func.count()).select_from(TarkovRaidRoomMark).filter(TarkovRaidRoomMark.room_id == room.id).scalar()
-        or 0
-    ) >= MAX_ROOM_MARKS:
-        # 分图上限之外再加整房总量，否则每换一张图都能把画板堆满，快照随地图数膨胀。
-        raise RaidRoomError("本房记号已满", 409)
-    text = normalize_mark_label(label) if mark_kind == MARK_TEXT else ""
-    start_x = _coord(x, "x")
-    start_z = _coord(z, "z")
-    end_x = end_z = None
-    points_json: list[list[float]] | None = None
-    if mark_kind == MARK_LINE:
-        end_x = _coord(x2, "x2")
-        end_z = _coord(z2, "z2")
-        if math.hypot(end_x - start_x, end_z - start_z) < LINE_MIN_LEN:
-            raise RaidRoomError("直线太短")
-    elif mark_kind == MARK_STROKE:
-        raw_points = points if isinstance(points, list) and points else [[start_x, start_z]]
-        points_json = normalize_stroke_points(raw_points)
-        start_x, start_z = points_json[0]
-        if len(points_json) > 1:
-            end_x, end_z = points_json[-1]
-    row = TarkovRaidRoomMark(
-        room_id=room.id,
-        author_user_id=user.id,
-        kind=mark_kind,
-        map_slug=slug,
-        floor=_floor(floor),
-        x=start_x,
-        z=start_z,
-        x2=end_x,
-        z2=end_z,
-        points_json=points_json,
-        label=text,
-        created_at=stamp,
-    )
-    db.add(row)
-    db.flush()
-    snapshot = serialize_room(db, room, viewer=user)
-    mark = next((item for item in snapshot["marks"] if item["id"] == row.id), None)
-    if mark is None:
-        mark = serialize_mark(row, _display_name(user))
-    return snapshot, mark
-
-
-def move_text_mark(
-    db: Session,
-    public_id: str,
-    user: User,
-    mark_id: int,
-    *,
-    x: Any,
-    z: Any,
-    now: datetime | None = None,
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    room = _get_room(db, public_id)
-    _require_active_member(db, room, user, now=now)
-    slug = _require_view_map(room.public_id, user.id)
-    row = (
-        db.query(TarkovRaidRoomMark)
-        .filter(TarkovRaidRoomMark.id == mark_id, TarkovRaidRoomMark.room_id == room.id)
-        .first()
-    )
-    if row is None or (row.map_slug or "") != slug:
-        return serialize_room(db, room, viewer=user), None
-    if row.kind != MARK_TEXT:
-        raise RaidRoomError("只能移动文字")
-    if row.author_user_id != user.id and room.host_user_id != user.id:
-        # 和删除同一条规则：只能动自己的记号，房主可以动全房的。
-        raise RaidRoomError("只能移动自己的记号", 403)
-    row.x = _coord(x, "x")
-    row.z = _coord(z, "z")
-    db.flush()
-    snapshot = serialize_room(db, room, viewer=user)
-    mark = next((item for item in snapshot["marks"] if item["id"] == row.id), None)
-    if mark is None:
-        mark = serialize_mark(row, _display_name(user))
-    return snapshot, mark
-
-
-def remove_mark(
-    db: Session,
-    public_id: str,
-    user: User,
-    mark_id: int,
-    *,
-    now: datetime | None = None,
-) -> tuple[dict[str, Any], bool]:
-    room = _get_room(db, public_id)
-    _require_active_member(db, room, user, now=now)
-    slug = _require_view_map(room.public_id, user.id)
-    row = (
-        db.query(TarkovRaidRoomMark)
-        .filter(TarkovRaidRoomMark.id == mark_id, TarkovRaidRoomMark.room_id == room.id)
-        .first()
-    )
-    if row is None or (row.map_slug or "") != slug:
-        return serialize_room(db, room, viewer=user), False
-    if row.author_user_id != user.id and room.host_user_id != user.id:
-        raise RaidRoomError("只能删除自己的记号", 403)
-    db.delete(row)
-    db.flush()
-    return serialize_room(db, room, viewer=user), True
-
-
-def undo_own_mark(
-    db: Session,
-    public_id: str,
-    user: User,
-    *,
-    now: datetime | None = None,
-) -> tuple[dict[str, Any], int | None]:
-    room = _get_room(db, public_id)
-    _require_active_member(db, room, user, now=now)
-    slug = _require_view_map(room.public_id, user.id)
-    row = (
-        db.query(TarkovRaidRoomMark)
-        .filter(
-            TarkovRaidRoomMark.room_id == room.id,
-            TarkovRaidRoomMark.author_user_id == user.id,
-            TarkovRaidRoomMark.map_slug == slug,
-        )
-        .order_by(TarkovRaidRoomMark.created_at.desc(), TarkovRaidRoomMark.id.desc())
-        .first()
-    )
-    if row is None:
-        return serialize_room(db, room, viewer=user), None
-    mark_id = row.id
-    db.delete(row)
-    db.flush()
-    return serialize_room(db, room, viewer=user), mark_id
-
-
-def clear_marks(
-    db: Session,
-    public_id: str,
-    user: User,
-    *,
-    now: datetime | None = None,
-) -> dict[str, Any]:
-    room = _get_room(db, public_id)
-    _require_active_member(db, room, user, now=now)
-    slug = _require_view_map(room.public_id, user.id)
-    if room.host_user_id != user.id:
-        raise RaidRoomError("只有房主可以清板", 403)
-    (
-        db.query(TarkovRaidRoomMark)
-        .filter(
-            TarkovRaidRoomMark.room_id == room.id,
-            TarkovRaidRoomMark.map_slug == slug,
-        )
-        .delete(synchronize_session=False)
-    )
-    db.flush()
-    return serialize_room(db, room, viewer=user)

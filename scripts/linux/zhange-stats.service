@@ -15,7 +15,7 @@ Environment=UPLOAD_DIR=__REPO_ROOT__/data/uploads
 # 进程环境变量优先于 config/app.json：这里定死 production，管理端「运行环境」改 APP_ENV 对本单元不生效。
 # 要覆盖（APP_ENV、UVICORN_HOST/PORT、FORWARDED_ALLOW_IPS 等）写 config/systemd.env（KEY=VALUE 每行一个），再 restart。
 Environment=APP_ENV=production
-Environment=UVICORN_HOST=0.0.0.0
+Environment=UVICORN_HOST=127.0.0.1
 Environment=UVICORN_PORT=8000
 # 只信任本机反代给的 X-Forwarded-For / X-Forwarded-Proto；反代在别的机器上时在 systemd.env 改成它的地址。
 Environment=FORWARDED_ALLOW_IPS=127.0.0.1
@@ -32,6 +32,15 @@ RestartSec=3
 # 管理端一键更新：进程内落盘后 os.execv 同 PID 换码（AstrBot 式；无需 systemctl 权限）。
 TimeoutStopSec=30
 NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=__REPO_ROOT__
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
 UMask=0027
 LimitNOFILE=65536
 

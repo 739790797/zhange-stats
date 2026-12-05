@@ -213,6 +213,9 @@ def test_tarkov_svg_route_reads_local_clone_and_maps_errors(tmp_path: Path, monk
 
     response = tarkov_map_svg("custom.svg")
     assert Path(response.path) == svg
+    assert "sandbox" in response.headers.get("content-security-policy", "")
+    assert "default-src 'none'" in response.headers.get("content-security-policy", "")
+    assert response.headers.get("x-content-type-options") == "nosniff"
     with pytest.raises(HTTPException) as missing:
         tarkov_map_svg("missing.svg")
     assert missing.value.status_code == 404

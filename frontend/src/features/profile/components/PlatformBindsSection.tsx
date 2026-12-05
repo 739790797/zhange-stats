@@ -112,38 +112,38 @@ export function PlatformBindsSection({
   const kujiequRoles = useRoleMembershipPicker("kujiequ");
   const mihoyoRoles = useRoleMembershipPicker("mihoyo");
 
-  // 本人个人中心：探测已绑定平台凭证（与签到页共用 queryKey）
+  // 本人个人中心：仅探测凭证（include_roles=false），使用独立 probe 子键避免覆写签到页完整角色缓存
   const probeSelf = !isAdminEdit;
   const sklandStatusQuery = useQuery({
-    queryKey: ["skland-status"],
+    queryKey: ["skland-status", "probe"],
     queryFn: () => fetchSklandStatus(false, true),
     enabled: probeSelf && showSkland && sklandBound,
     staleTime: 60_000,
     retry: false,
   });
   const taygedoStatusQuery = useQuery({
-    queryKey: ["taygedo-status"],
+    queryKey: ["taygedo-status", "probe"],
     queryFn: () => fetchTaygedoStatus(false, true),
     enabled: probeSelf && showTaygedo && taygedoBound,
     staleTime: 60_000,
     retry: false,
   });
   const exiliumStatusQuery = useQuery({
-    queryKey: ["exilium-status"],
+    queryKey: ["exilium-status", "probe"],
     queryFn: () => fetchExiliumStatus(false, true),
     enabled: probeSelf && showExilium && exiliumBound,
     staleTime: 60_000,
     retry: false,
   });
   const kujiequStatusQuery = useQuery({
-    queryKey: ["kujiequ-status"],
+    queryKey: ["kujiequ-status", "probe"],
     queryFn: () => fetchKujiequStatus(false, true),
     enabled: probeSelf && showKujiequ && kujiequBound,
     staleTime: 60_000,
     retry: false,
   });
   const mihoyoStatusQuery = useQuery({
-    queryKey: ["mihoyo-status"],
+    queryKey: ["mihoyo-status", "probe"],
     queryFn: () => fetchMihoyoStatus(false, true),
     enabled: probeSelf && showMihoyo && mihoyoBound,
     staleTime: 60_000,
@@ -152,39 +152,38 @@ export function PlatformBindsSection({
 
   const sklandCredOk = !sklandBound
     ? undefined
-    : sklandStatusQuery.isError
-      ? false
-      : sklandStatusQuery.data
-        ? sklandStatusQuery.data.token_ok !== false
-        : null;
+    : sklandStatusQuery.data
+      ? sklandStatusQuery.data.token_ok !== false
+      : null;
+  const sklandProbeError = sklandBound && sklandStatusQuery.isError && !sklandStatusQuery.data;
+
   const taygedoCredOk = !taygedoBound
     ? undefined
-    : taygedoStatusQuery.isError
-      ? false
-      : taygedoStatusQuery.data
-        ? taygedoStatusQuery.data.token_ok !== false
-        : null;
+    : taygedoStatusQuery.data
+      ? taygedoStatusQuery.data.token_ok !== false
+      : null;
+  const taygedoProbeError = taygedoBound && taygedoStatusQuery.isError && !taygedoStatusQuery.data;
+
   const exiliumCredOk = !exiliumBound
     ? undefined
-    : exiliumStatusQuery.isError
-      ? false
-      : exiliumStatusQuery.data
-        ? exiliumStatusQuery.data.token_ok !== false
-        : null;
+    : exiliumStatusQuery.data
+      ? exiliumStatusQuery.data.token_ok !== false
+      : null;
+  const exiliumProbeError = exiliumBound && exiliumStatusQuery.isError && !exiliumStatusQuery.data;
+
   const kujiequCredOk = !kujiequBound
     ? undefined
-    : kujiequStatusQuery.isError
-      ? false
-      : kujiequStatusQuery.data
-        ? kujiequStatusQuery.data.token_ok !== false
-        : null;
+    : kujiequStatusQuery.data
+      ? kujiequStatusQuery.data.token_ok !== false
+      : null;
+  const kujiequProbeError = kujiequBound && kujiequStatusQuery.isError && !kujiequStatusQuery.data;
+
   const mihoyoCredOk = !mihoyoBound
     ? undefined
-    : mihoyoStatusQuery.isError
-      ? false
-      : mihoyoStatusQuery.data
-        ? mihoyoStatusQuery.data.token_ok !== false
-        : null;
+    : mihoyoStatusQuery.data
+      ? mihoyoStatusQuery.data.token_ok !== false
+      : null;
+  const mihoyoProbeError = mihoyoBound && mihoyoStatusQuery.isError && !mihoyoStatusQuery.data;
 
   return (
     <>
@@ -219,6 +218,7 @@ export function PlatformBindsSection({
             icon="skland"
             bound={sklandBound}
             credentialOk={sklandCredOk}
+            probeError={sklandProbeError}
             errMsg={errMsg}
             unbindConfirmTitle="确认解除森空岛绑定？"
             unbindPending={unbindSklandPending}
@@ -234,6 +234,7 @@ export function PlatformBindsSection({
             icon="taygedo"
             bound={taygedoBound}
             credentialOk={taygedoCredOk}
+            probeError={taygedoProbeError}
             errMsg={errMsg}
             borderTop
             unbindConfirmTitle="确认解除塔吉多绑定？"
@@ -250,6 +251,7 @@ export function PlatformBindsSection({
             icon="kujiequ"
             bound={kujiequBound}
             credentialOk={kujiequCredOk}
+            probeError={kujiequProbeError}
             errMsg={errMsg}
             borderTop
             unbindConfirmTitle="确认解除库街区绑定？"
@@ -266,6 +268,7 @@ export function PlatformBindsSection({
             icon="mihoyo"
             bound={mihoyoBound}
             credentialOk={mihoyoCredOk}
+            probeError={mihoyoProbeError}
             errMsg={errMsg}
             borderTop
             unbindConfirmTitle="确认解除米游社绑定？"
@@ -282,6 +285,7 @@ export function PlatformBindsSection({
             icon="exilium"
             bound={exiliumBound}
             credentialOk={exiliumCredOk}
+            probeError={exiliumProbeError}
             errMsg={errMsg}
             borderTop
             unbindConfirmTitle="确认解除追放绑定？"

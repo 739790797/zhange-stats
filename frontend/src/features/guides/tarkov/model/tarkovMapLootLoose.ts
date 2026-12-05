@@ -1,5 +1,6 @@
 /** 对齐 tarkov.dev map/index.jsx：散落物按物品 handbookCategories 分子图层。 */
 
+import { escapeHtml } from "@/shared/lib/escapeHtml";
 import { handbookCategoryIconUrl, inventoryThumbUrl } from "./tarkovItemImages";
 import { TARKOV_HANDBOOK_ROOTS } from "./tarkovItemTypes";
 import { tarkovLooseLootIconUrl, uniqueKinds, type TarkovMapKindFlags } from "./tarkovMapMarkers";
@@ -90,7 +91,9 @@ export type TarkovMapLootLooseLike = {
 
 export function lootLooseKindLabel(kind: string): string {
   const key = (kind || "").trim();
-  return HANDBOOK_LABEL_BY_ID[key] || "其他";
+  return Object.prototype.hasOwnProperty.call(HANDBOOK_LABEL_BY_ID, key)
+    ? HANDBOOK_LABEL_BY_ID[key]
+    : "其他";
 }
 
 export function lootLooseKindFromItem(item: TarkovMapLootLooseItemLike): string {
@@ -121,7 +124,7 @@ export function lootLooseKindsPresent(rows: ReadonlyArray<TarkovMapLootLooseLike
 }
 
 export function isLootLooseKindOn(flags: TarkovMapKindFlags, kind: string): boolean {
-  return flags[kind] === true;
+  return Object.prototype.hasOwnProperty.call(flags, kind) && flags[kind] === true;
 }
 
 export function lootLooseRowVisible(
@@ -136,14 +139,6 @@ export function lootLooseMarkerIconUrl(row: TarkovMapLootLooseLike): string {
   const kinds = lootLooseKindsOfRow(row);
   if (kinds.length === 1) return tarkovLooseLootKindIconUrl(kinds[0]);
   return tarkovLooseLootIconUrl();
-}
-
-function escapeTipHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 function lootLooseItemLabel(item: TarkovMapLootLooseItemLike): string {
@@ -168,7 +163,7 @@ function lootLooseItemChipHtml(
   const label = lootLooseItemLabel(item) || "散落物";
   const short = (item.short_name || "").trim();
   const src = lootLooseItemIconSrc(item);
-  const alt = escapeTipHtml(label);
+  const alt = escapeHtml(label);
   const count = Number(item.count || 1);
   const id = (item.id || "").trim();
   const types = lootLooseItemTypesAttr(item.types);
@@ -180,22 +175,22 @@ function lootLooseItemChipHtml(
   const cardNameClass = classes.cardName || "";
   const cardMetaClass = classes.cardMeta || "";
   const attrs = id
-    ? ` ${TARKOV_LOOT_ITEM_ATTR}="${escapeTipHtml(id)}" ${TARKOV_LOOT_TYPES_ATTR}="${escapeTipHtml(types)}"`
+    ? ` ${TARKOV_LOOT_ITEM_ATTR}="${escapeHtml(id)}" ${TARKOV_LOOT_TYPES_ATTR}="${escapeHtml(types)}"`
     : "";
   const countBadge =
     count > 1 && countClass
-      ? `<span class="${countClass}">×${escapeTipHtml(String(count))}</span>`
+      ? `<span class="${countClass}">×${escapeHtml(String(count))}</span>`
       : count > 1
-        ? `<span>×${escapeTipHtml(String(count))}</span>`
+        ? `<span>×${escapeHtml(String(count))}</span>`
         : "";
   const metaBits = [
-    short && short !== label ? escapeTipHtml(short) : "",
-    count > 1 ? `×${escapeTipHtml(String(count))}` : "",
+    short && short !== label ? escapeHtml(short) : "",
+    count > 1 ? `×${escapeHtml(String(count))}` : "",
   ].filter(Boolean);
   const meta = metaBits.length
     ? `<span class="${cardMetaClass}">${metaBits.join(" · ")}</span>`
     : "";
-  return `<span class="${itemClass}" data-tarkov-loot-chip="1"${attrs} tabindex="0"><img class="${classes.icon}" src="${escapeTipHtml(src)}" alt="${alt}" width="32" height="32"/>${countBadge}<span class="${cardClass}" role="tooltip"><img class="${cardIconClass}" src="${escapeTipHtml(src)}" alt="" width="48" height="48"/><span class="${cardBodyClass}"><strong class="${cardNameClass}">${alt}</strong>${meta}</span></span></span>`;
+  return `<span class="${itemClass}" data-tarkov-loot-chip="1"${attrs} tabindex="0"><img class="${classes.icon}" src="${escapeHtml(src)}" alt="${alt}" width="32" height="32"/>${countBadge}<span class="${cardClass}" role="tooltip"><img class="${cardIconClass}" src="${escapeHtml(src)}" alt="" width="48" height="48"/><span class="${cardBodyClass}"><strong class="${cardNameClass}">${alt}</strong>${meta}</span></span></span>`;
 }
 
 export function tarkovLootLooseTooltipHtml(

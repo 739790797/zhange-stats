@@ -55,6 +55,13 @@ def test_encrypt_is_idempotent_and_plaintext_passthrough() -> None:
     assert decrypt_secret("") == ""
     assert decrypt_secret("plain-legacy") == "plain-legacy"
 
+    # 明文恰好以 enc:v1: 开头但并非有效密文时，仍应加密并可完整还原
+    tricky = "enc:v1:not-a-real-fernet-token"
+    encrypted_tricky = encrypt_secret(tricky)
+    assert encrypted_tricky != tricky
+    assert encrypted_tricky.startswith("enc:v1:")
+    assert decrypt_secret(encrypted_tricky) == tricky
+
 
 def test_wrong_key_returns_empty_and_warns_once(_fixed_secret, caplog) -> None:
     stored = encrypt_secret("super-secret-value")

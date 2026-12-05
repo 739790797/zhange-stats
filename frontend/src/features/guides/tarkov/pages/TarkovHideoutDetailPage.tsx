@@ -5,7 +5,7 @@ import { TARKOV_HIDEOUT_PATH } from "@/features/guides/tarkov/model/tarkovHomeNa
 
 export default function TarkovHideoutDetailPage() {
   const { stationSlug = "" } = useParams<{ stationSlug: string }>();
-  const label = decodeURIComponent(stationSlug);
+  const label = stationSlug;
   return (
     <TarkovItemsPageShell
       crumbs={label ? [{ label }] : []}

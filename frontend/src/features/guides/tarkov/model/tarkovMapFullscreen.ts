@@ -1,17 +1,3 @@
-import { createContext, useContext } from "react";
-
-export type TarkovMapFullscreenRoot = {
-  root: HTMLElement | null;
-  fullscreen: boolean;
-  toggle: () => void;
-};
-
-export const TarkovMapFullscreenRootContext = createContext<TarkovMapFullscreenRoot>({
-  root: null,
-  fullscreen: false,
-  toggle: () => {},
-});
-
 /** 房间地图把左右栏和地图放在同一层，全屏这个节点才能带着两侧的展开/收起一起走。 */
 export const RAID_WORKSPACE_SELECTOR = "[data-raid-workspace]";
 
@@ -40,11 +26,6 @@ export function resolveMapOverlayContainer(
 ): HTMLElement | undefined {
   if (fullscreen && root) return root;
   return undefined;
-}
-
-export function useTarkovMapOverlayContainer(): HTMLElement | undefined {
-  const { root, fullscreen } = useContext(TarkovMapFullscreenRootContext);
-  return resolveMapOverlayContainer(root, fullscreen);
 }
 
 export function mapFullscreenElement(): Element | null {

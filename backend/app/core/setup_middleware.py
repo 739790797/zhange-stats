@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -54,7 +55,7 @@ class SetupRequiredMiddleware:
             await self.app(scope, receive, send)
             return
 
-        required = _peek_setup_required()
+        required = await run_in_threadpool(_peek_setup_required)
         if not required:
             await self.app(scope, receive, send)
             return

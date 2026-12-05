@@ -15,6 +15,7 @@ from typing import Any, Iterable
 
 from sqlalchemy.orm import Session
 
+from app.core.url_safety import safe_http_url
 from app.services.tarkov import items as items_svc
 from app.services.tarkov import sync_lock
 from app.services.tarkov.ammo import SOURCE_GRAPHQL, SOURCE_JSON_API
@@ -1010,7 +1011,7 @@ def peek_catalog_items(db: Session) -> list[dict[str, Any]]:
     hit = _parsed_cache.get(parsed_cache_key(db, synced, resource="items"))
     if hit is not None:
         return list(hit[1])
-    source, payload, synced_at, note = _load_payload(db)
+    source, payload, synced_at, note = _read_payload(db)
     rows = parse_catalog_items(source, payload)
     if payload_has_full_items(source, payload):
         _parsed_cache.put(parsed_cache_key(db, synced_at, resource="items"), (source, rows, synced_at, note))
@@ -1113,6 +1114,10 @@ def _item_detail(
     props = raw.get("properties") if isinstance(raw.get("properties"), dict) else {}
     name, short_name, description = _localized_name(item_id, raw, locale)
     item_out = {k: v for k, v in raw.items() if k != "properties"}
+    if "wikiLink" in item_out:
+        item_out["wikiLink"] = safe_http_url(item_out.get("wikiLink"))
+    if "wiki_link" in item_out:
+        item_out["wiki_link"] = safe_http_url(item_out.get("wiki_link"))
     item_out["name"] = name
     item_out["shortName"] = short_name
     if description:

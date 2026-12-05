@@ -97,6 +97,7 @@ def create_qq_oauth_state(
     payload: dict = {
         "purpose": purpose,
         "nh": _nonce_hash(nonce),
+        "jti": secrets.token_urlsafe(16),
         "exp": utc_now() + timedelta(minutes=expires_minutes),
     }
     if purpose == PURPOSE_BIND:
@@ -121,9 +122,20 @@ def decode_qq_oauth_state(token: str) -> dict:
         raise QqOAuthError("无效的 QQ 登录状态")
     if purpose == PURPOSE_BIND and not payload.get("uid"):
         raise QqOAuthError("无效的 QQ 登录状态")
-    if not payload.get("nh"):
+    if not payload.get("nh") or not payload.get("jti"):
         raise QqOAuthError("无效的 QQ 登录状态")
     return payload
+
+
+def claim_qq_oauth_state(state_data: dict) -> bool:
+    """state 只能用一次：同一个回调 URL 被重放时返回 False。"""
+    from app.core.ephemeral_kv import ephemeral_incr
+
+    jti = str(state_data.get("jti") or "")
+    if not jti:
+        return False
+    key = f"zhange:qq-oauth-state:{_nonce_hash(jti)[:32]}"
+    return ephemeral_incr(key, ttl_sec=(STATE_TTL_MINUTES + 1) * 60) == 1
 
 
 def build_qq_authorize_url(*, state: str, backend: str | None = None) -> str:

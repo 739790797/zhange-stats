@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
+  Button,
   Descriptions,
   Modal,
   Progress,
@@ -146,6 +147,12 @@ export function JobRunResultModal({
   const logContainerRef = useRef<HTMLDivElement>(null);
   const [logs, setLogs] = useState<JobRunLog[]>([]);
   const [timedOut, setTimedOut] = useState(false);
+  const [watchRef, setWatchRef] = useState<JobRunWatch | null>(watch);
+  const [sessionId, setSessionId] = useState(0);
+  if (watch !== watchRef) {
+    setWatchRef(watch);
+    if (watch) setSessionId((n) => n + 1);
+  }
 
   useEffect(() => {
     if (!watch) {
@@ -159,7 +166,7 @@ export function JobRunResultModal({
   }, [watch]);
 
   const discoveryQuery = useQuery({
-    queryKey: ["job-run-watch-discovery", watch?.jobId, watch?.sinceRunId],
+    queryKey: ["job-run-watch-discovery", watch?.jobId, watch?.sinceRunId, sessionId],
     queryFn: () =>
       fetchJobRuns(watch!.jobId, {
         page: 1,
@@ -168,6 +175,7 @@ export function JobRunResultModal({
     enabled: open && Boolean(watch?.jobId) && watch?.runId == null,
     refetchOnWindowFocus: false,
     refetchInterval: (q) => {
+      if (q.state.status === "error") return false;
       const run = pickWatchedJobRun(q.state.data?.items, watch?.sinceRunId ?? 0, watch?.acceptedAt);
       return jobRunWatchPollMs({ run });
     },
@@ -179,11 +187,11 @@ export function JobRunResultModal({
     watch?.acceptedAt,
   );
   const activeRunId = watch?.runId ?? discoveredRun?.id;
-  const activeRunKey = `${watch?.jobId || ""}:${activeRunId ?? ""}`;
+  const activeRunKey = `${watch?.jobId || ""}:${activeRunId ?? ""}:${sessionId}`;
   const eventsQuery = useQuery({
-    queryKey: ["job-run-events", watch?.jobId, activeRunId],
+    queryKey: ["job-run-events", watch?.jobId, activeRunId, sessionId],
     queryFn: async () => {
-      const key = `${watch!.jobId}:${activeRunId}`;
+      const key = `${watch!.jobId}:${activeRunId}:${sessionId}`;
       if (cursorRef.current.key !== key) {
         cursorRef.current = { key, afterId: 0 };
       }
@@ -193,6 +201,7 @@ export function JobRunResultModal({
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchInterval: (q) => {
+      if (q.state.status === "error") return false;
       const data = q.state.data;
       if (data && isJobRunFinished(data.run.status) && !data.has_more) {
         return false;
@@ -206,7 +215,7 @@ export function JobRunResultModal({
     logKeyRef.current = activeRunKey;
     seenLogIdsRef.current = new Set();
     setLogs([]);
-  }, [activeRunKey]);
+  }, [activeRunKey, open]);
 
   useEffect(() => {
     const data = eventsQuery.data;
@@ -301,6 +310,17 @@ export function JobRunResultModal({
               showIcon
               message="无法读取执行记录"
               description={apiError(eventsQuery.error || discoveryQuery.error, "请稍后重试")}
+              action={
+                <Button
+                  size="small"
+                  onClick={() => {
+                    if (discoveryQuery.isError) void discoveryQuery.refetch();
+                    if (eventsQuery.isError) void eventsQuery.refetch();
+                  }}
+                >
+                  重试
+                </Button>
+              }
             />
           ) : null}
           <Alert

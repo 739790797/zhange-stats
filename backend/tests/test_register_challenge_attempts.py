@@ -30,7 +30,7 @@ EMAIL = "user@example.com"
 def db(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine)()
+    session = sessionmaker(bind=engine, autoflush=False)()
     monkeypatch.setattr(
         "app.api.auth.helpers.send_verification_email",
         lambda *_a, **_k: {"sent": True, "mode": "log"},
@@ -98,3 +98,36 @@ def test_code_expiry_is_capped(db, monkeypatch) -> None:
     expires = to_naive(_row(db).expires_at)
     assert expires <= before + timedelta(minutes=MAX_CODE_EXPIRE_MINUTES, seconds=5)
     assert expires >= before + timedelta(minutes=MAX_CODE_EXPIRE_MINUTES - 1)
+
+
+def test_replay_fails_closed_when_row_already_deleted(db, monkeypatch) -> None:
+    _expire_minutes(monkeypatch, 15)
+    code, _ = _upsert_register_challenge(db, EMAIL, purpose=PURPOSE_RESET)
+    _consume_register_challenge(db, EMAIL, code, purpose=PURPOSE_RESET)
+    db.commit()
+    with pytest.raises(HTTPException) as exc:
+        _consume_register_challenge(db, EMAIL, code, purpose=PURPOSE_RESET)
+    assert exc.value.status_code == 400
+
+    # 模拟并发窗口：先读到同一行后，条件 DELETE 命中 0 行也必须拒绝
+    code2, _ = _upsert_register_challenge(db, EMAIL, purpose=PURPOSE_RESET)
+    orig_query = db.query
+
+    class _ZeroDeleteQuery:
+        def __init__(self, inner) -> None:
+            self._inner = inner
+
+        def filter(self, *args, **kwargs):
+            return _ZeroDeleteQuery(self._inner.filter(*args, **kwargs))
+
+        def all(self):
+            return self._inner.all()
+
+        def delete(self, **_kwargs):
+            return 0
+
+    monkeypatch.setattr(db, "query", lambda *a, **k: _ZeroDeleteQuery(orig_query(*a, **k)))
+    with pytest.raises(HTTPException) as exc2:
+        _consume_register_challenge(db, EMAIL, code2, purpose=PURPOSE_RESET)
+    assert exc2.value.status_code == 400
+    assert "失效" in exc2.value.detail

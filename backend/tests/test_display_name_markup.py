@@ -24,7 +24,7 @@ from app.models.user import User, UserRole
 def db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine)()
+    session = sessionmaker(bind=engine, autoflush=False)()
     yield session
     session.close()
     engine.dispose()

@@ -3,6 +3,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { TarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
 import { textMatchesQuery } from "@/features/guides/tarkov/model/tarkovHomeNav";
+import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
 
 export const TARKOV_COLLECTION_OWNS_STORAGE_KEY = "zhange.guides.tarkov.collectionOwns.v1";
 export const TARKOV_COLLECTION_LAYOUT_STORAGE_KEY = "zhange.guides.tarkov.collectionLayout.v2";
@@ -310,8 +311,8 @@ function emptyLayout(): CollectionLayout {
 }
 
 function asInt(value: unknown, fallback = 0): number {
-  const n = Math.trunc(Number(value));
-  return Number.isFinite(n) ? n : fallback;
+  const n = toFiniteNumber(value);
+  return n !== null ? Math.trunc(n) : fallback;
 }
 
 function itemsByIdMap(items: readonly TarkovCollectionItem[]): Map<string, TarkovCollectionItem> {

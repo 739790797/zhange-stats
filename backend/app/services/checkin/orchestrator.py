@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import date, datetime
 from typing import Any, TypeVar
 
 from sqlalchemy.orm import Session, joinedload
@@ -27,19 +28,27 @@ from app.services.checkin.common import (
     LOG_SOURCE_ACTION,
     LOG_SOURCE_STATUS,
     day_results_payload,
+    is_mariadb_transient_write_error,
     load_day_checkin_results,
     results_to_api,
     summarize_results,
     today_done_from_logs,
     upsert_and_reload_day_results,
 )
-from app.services.checkin.role_prefs import RoleKey, collect_checkin_job_targets
+from app.services.checkin.role_prefs import (
+    RoleKey,
+    collect_checkin_job_targets,
+    split_due_targets_by_schedule_date,
+)
 
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
 _job_locks: dict[str, threading.Lock] = {}
+_member_locks_guard = threading.Lock()
+_member_locks: dict[tuple[str, int], list[Any]] = {}
+_UPSERT_RETRY_ATTEMPTS = 3
 
 
 def _job_lock_for(platform: str) -> threading.Lock:
@@ -48,6 +57,64 @@ def _job_lock_for(platform: str) -> threading.Lock:
         lock = threading.Lock()
         _job_locks[platform] = lock
     return lock
+
+
+@contextmanager
+def member_lock(platform: str, member_id: int) -> Iterator[None]:
+    """按 (platform, member_id) 串行化同一账号的并发签到/状态回源/兑换，用完按引用计数回收。"""
+    key = (platform, int(member_id))
+    with _member_locks_guard:
+        entry = _member_locks.get(key)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _member_locks[key] = entry
+        entry[1] += 1
+        lock: threading.Lock = entry[0]
+    try:
+        with lock:
+            yield
+    finally:
+        with _member_locks_guard:
+            entry = _member_locks.get(key)
+            if entry is not None:
+                entry[1] -= 1
+                if entry[1] <= 0:
+                    _member_locks.pop(key, None)
+
+
+_member_lock = member_lock
+
+
+def _persist_with_retry(
+    adapter: CheckinPlatformAdapter,
+    db: Session,
+    bind: Any,
+    fn: Callable[[Any], _T],
+) -> _T:
+    """在 MariaDB 1020/1205/1213 写冲突时回滚并重载 bind 重试，避免瞬时 500。"""
+    bind_id = getattr(bind, "id", None)
+    current_bind = bind
+    for attempt in range(_UPSERT_RETRY_ATTEMPTS):
+        try:
+            out = fn(current_bind)
+            db.commit()
+            return out
+        except Exception as exc:  # noqa: BLE001
+            if not is_mariadb_transient_write_error(exc) or attempt + 1 >= _UPSERT_RETRY_ATTEMPTS:
+                raise
+            db.rollback()
+            if bind_id is not None:
+                reloaded = db.get(adapter.bind_model, bind_id)
+                if reloaded is not None:
+                    current_bind = reloaded
+            logger.warning(
+                "%s checkin persist transient write conflict member_id=%s (attempt %s/%s)",
+                adapter.platform,
+                getattr(current_bind, "member_id", None),
+                attempt + 1,
+                _UPSERT_RETRY_ATTEMPTS,
+            )
+    raise RuntimeError("unreachable")  # pragma: no cover
 
 
 def _call_upstream(
@@ -97,24 +164,27 @@ def query_today_for_bind(
             if prepared is not None:
                 return day_results_payload(prepared)
 
-    session, results = _call_upstream(adapter, db, bind, adapter.query_today_all)
+    with _member_lock(adapter.platform, bind.member_id):
+        session, results = _call_upstream(adapter, db, bind, adapter.query_today_all)
+        results = adapter.normalize_results(results)
 
-    adapter.save_session(db, bind, session)
-    results = adapter.normalize_results(results)
-    now = now_naive()
-    merged = adapter.normalize_results(
-        upsert_and_reload_day_results(
-            db,
-            adapter.log_model,
-            member_id=bind.member_id,
-            bind_id=bind.id,
-            checkin_date=checkin_date,
-            results=results,
-            now=now,
-            source=LOG_SOURCE_STATUS,
-        )
-    )
-    db.commit()
+        def _save(working_bind: Any) -> list[Any]:
+            adapter.save_session(db, working_bind, session)
+            now = now_naive()
+            return adapter.normalize_results(
+                upsert_and_reload_day_results(
+                    db,
+                    adapter.log_model,
+                    member_id=working_bind.member_id,
+                    bind_id=working_bind.id,
+                    checkin_date=checkin_date,
+                    results=results,
+                    now=now,
+                    source=LOG_SOURCE_STATUS,
+                )
+            )
+
+        merged = _persist_with_retry(adapter, db, bind, _save)
     return day_results_payload(merged)
 
 
@@ -145,71 +215,81 @@ def run_checkin_for_bind(
     *,
     force: bool = False,
     role_keys: set[RoleKey] | None = None,
+    checkin_date: date | None = None,
 ) -> dict[str, Any]:
-    checkin_date = today()
+    target_date = checkin_date if checkin_date is not None else today()
 
-    if adapter.skip_policy == SkipPolicy.LOGS_AUTHORITY and not force:
-        done = today_done_from_logs(
-            db,
-            adapter.log_model,
-            member_id=bind.member_id,
-            checkin_date=checkin_date,
-            role_keys=role_keys,
-        )
-        if done is not None:
-            full = load_day_checkin_results(
+    with _member_lock(adapter.platform, bind.member_id):
+        if adapter.skip_policy == SkipPolicy.LOGS_AUTHORITY and not force:
+            done = today_done_from_logs(
                 db,
                 adapter.log_model,
                 member_id=bind.member_id,
-                checkin_date=checkin_date,
+                checkin_date=target_date,
+                role_keys=role_keys,
             )
-            payload = day_results_payload(full or done)
-            return {
-                "skipped": True,
-                "ok": True,
-                "reason": "today_done",
-                "summary": payload.get("summary") or "今日已签到",
-                "results": payload.get("results") or [],
-                "exchanges": [],
-            }
+            if done is not None:
+                full = load_day_checkin_results(
+                    db,
+                    adapter.log_model,
+                    member_id=bind.member_id,
+                    checkin_date=target_date,
+                )
+                payload = day_results_payload(full or done)
+                return {
+                    "skipped": True,
+                    "ok": True,
+                    "reason": "today_done",
+                    "summary": payload.get("summary") or "今日已签到",
+                    "results": payload.get("results") or [],
+                    "exchanges": [],
+                }
 
-    outcome = _call_upstream(
-        adapter,
-        db,
-        bind,
-        lambda session: adapter.run_checkins(session, force=force, role_keys=role_keys),
-    )
-
-    if outcome.early_response is not None:
-        # 探测目标时可能已换票（轮换型 refresh token），不写回下次就拿作废的旧票
-        adapter.save_session(db, bind, outcome.session)
-        db.commit()
-        early = dict(outcome.early_response)
-        early.setdefault("exchanges", [])
-        early.setdefault("no_targets", not early.get("skipped") and not early.get("results"))
-        return early
-
-    adapter.save_session(db, bind, outcome.session)
-    results = adapter.normalize_results(outcome.results)
-    exchanges = _exchanges_from_results(results)
-    ok, summary = summarize_results(results, empty_message=adapter.empty_message)
-    summary = adapter.enrich_summary(summary, results)
-    skipped = adapter.mark_as_skipped(bind, results, force=force, checkin_date=checkin_date)
-    now = now_naive()
-    merged = adapter.normalize_results(
-        upsert_and_reload_day_results(
+        outcome = _call_upstream(
+            adapter,
             db,
-            adapter.log_model,
-            member_id=bind.member_id,
-            bind_id=bind.id,
-            checkin_date=checkin_date,
-            results=results,
-            now=now,
-            source=LOG_SOURCE_ACTION,
+            bind,
+            lambda session: adapter.run_checkins(session, force=force, role_keys=role_keys),
         )
-    )
-    adapter.after_checkin(db, bind, results)
-    db.commit()
+
+        if outcome.early_response is not None:
+            # 探测目标时可能已换票（轮换型 refresh token），不写回下次就拿作废的旧票
+            _persist_with_retry(
+                adapter,
+                db,
+                bind,
+                lambda working_bind: adapter.save_session(db, working_bind, outcome.session),
+            )
+            early = dict(outcome.early_response)
+            early.setdefault("exchanges", [])
+            early.setdefault("no_targets", not early.get("skipped") and not early.get("results"))
+            return early
+
+        results = adapter.normalize_results(outcome.results)
+        exchanges = _exchanges_from_results(results)
+        ok, summary = summarize_results(results, empty_message=adapter.empty_message)
+        summary = adapter.enrich_summary(summary, results)
+
+        def _save_action(working_bind: Any) -> tuple[bool, list[Any]]:
+            adapter.save_session(db, working_bind, outcome.session)
+            skipped_flag = adapter.mark_as_skipped(working_bind, results, force=force, checkin_date=target_date)
+            now = now_naive()
+            merged_rows = adapter.normalize_results(
+                upsert_and_reload_day_results(
+                    db,
+                    adapter.log_model,
+                    member_id=working_bind.member_id,
+                    bind_id=working_bind.id,
+                    checkin_date=target_date,
+                    results=results,
+                    now=now,
+                    source=LOG_SOURCE_ACTION,
+                )
+            )
+            adapter.after_checkin(db, working_bind, results)
+            return bool(skipped_flag), merged_rows
+
+        skipped, merged = _persist_with_retry(adapter, db, bind, _save_action)
     return {
         "skipped": bool(skipped),
         "ok": ok,
@@ -248,13 +328,24 @@ def run_checkin_job(
         .filter(adapter.bind_model.member_id.in_(list(targets.keys()) or [-1]))
         .all()
     }
+    batches = (
+        split_due_targets_by_schedule_date(
+            db,
+            platform=adapter.platform,
+            bind_model=adapter.bind_model,
+            targets=targets,
+            now=t,
+        )
+        if due_only
+        else [(mid, keys, t.date()) for mid, keys in targets.items()]
+    )
     stats: dict[str, Any] = {
-        "total": len(targets),
+        "total": len(batches),
         "ok": 0,
         "failed": 0,
         "skipped": 0,
     }
-    for mid, keys in targets.items():
+    for mid, keys, sched_date in batches:
         bind = binds_by_member.get(mid)
         if bind is None:
             continue
@@ -263,7 +354,17 @@ def run_checkin_job(
             continue
         log_key = f"checkin-auto:{adapter.platform}:{mid}"
         try:
-            out = run_checkin_for_bind(adapter, db, bind, force=False, role_keys=keys)
+            if due_only and sched_date != t.date():
+                out = run_checkin_for_bind(
+                    adapter,
+                    db,
+                    bind,
+                    force=False,
+                    role_keys=keys,
+                    checkin_date=sched_date,
+                )
+            else:
+                out = run_checkin_for_bind(adapter, db, bind, force=False, role_keys=keys)
         except adapter.api_error_cls as exc:
             db.rollback()
             stats["failed"] += 1
@@ -283,6 +384,7 @@ def run_checkin_job(
                     keys,
                     now=t,
                     terminal=classify_terminal_failure([message]),
+                    ledger_date=sched_date,
                 )
             continue
         except Exception:  # noqa: BLE001
@@ -294,10 +396,23 @@ def run_checkin_job(
                 mid,
             )
             if due_only:
-                record_checkin_attempt(adapter.platform, mid, keys, now=t)
+                record_checkin_attempt(
+                    adapter.platform,
+                    mid,
+                    keys,
+                    now=t,
+                    ledger_date=sched_date,
+                )
             continue
         if due_only:
-            record_checkin_outcome(adapter.platform, mid, keys, out, now=t)
+            record_checkin_outcome(
+                adapter.platform,
+                mid,
+                keys,
+                out,
+                now=t,
+                ledger_date=sched_date,
+            )
         if out.get("skipped"):
             stats["skipped"] += 1
         elif out.get("ok"):

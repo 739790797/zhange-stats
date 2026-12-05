@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { logTextGrownFrom, readTarkovLogText, type TarkovLogTextEntry } from "./tarkovLogTextCache";
 import {
   buildRaidsFromEvents,
+  clampScreenshotPruneKeep,
   classifyLogsRoot,
   classifyLogSessionMode,
   formatBindPath,
@@ -126,6 +127,9 @@ describe("classifyLogsRoot", () => {
     ).toBe("2026-08-30[21-36]_20.00 (0).png");
     expect(isTarkovGameScreenshotName("2026-08-30[21-35]_19.91 (0).png")).toBe(true);
     expect(isTarkovGameScreenshotName("vacation.jpg")).toBe(false);
+    expect(isTarkovGameScreenshotName("2026-08-30_photo.png")).toBe(false);
+    expect(isTarkovGameScreenshotName("2026-08-30.jpg")).toBe(false);
+    expect(isTarkovGameScreenshotName("../2026-08-30[21-35]_19.91 (0).png")).toBe(false);
     expect(
       screenshotNamesToInspect(
         ["old.png", "2026-08-30[21-35]_19.91 (0).png", "note.txt"],
@@ -190,7 +194,18 @@ describe("classifyLogsRoot", () => {
       const stamp = String(index).padStart(2, "0");
       return `2026-08-31[20-${stamp}]_${index}.jpg`;
     });
-    expect(screenshotNamesToPrune(thirtyFour, thirtyFour[33]!, 20)).toHaveLength(14);
+    expect(screenshotNamesToPrune(thirtyFour, thirtyFour[33]!, 20)).toEqual(
+      thirtyFour.slice(0, 14),
+    );
+    // 超过单批上限 40 时必须优先删掉最旧的 40 张（0..39），不能删中间的新图
+    const sixtyFive = Array.from({ length: 65 }, (_, index) => {
+      const hour = String(Math.floor(index / 60) + 10).padStart(2, "0");
+      const minute = String(index % 60).padStart(2, "0");
+      return `2026-08-31[${hour}-${minute}]_${index}.jpg`;
+    });
+    expect(screenshotNamesToPrune(sixtyFive, sixtyFive[64]!, 20, 40)).toEqual(
+      sixtyFive.slice(0, 40),
+    );
     expect(screenshotNamesToPrune([thirtyFour[0]!, thirtyFour[33]!], thirtyFour[33]!, 20)).toEqual(
       [],
     );
@@ -199,6 +214,27 @@ describe("classifyLogsRoot", () => {
       enabled: true,
       keepMax: 8,
     });
+    // CR-056 / CR-061: null / "" / false 不得经 Number(x) === 0 被错误当作 0
+    expect(clampScreenshotPruneKeep(null)).toBe(20);
+    expect(clampScreenshotPruneKeep("")).toBe(20);
+    expect(clampScreenshotPruneKeep(false)).toBe(20);
+    expect(clampScreenshotPruneKeep(undefined)).toBe(20);
+    expect(clampScreenshotPruneKeep(Number.NaN)).toBe(20);
+    expect(clampScreenshotPruneKeep(0)).toBe(1);
+    expect(
+      screenshotNamesToPrune(
+        [
+          "IMG_20260830_120000.jpg",
+          "Screenshot 2026-08-30 120000.png",
+          "2026-08-30_12-00-00.png",
+          "2026-08-30[21-36]_3.png",
+          "2026-08-30[21-34]_1.png",
+          "2026-08-30[21-35]_2.png",
+        ],
+        "2026-08-30[21-36]_3.png",
+        1,
+      ),
+    ).toEqual(["2026-08-30[21-34]_1.png", "2026-08-30[21-35]_2.png"]);
     expect(screenshotPruneVerifyResult({ pruneEnabled: false, canWrite: false })).toEqual({
       ok: true,
       text: "截图目录校验通过",

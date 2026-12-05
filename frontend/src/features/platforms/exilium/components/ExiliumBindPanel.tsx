@@ -81,6 +81,7 @@ export function ExiliumBindPanel({
                 <img
                   src={asImageSrc(graphImage)}
                   alt="图形验证码"
+                  referrerPolicy="no-referrer"
                   style={{
                     display: "block",
                     height: 40,

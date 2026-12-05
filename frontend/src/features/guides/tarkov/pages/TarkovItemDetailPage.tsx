@@ -4,7 +4,7 @@ import { fetchTarkovItemDetail } from "@/features/guides/tarkov/api/guidesApi";
 import { TarkovItemDetailPanel } from "@/features/guides/tarkov/components/TarkovItemDetailPanel";
 import { TarkovItemsBreadcrumb } from "@/features/guides/tarkov/components/TarkovItemsBreadcrumb";
 import { TARKOV_HOME_PATH } from "@/features/guides/tarkov/model/tarkovHomeNav";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { collapsedPresetHref } from "@/features/guides/tarkov/model/tarkovItemPlates";
 import {
   ITEMS_BASE_PATH,

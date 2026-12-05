@@ -27,7 +27,6 @@ from app.core.migrate import (
     compare_server_default,
     run_migrations,
 )
-from app.models.minecraft import MinecraftServerProfile
 from app.models.system_config import SystemConfig
 
 MYSQL_URL = (os.environ.get("ZHANGE_TEST_MYSQL_URL") or "").strip()
@@ -74,7 +73,7 @@ def _schema_diffs(engine) -> list:
 
 
 def _marker(engine) -> str | None:
-    with Session(engine) as db:
+    with Session(engine, autoflush=False) as db:
         row = db.get(SystemConfig, "time_storage")
         return row.value if row is not None else None
 
@@ -94,7 +93,7 @@ def _job_started(engine) -> datetime:
 
 def _ensure_twice(engine) -> None:
     for _ in range(2):
-        with Session(engine) as db:
+        with Session(engine, autoflush=False) as db:
             ensure_beijing_time_storage(db, engine)
 
 
@@ -208,8 +207,7 @@ def test_unmarked_database_built_after_the_switch_is_not_shifted(mariadb) -> Non
 
 def test_0119_repairs_legacy_shapes_back_to_the_models(mariadb) -> None:
     run_migrations()
-    with Session(mariadb) as db:
-        db.add(MinecraftServerProfile(id=1))
+    with Session(mariadb, autoflush=False) as db:
         db.add(SystemConfig(key="integrations", value=json.dumps({"github_token": "t"})))
         db.commit()
     with mariadb.begin() as conn:
@@ -220,11 +218,12 @@ def test_0119_repairs_legacy_shapes_back_to_the_models(mariadb) -> None:
         )
         conn.exec_driver_sql("INSERT INTO register_challenges VALUES ('a@example.com', '123456', NOW())")
         conn.exec_driver_sql(
-            "ALTER TABLE minecraft_server_profiles "
-            "ADD COLUMN public_host VARCHAR(255) NULL, ADD COLUMN public_port INT NULL"
+            "CREATE TABLE minecraft_server_profiles ("
+            "id INT NOT NULL PRIMARY KEY, mc_version VARCHAR(32) NOT NULL DEFAULT '1.21.1', "
+            "public_host VARCHAR(255) NULL, public_port INT NULL)"
         )
         conn.exec_driver_sql(
-            "UPDATE minecraft_server_profiles SET public_host = 'mc.example.com', public_port = 25566 WHERE id = 1"
+            "INSERT INTO minecraft_server_profiles (id, public_host, public_port) VALUES (1, 'mc.example.com', 25566)"
         )
         conn.exec_driver_sql("DROP INDEX ix_arknights_operators_rarity ON arknights_operators")
 
@@ -233,10 +232,11 @@ def test_0119_repairs_legacy_shapes_back_to_the_models(mariadb) -> None:
     command.upgrade(cfg, "head")
 
     assert _schema_diffs(mariadb) == []
+    assert "minecraft_server_profiles" not in set(sa.inspect(mariadb).get_table_names())
     with mariadb.connect() as conn:
         rows = conn.exec_driver_sql("SELECT email, purpose, code, attempts FROM register_challenges").fetchall()
     assert [tuple(r) for r in rows] == [("a@example.com", "register", "123456", 0)]
-    with Session(mariadb) as db:
+    with Session(mariadb, autoflush=False) as db:
         stored = json.loads(db.get(SystemConfig, "integrations").value)
     assert stored["minecraft_public_host"] == "mc.example.com"
     assert stored["minecraft_public_port"] == 25566

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -126,10 +127,14 @@ def places_cache_token(db: Session, slug: str) -> str:
 
 
 def _as_float(raw: Any, label: str) -> float:
+    if isinstance(raw, bool):
+        raise TarkovMapPlacesError(f"{label} 无效")
     try:
         value = float(raw)
     except (TypeError, ValueError) as exc:
         raise TarkovMapPlacesError(f"{label} 无效") from exc
+    if not math.isfinite(value):
+        raise TarkovMapPlacesError(f"{label} 无效")
     if abs(value) > COORD_ABS_MAX:
         raise TarkovMapPlacesError(f"{label} 超出范围")
     return value

@@ -8,6 +8,7 @@ import {
   readSessionApplicationLogs,
   readSessionLogs,
   readStattedSessionLogs,
+  removeScreenshotFiles,
   retainTarkovLogFolders,
   statSessionLogs,
   type ReadableDir,
@@ -298,5 +299,51 @@ describe("browser directory access", () => {
     expect(counters.wholeReads).toBe(0);
     expect(counters.lists).toBe(0);
     expect(await readScreenshotByName(dir, "missing.png")).toBeNull();
+  });
+
+  it("streams output.log via GameStopping filter in readSessionLogs without whole-file text read", async () => {
+    const counters: Counters = { lists: 0, wholeReads: 0, slicedFrom: [] };
+    const output = fileNode(
+      "noise line 1\n2024-02-05 19:10:00.000|x|Info|output|GameStopping()\nnoise line 2\n",
+      100,
+    );
+    const logs = memoryDir(
+      "Logs",
+      dirNode({ [SESSION]: dirNode({ "output.log": output }) }),
+      counters,
+    );
+    const read = await readSessionLogs(logs, SESSION);
+    expect(read.files).toHaveLength(1);
+    expect(read.files[0]?.text).toBe("2024-02-05 19:10:00.000|x|Info|output|GameStopping()\n");
+    expect(counters.wholeReads).toBe(0);
+    expect(counters.slicedFrom.length).toBeGreaterThan(0);
+  });
+
+  it("refuses to remove non-Tarkov or traversal filenames in removeScreenshotFiles", async () => {
+    const removed: string[] = [];
+    const dir: ReadableDir = {
+      name: "Screenshots",
+      queryPermission: async () => "granted",
+      requestPermission: async () => "granted",
+      getDirectoryHandle: async () => {
+        throw new Error("unused");
+      },
+      getFileHandle: async () => {
+        throw new Error("unused");
+      },
+      removeEntry: async (name: string) => {
+        removed.push(name);
+      },
+    };
+    await removeScreenshotFiles(
+      dir,
+      [
+        "2026-08-30_photo.png",
+        "../2026-08-30[21-35]_19.91 (0).png",
+        "2026-08-30[21-35]_19.91 (0).png",
+      ],
+      () => true,
+    );
+    expect(removed).toEqual(["2026-08-30[21-35]_19.91 (0).png"]);
   });
 });

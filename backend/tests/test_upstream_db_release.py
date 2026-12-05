@@ -78,7 +78,11 @@ def upstream(monkeypatch, db_member) -> list[tuple[str, bool]]:
     monkeypatch.setattr(skland_checkin, "login_with_token", stub("login", session))
     monkeypatch.setattr(skland_checkin, "list_roles", stub("list_roles", [_ROLE]))
     monkeypatch.setattr(skland_checkin, "skland_query_today_all", stub("query_today", (session, [today])))
-    monkeypatch.setattr(skland_checkin, "fetch_arknights_attendance", stub("fetch_calendar", {"calendar": []}))
+    monkeypatch.setattr(
+        skland_checkin,
+        "fetch_arknights_attendance",
+        stub("fetch_calendar", {"code": 0, "data": {"calendar": []}}),
+    )
     monkeypatch.setattr(
         skland_checkin,
         "parse_arknights_attendance_calendar",

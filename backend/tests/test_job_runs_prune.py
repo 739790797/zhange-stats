@@ -33,7 +33,7 @@ def _session() -> Session:
             OAuthExchangeTicket.__table__,
         ],
     )
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def test_fail_job_run_recovers_from_failed_transaction() -> None:

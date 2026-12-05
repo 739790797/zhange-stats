@@ -202,6 +202,7 @@ class TarkovRaidRoomMember(Base):
         Integer,
         ForeignKey("users.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     display_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     joined_at: Mapped[datetime] = mapped_column(
@@ -235,6 +236,7 @@ class TarkovRaidRoomTaskClaim(Base):
         Integer,
         ForeignKey("users.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -416,6 +418,7 @@ class TarkovUserCollectionLayout(Base):
         DateTime(timezone=True),
         nullable=False,
         default=now_naive,
+        onupdate=now_naive,
     )
 
 
@@ -438,6 +441,7 @@ class TarkovUserCollectionPlacement(Base):
         DateTime(timezone=True),
         nullable=False,
         default=now_naive,
+        onupdate=now_naive,
     )
 
 
@@ -460,6 +464,7 @@ class TarkovUserProfile(Base):
         DateTime(timezone=True),
         nullable=False,
         default=now_naive,
+        onupdate=now_naive,
     )
 
 
@@ -478,6 +483,7 @@ class TarkovUserMapFilter(Base):
         DateTime(timezone=True),
         nullable=False,
         default=now_naive,
+        onupdate=now_naive,
     )
 
 
@@ -498,6 +504,7 @@ class TarkovUserHideoutLevel(Base):
         DateTime(timezone=True),
         nullable=False,
         default=now_naive,
+        onupdate=now_naive,
     )
 
 
@@ -541,6 +548,7 @@ class TarkovUserRaidLog(Base):
         DateTime(timezone=True),
         nullable=False,
         default=now_naive,
+        onupdate=now_naive,
     )
 
 
@@ -563,6 +571,7 @@ class TarkovUserRaidPrep(Base):
         DateTime(timezone=True),
         nullable=False,
         default=now_naive,
+        onupdate=now_naive,
     )
 
 
@@ -581,6 +590,7 @@ class TarkovRaidRoomKeyBring(Base):
         Integer,
         ForeignKey("users.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -605,6 +615,7 @@ class TarkovRaidRoomObjectiveDone(Base):
         Integer,
         ForeignKey("users.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -629,6 +640,7 @@ class TarkovRaidRoomMark(Base):
         Integer,
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
     )
     kind: Mapped[str] = mapped_column(String(8), nullable=False)
     map_slug: Mapped[str] = mapped_column(String(64), nullable=False, default="")
@@ -676,4 +688,5 @@ class TarkovMapPlace(Base):
         DateTime(timezone=True),
         nullable=False,
         default=now_naive,
+        onupdate=now_naive,
     )

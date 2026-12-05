@@ -3,7 +3,7 @@ import { Alert, Button, Empty, Select, Space, Typography } from "antd";
 import type { ReactNode } from "react";
 import { NestedSpin } from "@/shared/ui/NestedSpin";
 import { apiError } from "@/shared/api/apiError";
-import { formatSyncedAt } from "@/features/admin/model/formatSyncedAt";
+import { formatSyncedAt } from "@/shared/lib/formatSyncedAt";
 
 export type BoxPanelRoleOption = {
   uid: string;

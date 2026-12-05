@@ -18,7 +18,7 @@ from app.services.oauth_ticket import (
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     OAuthExchangeTicket.__table__.create(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def test_issue_and_consume_once() -> None:
@@ -59,7 +59,7 @@ def test_expired_ticket() -> None:
 def test_two_requests_racing_for_one_ticket_get_one_token(tmp_path) -> None:
     engine = create_engine(f"sqlite:///{tmp_path / 'tickets.db'}")
     OAuthExchangeTicket.__table__.create(bind=engine)
-    make = sessionmaker(bind=engine)
+    make = sessionmaker(bind=engine, autoflush=False)
     with make() as setup:
         code = issue_oauth_ticket(setup, "jwt-race")
         setup.commit()

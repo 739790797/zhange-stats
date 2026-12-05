@@ -75,13 +75,18 @@ def load_email_config(_db: Session | None = None) -> dict[str, Any]:
 
 
 def save_email_config(_db: Session | None, payload: dict[str, Any]) -> dict[str, Any]:
-    """smtp_password 只写：空/缺省保留原口令，`clear_smtp_password: true` 才清空（优先于新值）。"""
+    """smtp_password 只写：空/缺省且 host/port 未变时保留原口令；变更 host/port 或 clear_smtp_password 时清空。"""
     current = load_email_config(_db)
+    new_host = str(payload.get("smtp_host") or "").strip()
+    new_port = int(payload.get("smtp_port") or 465)
+    endpoint_changed = new_host.lower() != str(current.get("smtp_host") or "").strip().lower() or new_port != int(
+        current.get("smtp_port") or 465
+    )
     password = payload.get("smtp_password")
     if payload.get("clear_smtp_password"):
         password = ""
     elif password is None or str(password).strip() == "":
-        password = current.get("smtp_password") or ""
+        password = "" if endpoint_changed else (current.get("smtp_password") or "")
 
     enc = str(payload.get("encryption") or "SSL").upper()
     if enc not in {"SSL", "STARTTLS", "NONE"}:
@@ -94,8 +99,8 @@ def save_email_config(_db: Session | None, payload: dict[str, Any]) -> dict[str,
             "smtp_from": str(payload.get("smtp_from") or "").strip(),
             "smtp_password": str(password),
             "display_name": str(payload.get("display_name") or "").strip(),
-            "smtp_host": str(payload.get("smtp_host") or "").strip(),
-            "smtp_port": int(payload.get("smtp_port") or 465),
+            "smtp_host": new_host,
+            "smtp_port": new_port,
             "encryption": enc,
             "code_expire_minutes": int(payload.get("code_expire_minutes") or current.get("code_expire_minutes") or 15),
         }

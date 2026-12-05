@@ -37,7 +37,7 @@ class StrongholdMatch(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     source_key: Mapped[str] = mapped_column(String(64), unique=True)
     # Retain the historical column for downgrade compatibility.
-    identity_kind: Mapped[str] = mapped_column(String(16), server_default=text("'verified'"))
+    identity_kind: Mapped[str] = mapped_column(String(16), default="verified", server_default=text("'verified'"))
     # New rows hash the activity and case-sensitive scene ID into a portable unique key.
     scene_key: Mapped[str | None] = mapped_column(String(64))
     version_id: Mapped[str | None] = mapped_column(String(128))
@@ -96,7 +96,7 @@ class StrongholdRecord(Base):
     roster: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True))
     details: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     # Distinguishes a known empty list from an absent source field.
-    bonds_known: Mapped[bool] = mapped_column(Boolean, server_default=text("0"))
+    bonds_known: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
 
 
 class StrongholdRecordBond(Base):

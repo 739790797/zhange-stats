@@ -6,6 +6,7 @@ import {
   type TarkovBossHubSection,
 } from "@/features/guides/tarkov/model/tarkovBossKinds";
 import { itemHasFlea, type VendorOffer } from "@/features/guides/tarkov/model/tarkovItemFormat";
+import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
 import { tarkovObjectiveTypeLabel } from "@/features/guides/tarkov/model/tarkovTaskObjective";
 
 export type TarkovItemSources = NonNullable<TarkovItemDetail["sources"]>;
@@ -54,8 +55,7 @@ export type ItemFleaQuote = {
 };
 
 function finiteOrNull(value: unknown): number | null {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
+  return toFiniteNumber(value);
 }
 
 function positiveMoney(value: unknown): number | null {

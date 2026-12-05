@@ -24,9 +24,13 @@ try {
   $util = Join-Path $RepoRoot "scripts\common\backup_util.py"
   Invoke-Python (Get-ProvisionPython) @($util, "backup", "--root", "$RepoRoot", "--out", $archive, "--work", $work)
 
-  Get-ChildItem $backupRoot -Filter "zhange-*.tar.gz" |
-    Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$keepDays) } |
-    Remove-Item -Force
+  if ($keepDays -gt 0) {
+    $archiveFull = [System.IO.Path]::GetFullPath($archive)
+    $cutoff = (Get-Date).AddDays(-$keepDays)
+    Get-ChildItem $backupRoot -File -Filter "zhange-*.tar.gz" |
+      Where-Object { $_.FullName -ne $archiveFull -and $_.LastWriteTime -lt $cutoff } |
+      Remove-Item -Force
+  }
 } finally {
   Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }

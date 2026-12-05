@@ -201,14 +201,16 @@ def _mark_cleared(
     for ident in task_ids[:CLEARED_MAX]:
         row = have.get(ident)
         if row is None:
-            db.add(
-                TarkovUserTaskCleared(
-                    user_id=user_id,
-                    game_mode=mode,
-                    task_id=ident,
-                    cleared_at=stamp,
-                )
+            if len(have) >= CLEARED_MAX:
+                continue
+            new_row = TarkovUserTaskCleared(
+                user_id=user_id,
+                game_mode=mode,
+                task_id=ident,
+                cleared_at=stamp,
             )
+            db.add(new_row)
+            have[ident] = new_row
         elif to_naive(row.cleared_at) < stamp:
             row.cleared_at = stamp
 
@@ -313,7 +315,8 @@ def clear_progress(
     stamp = _stamp(now)
     # 先锁边界行再清账：同时进来、已过 epoch 检查的批量写入要么在清空之前提交，要么等清空提交后被 409
     row = _reset_row(db, user.id, mode, create=True, lock=True)
-    assert row is not None
+    if row is None:
+        raise RuntimeError(f"failed to create tarkov task reset row user_id={user.id} mode={mode}")
     _wipe_ledger(db, user.id, mode)
     _drop_cleared(db, user.id, mode)
     pending = row.pending_clear_at
@@ -340,7 +343,8 @@ def record_profile(
     if not profile or len(profile) > PROFILE_ID_MAX:
         raise TarkovTaskDonesError("ProfileId 无效")
     row = _reset_row(db, user.id, mode, create=True, lock=True)
-    assert row is not None
+    if row is None:
+        raise RuntimeError(f"failed to create tarkov task reset row user_id={user.id} mode={mode}")
     if row.profile_id != profile:
         row.profile_id = profile
         row.updated_at = _stamp()
@@ -380,7 +384,8 @@ def apply_reset(
         raise TarkovTaskDonesError("回放下限晚于当前时间，请检查电脑时钟与时区后再同步")
     # 先建好并锁住边界行，再比 epoch：先比的话是对不存在的行加锁读，会和建行互锁（见 _ensure_reset_row）
     row = _reset_row(db, user.id, mode, create=True, lock=True)
-    assert row is not None
+    if row is None:
+        raise RuntimeError(f"failed to create tarkov task reset row user_id={user.id} mode={mode}")
     check_epoch(db, user.id, epoch, game_mode=mode)
     current = to_naive(row.reset_at) if row.reset_at is not None else None
     if current is not None and target < current:
@@ -648,6 +653,16 @@ def add_done(
     )
     added = False
     if existing is None:
+        current_count = (
+            db.query(TarkovUserTaskDone.task_id)
+            .filter(
+                TarkovUserTaskDone.user_id == user.id,
+                TarkovUserTaskDone.game_mode == mode,
+            )
+            .count()
+        )
+        if current_count >= MERGE_MAX:
+            raise TarkovTaskDonesError(f"单模式最多记录 {MERGE_MAX} 个已完成任务")
         db.add(
             TarkovUserTaskDone(
                 user_id=user.id,
@@ -740,6 +755,8 @@ def merge_dones(
     for ident in incoming:
         if ident in have:
             continue
+        if len(have) >= MERGE_MAX:
+            break
         db.add(
             TarkovUserTaskDone(
                 user_id=user.id,
@@ -826,6 +843,8 @@ def merge_starteds(
     for ident in incoming:
         if ident in have:
             continue
+        if len(have) >= MERGE_MAX:
+            break
         db.add(
             TarkovUserTaskStarted(
                 user_id=user.id,
@@ -894,6 +913,8 @@ def merge_faileds(
     for ident in incoming:
         if ident in have:
             continue
+        if len(have) >= MERGE_MAX:
+            break
         db.add(
             TarkovUserTaskFailed(
                 user_id=user.id,
@@ -1004,6 +1025,8 @@ def merge_objective_dones(
     for task_id, objective_id in incoming:
         if (task_id, objective_id) in have:
             continue
+        if len(have) >= OBJECTIVE_MERGE_MAX:
+            break
         db.add(
             TarkovUserTaskObjectiveDone(
                 user_id=user.id,
@@ -1073,6 +1096,16 @@ def add_objective(
     existing = _objective_row(db, user.id, mode, ident, oid)
     added = False
     if existing is None:
+        current_count = (
+            db.query(TarkovUserTaskObjectiveDone.objective_id)
+            .filter(
+                TarkovUserTaskObjectiveDone.user_id == user.id,
+                TarkovUserTaskObjectiveDone.game_mode == mode,
+            )
+            .count()
+        )
+        if current_count >= OBJECTIVE_MERGE_MAX:
+            raise TarkovTaskDonesError(f"单模式最多记录 {OBJECTIVE_MERGE_MAX} 个已完成任务目标")
         db.add(
             TarkovUserTaskObjectiveDone(
                 user_id=user.id,

@@ -890,4 +890,14 @@ describe("reset replay and manual unchecks", () => {
     // 不重置（下限为空）时全部照认
     expect(clearedDoneAfter(cleared, "").size).toBe(2);
   });
+
+  it("normalizes clearedDone and logState quest ids consistently", () => {
+    const folded = foldQuestEvents(new Map(), [ev("completed", "T1", "2026-01-01 10:00:00")]);
+    const cleared = new Map([["  T1  ", "2026-01-01 12:00:00"]]);
+    expect(applyQuestLogState(["t1"], [], folded, undefined, [], cleared)).toEqual({
+      done: [],
+      started: [],
+      failed: [],
+    });
+  });
 });

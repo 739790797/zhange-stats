@@ -16,6 +16,7 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(_BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(_BACKEND_ROOT))
 
+from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.core.timeutil import now_naive
@@ -74,9 +75,7 @@ AVATAR_POOL = [
 ]
 
 
-def ensure_demo_user(
-    db, username: str, display_name: str, steam_id: str, avatar_url: str
-) -> Member:
+def ensure_demo_user(db, username: str, display_name: str, steam_id: str, avatar_url: str) -> Member:
     user = db.query(User).filter(User.username == username).first()
     if user is None:
         user = User(
@@ -104,11 +103,7 @@ def ensure_demo_user(
             member.avatar_url = avatar_url
         else:
             # 释放其它成员占用的同 steam_id
-            conflict = (
-                db.query(Member)
-                .filter(Member.steam_id == steam_id, Member.user_id.isnot(None))
-                .first()
-            )
+            conflict = db.query(Member).filter(Member.steam_id == steam_id, Member.user_id.isnot(None)).first()
             if conflict is not None and conflict.user_id != user.id:
                 conflict.steam_id = None
                 db.flush()
@@ -192,6 +187,12 @@ def close_demo_opens(db, member_ids: set[int], now: datetime) -> None:
 
 
 def main() -> int:
+    if get_settings().is_production:
+        print(
+            "APP_ENV=production：local_dev.seed_now_playing 仅限本地开发库使用",
+            file=sys.stderr,
+        )
+        return 2
     db = SessionLocal()
     try:
         now = now_naive()
@@ -222,19 +223,12 @@ def main() -> int:
             "demo_bravo",
             "demo_charlie",
         )
-        legacy_ids = {
-            m.id
-            for m in db.query(Member)
-            .filter(Member.nickname.in_(legacy_nicks))
-            .all()
-        }
+        legacy_ids = {m.id for m in db.query(Member).filter(Member.nickname.in_(legacy_nicks)).all()}
         # 仅收尾他们身上遗留的 demo 源；真实 steam 会话留给轮询
         close_demo_opens(db, legacy_ids, now)
         # 旧假 steam_id 账号上的任意 open 会话都清掉
         demo_steam_ids = {u[2] for u in DEMO_USERS}
-        old_demo_members = (
-            db.query(Member).filter(Member.steam_id.in_(demo_steam_ids)).all()
-        )
+        old_demo_members = db.query(Member).filter(Member.steam_id.in_(demo_steam_ids)).all()
         close_all_opens(db, {m.id for m in old_demo_members}, now)
 
         created = 0

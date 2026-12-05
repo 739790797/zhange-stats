@@ -5,16 +5,28 @@ import {
   TeamOutlined,
 } from "@ant-design/icons";
 import { ConfigProvider } from "antd";
-import type { ReactNode } from "react";
+import { Suspense, lazy, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useDocumentTitle } from "@/shared/hooks/documentTitle";
+import { PanelFallback } from "@/shared/ui/PanelFallback";
 import type { SklandStatus } from "@/features/platforms/skland/api/types";
-import { SklandGameEventsPanel } from "@/features/platforms/skland/components/skland/SklandGameEventsPanel";
-import { ArknightsGachaPanel } from "./ArknightsGachaPanel";
-import { ArknightsOperatorInfo } from "./ArknightsOperatorInfo";
-import { ArknightsStrongholdPanel } from "./ArknightsStrongholdPanel";
 import { EffectPopupGroup } from "./StrongholdEffectPopup";
 import styles from "./Arknights.module.css";
+
+const SklandGameEventsPanel = lazy(() =>
+  import("@/features/platforms/skland/components/skland/SklandGameEventsPanel").then((m) => ({
+    default: m.SklandGameEventsPanel,
+  })),
+);
+const ArknightsGachaPanel = lazy(() =>
+  import("./ArknightsGachaPanel").then((m) => ({ default: m.ArknightsGachaPanel })),
+);
+const ArknightsOperatorInfo = lazy(() =>
+  import("./ArknightsOperatorInfo").then((m) => ({ default: m.ArknightsOperatorInfo })),
+);
+const ArknightsStrongholdPanel = lazy(() =>
+  import("./ArknightsStrongholdPanel").then((m) => ({ default: m.ArknightsStrongholdPanel })),
+);
 
 const panes = [
   { key: "calendar", label: "活动日历", Icon: CalendarOutlined },
@@ -83,24 +95,26 @@ export function ArknightsTabPanel({
               <h2>{current.label}</h2>
             </header>
           ) : null}
-          {current.key === "protocol" ? (
-            <EffectPopupGroup>
-              <ArknightsStrongholdPanel
-                title={current.label}
-                bound={bound}
-                roles={roles}
-                bindFallback={bindFallback}
-              />
-            </EffectPopupGroup>
-          ) : current.key === "compare" ? (
-            <ArknightsOperatorInfo />
-          ) : current.key === "gacha" ? (
-            <ArknightsGachaPanel bindFallback={bindFallback} />
-          ) : !bound ? (
-            bindFallback
-          ) : (
-            <SklandGameEventsPanel game="arknights" variant="arknights" />
-          )}
+          <Suspense key={current.key} fallback={<PanelFallback />}>
+            {current.key === "protocol" ? (
+              <EffectPopupGroup>
+                <ArknightsStrongholdPanel
+                  title={current.label}
+                  bound={bound}
+                  roles={roles}
+                  bindFallback={bindFallback}
+                />
+              </EffectPopupGroup>
+            ) : current.key === "compare" ? (
+              <ArknightsOperatorInfo />
+            ) : current.key === "gacha" ? (
+              <ArknightsGachaPanel bindFallback={bindFallback} />
+            ) : !bound ? (
+              bindFallback
+            ) : (
+              <SklandGameEventsPanel game="arknights" variant="arknights" />
+            )}
+          </Suspense>
         </div>
       </section>
     </ConfigProvider>

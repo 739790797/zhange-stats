@@ -43,6 +43,7 @@ import {
   REPOSITORY_SYNC_TIMEOUT_JOBS,
 } from "@/features/admin/model/taskFeaturePresentation";
 import { BrandLogo } from "@/shared/ui/BrandLogo";
+import { BRAND_NAVY } from "@/shared/styles/tokens";
 import { PlatformIcon } from "@/features/platforms/shared/components/PlatformIcon";
 import { featureTreeIcon } from "@/features/platforms/shared/model/platformIcons";
 import type { JobRunWatch } from "@/features/admin/model/jobRunResult";
@@ -179,7 +180,7 @@ function FeatureRow({
                   flexShrink: 0,
                 }}
               >
-                <BrandLogo size={22} color="#1a2332" title="战鸽数据" />
+                <BrandLogo size={22} color={BRAND_NAVY} title="战鸽数据" />
               </span>
             ) : icon ? (
               <PlatformIcon name={icon} size={18} />

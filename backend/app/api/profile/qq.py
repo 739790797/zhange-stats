@@ -43,6 +43,7 @@ from app.services.qq_oauth import (
     STATE_TTL_MINUTES,
     QqOAuthError,
     build_qq_authorize_url,
+    claim_qq_oauth_state,
     create_qq_oauth_state,
     decode_qq_oauth_state,
     exchange_code_for_profile,
@@ -115,156 +116,161 @@ def qq_oauth_start(
     return QqOAuthStartResponse(url=url)
 
 
-@router.get("/auth/qq/callback")
-def qq_oauth_callback(
-    request: Request,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
-    code: str | None = Query(default=None, max_length=512),
-    state: str | None = Query(default=None, max_length=4096),
-    error: str | None = Query(default=None, max_length=128),
-) -> RedirectResponse:
-    """QQ 互联登记的回调：/api/auth/qq/callback（登录 / 绑定共用）。
+def _oauth_redirect(request: Request, frontend: str, path: str, **params: str) -> RedirectResponse:
+    q = urllib.parse.urlencode(params)
+    resp = RedirectResponse(url=f"{frontend}{path}?{q}", status_code=302)
+    # nonce 一次性：成败都清掉，回调 URL 被重放也换不出第二张 ticket
+    clear_qq_oauth_nonce_cookie(resp, request)
+    return resp
 
-    回跳只带 qq_login|qq_bind=ok|error、固定 reason 码（码表见 docs/security.md）、
-    一次性 ticket 与 need_complete，不带 QQ 返回或异常里的任何文案。
-    """
+
+def _oauth_fail(
+    request: Request,
+    frontend: str,
+    purpose: str,
+    path: str,
+    reason: str,
+    detail: str = "",
+) -> RedirectResponse:
+    err_key = "qq_login" if purpose == PURPOSE_LOGIN else "qq_bind"
+    if detail:
+        log_until_change(
+            logger,
+            "qq_oauth.rejected",
+            "QQ 回调失败 purpose=%s reason=%s detail=%s",
+            purpose,
+            reason,
+            detail,
+        )
+    return _oauth_redirect(request, frontend, path, **{err_key: "error", "reason": reason})
+
+
+def _allocate_qq_username(db: Session) -> str | None:
     import secrets
     import string
 
-    def _redirect(frontend: str, path: str, **params: str) -> RedirectResponse:
-        q = urllib.parse.urlencode(params)
-        resp = RedirectResponse(url=f"{frontend}{path}?{q}", status_code=302)
-        # nonce 一次性：成败都清掉，回调 URL 被重放也换不出第二张 ticket
-        clear_qq_oauth_nonce_cookie(resp, request)
-        return resp
+    alphabet = string.ascii_lowercase + string.digits
+    for _ in range(20):
+        suffix = "".join(secrets.choice(alphabet) for _ in range(6))
+        candidate = f"qq_{suffix}"
+        if not db.query(User).filter(User.username == candidate).first():
+            return candidate
+    return None
 
-    state_data: dict | None = None
-    if state:
-        try:
-            state_data = decode_qq_oauth_state(state)
-        except QqOAuthError:
-            state_data = None
 
-    frontend = _frontend_from_state(state_data, request) or ""
-    purpose = str((state_data or {}).get("purpose") or PURPOSE_LOGIN)
-    err_path = "/login" if purpose == PURPOSE_LOGIN else "/profile"
-    err_key = "qq_login" if purpose == PURPOSE_LOGIN else "qq_bind"
+def _upsert_qq_login_user(db: Session, profile) -> User | None:
+    import secrets
 
-    def _fail(path: str, reason: str, detail: str = "") -> RedirectResponse:
-        if detail:
-            log_until_change(
-                logger,
-                "qq_oauth.rejected",
-                "QQ 回调失败 purpose=%s reason=%s detail=%s",
-                purpose,
-                reason,
-                detail,
+    member = db.query(Member).options(joinedload(Member.user)).filter(Member.qq_openid == profile.openid).first()
+    if member and member.user:
+        user = member.user
+        member.qq_unionid = profile.unionid or member.qq_unionid
+        member.qq_nickname = strip_markup_chars(profile.nickname).strip()[:64] or member.qq_nickname
+        member.qq_avatar_url = profile.avatar_url or member.qq_avatar_url
+        if profile.avatar_url and not is_custom_avatar_url(member.avatar_url):
+            member.avatar_url = profile.avatar_url
+        return user
+
+    username = _allocate_qq_username(db)
+    if not username:
+        return None
+    nick = strip_markup_chars(profile.nickname).strip()[:64] or username
+    user = User(
+        username=username,
+        email=None,
+        display_name=nick,
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+        role=UserRole.user,
+        email_verified=True,
+    )
+    db.add(user)
+    db.flush()
+    member = ensure_user_member(db, user)
+    _set_qq_profile(
+        db,
+        member,
+        openid=profile.openid,
+        unionid=profile.unionid,
+        nickname=profile.nickname,
+        avatar_url=profile.avatar_url,
+    )
+    if profile.avatar_url:
+        member.avatar_url = profile.avatar_url
+    return user
+
+
+def _handle_qq_login_callback(
+    request: Request,
+    db: Session,
+    *,
+    frontend: str,
+    backend: str | None,
+    code: str | None,
+) -> RedirectResponse:
+    if not code:
+        return _oauth_fail(request, frontend, PURPOSE_LOGIN, "/login", "missing_code", "缺少 code")
+    try:
+        profile = exchange_code_for_profile(code, backend=backend)
+        user = _upsert_qq_login_user(db, profile)
+        if user is None:
+            return _oauth_fail(
+                request, frontend, PURPOSE_LOGIN, "/login", "account_create_failed", "无法生成唯一用户名"
             )
-        return _redirect(frontend, path, **{err_key: "error", "reason": reason})
+        db.commit()
+        token = create_user_access_token(user)
+        from app.services.oauth_ticket import issue_oauth_ticket
 
-    if error:
-        if error == "access_denied":
-            return _fail(err_path, "cancelled")
-        # error 是回跳 URL 里任何人都能改的值：repr 转义换行，免得伪造日志行
-        return _fail(err_path, "upstream_error", f"error={error!r}")
+        ticket = issue_oauth_ticket(db, token)
+        db.commit()
+        params = {"qq_login": "ok", "ticket": ticket}
+        if not user.email:
+            params["need_complete"] = "1"
+        return _oauth_redirect(request, frontend, "/login", **params)
+    except QqOAuthError as exc:
+        db.rollback()
+        return _oauth_fail(request, frontend, PURPOSE_LOGIN, "/login", "upstream_error", exc.message)
+    except HTTPException as exc:
+        db.rollback()
+        return _oauth_fail(
+            request,
+            frontend,
+            PURPOSE_LOGIN,
+            "/login",
+            getattr(exc, "reason", None) or "server_error",
+            str(exc.detail),
+        )
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.exception("QQ 登录回调异常")
+        return _oauth_fail(request, frontend, PURPOSE_LOGIN, "/login", "server_error")
 
-    if not state or not state_data:
-        return _fail(err_path, "state_invalid", "缺少 state" if not state else "state 无效或已过期")
 
-    if not oauth_nonce_matches(state_data, request.cookies.get(QQ_OAUTH_NONCE_COOKIE)):
-        return _fail(err_path, "browser_mismatch", "nonce Cookie 与 state 不符")
-
-    backend = str(state_data.get("backend") or "").rstrip("/") or None
-
-    if purpose == PURPOSE_LOGIN:
-        if not code:
-            return _fail("/login", "missing_code", "缺少 code")
-        try:
-            profile = exchange_code_for_profile(code, backend=backend)
-            member = (
-                db.query(Member).options(joinedload(Member.user)).filter(Member.qq_openid == profile.openid).first()
-            )
-            if member and member.user:
-                user = member.user
-                member.qq_unionid = profile.unionid or member.qq_unionid
-                member.qq_nickname = strip_markup_chars(profile.nickname).strip() or member.qq_nickname
-                member.qq_avatar_url = profile.avatar_url or member.qq_avatar_url
-                if profile.avatar_url and not is_custom_avatar_url(member.avatar_url):
-                    member.avatar_url = profile.avatar_url
-            else:
-                alphabet = string.ascii_lowercase + string.digits
-                username = None
-                for _ in range(20):
-                    suffix = "".join(secrets.choice(alphabet) for _ in range(6))
-                    candidate = f"qq_{suffix}"
-                    if not db.query(User).filter(User.username == candidate).first():
-                        username = candidate
-                        break
-                if not username:
-                    return _fail("/login", "account_create_failed", "无法生成唯一用户名")
-                nick = strip_markup_chars(profile.nickname).strip()[:64] or username
-                user = User(
-                    username=username,
-                    email=None,
-                    display_name=nick,
-                    password_hash=hash_password(secrets.token_urlsafe(32)),
-                    role=UserRole.user,
-                    email_verified=True,
-                )
-                db.add(user)
-                db.flush()
-                member = ensure_user_member(db, user)
-                _set_qq_profile(
-                    db,
-                    member,
-                    openid=profile.openid,
-                    unionid=profile.unionid,
-                    nickname=profile.nickname,
-                    avatar_url=profile.avatar_url,
-                )
-                if profile.avatar_url:
-                    member.avatar_url = profile.avatar_url
-
-            db.commit()
-            token = create_user_access_token(user)
-            from app.services.oauth_ticket import issue_oauth_ticket
-
-            ticket = issue_oauth_ticket(db, token)
-            db.commit()
-            params = {"qq_login": "ok", "ticket": ticket}
-            if not user.email:
-                params["need_complete"] = "1"
-            return _redirect(frontend, "/login", **params)
-        except QqOAuthError as exc:
-            db.rollback()
-            return _fail("/login", "upstream_error", exc.message)
-        except HTTPException as exc:
-            db.rollback()
-            return _fail("/login", getattr(exc, "reason", None) or "server_error", str(exc.detail))
-        except Exception:  # noqa: BLE001
-            db.rollback()
-            logger.exception("QQ 登录回调异常")
-            return _fail("/login", "server_error")
-
-    # 绑定流程
+def _handle_qq_bind_callback(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session,
+    *,
+    state_data: dict,
+    frontend: str,
+    backend: str | None,
+    code: str | None,
+) -> RedirectResponse:
     actor_id = int(state_data["uid"])
     target_member_id = int(state_data.get("mid") or 0)
 
     actor = db.query(User).filter(User.id == actor_id).first()
     if not actor:
-        return _fail("/profile", "user_not_found", f"uid={actor_id}")
+        return _oauth_fail(request, frontend, PURPOSE_BIND, "/profile", "user_not_found", f"uid={actor_id}")
 
     member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == target_member_id).first()
     if not member:
-        return _fail("/profile", "member_not_found", f"mid={target_member_id}")
+        return _oauth_fail(request, frontend, PURPOSE_BIND, "/profile", "member_not_found", f"mid={target_member_id}")
     if member.user_id != actor.id and not _is_admin_user(actor):
-        return _fail("/profile", "forbidden", f"uid={actor_id} mid={member.id}")
+        return _oauth_fail(request, frontend, PURPOSE_BIND, "/profile", "forbidden", f"uid={actor_id} mid={member.id}")
 
     path = "/profile" if member.user_id == actor.id else f"/members/{member.id}/profile"
-
     if not code:
-        return _fail(path, "missing_code", "缺少 code")
+        return _oauth_fail(request, frontend, PURPOSE_BIND, path, "missing_code", "缺少 code")
 
     try:
         profile = exchange_code_for_profile(code, backend=backend)
@@ -279,19 +285,87 @@ def qq_oauth_callback(
         db.commit()
     except QqOAuthError as exc:
         db.rollback()
-        return _fail(path, "upstream_error", exc.message)
+        return _oauth_fail(request, frontend, PURPOSE_BIND, path, "upstream_error", exc.message)
     except HTTPException as exc:
         db.rollback()
-        return _fail(path, getattr(exc, "reason", None) or "bind_failed", str(exc.detail))
+        return _oauth_fail(
+            request,
+            frontend,
+            PURPOSE_BIND,
+            path,
+            getattr(exc, "reason", None) or "bind_failed",
+            str(exc.detail),
+        )
     except Exception:  # noqa: BLE001
         db.rollback()
         logger.exception("QQ 绑定回调异常 member_id=%s", member.id)
-        return _fail(path, "server_error")
+        return _oauth_fail(request, frontend, PURPOSE_BIND, path, "server_error")
 
     owner = member.user
     if owner is not None and owner.email and owner.email_verified:
         background_tasks.add_task(notify_account_event, owner.email, NOTICE_QQ_LINKED)
-    return _redirect(frontend, path, qq_bind="ok")
+    return _oauth_redirect(request, frontend, path, qq_bind="ok")
+
+
+@router.get("/auth/qq/callback")
+def qq_oauth_callback(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    code: str | None = Query(default=None, max_length=512),
+    state: str | None = Query(default=None, max_length=4096),
+    error: str | None = Query(default=None, max_length=128),
+) -> RedirectResponse:
+    """QQ 互联登记的回调：/api/auth/qq/callback（登录 / 绑定共用）。
+
+    回跳只带 qq_login|qq_bind=ok|error、固定 reason 码（码表见 docs/security.md）、
+    一次性 ticket 与 need_complete，不带 QQ 返回或异常里的任何文案。
+    """
+    state_data: dict | None = None
+    if state:
+        try:
+            state_data = decode_qq_oauth_state(state)
+        except QqOAuthError:
+            state_data = None
+
+    frontend = _frontend_from_state(state_data, request) or ""
+    purpose = str((state_data or {}).get("purpose") or PURPOSE_LOGIN)
+    err_path = "/login" if purpose == PURPOSE_LOGIN else "/profile"
+
+    if error:
+        if error == "access_denied":
+            return _oauth_fail(request, frontend, purpose, err_path, "cancelled")
+        # error 是回跳 URL 里任何人都能改的值：repr 转义换行，免得伪造日志行
+        return _oauth_fail(request, frontend, purpose, err_path, "upstream_error", f"error={error!r}")
+
+    if not state or not state_data:
+        return _oauth_fail(
+            request,
+            frontend,
+            purpose,
+            err_path,
+            "state_invalid",
+            "缺少 state" if not state else "state 无效或已过期",
+        )
+
+    if not oauth_nonce_matches(state_data, request.cookies.get(QQ_OAUTH_NONCE_COOKIE)):
+        return _oauth_fail(request, frontend, purpose, err_path, "browser_mismatch", "nonce Cookie 与 state 不符")
+
+    if not claim_qq_oauth_state(state_data):
+        return _oauth_fail(request, frontend, purpose, err_path, "state_invalid", "state 已用过")
+
+    backend = str(state_data.get("backend") or "").rstrip("/") or None
+    if purpose == PURPOSE_LOGIN:
+        return _handle_qq_login_callback(request, db, frontend=frontend, backend=backend, code=code)
+    return _handle_qq_bind_callback(
+        request,
+        background_tasks,
+        db,
+        state_data=state_data,
+        frontend=frontend,
+        backend=backend,
+        code=code,
+    )
 
 
 @router.delete("/profile/qq", response_model=MemberProfileOut)

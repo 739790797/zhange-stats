@@ -46,10 +46,24 @@ function loadGt4Script(): Promise<void> {
   }
   scriptPromise = new Promise((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${GT4_SCRIPT_URL}"]`);
-    if (existing) {
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () => reject(new Error("极验脚本加载失败")));
-      if (window.initGeetest4) resolve();
+    if (existing && existing.dataset.gt4Failed === "1") {
+      existing.remove();
+    } else if (existing) {
+      if (window.initGeetest4) {
+        resolve();
+        return;
+      }
+      existing.addEventListener("load", () => resolve(), { once: true });
+      existing.addEventListener(
+        "error",
+        () => {
+          existing.dataset.gt4Failed = "1";
+          existing.remove();
+          scriptPromise = null;
+          reject(new Error("极验脚本加载失败，请检查网络后重试"));
+        },
+        { once: true },
+      );
       return;
     }
     const script = document.createElement("script");
@@ -57,6 +71,8 @@ function loadGt4Script(): Promise<void> {
     script.async = true;
     script.onload = () => resolve();
     script.onerror = () => {
+      script.dataset.gt4Failed = "1";
+      script.remove();
       scriptPromise = null;
       reject(new Error("极验脚本加载失败，请检查网络后重试"));
     };
@@ -98,13 +114,21 @@ function getCaptchaSlot(captchaId: string): Promise<CaptchaSlot> {
         timeout: 15000,
       },
       (captcha) => {
+        let readySettled = false;
         let readyResolve: () => void = () => undefined;
-        const ready = new Promise<void>((r) => {
+        let readyReject: (reason: Error) => void = () => undefined;
+        const ready = new Promise<void>((r, j) => {
           readyResolve = r;
+          readyReject = j;
         });
+        ready.catch(() => undefined);
         const slot: CaptchaSlot = { captcha, ready, pending: null };
 
-        captcha.onReady(() => readyResolve());
+        captcha.onReady(() => {
+          if (readySettled) return;
+          readySettled = true;
+          readyResolve();
+        });
 
         captcha.onSuccess(() => {
           const pending = slot.pending;
@@ -137,6 +161,11 @@ function getCaptchaSlot(captchaId: string): Promise<CaptchaSlot> {
         });
 
         captcha.onError(() => {
+          if (!readySettled) {
+            readySettled = true;
+            captchaCache.delete(captchaId);
+            readyReject(new Error("极验初始化失败，请重试"));
+          }
           const pending = slot.pending;
           slot.pending = null;
           if (pending) {

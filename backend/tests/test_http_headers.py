@@ -68,3 +68,24 @@ def test_robots_txt_disallows_all() -> None:
     assert resp.status_code == 200
     assert "Disallow: /" in resp.text
     assert "User-agent: *" in resp.text
+
+
+def test_hsts_requires_trusted_rightmost_forwarded_proto(monkeypatch) -> None:
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("TRUST_X_FORWARDED_FOR", "false")
+    get_settings.cache_clear()
+    try:
+        resp_untrusted = _get("/health", headers={"X-Forwarded-Proto": "https"})
+        assert resp_untrusted.headers.get("strict-transport-security") is None
+
+        monkeypatch.setenv("TRUST_X_FORWARDED_FOR", "true")
+        get_settings.cache_clear()
+        resp_spoofed = _get("/health", headers={"X-Forwarded-Proto": "https, http"})
+        assert resp_spoofed.headers.get("strict-transport-security") is None
+
+        resp_trusted = _get("/health", headers={"X-Forwarded-Proto": "http, https"})
+        assert resp_trusted.headers.get("strict-transport-security") is not None
+    finally:
+        get_settings.cache_clear()

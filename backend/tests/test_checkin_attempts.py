@@ -83,14 +83,24 @@ def test_terminal_failure_stops_for_the_day_but_not_tomorrow() -> None:
 
 
 def test_ledger_ttl_ends_with_the_beijing_day(monkeypatch) -> None:
-    seen: dict[str, int] = {}
+    seen: list[tuple[str, int]] = []
 
     def fake_set(key: str, value: str, *, ttl_sec: int) -> None:
-        seen["ttl"] = ttl_sec
+        seen.append((key, ttl_sec))
 
     monkeypatch.setattr(att, "ephemeral_set", fake_set)
     att.record_checkin_attempt(PLATFORM, 1, None, now=_at(23, 0))
-    assert 3600 <= seen["ttl"] <= 3600 + 120
+    # 23:00 到次日 00:30（跨午夜 30 分钟窗口尾巴）= 90 分钟 = 5400s
+    assert 5400 <= seen[-1][1] <= 5400 + 120
+    # 跨午夜 00:05 记昨日排班账本时，TTL 仍至少覆盖剩余 25 分钟
+    att.record_checkin_attempt(
+        PLATFORM,
+        1,
+        None,
+        now=_at(0, 5),
+        ledger_date=(_at(0, 5) - timedelta(days=1)).date(),
+    )
+    assert seen[-1][1] >= 25 * 60
 
 
 def test_outcome_success_records_nothing() -> None:
@@ -163,7 +173,7 @@ def test_clear_checkin_attempts() -> None:
 def _db() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def _member(db: Session, mid: int, *, legacy_hour: int | None = None, legacy_minute: int = 5) -> None:
@@ -257,3 +267,47 @@ def test_collect_due_targets_keeps_action_success_filter() -> None:
     )
     db.commit()
     assert _due(db, _at(0, 34)) == {}
+
+
+def test_cross_midnight_spillover_checks_yesterday_log_and_attempts() -> None:
+    db = _db()
+    _member(db, 1)
+    _pref(db, 1, "done_yesterday", 23, 50)
+    _member(db, 2)
+    _pref(db, 2, "failed_yesterday", 23, 50)
+    _member(db, 3)
+    _pref(db, 3, "pending_yesterday", 23, 50)
+
+    yesterday = (_at(0, 10) - timedelta(days=1)).date()
+    db.add(
+        SklandCheckinLog(
+            member_id=1,
+            bind_id=1,
+            game_code="arknights",
+            game_name="明日方舟",
+            role_uid="done_yesterday",
+            status="ok",
+            message="",
+            checkin_date=yesterday,
+            checked_at=datetime(yesterday.year, yesterday.month, yesterday.day, 23, 51),
+            source="action",
+        )
+    )
+    db.commit()
+
+    # 成员 2 在昨日 23:55 发生终态失败，次日 00:10 窗口尾巴不得重置为未试
+    att.record_checkin_attempt(
+        PLATFORM,
+        2,
+        {("arknights", "failed_yesterday")},
+        now=datetime(yesterday.year, yesterday.month, yesterday.day, 23, 55, tzinfo=BEIJING),
+        terminal=att.TERMINAL_AUTH,
+        ledger_date=yesterday,
+    )
+
+    # 仅剩成员 3 待跑；成员 1 昨日已签成功不再重复入队，成员 2 昨日终态不再入队
+    assert _due(db, _at(0, 10)) == {3: {("arknights", "pending_yesterday")}}
+
+    # 00:10 清理尝试账本会同时清掉跨午夜的昨日账本
+    att.clear_checkin_attempts(PLATFORM, 2, now=_at(0, 10))
+    assert att.load_attempts(PLATFORM, 2, now=_at(0, 10), ledger_date=yesterday) == {}

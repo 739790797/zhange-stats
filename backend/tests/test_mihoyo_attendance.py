@@ -23,7 +23,7 @@ def test_community_query_raises_on_forum_auth(monkeypatch):
         _community_result(_creds(), do_sign=False, attach_tasks=False)
 
 
-def test_community_query_treats_non_auth_as_pending(monkeypatch):
+def test_community_query_treats_non_auth_as_unknown(monkeypatch):
     def boom(*_a, **_k):
         raise MihoyoApiError("网络超时")
 
@@ -32,8 +32,8 @@ def test_community_query_treats_non_auth_as_pending(monkeypatch):
         boom,
     )
     result = _community_result(_creds(), do_sign=False, attach_tasks=False)
-    assert result.status == "pending"
-    assert "未签" in result.message or "未知" in result.message
+    assert result.status == "unknown"
+    assert "未知" in result.message
 
 
 def test_community_query_already_from_missions(monkeypatch):
@@ -302,3 +302,26 @@ def test_community_sign_partial_fail_is_error(monkeypatch):
     assert result.status == "error"
     assert "部分失败" in result.message
     assert result.awards_text == "米游币+10"
+
+
+def test_mihoyo_mark_as_skipped_requires_all_game_roles_succeeded():
+    from app.services.mihoyo.checkin import MihoyoCheckinAdapter
+
+    adapter = MihoyoCheckinAdapter()
+    community_already = CheckinResult("mihoyo", "米游社", "1", "社区", "社区", "already", "已签")
+    game_err = CheckinResult("genshin", "原神", "100", "旅人", "官服", "error", "网络失败")
+    game_ok = CheckinResult("genshin", "原神", "100", "旅人", "官服", "ok", "成功")
+
+    assert adapter.mark_as_skipped(None, [community_already, game_err], force=False, checkin_date=None) is False  # type: ignore[arg-type]
+    assert adapter.mark_as_skipped(None, [community_already, game_ok], force=False, checkin_date=None) is True  # type: ignore[arg-type]
+
+
+def test_list_game_roles_propagates_api_error_instead_of_empty(monkeypatch):
+    from app.services.mihoyo.client import list_game_roles
+
+    def boom(_creds, _fn):
+        raise MihoyoApiError("登录已失效", code=-100)
+
+    monkeypatch.setattr("app.services.mihoyo.client.call_with_cookie_refresh", boom)
+    with pytest.raises(MihoyoApiError, match="登录已失效"):
+        list_game_roles(MihoyoCredentials(cookie="ltuid=1; cookie_token=t", stuid="1"))

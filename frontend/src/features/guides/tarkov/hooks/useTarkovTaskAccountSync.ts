@@ -15,10 +15,8 @@ import {
   writeTaskProgressLedger,
   type TarkovTaskDones,
 } from "@/features/guides/tarkov/api/guidesApi";
-import {
-  useTarkovGameMode,
-  type TarkovGameMode,
-} from "@/features/guides/tarkov/model/tarkovGameMode";
+import { type TarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   TARKOV_TASK_PROGRESS_EVENT,
   notifyTarkovTaskProgress,
@@ -45,6 +43,7 @@ import {
   loadQuestServerEpoch,
   loadTabQuestEpoch,
   clearQuestProfileResetPending,
+  clearTabQuestEpochs,
   questLedgerEpochNow,
   questLedgerIsStale,
   ledgerIdsToClear,
@@ -81,20 +80,26 @@ export function adoptAccountTaskLedger(mode: TarkovGameMode, data: TarkovTaskDon
 }
 
 export function useTarkovTaskAccountSync() {
-  const token = Boolean(useAuthStore((s) => s.user));
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const token = userId !== null;
   const gameMode = useTarkovGameMode();
   const queryClient = useQueryClient();
   const hydrateKeyRef = useRef("");
   const skipRef = useRef(false);
   const hydratingRef = useRef(false);
+  const prevUserIdRef = useRef<number | null>(userId);
   /** 409 之后加 1：让对账副作用重新跑一遍，并强制回源。 */
   const [refreshTick, setRefreshTick] = useState(0);
   const bumpRefresh = useCallback(() => setRefreshTick((n) => n + 1), []);
 
   useEffect(() => {
+    if (prevUserIdRef.current !== userId) {
+      prevUserIdRef.current = userId;
+      clearTabQuestEpochs();
+    }
     hydrateKeyRef.current = "";
     skipRef.current = false;
-  }, [gameMode, token]);
+  }, [gameMode, userId]);
 
   useEffect(() => {
     const onProgress = (event: Event) => {
@@ -261,13 +266,13 @@ export function useTarkovTaskAccountSync() {
           started: data.started_ids || [],
           failed: data.failed_ids || [],
         },
-        pendingReset ? { replace: true } : undefined,
+        { replace: pendingReset, gameMode: mode },
       )
         .then((written) => {
           if (questLedgerEpochNow() !== epoch) {
             if (!loadQuestProfileResetPending(mode)) return;
             const healEpoch = questLedgerEpochNow();
-            void writeTaskProgressLedger(
+            return writeTaskProgressLedger(
               {
                 done: loadTaskDoneIds(mode),
                 started: loadTaskStartedIds(mode),
@@ -279,12 +284,13 @@ export function useTarkovTaskAccountSync() {
                 started: written.started_ids,
                 failed: written.failed_ids,
               },
-              { replace: true },
-            ).then(() => {
-              if (questLedgerEpochNow() !== healEpoch) return;
-              clearQuestProfileResetPending(mode);
-            });
-            return;
+              { replace: true, gameMode: mode },
+            )
+              .then(() => {
+                if (questLedgerEpochNow() !== healEpoch) return;
+                clearQuestProfileResetPending(mode);
+              })
+              .catch(() => {});
           }
           if (pendingReset) clearQuestProfileResetPending(mode);
           const objectives = written.objective_dones || plan.objectives;
@@ -309,7 +315,8 @@ export function useTarkovTaskAccountSync() {
               started: written.started_ids,
               failed: written.failed_ids,
             },
-          );
+            { gameMode: mode },
+          ).then(() => {});
         })
         .catch(() => {
           hydrateKeyRef.current = "";

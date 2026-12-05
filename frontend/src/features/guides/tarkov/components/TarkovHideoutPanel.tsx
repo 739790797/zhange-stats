@@ -15,7 +15,7 @@ import {
   type TarkovHideoutStation,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import {
   TARKOV_HIDEOUT_PATH,
@@ -520,6 +520,18 @@ function StationDetail({
 
       {craftsQuery.isLoading ? (
         <Spin />
+      ) : craftsQuery.isError ? (
+        <Alert
+          type="error"
+          showIcon
+          message="制作配方加载失败"
+          description={apiError(craftsQuery.error, "制作配方加载失败")}
+          action={
+            <Button size="small" onClick={() => void craftsQuery.refetch()}>
+              重试
+            </Button>
+          }
+        />
       ) : crafts.length ? (
         <section>
           <h4 className={styles.sectionTitle}>制作</h4>

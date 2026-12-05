@@ -521,12 +521,83 @@ def _place_sqlite(src: Path, dest: Path) -> None:
     _match_parent_owner(dest)
 
 
+_LOCAL_DB_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _mysql_is_local(conn: MysqlConn) -> bool:
+    return bool(conn.socket) or conn.host.strip().lower() in _LOCAL_DB_HOSTS
+
+
+def _drop_mysql_objects(tool: str, conn: MysqlConn) -> None:
+    """按需清空目标库已有表/视图，避免跨版本回滚恢复后残留新表阻断 Alembic 迁移。"""
+    query = (
+        "SELECT table_type, table_name FROM information_schema.tables "
+        "WHERE table_schema = DATABASE() ORDER BY table_name"
+    )
+    proc = subprocess.run(
+        [tool, *conn.client_args(), "-N", "-B", "-e", query, conn.database],
+        capture_output=True,
+        text=True,
+        env=conn.env(),
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise BackupError(f"读取目标库表清单失败（exit={proc.returncode}）")
+    stmts = ["SET FOREIGN_KEY_CHECKS = 0;"]
+    for line in proc.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        table_type, name = parts[0].strip().upper(), parts[1].strip()
+        if not name:
+            continue
+        quoted = "`" + name.replace("`", "``") + "`"
+        if "VIEW" in table_type:
+            stmts.append(f"DROP VIEW IF EXISTS {quoted};")
+        else:
+            stmts.append(f"DROP TABLE IF EXISTS {quoted};")
+    stmts.append("SET FOREIGN_KEY_CHECKS = 1;")
+    if len(stmts) <= 2:
+        return
+    drop_proc = subprocess.run(
+        [tool, *conn.client_args(), conn.database],
+        input=("\n".join(stmts) + "\n").encode("utf-8"),
+        env=conn.env(),
+        check=False,
+    )
+    if drop_proc.returncode != 0:
+        raise BackupError(f"清理目标库旧表失败（exit={drop_proc.returncode}）")
+
+
+def _resolve_restore_db(
+    root: Path,
+    work: Path,
+    *,
+    use_archive_db_config: bool = False,
+) -> tuple[DbTarget, str]:
+    """返回 (目标库, 来源)：优先外部 DATABASE_URL，其次本机 config/database.json，最后才用归档配置。"""
+    if (os.environ.get("DATABASE_URL") or "").strip():
+        return resolve_db(root / "config", root), "env"
+    host_config = root / "config"
+    archived_config = work / "config"
+    if not use_archive_db_config and (host_config / "database.json").is_file():
+        return resolve_db(host_config, root), "host"
+    if (archived_config / "database.json").is_file():
+        return resolve_db(archived_config, root), "archive"
+    return resolve_db(host_config, root), "host"
+
+
 def cmd_load_db(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     work = Path(args.dir).resolve()
-    archived_config = work / "config"
-    config_dir = archived_config if (archived_config / "database.json").is_file() else root / "config"
-    target = resolve_db(config_dir, root)
+    use_archive_db_config = bool(getattr(args, "use_archive_db_config", False)) or (
+        os.environ.get("ZHANGE_RESTORE_USE_ARCHIVE_DB_CONFIG") == "1"
+    )
+    allow_remote_archive_db = bool(getattr(args, "allow_remote_archive_db", False)) or (
+        os.environ.get("ZHANGE_RESTORE_ALLOW_REMOTE_ARCHIVE_DB") == "YES"
+    )
+    clean_db = bool(getattr(args, "clean_db", False)) or os.environ.get("ZHANGE_RESTORE_CLEAN_DB") == "1"
+    target, source = _resolve_restore_db(root, work, use_archive_db_config=use_archive_db_config)
 
     dump = work / SQL_DUMP_NAME
     if dump.is_file():
@@ -535,8 +606,18 @@ def cmd_load_db(args: argparse.Namespace) -> int:
                 "归档含 zhange.sql，但配置里不是 MySQL/MariaDB 连接（config/database.json 或 DATABASE_URL）"
             )
         conn = parse_mysql_url(target.url)
+        if source == "archive" and not _mysql_is_local(conn) and not allow_remote_archive_db:
+            raise BackupError(
+                f"归档内的 config/database.json 指向远端数据库 {conn.database} @ {conn.where}，"
+                "默认拒绝静默导入以防在测试/演练机覆写原生产库。"
+                "请先设置 DATABASE_URL 或本机 config/database.json 指定目标库；"
+                "若确认要写回该远端库，请显式设置 ZHANGE_RESTORE_ALLOW_REMOTE_ARCHIVE_DB=YES"
+            )
         tool = find_tool(root, CLIENT_TOOLS)
-        log(f"导入 {conn.database} @ {conn.where}")
+        if clean_db:
+            log(f"清空目标库旧表：{conn.database} @ {conn.where}")
+            _drop_mysql_objects(tool, conn)
+        log(f"导入 {conn.database} @ {conn.where}（配置来源：{source}）")
         with dump.open("rb") as fh:
             proc = subprocess.run([tool, *conn.client_args(), conn.database], stdin=fh, env=conn.env(), check=False)
         if proc.returncode != 0:
@@ -544,12 +625,28 @@ def cmd_load_db(args: argparse.Namespace) -> int:
 
     manifest = _read_json(work / MANIFEST_NAME)
     arc = str((manifest.get("sqlite") or {}).get("arcname") or "")
-    if arc and not any(arc.startswith(top + "/") for top in DATA_TREES):
+    if arc:
         src = (work / arc).resolve()
         if not _inside(src, work) or not src.is_file():
             raise BackupError(f"归档里的 SQLite 路径无效：{arc}")
         if target.engine != "sqlite" or target.sqlite_path is None:
-            warn("归档带 SQLite 库，但配置里不是 SQLite，跳过")
+            raise BackupError("归档含 SQLite 库，但目标配置不是 SQLite（config/database.json 或 DATABASE_URL）")
+        target_path = target.sqlite_path.resolve()
+        managed_rel: Optional[Path] = None
+        for top in DATA_TREES:
+            top_dir = (root / top).resolve()
+            if target_path != top_dir and _inside(target_path, top_dir) and (work / top).is_dir():
+                managed_rel = target_path.relative_to(root)
+                break
+        if managed_rel is not None:
+            staged_dest = (work / managed_rel).resolve()
+            if not _inside(staged_dest, work):
+                raise BackupError(f"目标 SQLite 路径无效：{target.sqlite_path}")
+            if staged_dest != src:
+                log(f"暂存 SQLite 库到 {managed_rel.as_posix()}（等待目录切换）")
+                _place_sqlite(src, staged_dest)
+                if any(arc.startswith(top + "/") for top in DATA_TREES):
+                    src.unlink(missing_ok=True)
         else:
             log(f"恢复 SQLite 库到 {target.sqlite_path}")
             _place_sqlite(src, target.sqlite_path)
@@ -579,6 +676,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p = sub.add_parser("load-db")
     p.add_argument("--root", required=True)
     p.add_argument("--dir", required=True)
+    p.add_argument("--use-archive-db-config", action="store_true")
+    p.add_argument("--allow-remote-archive-db", action="store_true")
+    p.add_argument("--clean-db", action="store_true")
     p.set_defaults(func=cmd_load_db, tag="restore")
     args = parser.parse_args(argv)
     _tag = args.tag

@@ -13,11 +13,18 @@ _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(_BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(_BACKEND_ROOT))
 
+from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.services.articles.dev_samples import ensure_dev_sample_articles
 
 
 def main() -> int:
+    if get_settings().is_production:
+        print(
+            "APP_ENV=production：local_dev.seed_tavern 仅限本地开发库使用",
+            file=sys.stderr,
+        )
+        return 2
     db = SessionLocal()
     try:
         stats = ensure_dev_sample_articles(db)

@@ -231,7 +231,7 @@ def test_sync_trigger_marks_run_failed_when_child_cannot_start(monkeypatch) -> N
 def test_job_run_query_can_return_exact_run_id() -> None:
     engine = create_engine("sqlite:///:memory:")
     JobRun.__table__.create(bind=engine)
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     db.add_all(
         [
             JobRun(job_key="endfield_repo_sync", status="ok", message="old"),
@@ -260,7 +260,7 @@ def test_job_run_query_can_return_exact_run_id() -> None:
 def test_job_run_events_returns_incremental_logs(monkeypatch) -> None:
     engine = create_engine("sqlite:///:memory:")
     JobRun.__table__.create(bind=engine)
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     run = JobRun(job_key="endfield_repo_sync", status="running", message="正在同步")
     db.add(run)
     db.commit()
@@ -313,7 +313,7 @@ def test_arknights_repo_history_includes_retired_catalog_runs(monkeypatch) -> No
     retired_key = "arknights_catalog_sync"
     monkeypatch.setattr("app.api.jobs.trigger_runs.list_job_run_logs", lambda *_args, **_kwargs: [])
     try:
-        with sessionmaker(bind=engine)() as db:
+        with sessionmaker(bind=engine, autoflush=False)() as db:
             repo_run = JobRun(job_key=repo_key, status="ok")
             retired_run = JobRun(job_key=retired_key, status="ok")
             other_run = JobRun(job_key="arknights_box_sync", status="ok")

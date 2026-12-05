@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session, joinedload
 
@@ -40,6 +42,7 @@ from app.api.profile.helpers import (
     _user_brief,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["profile"])
 
 
@@ -238,4 +241,5 @@ def delete_user(
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        raise HTTPException(status_code=400, detail=f"删除失败：{exc}") from exc
+        logger.exception("删除用户失败 user_id=%s", user_id)
+        raise HTTPException(status_code=500, detail="删除失败，请稍后重试") from exc

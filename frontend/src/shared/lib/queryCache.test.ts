@@ -47,9 +47,10 @@ describe("shouldPersistQueryKey", () => {
     expect(shouldPersistQueryKey(["platform-features-effective"])).toBe(true);
   });
 
-  it("skips credentials, catalogs, and box payloads", () => {
+  it("skips credentials, catalogs, probes, and box payloads", () => {
     expect(shouldPersistQueryKey(["auth-me"])).toBe(false);
     expect(shouldPersistQueryKey(["profile-me"])).toBe(false);
+    expect(shouldPersistQueryKey(["skland-status", "probe"])).toBe(false);
     expect(shouldPersistQueryKey(["endfield-box", "uid"])).toBe(false);
     expect(shouldPersistQueryKey(["guides-tarkov-map", "factory"])).toBe(false);
   });

@@ -9,7 +9,7 @@ import {
 } from "@/features/guides/tarkov/api/guidesApi";
 import { TarkovTraderThumb } from "@/features/guides/tarkov/components/TarkovTraderThumb";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import { traderDisplayName } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import {

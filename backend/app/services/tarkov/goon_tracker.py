@@ -46,6 +46,7 @@ class GoonTrackerError(Exception):
 
 
 _lock = threading.Lock()
+_refresh_lock = threading.Lock()
 _cache: dict[str, dict[str, Any]] = {}
 _fingerprints: dict[str, str] = {}
 _stop = threading.Event()
@@ -148,7 +149,12 @@ def get_status(mode: str | None = None) -> dict[str, Any]:
     with _lock:
         if parsed in _cache:
             return dict(_cache[parsed])
-    refresh_all()
+    # 单飞锁：冷缓存并发请求合并为一次上游拉取，避免惊群。
+    with _refresh_lock:
+        with _lock:
+            if parsed in _cache:
+                return dict(_cache[parsed])
+        _refresh_all_locked()
     return get_cached(parsed)
 
 
@@ -159,7 +165,7 @@ def refresh_mode(mode: str) -> bool:
         return parsed in _cache
 
 
-def refresh_all() -> list[str]:
+def _refresh_all_locked() -> list[str]:
     try:
         bundle = _fetch_bundle()
     except GoonTrackerError:
@@ -174,6 +180,11 @@ def refresh_all() -> list[str]:
     if changed:
         hub.publish(_snapshot_payload())
     return changed
+
+
+def refresh_all() -> list[str]:
+    with _refresh_lock:
+        return _refresh_all_locked()
 
 
 def snapshot_payload() -> dict[str, Any]:
@@ -236,7 +247,7 @@ def _fetch_bundle() -> dict[str, list[dict[str, Any]]]:
     )
     try:
         payload = json.loads(raw.decode("utf-8"))
-    except json.JSONDecodeError as exc:
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise GoonTrackerError("Stammtisch 响应无效") from exc
     return parse_stammtisch_bundle(payload)
 

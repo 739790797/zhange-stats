@@ -13,7 +13,10 @@ function escapeAttr(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
+const NON_EMPTY_EMBED_RE = /<(?:img|hr|video|audio|iframe|svg|table)\b/i;
+
 export function isComposerEmptyHtml(html: string): boolean {
+  if (NON_EMPTY_EMBED_RE.test(html || "")) return false;
   const compact = (html || "")
     .replace(/<br\s*\/?>/gi, "")
     .replace(/&nbsp;/g, "")

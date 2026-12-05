@@ -21,8 +21,20 @@ export default function SystemUpdatePage() {
   const [waitingRestart, setWaitingRestart] = useState(false);
   const [reloadingPage, setReloadingPage] = useState(false);
   const waitAbortRef = useRef<AbortController | null>(null);
+  const reloadTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
-  useEffect(() => () => waitAbortRef.current?.abort(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      waitAbortRef.current?.abort();
+      if (reloadTimerRef.current !== null) {
+        window.clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const statusQuery = useQuery({
     queryKey: ["app-update-status"],
@@ -52,6 +64,7 @@ export default function SystemUpdatePage() {
     onSuccess: async (data) => {
       message.success(data.message);
       queryClient.invalidateQueries({ queryKey: ["app-update-status"] });
+      if (!mountedRef.current) return;
       if (data.reboot && data.version) {
         waitAbortRef.current?.abort();
         const controller = new AbortController();
@@ -69,13 +82,17 @@ export default function SystemUpdatePage() {
               return st?.error || null;
             },
           });
+          if (!mountedRef.current || controller.signal.aborted) return;
           message.success(`服务已恢复 · v${ver}，即将刷新页面`);
           queryClient.invalidateQueries({ queryKey: APP_VERSION_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["app-update-status"] });
           setReloadingPage(true);
-          window.setTimeout(() => window.location.reload(), RELOAD_AFTER_UPDATE_MS);
+          reloadTimerRef.current = window.setTimeout(
+            () => window.location.reload(),
+            RELOAD_AFTER_UPDATE_MS,
+          );
         } catch (e: unknown) {
-          if (controller.signal.aborted) return;
+          if (!mountedRef.current || controller.signal.aborted) return;
           const st = queryClient.getQueryData<AppUpdateStatus>(["app-update-status"]);
           if (st?.error) {
             message.error(st.error);
@@ -84,7 +101,7 @@ export default function SystemUpdatePage() {
           }
         } finally {
           if (waitAbortRef.current === controller) waitAbortRef.current = null;
-          setWaitingRestart(false);
+          if (mountedRef.current) setWaitingRestart(false);
         }
       }
     },

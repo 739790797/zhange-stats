@@ -7,7 +7,7 @@ import {
   type TarkovWorkbenchCommunityBuild,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { formatMoney } from "@/features/guides/tarkov/model/tarkovItemFormat";
 import {
   compareCommunityBuilds,

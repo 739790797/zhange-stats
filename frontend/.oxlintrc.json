@@ -11,5 +11,39 @@
         "controlComponents": ["Input", "Input.Password", "Input.TextArea", "InputNumber", "Select"]
       }
     ]
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/shared/**/*.ts", "src/shared/**/*.tsx"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/features/*", "@/features/**", "@/app/*", "@/app/**"],
+                "message": "shared/ must not depend on features/ or app/ (see docs/frontend-architecture.md)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/features/**/*.ts", "src/features/**/*.tsx"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/app/*", "@/app/**"],
+                "message": "features/ must not depend on app/ (see docs/frontend-architecture.md)."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

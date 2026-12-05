@@ -875,8 +875,11 @@ def add_comment(
     return row
 
 
-def delete_comment(db: Session, comment_id: int) -> None:
-    row = db.query(ArticleComment).filter(ArticleComment.id == comment_id).first()
+def delete_comment(db: Session, comment_id: int, *, article_id: int | None = None) -> None:
+    q = db.query(ArticleComment).filter(ArticleComment.id == comment_id)
+    if article_id is not None:
+        q = q.filter(ArticleComment.article_id == article_id)
+    row = q.first()
     if row is None:
         _raise(404, "评论不存在")
     db.delete(row)

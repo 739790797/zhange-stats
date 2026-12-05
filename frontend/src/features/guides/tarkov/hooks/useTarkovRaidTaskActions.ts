@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useAuthStore } from "@/features/auth/model/authStore";
 import type { TarkovRaidPrepTask } from "@/features/guides/tarkov/api/guidesApi";
 import {
   addTarkovTaskObjectiveDone,
@@ -178,15 +179,16 @@ export function useTarkovRaidTaskActions({
           ),
         );
       };
+      if (!useAuthStore.getState().user) return;
       void (
         plan.reopenTask
-          ? removeTarkovTaskDone(taskId)
+          ? removeTarkovTaskDone(taskId, gameMode)
               .catch(() => null)
-              .then(() => removeTarkovTaskObjectiveDone(taskId, objectiveId))
+              .then(() => removeTarkovTaskObjectiveDone(taskId, objectiveId, gameMode))
               .then(applyServer)
           : (plan.nextChecked
-              ? addTarkovTaskObjectiveDone(taskId, objectiveId)
-              : removeTarkovTaskObjectiveDone(taskId, objectiveId)
+              ? addTarkovTaskObjectiveDone(taskId, objectiveId, gameMode)
+              : removeTarkovTaskObjectiveDone(taskId, objectiveId, gameMode)
             ).then(applyServer)
       ).catch(() => {});
     },
@@ -236,6 +238,7 @@ export function useTarkovRaidTaskActions({
           taskProgressQueryData(next.done, next.started, next.objectives, next.failed),
         ),
       );
+      if (!useAuthStore.getState().user) return;
       void writeTaskProgressLedger(
         {
           done: next.done,
@@ -244,6 +247,7 @@ export function useTarkovRaidTaskActions({
           objectives: next.objectives,
         },
         prev,
+        { gameMode },
       )
         .then((data) => {
           // 账号那份是权威：合并 PUT 只加不删，先按回包对账再补 DELETE。
@@ -264,6 +268,7 @@ export function useTarkovRaidTaskActions({
             next,
           );
           if (extras.length) {
+            if (!useAuthStore.getState().user) return;
             void writeTaskProgressLedger(
               {
                 done: next.done,
@@ -276,6 +281,7 @@ export function useTarkovRaidTaskActions({
                 started: data.started_ids,
                 failed: data.failed_ids,
               },
+              { gameMode },
             ).catch(() => {});
           }
           applyObjectiveDones(objectives);

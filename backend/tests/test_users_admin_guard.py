@@ -23,7 +23,7 @@ from app.services.auth_config import admins_remaining, lock_admin_ids
 def db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine)()
+    session = sessionmaker(bind=engine, autoflush=False)()
     yield session
     session.close()
     engine.dispose()
@@ -155,3 +155,38 @@ def test_anonymized_admins_do_not_count(db) -> None:
     db.commit()
     assert lock_admin_ids(db) == [root.id]
     assert admins_remaining(db) == 1
+
+
+def test_enforce_single_admin_demotes_previous_under_autoflush_false(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CR-007: Session(autoflush=False) 下提权新管理员时，单管理员约束必须先 flush 并降级旧管理员、吊销其会话。"""
+    from app.services import auth_config
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine, autoflush=False)()
+    try:
+        old_admin = _user(session, "old_admin", admin=True)
+        ghost_admin = _user(session, "ghost_admin", admin=True)
+        ghost_admin.anonymized_at = now_naive()
+        bob = _user(session, "bob", admin=False)
+        session.commit()
+
+        from app.api.profile import users_admin
+
+        real_load = auth_config.load_auth_config
+        patched_load = lambda _db=None: {**real_load(_db), "enforce_single_admin": True}
+        monkeypatch.setattr(auth_config, "load_auth_config", patched_load)
+        monkeypatch.setattr(users_admin, "load_auth_config", patched_load)
+        _patch(session, bob, old_admin, role="admin")
+
+        session.refresh(old_admin)
+        session.refresh(bob)
+        session.refresh(ghost_admin)
+        assert bob.role == UserRole.admin
+        assert old_admin.role == UserRole.user
+        assert old_admin.token_version == 1
+        # 已匿名化的历史管理员记录不受误操作影响
+        assert ghost_admin.role == UserRole.admin
+    finally:
+        session.close()
+        engine.dispose()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.auth.helpers import (
@@ -11,6 +12,8 @@ from app.api.auth.helpers import (
     _gen_username,
     _require_email_delivery,
     _upsert_register_challenge,
+    find_user_by_exact_email,
+    normalize_auth_email,
 )
 from app.api.auth.schemas import (
     RegisterRequest,
@@ -35,9 +38,10 @@ router = APIRouter()
 def _send_register_code_or_notice(db: Session, email: str) -> dict:
     """已注册邮箱收到「已有账号」提醒而不是验证码；接口响应与未注册邮箱完全一样。"""
     _require_email_delivery(db)
-    existing = db.query(User).filter(User.email == email).first()
+    existing = find_user_by_exact_email(db, email)
     notice = NOTICE_ALREADY_REGISTERED if existing and existing.email_verified else None
-    _, delivery = _upsert_register_challenge(db, email, purpose=PURPOSE_REGISTER, notice=notice)
+    target_email = normalize_auth_email(existing.email) if existing and existing.email else email
+    _, delivery = _upsert_register_challenge(db, target_email, purpose=PURPOSE_REGISTER, notice=notice)
     return delivery
 
 
@@ -48,7 +52,7 @@ def send_register_code(
     db: Session = Depends(get_db),
 ) -> RegisterResponse:
     ip = client_ip(request)
-    email = str(body.email).strip().lower()
+    email = normalize_auth_email(body.email)
     auth_limiter.hit(f"send-code:ip:{ip}", limit=10, window_sec=600)
     auth_limiter.hit(f"send-code:email:{email}", limit=5, window_sec=600)
 
@@ -71,7 +75,7 @@ def register(
     ip = client_ip(request)
     auth_limiter.hit(f"register:ip:{ip}", limit=10, window_sec=600)
 
-    email = str(body.email).strip().lower()
+    email = normalize_auth_email(body.email)
     code = body.code.strip()
     auth_limiter.hit(f"register:email:{email}", limit=10, window_sec=600)
 
@@ -82,7 +86,7 @@ def register(
 
     # 先验码再查邮箱：没有验证码的人分不出邮箱是否已注册
     _consume_register_challenge(db, email, code, purpose=PURPOSE_REGISTER)
-    existing = db.query(User).filter(User.email == email).first()
+    existing = find_user_by_exact_email(db, email)
     if existing and existing.email_verified:
         db.commit()
         raise HTTPException(status_code=400, detail="邮箱已被注册")
@@ -105,7 +109,11 @@ def register(
         email_verified=True,
     )
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="邮箱已被注册") from exc
     member = ensure_user_member(db, user)
     db.commit()
     db.refresh(user)
@@ -125,11 +133,11 @@ def verify_email(
     ip = client_ip(request)
     auth_limiter.hit(f"verify:ip:{ip}", limit=20, window_sec=600)
 
-    email = str(body.email).strip().lower()
+    email = normalize_auth_email(body.email)
     code = body.code.strip()
     auth_limiter.hit(f"verify:email:{email}", limit=10, window_sec=600)
     _consume_register_challenge(db, email, code, purpose=PURPOSE_REGISTER)
-    user = db.query(User).filter(User.email == email).first()
+    user = find_user_by_exact_email(db, email)
     if user is None:
         # 码是发给新邮箱注册用的：回滚不消耗，留给 /register
         db.rollback()
@@ -146,7 +154,7 @@ def resend_code(
     db: Session = Depends(get_db),
 ) -> RegisterResponse:
     ip = client_ip(request)
-    email = str(body.email).strip().lower()
+    email = normalize_auth_email(body.email)
     auth_limiter.hit(f"resend:ip:{ip}", limit=10, window_sec=600)
     auth_limiter.hit(f"resend:email:{email}", limit=5, window_sec=600)
 

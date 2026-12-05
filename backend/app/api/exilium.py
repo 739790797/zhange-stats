@@ -104,10 +104,14 @@ def exilium_status(
 @router.post("/bind/password", response_model=ExiliumStatusOut)
 def exilium_bind_password(
     payload: ExiliumBindPasswordRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    ip = client_ip(request)
+    platform_limiter.hit(f"exilium-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"exilium-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_with_password(db, member, payload.account, payload.password)
     except ExiliumApiError as exc:
@@ -145,10 +149,14 @@ def exilium_bind_sms_send(
 @router.post("/bind/sms", response_model=ExiliumStatusOut)
 def exilium_bind_sms(
     payload: ExiliumBindSmsRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    ip = client_ip(request)
+    platform_limiter.hit(f"exilium-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"exilium-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_with_sms(db, member, payload.phone, payload.captcha)
     except ExiliumApiError as exc:
@@ -284,6 +292,7 @@ def exilium_checkin_now(
     db: Session = Depends(get_db),
     member: Member = Depends(require_user_member),
 ):
+    platform_limiter.hit(f"exilium-checkin:mid:{member.id}", limit=10, window_sec=300)
     role_keys = role_keys_from_now_body(body)
     try:
         out = run_checkin_for_member(db, member, force=True, role_keys=role_keys)
@@ -325,8 +334,12 @@ def exilium_do_exchange(
     db: Session = Depends(get_db),
     member: Member = Depends(require_user_member),
 ):
+    from app.services.checkin.orchestrator import member_lock
+
+    platform_limiter.hit(f"exilium-exchange:mid:{member.id}", limit=10, window_sec=300)
     try:
-        out = run_exchange_for_member(db, member, payload.exchange_id)
+        with member_lock("exilium-exchange", member.id):
+            out = run_exchange_for_member(db, member, payload.exchange_id)
     except ExiliumApiError as exc:
         raise_api_error(exc, ExiliumApiError)
     item = out.get("item")

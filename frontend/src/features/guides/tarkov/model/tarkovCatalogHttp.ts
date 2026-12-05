@@ -12,6 +12,7 @@ const SKIP_SUBSTRINGS = [
   "/profile",
   "/raid-logs",
   "/raid-prep/state",
+  "/map-filters",
 ];
 
 export function isTarkovCatalogGet(method: string | undefined, url: string): boolean {

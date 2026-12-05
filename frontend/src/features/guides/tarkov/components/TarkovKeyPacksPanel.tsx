@@ -12,7 +12,7 @@ import {
 } from "@/features/guides/tarkov/api/guidesApi";
 import { TarkovGuideItemCell } from "@/features/guides/tarkov/components/TarkovGuideItemCell";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { tarkovMeHref } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import { readAllowedInt, readPositiveInt } from "@/features/guides/tarkov/model/tarkovQueryState";
@@ -161,12 +161,22 @@ export function TarkovKeyPacksPanel({ wiki = false }: { wiki?: boolean }) {
   });
 
   const toggleMut = useMutation({
-    mutationFn: async ({ itemId, nextHas }: { itemId: string; nextHas: boolean }) =>
-      nextHas ? addTarkovKeyOwn(itemId) : removeTarkovKeyOwn(itemId),
+    mutationFn: async ({
+      itemId,
+      nextHas,
+    }: {
+      itemId: string;
+      nextHas: boolean;
+      prevIds: string[];
+    }) => (nextHas ? addTarkovKeyOwn(itemId) : removeTarkovKeyOwn(itemId)),
     onSuccess: (data) => applyOwns(data.item_ids || []),
-    onError: async () => {
+    onError: async (_error, vars) => {
       const result = await ownsQuery.refetch();
-      applyOwns(result.data?.item_ids || []);
+      if (result.isSuccess && Array.isArray(result.data?.item_ids)) {
+        applyOwns(result.data.item_ids);
+        return;
+      }
+      applyOwns(vars.prevIds);
     },
   });
 
@@ -250,15 +260,18 @@ export function TarkovKeyPacksPanel({ wiki = false }: { wiki?: boolean }) {
 
   const toggleOwned = useCallback(
     (itemId: string) => {
-      const nextHas = !ownedIdsRef.current.includes(itemId);
-      const next = toggleOwnedId(ownedIdsRef.current, itemId);
+      const prevIds = ownedIdsRef.current;
+      const nextHas = !prevIds.includes(itemId);
+      const next = toggleOwnedId(prevIds, itemId);
       touchedRef.current = true;
       ownedIdsRef.current = next;
       setOwnedIds(next);
       saveOwnedIds(next, true);
-      toggleMut.mutate({ itemId, nextHas });
+      if (user) {
+        toggleMut.mutate({ itemId, nextHas, prevIds });
+      }
     },
-    [toggleMut],
+    [toggleMut, user],
   );
 
   const visible = filterPackKeys(activeKeys, q, have, owned);

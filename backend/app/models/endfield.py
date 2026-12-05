@@ -17,9 +17,7 @@ class EndfieldBoxRaw(Base):
     __table_args__ = (UniqueConstraint("member_id", "role_id", name="uq_endfield_box_raw_member_role"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    member_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
     role_id: Mapped[str] = mapped_column(String(64), nullable=False)
     server_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     uid: Mapped[str] = mapped_column(String(64), nullable=False, default="")
@@ -46,9 +44,7 @@ class EndfieldAttendanceRaw(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    member_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
     role_id: Mapped[str] = mapped_column(String(64), nullable=False)
     server_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     uid: Mapped[str] = mapped_column(String(64), nullable=False, default="")

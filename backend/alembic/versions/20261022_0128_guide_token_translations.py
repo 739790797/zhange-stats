@@ -36,9 +36,17 @@ def upgrade() -> None:
             sa.Column("target_language", sa.String(length=32), nullable=False),
             sa.Column("context_hash", sa.String(length=64), nullable=False),
             sa.Column("context", sa.Text(), nullable=False),
-            sa.Column("source_text", sa.Text().with_variant(LONGTEXT(), "mysql"), nullable=False),
+            sa.Column(
+                "source_text",
+                sa.Text().with_variant(LONGTEXT(), "mysql").with_variant(LONGTEXT(), "mariadb"),
+                nullable=False,
+            ),
             sa.Column("source_fingerprint", sa.String(length=64), nullable=False),
-            sa.Column("target_text", sa.Text().with_variant(LONGTEXT(), "mysql"), nullable=True),
+            sa.Column(
+                "target_text",
+                sa.Text().with_variant(LONGTEXT(), "mysql").with_variant(LONGTEXT(), "mariadb"),
+                nullable=True,
+            ),
             sa.Column("translation_state", sa.String(length=24), nullable=False),
             sa.UniqueConstraint(
                 "game",

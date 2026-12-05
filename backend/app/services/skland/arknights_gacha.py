@@ -326,7 +326,9 @@ def build_gacha_summary(db: Session, profile: ArknightsGachaProfile | None) -> d
         gap = current_pool_pull - int(previous_six_pull) if previous_six_pull is not None else None
         if gap is not None:
             pool_gaps = pool["gaps"]
-            assert isinstance(pool_gaps, list)
+            if not isinstance(pool_gaps, list):
+                pool_gaps = []
+                pool["gaps"] = pool_gaps
             pool_gaps.append(gap)
             gaps.append(gap)
         pool["last_six_pull"] = current_pool_pull
@@ -344,7 +346,8 @@ def build_gacha_summary(db: Session, profile: ArknightsGachaProfile | None) -> d
         count = int(value["total_pulls"])
         six_count = int(value["six_star_count"])
         pool_gaps = value["gaps"]
-        assert isinstance(pool_gaps, list)
+        if not isinstance(pool_gaps, list):
+            pool_gaps = []
         pool_rows.append(
             {
                 "pool_name": name,

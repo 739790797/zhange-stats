@@ -118,7 +118,7 @@ def test_import_legacy_system_configs() -> None:
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     db.add(
         SystemConfig(
             key="email_smtp",
@@ -136,9 +136,8 @@ def test_import_legacy_system_configs() -> None:
             value=json.dumps(
                 {
                     "steam_api_key": encrypt_secret("S" * 32),
-                    "pelican_base_url": "https://panel.example.com",
-                    "pelican_server_uuid": "c903b918-4c4d-41cf-9827-9af061e431f0",
-                    "minecraft_public_host": "zhange.space",
+                    "qq_app_id": "10099",
+                    "github_token": encrypt_secret("gh_pat_1234567890"),
                 }
             ),
         )
@@ -166,8 +165,8 @@ def test_import_legacy_system_configs() -> None:
         integ = read_json("integrations")
         assert integ is not None
         assert integ["steam_api_key"] == "S" * 32
-        assert integ["pelican_server_uuid"] == "c903b918-4c4d-41cf-9827-9af061e431f0"
-        assert integ["minecraft_public_host"] == "zhange.space"
+        assert integ["qq_app_id"] == "10099"
+        assert integ["github_token"] == "gh_pat_1234567890"
         assert read_json("auth")["icp_beian_no"] == "测ICP备1号"
         assert not (config_dir() / "ocr.json").exists()
         assert read_json("jobs")["features"]["skland"] is False
@@ -200,7 +199,7 @@ def test_import_env_smtp_when_no_db_row(tmp_path: Path, monkeypatch: pytest.Monk
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     db.add(
         SystemConfig(
             key="integrations",
@@ -222,3 +221,22 @@ def test_import_env_smtp_when_no_db_row(tmp_path: Path, monkeypatch: pytest.Monk
     finally:
         db.close()
         engine.dispose()
+
+
+@pytest.mark.parametrize("raw_flag", [False, "false", "0", "off"])
+def test_app_json_allow_in_app_update_false_disables_self_update(
+    monkeypatch: pytest.MonkeyPatch, raw_flag: object
+) -> None:
+    """CR-004: config/app.json 里的 ALLOW_IN_APP_UPDATE=false（或 'false'）必须解析为 False，不能被当成真值。"""
+    from app.core.config import get_settings
+
+    monkeypatch.delenv("ALLOW_IN_APP_UPDATE", raising=False)
+    monkeypatch.delenv("APP_ENV", raising=False)
+    write_json("app", {"APP_ENV": "production", "ALLOW_IN_APP_UPDATE": raw_flag})
+    get_settings.cache_clear()
+    try:
+        settings = get_settings()
+        assert settings.ALLOW_IN_APP_UPDATE is False
+        assert settings.allow_in_app_update is False
+    finally:
+        get_settings.cache_clear()

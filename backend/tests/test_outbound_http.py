@@ -7,9 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from app.core.http_client import HttpRequestError
-from app.services.minecraft import modrinth as modrinth
-from app.services.minecraft import mod_catalog as mod_catalog
-from app.services.minecraft.modrinth import ModrinthError
 from app.services.steam import game_names as game_names
 from app.services.steam import openid as steam_openid
 from app.services.steam import resolve as steam_resolve
@@ -110,26 +107,6 @@ def test_openid_falls_back_to_get_on_403(monkeypatch) -> None:
     )
     assert sid == "76561198000000000"
     assert calls == ["POST", "GET"]
-
-
-def test_modrinth_get_json_http_error(monkeypatch) -> None:
-    monkeypatch.setattr(
-        modrinth,
-        "http_request",
-        lambda *_a, **_k: _Resp(status_code=500, payload={}),
-    )
-    with pytest.raises(ModrinthError, match="HTTP 500"):
-        modrinth._get_json("https://example.test/x")
-
-
-def test_mod_catalog_http_json_bad_status(monkeypatch) -> None:
-    monkeypatch.setattr(
-        mod_catalog,
-        "http_request",
-        lambda *_a, **_k: _Resp(status_code=503, payload={}),
-    )
-    with pytest.raises(ValueError, match="HTTP 503"):
-        mod_catalog._http_json("https://example.test/s")
 
 
 def test_game_schedule_download_maps_unreachable(monkeypatch) -> None:

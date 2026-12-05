@@ -14,8 +14,9 @@ import {
   useTarkovLastLogPhase,
   useTarkovScreenshotFix,
 } from "@/features/guides/tarkov/hooks/useTarkovLiveWatch";
-import { useRaidRoomLiveStore } from "@/features/guides/tarkov/model/tarkovRaidRoomLiveStore";
-import { samePlayerMarks, useStableValue } from "@/features/guides/tarkov/model/tarkovStableValues";
+import { useRaidRoomLiveStore } from "@/features/guides/tarkov/providers/tarkovRaidRoomLiveStore";
+import { samePlayerMarks } from "@/features/guides/tarkov/model/tarkovStableValues";
+import { useStableValue } from "@/features/guides/tarkov/hooks/useStableValue";
 import type { TarkovLockKeyMode } from "@/features/guides/tarkov/model/tarkovMapMarkers";
 import {
   PLAYER_FIX_PULSE_MS,
@@ -35,6 +36,7 @@ import {
   replacePlayerFixPulseLines,
   retainPlayerFixPulseLines,
   shouldSuppressLocalPlayerFix,
+  simplifyStroke,
   type RaidRoomKeyBringLike,
   type RaidRoomMarkLike,
   type RaidRoomPlayerFixPulseLine,
@@ -473,11 +475,12 @@ export function TarkovRaidRoomLiveMap({
     (draft: { floor: string; points: StrokePoint[] } | null) => {
       const ws = wsRef?.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const compact = draft?.points?.length ? simplifyStroke(draft.points) : [];
       ws.send(
         JSON.stringify({
           event: "draw_draft",
           floor: draft?.floor || "",
-          points: (draft?.points || []).map((point) => [point.x, point.z]),
+          points: compact.map((point) => [point.x, point.z]),
         }),
       );
     },

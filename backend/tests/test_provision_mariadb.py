@@ -144,3 +144,64 @@ def test_portable_layout_relocates_legacy_var(tmp_path: Path) -> None:
     assert paths["base"] == tmp_path / "data" / "mariadb"
     assert (tmp_path / "data" / "mariadb" / "my.ini").is_file()
     assert not old.exists()
+
+
+def test_run_sql_passes_sql_on_stdin_and_uses_defaults_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    m = _load()
+    seen: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = list(cmd)
+        seen["input"] = kwargs.get("input")
+        seen["env"] = kwargs.get("env")
+        extra_arg = next((a for a in cmd if str(a).startswith("--defaults-extra-file=")), "")
+        assert extra_arg
+        cnf_path = Path(extra_arg.split("=", 1)[1])
+        assert cnf_path.is_file()
+        seen["cnf_text"] = cnf_path.read_text(encoding="utf-8")
+        seen["cnf_path"] = cnf_path
+        return m.subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(m.subprocess, "run", fake_run)
+    m.run_sql(
+        tmp_path / "mariadb",
+        "ALTER USER 'zhange'@'localhost' IDENTIFIED BY 'secret123';",
+        user="root",
+        password="rootpass",
+    )
+    cmd_str = " ".join(str(x) for x in seen["cmd"])
+    assert "secret123" not in cmd_str
+    assert "rootpass" not in cmd_str
+    assert "-e" not in seen["cmd"]
+    assert "secret123" in str(seen["input"])
+    assert 'password="rootpass"' in str(seen["cnf_text"])
+    assert "MYSQL_PWD" not in seen["env"]
+    assert not seen["cnf_path"].exists()
+
+
+def test_mirror_url_requires_https_and_initdb_omits_password_argv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m = _load()
+    monkeypatch.setenv("ZHANGE_MARIADB_MIRROR", "http://insecure.example/mariadb.zip")
+    with pytest.raises(m.ProvisionError, match="https://"):
+        m.zip_urls()
+    monkeypatch.setenv("ZHANGE_MARIADB_MIRROR", "https://mirror.example/mariadb")
+    urls = m.zip_urls()
+    assert urls[0].startswith("https://mirror.example/mariadb/")
+
+    basedir = tmp_path / "dist"
+    install_db = basedir / "bin" / "mariadb-install-db.exe"
+    install_db.parent.mkdir(parents=True)
+    install_db.write_text("", encoding="utf-8")
+    datadir = tmp_path / "data"
+    seen_cmd: list[str] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen_cmd.extend(str(c) for c in cmd)
+        (datadir / "mysql").mkdir(parents=True, exist_ok=True)
+        return m.subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(m.subprocess, "run", fake_run)
+    m.init_windows_datadir(basedir, datadir, "supersecretroot", 3306)
+    assert all("supersecretroot" not in arg and "--password" not in arg for arg in seen_cmd)

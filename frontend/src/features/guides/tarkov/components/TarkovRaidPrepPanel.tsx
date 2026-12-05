@@ -14,8 +14,8 @@ import {
   removeTarkovKeyOwn,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
-import { useTarkovPmcFaction } from "@/features/guides/tarkov/model/tarkovPmcFaction";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
+import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
 import { mergeRaidPrepGuideTasks } from "@/features/guides/tarkov/model/eftarkovGuide";
 import { TARKOV_HOME_PATH } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import {
@@ -42,8 +42,8 @@ import {
   serializeSelectedIds,
   settleRaidPrepSelection,
   skipMapToObjectiveDones,
-  useRaidPrepObjectiveDone,
 } from "@/features/guides/tarkov/model/tarkovRaidPrep";
+import { useRaidPrepObjectiveDone } from "@/features/guides/tarkov/hooks/useRaidPrepObjectiveDone";
 import { applyTarkovKeyOwnsCache } from "@/features/guides/tarkov/model/tarkovKeyPacks";
 import {
   mergeObjectivePairs,
@@ -72,7 +72,7 @@ import {
   useTarkovLastLogMapId,
   useTarkovLastLogPhase,
 } from "@/features/guides/tarkov/hooks/useTarkovLiveWatch";
-import { useTarkovRaidDockOpen } from "@/features/guides/tarkov/model/tarkovRaidDockPrefs";
+import { useTarkovRaidDockOpen } from "@/features/guides/tarkov/hooks/useTarkovRaidDockOpen";
 import { useRaidPrepGeometry } from "@/features/guides/tarkov/hooks/useRaidPrepGeometry";
 import {
   loadTaskStartedIds,

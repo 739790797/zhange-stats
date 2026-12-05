@@ -15,6 +15,7 @@ from app.models.member import Member
 from app.models.play_session import PlaySession
 from app.models.presence_segment import PresenceSegment
 from app.services.adapters.steam import SteamAdapter, SteamPresence
+from app.services.checkin.common import is_mariadb_transient_write_error
 from app.services.job_runs_prune import fail_job_run
 from app.services.steam.game_names import prefer_display_name, resolve_app_names
 from app.services.steam.persona import apply_steam_persona_name
@@ -324,52 +325,77 @@ def _run_steam_presence_poll_locked(db: Session) -> dict:
             db,
             [p.game_id for p in presence_map.values() if p.status == "playing" and p.game_id],
         )
-        member_ids = [m.id for m in by_steam.values()]
-        open_segs = _open_rows_by_member(db, PresenceSegment, member_ids)
-        open_plays = _open_rows_by_member(db, PlaySession, member_ids)
+        # 结束网络 I/O 前的读视图，按最新快照逐成员加载，避免 MariaDB 1020、过期对象 N+1 或并发删成员触发 ObjectDeletedError
+        db.commit()
+        steam_to_mid: dict[str, int] = {
+            sid: int(mid)
+            for mid, sid in db.query(Member.id, Member.steam_id).filter(Member.steam_id.in_(steam_ids)).all()
+            if sid
+        }
         now = _now()
         # interval 已从调度配置读取
         stale_after = timedelta(minutes=interval * 3)
 
-        for steam_id, member in by_steam.items():
-            mid = member.id
+        for steam_id in steam_ids:
+            mid = steam_to_mid.get(steam_id)
+            if mid is None:
+                continue
             presence = presence_map.get(steam_id)
-            segs = open_segs.get(mid, [])
-            plays = open_plays.get(mid, [])
-            try:
-                with db.begin_nested():
-                    if presence is None:
-                        stats["skipped_private"] += 1
-                        _maybe_close_stale(segs, plays, now, stale_after, stats)
-                    else:
-                        if apply_steam_persona_name(
-                            member,
-                            presence.persona_name,
-                            avatar_url=presence.avatar_url,
-                        ):
-                            stats["persona_updated"] += 1
-                        _apply_presence(
-                            db,
-                            member,
-                            presence,
-                            now,
-                            stats,
-                            open_segs=segs,
-                            open_plays=plays,
-                            names=names,
-                        )
-                clear_log_until_change(f"steam-poll-member:{mid}")
-            except Exception:  # noqa: BLE001
+            succeeded = False
+            for attempt in range(2):
+                snapshot_stats = dict(stats)
+                try:
+                    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == mid).one_or_none()
+                    if member is None or member.steam_id != steam_id:
+                        succeeded = True
+                        break
+                    segs = _open_rows_by_member(db, PresenceSegment, [mid]).get(mid, [])
+                    plays = _open_rows_by_member(db, PlaySession, [mid]).get(mid, [])
+                    with db.begin_nested():
+                        if presence is None:
+                            stats["skipped_private"] += 1
+                            _maybe_close_stale(segs, plays, now, stale_after, stats)
+                        else:
+                            if apply_steam_persona_name(
+                                member,
+                                presence.persona_name,
+                                avatar_url=presence.avatar_url,
+                            ):
+                                stats["persona_updated"] += 1
+                            _apply_presence(
+                                db,
+                                member,
+                                presence,
+                                now,
+                                stats,
+                                open_segs=segs,
+                                open_plays=plays,
+                                names=names,
+                            )
+                    db.commit()
+                    succeeded = True
+                    clear_log_until_change(f"steam-poll-member:{mid}")
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    stats.clear()
+                    stats.update(snapshot_stats)
+                    if is_mariadb_transient_write_error(exc) and attempt == 0:
+                        db.rollback()
+                        continue
+                    db.rollback()
+                    log_until_change(
+                        logger,
+                        f"steam-poll-member:{mid}",
+                        "steam presence apply failed member_id=%s",
+                        mid,
+                        exc_info=True,
+                    )
+                    break
+            if not succeeded:
                 stats["failed"] += 1
-                log_until_change(
-                    logger,
-                    f"steam-poll-member:{mid}",
-                    "steam presence apply failed member_id=%s",
-                    mid,
-                    exc_info=True,
-                )
 
         failed = int(stats["failed"])
+        job = db.get(JobRun, run_id) or job
         job.status = "error" if failed else "ok"
         job.message = (
             f"轮询 {stats['members']} 人，"

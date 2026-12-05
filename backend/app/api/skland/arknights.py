@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api.skland.helpers import _member_or_404
@@ -29,7 +29,7 @@ from app.schemas import (
 )
 from app.schemas.arknights_releases import ArknightsOperatorOwnershipOut, ArknightsOperatorReleasesOut
 from app.schemas.checkin import CheckinAwardItem
-from app.services.skland.arknights_assets import operator_avatar_url, read_asset
+from app.services.skland.arknights_assets import operator_avatar_url, read_asset_with_meta
 from app.services.skland.arknights_box_compare import (
     build_box_compare,
     list_compare_candidates,
@@ -56,9 +56,18 @@ _MEMBER_ID_RE = re.compile(r"[0-9]{1,12}")
 _ROLE_UID_RE = re.compile(r"[0-9A-Za-z_-]{1,32}")
 
 
-def _asset_response(kind: str, name: str, *, head_only: bool = False) -> Response:
+_ASSET_CACHE_CONTROL = "public, max-age=86400, stale-while-revalidate=604800"
+
+
+def _asset_response(kind: str, name: str, *, request: Request, head_only: bool = False) -> Response:
+    if_none_match = request.headers.get("if-none-match")
     try:
-        content, size = read_asset(kind, name, head_only=head_only)
+        content, size, etag, not_modified = read_asset_with_meta(
+            kind,
+            name,
+            head_only=head_only,
+            if_none_match=if_none_match,
+        )
     except (RepoFileNotFound, RepoPathError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail="文件不存在") from exc
     except (RepoError, OSError) as exc:
@@ -66,7 +75,14 @@ def _asset_response(kind: str, name: str, *, head_only: bool = False) -> Respons
         if not_synced is not None:
             raise not_synced from exc
         raise HTTPException(status_code=503, detail="方舟图片仓暂不可用") from exc
-    return Response(content, media_type="image/png", headers={"Content-Length": str(size)})
+    headers = {
+        "Cache-Control": _ASSET_CACHE_CONTROL,
+        "ETag": etag,
+    }
+    if not_modified:
+        return Response(status_code=304, headers=headers)
+    headers["Content-Length"] = str(size)
+    return Response(content, media_type="image/png", headers=headers)
 
 
 @router.get(
@@ -74,14 +90,14 @@ def _asset_response(kind: str, name: str, *, head_only: bool = False) -> Respons
     response_class=Response,
     responses={200: {"content": {"image/png": {}}, "description": "PNG 图片"}},
 )
-def skland_arknights_asset(kind: str, name: str) -> Response:
+def skland_arknights_asset(kind: str, name: str, request: Request) -> Response:
     """从本地图片资源仓提供明日方舟 PNG。"""
-    return _asset_response(kind, name)
+    return _asset_response(kind, name, request=request)
 
 
 @router.head("/arknights/assets/{kind}/{name}", include_in_schema=False)
-def skland_arknights_asset_head(kind: str, name: str) -> Response:
-    return _asset_response(kind, name, head_only=True)
+def skland_arknights_asset_head(kind: str, name: str, request: Request) -> Response:
+    return _asset_response(kind, name, request=request, head_only=True)
 
 
 @router.get(

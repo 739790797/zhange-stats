@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Dayjs } from "dayjs";
 import { apiError } from "@/shared/api/apiError";
 import type { TarkovLogSessionStub } from "@/features/guides/tarkov/model/tarkovGameLogs";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { TARKOV_MAPS } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import {
   accountArchiveFromFloor,
@@ -115,9 +115,13 @@ export function TarkovLogSyncRangeModal({ open, sessions, onCancel, onConfirm }:
     setResolvedEnds({});
     setResolvingKey("");
     let cancelled = false;
-    void readQuestFloor().then((at) => {
-      if (!cancelled) setFloorAt(at || "");
-    });
+    void readQuestFloor()
+      .then((at) => {
+        if (!cancelled) setFloorAt(at || "");
+      })
+      .catch((error) => {
+        if (!cancelled) setArchiveNote(apiError(error, "读取账号进度起点失败，请稍后重试"));
+      });
     return () => {
       cancelled = true;
     };
@@ -162,6 +166,11 @@ export function TarkovLogSyncRangeModal({ open, sessions, onCancel, onConfirm }:
       setResolvingKey(pickKey);
       try {
         endedAt = await logSync.resolveRaidEndedAt(launch.folder, raid);
+      } catch (error) {
+        if (seq === chooseSeq.current) {
+          setArchiveNote(apiError(error, "读取该局日志结束时间失败"));
+        }
+        return;
       } finally {
         if (seq === chooseSeq.current) setResolvingKey("");
       }

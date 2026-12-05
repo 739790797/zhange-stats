@@ -60,6 +60,9 @@ def _viewer(user: User) -> int | None:
     return user.member.id if user.member else None
 
 
+_MAX_COMMUNITY_RANGE_DAYS = 366
+
+
 def _date_range(single_day: date | None, start_date: date | None, end_date: date | None) -> tuple[date, date] | None:
     if start_date is None and end_date is None:
         return (single_day, single_day) if single_day is not None else None
@@ -67,6 +70,8 @@ def _date_range(single_day: date | None, start_date: date | None, end_date: date
         raise HTTPException(422, "请同时指定起止日期，不要混用单日日期", headers=_PRIVATE)
     if start_date > end_date:
         raise HTTPException(422, "开始日期不能晚于结束日期", headers=_PRIVATE)
+    if (end_date - start_date).days > _MAX_COMMUNITY_RANGE_DAYS:
+        raise HTTPException(422, f"日期跨度不能超过 {_MAX_COMMUNITY_RANGE_DAYS} 天", headers=_PRIVATE)
     return start_date, end_date
 
 

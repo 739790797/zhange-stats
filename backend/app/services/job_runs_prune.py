@@ -1,9 +1,9 @@
-"""清理过期 job_runs 与 checkin_logs（默认保留 90 天），维护 Minecraft 性能聚合档，删除超过 14 天的 RUM 样本与过期的验证码 / OAuth 换票。"""
+"""清理过期 job_runs 与 checkin_logs（默认保留 90 天），删除超过 14 天的 RUM 样本与过期的验证码 / OAuth 换票。"""
 
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -12,7 +12,6 @@ from app.core.database import SessionLocal
 from app.core.timeutil import now_naive
 from app.models.job_run import JobRun
 from app.models.register_challenge import RegisterChallenge
-from app.services.minecraft.perf_rollup import maintain_perf_archive
 from app.services.oauth_ticket import prune_expired_oauth_tickets
 from app.services.rum import prune_rum_samples
 from app.services.scheduler_config import load_scheduler_config
@@ -109,6 +108,32 @@ def prune_expired_auth_rows(db: Session) -> dict[str, int]:
     }
 
 
+_PRUNE_BATCH_SIZE = 1000
+
+
+def _delete_job_runs_batched(
+    db: Session,
+    *,
+    cutoff: datetime,
+    keep_run_id: int | None,
+    batch_size: int = _PRUNE_BATCH_SIZE,
+) -> int:
+    total = 0
+    while True:
+        q = db.query(JobRun.id).filter(JobRun.started_at < cutoff)
+        if keep_run_id is not None:
+            q = q.filter(JobRun.id != keep_run_id)
+        ids = [row_id for (row_id,) in q.order_by(JobRun.id.asc()).limit(batch_size).all()]
+        if not ids:
+            break
+        deleted = db.query(JobRun).filter(JobRun.id.in_(ids)).delete(synchronize_session=False)
+        db.flush()
+        total += int(deleted)
+        if len(ids) < batch_size:
+            break
+    return total
+
+
 def prune_job_runs(
     db: Session,
     *,
@@ -117,13 +142,8 @@ def prune_job_runs(
 ) -> dict[str, Any]:
     days = retention_days if retention_days is not None else _retention_days(db)
     cutoff = now_naive() - timedelta(days=days)
-    q = db.query(JobRun).filter(JobRun.started_at < cutoff)
-    if keep_run_id is not None:
-        q = q.filter(JobRun.id != keep_run_id)
-    job_deleted = q.delete(synchronize_session=False)
-    db.flush()
+    job_deleted = _delete_job_runs_batched(db, cutoff=cutoff, keep_run_id=keep_run_id)
     checkin_deleted = prune_checkin_logs(db, retention_days=days)
-    mc_perf = maintain_perf_archive(db, prune=True)
     rum_deleted = prune_rum_samples(db)
     auth_deleted = prune_expired_auth_rows(db)
     return {
@@ -131,7 +151,6 @@ def prune_job_runs(
         "retention_days": days,
         "checkin_logs_deleted": checkin_deleted,
         "checkin_logs_total": sum(checkin_deleted.values()),
-        "minecraft_perf": mc_perf,
         "rum_samples_deleted": rum_deleted,
         "auth_rows_deleted": auth_deleted,
     }
@@ -142,7 +161,7 @@ def prune_job_wrapper() -> None:
     run = JobRun(
         job_key=JOB_KEY,
         status="running",
-        message="清理过期任务日志、签到日志、RUM 样本，并上卷 Minecraft 性能档",
+        message="清理过期任务日志、签到日志与 RUM 样本",
         started_at=now_naive(),
     )
     db.add(run)
@@ -160,7 +179,6 @@ def prune_job_wrapper() -> None:
             f"已删除 {stats['deleted']} 条 job_runs、"
             f"{stats['checkin_logs_total']} 条 checkin_logs"
             f"（保留 {stats['retention_days']} 天）；"
-            f"MC 原始采样删除 {stats.get('minecraft_perf', {}).get('raw_deleted', 0)} 条；"
             f"RUM 样本删除 {stats.get('rum_samples_deleted', 0)} 条；"
             f"过期验证码 {auth.get('register_challenges', 0)} 条、"
             f"OAuth 换票 {auth.get('oauth_exchange_tickets', 0)} 条"

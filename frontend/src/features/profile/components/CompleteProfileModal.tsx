@@ -1,6 +1,12 @@
+import { useQuery } from "@tanstack/react-query";
 import { Button, Form, Input, Modal, Space, Tabs, Typography, message } from "antd";
 import { useEffect, useState } from "react";
-import { bindEmail, linkExistingAccount, sendBindEmailCode } from "@/features/auth/api/authApi";
+import {
+  bindEmail,
+  fetchPasswordPolicy,
+  linkExistingAccount,
+  sendBindEmailCode,
+} from "@/features/auth/api/authApi";
 import { apiError } from "@/shared/api/apiError";
 import { COMPLETE_PROFILE_SKIP_KEY } from "@/features/profile/model/completeProfile";
 import { useAuthStore } from "@/features/auth/model/authStore";
@@ -20,6 +26,14 @@ export function CompleteProfileModal({ open, onClose, onCompleted }: Props) {
   const [saving, setSaving] = useState(false);
   const [linking, setLinking] = useState(false);
   const [countdown, setCountdown] = useState(0);
+
+  const policyQuery = useQuery({
+    queryKey: ["password-policy"],
+    queryFn: fetchPasswordPolicy,
+    staleTime: 60_000,
+    enabled: open,
+  });
+  const minPasswordLength = policyQuery.data?.min_password_length || 8;
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -58,7 +72,7 @@ export function CompleteProfileModal({ open, onClose, onCompleted }: Props) {
       const res = await bindEmail({
         email: values.email,
         code: values.code,
-        password: values.password?.trim() || undefined,
+        password: values.password ? values.password : undefined,
       });
       setUser(res.user);
       message.success(res.message || "账号已完善");
@@ -156,10 +170,15 @@ export function CompleteProfileModal({ open, onClose, onCompleted }: Props) {
                     rules={[
                       {
                         validator: (_, value) => {
-                          const v = String(value || "").trim();
+                          const v = String(value ?? "");
                           if (!v) return Promise.resolve();
-                          if (v.length < 8) {
-                            return Promise.reject(new Error("至少 8 位"));
+                          if (v.length < minPasswordLength) {
+                            return Promise.reject(new Error(`至少 ${minPasswordLength} 位`));
+                          }
+                          if (new TextEncoder().encode(v).length > 72) {
+                            return Promise.reject(
+                              new Error("密码过长（UTF-8 编码不超过 72 字节）"),
+                            );
                           }
                           return Promise.resolve();
                         },

@@ -95,9 +95,7 @@ class KujiequAttendanceRaw(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    member_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
     game_code: Mapped[str] = mapped_column(String(32), nullable=False)
     role_uid: Mapped[str] = mapped_column(String(64), nullable=False)
     role_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -118,9 +116,7 @@ class KujiequWwBoxRaw(Base):
     __table_args__ = (UniqueConstraint("member_id", "role_id", name="uq_kujiequ_ww_box_raw_member_role"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    member_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
     role_id: Mapped[str] = mapped_column(String(64), nullable=False)
     uid: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     # 组合包 {"base": {...}, "calabash": {...}}；上游 data 字段已解包为对象

@@ -20,7 +20,7 @@ from app.core.timeutil import UTC, utc_now
 
 STEAM_OPENID_ENDPOINT = "https://steamcommunity.com/openid/login"
 OPENID_NS = "http://specs.openid.net/auth/2.0"
-CLAIMED_ID_RE = re.compile(r"^https?://steamcommunity\.com/openid/id/(\d{17})$")
+CLAIMED_ID_RE = re.compile(r"^https?://steamcommunity\.com/openid/id/(\d{17})\Z")
 STATE_PURPOSE = "steam_openid_bind"
 STATE_TTL_MINUTES = 15
 # 断言里的 response_nonce 只认前后这么多秒内签发的；每个 nonce 只收一次

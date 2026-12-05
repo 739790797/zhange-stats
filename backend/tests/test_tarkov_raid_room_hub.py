@@ -324,3 +324,22 @@ def test_publish_from_worker_thread_keeps_order() -> None:
         assert [row["seq"] for row in ws.sent] == [1, 2, 3, 4, 5]
 
     asyncio.run(run())
+
+
+def test_hub_normalizes_mixed_case_public_id() -> None:
+    """CR-022: Hub 所有公开方法对大小写不同的 public_id 必须命中同一房间桶。"""
+    hub = RaidRoomHub()
+    ws = _FakeSocket()
+
+    async def run() -> None:
+        await hub.join("AB12CD34", ws, 7)  # type: ignore[arg-type]
+        assert hub.online_user_ids("ab12cd34") == {7}
+        hub.set_view_map("Ab12Cd34", 7, "customs")
+        assert hub.view_map_of("ab12cd34", 7) == "customs"
+        hub.publish("ab12cd34", {"event": "presence"})
+        await _drain(hub)
+        assert [row["event"] for row in ws.sent] == ["presence"]
+        assert hub.evict("  ab12cd34 ", 7) == 1
+        assert hub.online_user_ids("AB12CD34") == set()
+
+    asyncio.run(run())

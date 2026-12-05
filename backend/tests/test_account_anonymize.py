@@ -30,7 +30,7 @@ from app.services.account_anonymize import (
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def _user(db: Session, username: str, *, admin: bool = False, email: str | None = None) -> User:
@@ -246,3 +246,37 @@ def test_anonymize_admin_race_leaves_an_admin() -> None:
     db.commit()
     with pytest.raises(AccountAnonymizeError):
         anonymize_user_account(db, a, actor_id=a.id)
+
+
+def test_anonymize_defers_avatar_unlink_and_invalidates_skland_on_commit(monkeypatch) -> None:
+    from app.services import account_anonymize as mod
+
+    unlinked: list[int] = []
+    invalidated: list[int] = []
+    monkeypatch.setattr(mod, "unlink_avatar_file", lambda mid: unlinked.append(mid))
+    monkeypatch.setattr(mod, "invalidate_skland_session", lambda mid: invalidated.append(mid))
+
+    db = _session()
+    _user(db, "other", admin=True, email="a@example.com")
+    user = _user(db, "dave", email="d@example.com")
+    member = Member(nickname="dave", user_id=user.id, avatar_url="/uploads/avatars/99.jpg?v=1")
+    db.add(member)
+    db.commit()
+    mid = member.id
+
+    # Rollback path must not unlink avatar or drop Skland session cache
+    anonymize_user_account(db, user, actor_id=user.id)
+    assert unlinked == []
+    assert invalidated == []
+    db.rollback()
+    assert unlinked == []
+    assert invalidated == []
+
+    # Commit path runs both cleanup callbacks after commit succeeds
+    db.refresh(user)
+    anonymize_user_account(db, user, actor_id=user.id)
+    assert unlinked == []
+    assert invalidated == []
+    db.commit()
+    assert unlinked == [mid]
+    assert invalidated == [mid]

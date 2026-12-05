@@ -1,9 +1,7 @@
 /** 个人中心 PMC 阵营：本机按 PVP/PVE 记住，任务列表只显示 Any + 本阵营。 */
 
-import { useCallback, useSyncExternalStore } from "react";
 import {
   getTarkovGameMode,
-  useTarkovGameMode,
   type TarkovGameMode,
 } from "@/features/guides/tarkov/model/tarkovGameMode";
 
@@ -149,23 +147,4 @@ if (typeof window !== "undefined") {
     cachedRaw = null;
     emitFactionChange();
   });
-}
-
-export function useTarkovPmcFaction(): {
-  faction: TarkovPmcFactionChoice;
-  setFaction: (next: TarkovPmcFactionChoice) => void;
-} {
-  const mode = useTarkovGameMode();
-  const faction = useSyncExternalStore<TarkovPmcFactionChoice>(
-    subscribeTarkovPmcFaction,
-    () => loadTarkovPmcFaction(mode),
-    () => "",
-  );
-  const setFaction = useCallback(
-    (next: TarkovPmcFactionChoice) => {
-      persistTarkovPmcFaction(mode, next);
-    },
-    [mode],
-  );
-  return { faction, setFaction };
 }

@@ -26,16 +26,18 @@ export type TarkovTaskCatalog = components["schemas"]["TarkovTaskCatalogOut"];
 export type TarkovTaskListItem = components["schemas"]["TarkovTaskListItemOut"];
 export type TarkovTaskDetail = components["schemas"]["TarkovTaskDetailOut"];
 
-export async function fetchTarkovAmmo() {
+export async function fetchTarkovAmmo(ctx?: { signal?: AbortSignal }) {
   const { data } = await client.get<TarkovAmmoCatalog>("/guides/tarkov/ammo", {
     timeout: 120_000,
+    signal: ctx?.signal,
   });
   return data;
 }
 
-export async function fetchTarkovGuns() {
+export async function fetchTarkovGuns(ctx?: { signal?: AbortSignal }) {
   const { data } = await client.get<TarkovGunCatalog>("/guides/tarkov/guns", {
     timeout: 120_000,
+    signal: ctx?.signal,
   });
   return data;
 }
@@ -142,6 +144,7 @@ export async function fetchTarkovItemCatalogAll(opts: {
   categoryIds?: string[];
   types?: string[];
   q?: string;
+  signal?: AbortSignal;
 }) {
   const { data } = await client.get<TarkovCatalog>("/guides/tarkov/items", {
     params: {
@@ -156,6 +159,7 @@ export async function fetchTarkovItemCatalogAll(opts: {
       layout: "all",
     },
     timeout: 120_000,
+    signal: opts.signal,
   });
   return data;
 }
@@ -191,6 +195,7 @@ export async function fetchTarkovTasks(opts: {
   page?: number;
   pageSize?: number;
   layout?: "table" | "all";
+  signal?: AbortSignal;
 }) {
   const q = (opts.q || "").trim();
   const trader = (opts.trader || "").trim();
@@ -212,6 +217,7 @@ export async function fetchTarkovTasks(opts: {
           }),
     },
     timeout: 120_000,
+    signal: opts.signal,
   });
   return data;
 }
@@ -357,9 +363,11 @@ export async function fetchTarkovMaps() {
   return data;
 }
 
-export async function fetchTarkovMapSvg(name: string): Promise<string> {
+export async function fetchTarkovMapSvg(name: string, signal?: AbortSignal): Promise<string> {
   const { data } = await client.get<string>(`/guides/tarkov/map-svg/${encodeURIComponent(name)}`, {
     responseType: "text",
+    timeout: 15_000,
+    signal,
   });
   return data;
 }
@@ -465,11 +473,7 @@ export async function updateTarkovProfile(body: TarkovProfileIn) {
   return data;
 }
 
-export type TarkovMapFilters = {
-  saved: boolean;
-  prefs: Record<string, unknown> | null;
-  updated_at?: string | null;
-};
+export type TarkovMapFilters = components["schemas"]["TarkovMapFiltersOut"];
 
 export async function fetchTarkovMapFilters() {
   const { data } = await client.get<TarkovMapFilters>("/guides/tarkov/map-filters", {
@@ -592,14 +596,21 @@ export async function fetchTarkovTaskDonesFor(gameMode: TarkovGameMode) {
  * 别的标签页或设备还拿着旧账的写入会被服务端 409 拒掉，不会把旧进度并回来。
  * 本页还没和账号对过就不带；账号记过边界时服务端也会 409，促使本页先拉一遍账号。
  */
-function currentLedgerEpoch(): number | undefined {
-  return loadTabQuestEpoch(getTarkovGameMode());
+function currentLedgerEpoch(gameMode?: TarkovGameMode): number | undefined {
+  return loadTabQuestEpoch(gameMode ?? getTarkovGameMode());
 }
 
 /** 单任务 / 小步骤写入也带本页 epoch：清空之前的旧页面发来的勾选、取消同样被服务端 409 挡住。 */
-function ledgerEpochParams(): { expect_epoch?: number } {
-  const epoch = currentLedgerEpoch();
-  return epoch !== undefined ? { expect_epoch: epoch } : {};
+function ledgerEpochParams(gameMode?: TarkovGameMode): {
+  game_mode: TarkovGameMode;
+  expect_epoch?: number;
+} {
+  const mode = gameMode ?? getTarkovGameMode();
+  const epoch = currentLedgerEpoch(mode);
+  return {
+    game_mode: mode,
+    ...(epoch !== undefined ? { expect_epoch: epoch } : {}),
+  };
 }
 
 async function guardStaleLedger<T>(request: Promise<T>): Promise<T> {
@@ -627,9 +638,11 @@ async function writeTarkovTaskDones(
     startedIds?: string[];
     failedIds?: string[];
     objectiveDones?: Array<{ task_id: string; objective_id: string }>;
+    gameMode?: TarkovGameMode;
   },
 ) {
-  const epoch = currentLedgerEpoch();
+  const mode = opts?.gameMode ?? getTarkovGameMode();
+  const epoch = currentLedgerEpoch(mode);
   try {
     const { data } = await client.put<TarkovTaskDones>(
       "/guides/tarkov/task-dones",
@@ -641,7 +654,7 @@ async function writeTarkovTaskDones(
         ...(opts?.failedIds !== undefined ? { failed_ids: opts.failedIds } : {}),
         ...(opts?.objectiveDones !== undefined ? { objective_dones: opts.objectiveDones } : {}),
       },
-      { timeout: 30_000 },
+      { timeout: 30_000, params: { game_mode: mode } },
     );
     return data;
   } catch (error) {
@@ -651,11 +664,12 @@ async function writeTarkovTaskDones(
 }
 
 /** 清空进度：服务端清掉本模式任务账。随后的日志同步按日志补回，不把点击时刻当成起点。 */
-export async function clearTarkovTaskProgress() {
+export async function clearTarkovTaskProgress(gameMode?: TarkovGameMode) {
+  const mode = gameMode ?? getTarkovGameMode();
   const { data } = await client.post<TarkovTaskDones>(
     "/guides/tarkov/task-dones/clear",
     {},
-    { timeout: 30_000 },
+    { timeout: 30_000, params: { game_mode: mode } },
   );
   return data;
 }
@@ -718,52 +732,63 @@ export async function writeTaskProgressLedger(
     started?: readonly string[];
     failed?: readonly string[];
   },
-  opts?: { replace?: boolean },
+  opts?: { replace?: boolean; gameMode?: TarkovGameMode },
 ) {
+  const mode = opts?.gameMode ?? getTarkovGameMode();
   if (opts?.replace) {
     return writeTarkovTaskDones([...next.done], {
       replace: true,
       startedIds: [...next.started],
       failedIds: [...next.failed],
       objectiveDones: next.objectives ?? [],
+      gameMode: mode,
     });
   }
   for (const id of ledgerIdsToClear(prev || {}, next)) {
-    await removeTarkovTaskDone(id);
+    await removeTarkovTaskDone(id, mode);
   }
   return writeTarkovTaskDones([...next.done], {
     startedIds: [...next.started],
     failedIds: [...next.failed],
     ...(next.objectives !== undefined ? { objectiveDones: next.objectives } : {}),
+    gameMode: mode,
   });
 }
 
-export async function removeTarkovTaskDone(taskId: string) {
+export async function removeTarkovTaskDone(taskId: string, gameMode?: TarkovGameMode) {
   const { data } = await guardStaleLedger(
     client.delete<TarkovTaskDones>(`/guides/tarkov/task-dones/${encodeURIComponent(taskId)}`, {
       timeout: 30_000,
-      params: ledgerEpochParams(),
+      params: ledgerEpochParams(gameMode),
     }),
   );
   return data;
 }
 
-export async function addTarkovTaskObjectiveDone(taskId: string, objectiveId: string) {
+export async function addTarkovTaskObjectiveDone(
+  taskId: string,
+  objectiveId: string,
+  gameMode?: TarkovGameMode,
+) {
   const { data } = await guardStaleLedger(
     client.put<TarkovTaskDones>(
       `/guides/tarkov/task-dones/${encodeURIComponent(taskId)}/objectives/${encodeURIComponent(objectiveId)}`,
       {},
-      { timeout: 30_000, params: ledgerEpochParams() },
+      { timeout: 30_000, params: ledgerEpochParams(gameMode) },
     ),
   );
   return data;
 }
 
-export async function removeTarkovTaskObjectiveDone(taskId: string, objectiveId: string) {
+export async function removeTarkovTaskObjectiveDone(
+  taskId: string,
+  objectiveId: string,
+  gameMode?: TarkovGameMode,
+) {
   const { data } = await guardStaleLedger(
     client.delete<TarkovTaskDones>(
       `/guides/tarkov/task-dones/${encodeURIComponent(taskId)}/objectives/${encodeURIComponent(objectiveId)}`,
-      { timeout: 30_000, params: ledgerEpochParams() },
+      { timeout: 30_000, params: ledgerEpochParams(gameMode) },
     ),
   );
   return data;

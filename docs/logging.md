@@ -47,7 +47,7 @@
 
 - 进程生命周期（`zhange.startup` 各步、关闭调度器）
 - 任务/同步 **一条开始、一条汇总**（成功/失败/跳过计数），不要每个成员、每个 app_id、每个 dump 文件一条 INFO
-- 降级发生的 **第一次**（Redis 不可用、RCON 连不上）
+- 降级发生的 **第一次**（Redis 不可用）
 - 安全与运维：弱口令检查、迁移失败、**更新 pip/migrate 的逐行输出**（偶发运维流，与签到循环不同）
 
 ## 不该发
@@ -59,7 +59,7 @@
 - 给用户看的签到「上次执行」叙事（那是库表，不是 logger）
 - `print()`（验证码本地调试除外，且不得进生产）
 
-高频探活（RCON、三狗轮询、Redis 调用失败）：用 `log_until_change`。同一 `key` + 同一格式化消息只打一次 WARNING，之后 DEBUG；恢复成功后 `clear_log_until_change(key)`，下次失败再 WARNING。
+高频探活（三狗轮询、Redis 调用失败）：用 `log_until_change`。同一 `key` + 同一格式化消息只打一次 WARNING，之后 DEBUG；恢复成功后 `clear_log_until_change(key)`，下次失败再 WARNING。
 
 ## 公开接口触发的 WARNING
 

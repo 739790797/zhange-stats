@@ -17,9 +17,7 @@ class ExastrisBoxRaw(Base):
     __table_args__ = (UniqueConstraint("member_id", "role_id", name="uq_exastris_box_raw_member_role"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    member_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
     role_id: Mapped[str] = mapped_column(String(64), nullable=False)
     uid: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     # 上游整包响应，体积可能较大

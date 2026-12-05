@@ -288,7 +288,7 @@ def ensure_items(db: Session) -> None:
                 except TarkovItemsError as exc:
                     logger.warning("rebuild items from raw failed, syncing: %s", exc)
             if empty and not rebuilt:
-                sync_from_upstream(db)
+                sync_from_upstream(db, game_mode=mode)
         raw = get_items_raw(db)
         if raw is not None:
             _verified_raw[mode] = _raw_token(raw)

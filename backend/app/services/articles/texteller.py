@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -28,6 +30,9 @@ _HF_DOWNLOAD_READ_SEC = 600
 REVISION_NAME = "REVISION"
 MAX_RECOGNIZE_BYTES = 2 * 1024 * 1024
 MAX_CONCURRENT_RECOGNIZE = 1
+MAX_MODEL_FILE_BYTES = 1024 * 1024 * 1024  # 单权重文件上限 1 GiB
+MAX_MODEL_TOTAL_BYTES = 2 * 1024 * 1024 * 1024  # 全套权重总上限 2 GiB
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 # 推理只用 encoder + decoder_model；merged / with_past 各约 800MB+，不同步。
 ALLOW_PATTERNS = (
     "config.json",
@@ -88,13 +93,24 @@ def should_refresh(local: str, remote: str) -> bool:
     return bool(remote) and remote != (local or "")
 
 
+def _non_empty_file(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
 def models_ready(root: Path | None = None) -> bool:
     folder = root or texteller_dir()
     if not read_local_revision(folder):
         return False
-    if not (folder / "config.json").is_file():
+    if not _non_empty_file(folder / "config.json"):
         return False
-    return (folder / "encoder_model.onnx").is_file() or (folder / "model.safetensors").is_file()
+    if not _non_empty_file(folder / "tokenizer.json"):
+        return False
+    has_onnx = _non_empty_file(folder / "encoder_model.onnx") and _non_empty_file(folder / "decoder_model.onnx")
+    has_safetensors = _non_empty_file(folder / "model.safetensors")
+    return has_onnx or has_safetensors
 
 
 def parse_texteller_latex(raw: str) -> str:
@@ -167,13 +183,31 @@ def format_sync_message(phase: str, **kwargs: Any) -> str:
     return "正在同步模型…"
 
 
-def allowed_weight_files(siblings: list[Any]) -> list[tuple[str, int]]:
+def _extract_sibling_sha256(sib: Any) -> str | None:
+    if isinstance(sib, dict):
+        lfs = sib.get("lfs")
+        raw = (lfs.get("sha256") if isinstance(lfs, dict) else None) or sib.get("sha256")
+    else:
+        lfs = getattr(sib, "lfs", None)
+        raw = (lfs.get("sha256") if isinstance(lfs, dict) else getattr(lfs, "sha256", None)) or getattr(
+            sib, "sha256", None
+        )
+    text = str(raw or "").strip().lower()
+    return text if _SHA256_RE.match(text) else None
+
+
+def allowed_weight_specs(siblings: list[Any]) -> list[tuple[str, int, str | None]]:
     wanted = set(ALLOW_PATTERNS)
-    rows: list[tuple[str, int]] = []
+    rows: list[tuple[str, int, str | None]] = []
     for sib in siblings:
         if isinstance(sib, dict):
             name = str(sib.get("rfilename") or "")
-            size = int(sib.get("size") or 0)
+            lfs = sib.get("lfs")
+            raw_size = sib.get("size") or (lfs.get("size") if isinstance(lfs, dict) else 0) or 0
+            try:
+                size = int(raw_size)
+            except (TypeError, ValueError):
+                size = 0
         else:
             name = str(getattr(sib, "rfilename", "") or "")
             try:
@@ -181,9 +215,13 @@ def allowed_weight_files(siblings: list[Any]) -> list[tuple[str, int]]:
             except (TypeError, ValueError):
                 size = 0
         if name in wanted:
-            rows.append((name, max(0, size)))
+            rows.append((name, max(0, size), _extract_sibling_sha256(sib)))
     rows.sort(key=lambda row: (row[1], row[0]))
     return rows
+
+
+def allowed_weight_files(siblings: list[Any]) -> list[tuple[str, int]]:
+    return [(name, size) for name, size, _sha in allowed_weight_specs(siblings)]
 
 
 def _short_err(exc: BaseException) -> str:
@@ -224,7 +262,11 @@ def hf_file_url(endpoint: str, revision: str, name: str) -> str:
     return f"{endpoint.rstrip('/')}/{TEXTTELLER_REPO}/resolve/{revision}/{name}"
 
 
-def fetch_remote_meta(revision: str | None = None) -> tuple[str, list[tuple[str, int]]]:
+def fetch_remote_meta(
+    revision: str | None = None,
+    *,
+    include_hashes: bool = False,
+) -> tuple[str, list[Any]]:
     endpoint = apply_hf_endpoint()
     try:
         data = hf_get_json(hf_model_api_url(endpoint, revision))
@@ -239,11 +281,36 @@ def fetch_remote_meta(revision: str | None = None) -> tuple[str, list[tuple[str,
     sha = str(data.get("sha") or revision or "")
     if not sha:
         raise ArticleError(502, f"无法读取 TexTeller 模型版本（{endpoint}）")
-    return sha, allowed_weight_files(data.get("siblings") or [])
+    siblings = data.get("siblings") or []
+    if include_hashes:
+        return sha, allowed_weight_specs(siblings)
+    return sha, allowed_weight_files(siblings)
 
 
 def fetch_remote_revision() -> str:
     return fetch_remote_meta()[0]
+
+
+def _normalize_weight_spec(entry: Any) -> tuple[str, int, str | None]:
+    if len(entry) >= 3:
+        name, size, digest = entry[0], entry[1], entry[2]
+    else:
+        name, size, digest = entry[0], entry[1], None
+    name_str = str(name or "").strip()
+    if not name_str or "/" in name_str or "\\" in name_str or Path(name_str).name != name_str:
+        raise ArticleError(502, f"模型文件名非法：{name_str}")
+    sha = str(digest or "").strip().lower() or None
+    if sha is not None and not _SHA256_RE.match(sha):
+        sha = None
+    return name_str, max(0, int(size or 0)), sha
+
+
+def _cleanup_staged(paths: list[Path]) -> None:
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def download_models(
@@ -253,13 +320,25 @@ def download_models(
 ) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     endpoint = apply_hf_endpoint()
+    staged: list[tuple[Path, Path]] = []
+    created_parts: list[Path] = []
+    suffix = f"{os.getpid()}.{threading.get_ident()}.part"
     try:
-        _sha, files = fetch_remote_meta(revision)
+        try:
+            _sha, raw_files = fetch_remote_meta(revision, include_hashes=True)
+        except TypeError:
+            _sha, raw_files = fetch_remote_meta(revision)
+        files = [_normalize_weight_spec(item) for item in (raw_files or [])]
         if not files:
             raise ArticleError(502, "镜像上没有可用的 TexTeller 权重")
-        total_bytes = sum(size for _, size in files)
+        total_bytes = sum(size for _, size, _ in files)
+        if total_bytes > MAX_MODEL_TOTAL_BYTES:
+            raise ArticleError(502, "模型文件总体积超过安全上限")
         done_bytes = 0
-        for index, (name, size) in enumerate(files, start=1):
+        cumulative_written = 0
+        for index, (name, size, expected_sha) in enumerate(files, start=1):
+            if size > MAX_MODEL_FILE_BYTES:
+                raise ArticleError(502, f"模型文件 {name} 超过体积上限")
             current_n = 0
 
             def on_bytes(n: int, *, _name=name, _index=index, _done=done_bytes) -> None:
@@ -294,7 +373,9 @@ def download_models(
             on_bytes(0)
             url = hf_file_url(endpoint, revision, name)
             target = dest / name
-            part = dest / f"{name}.part"
+            part = dest / f".{name}.{suffix}"
+            created_parts.append(part)
+            hasher = hashlib.sha256()
             with http_stream(
                 "GET",
                 url,
@@ -309,16 +390,37 @@ def download_models(
                     )
                 with part.open("wb") as handle:
                     for chunk in resp.iter_bytes(64 * 1024):
+                        if not chunk:
+                            continue
+                        next_file_bytes = current_n + len(chunk)
+                        if next_file_bytes > MAX_MODEL_FILE_BYTES:
+                            raise ArticleError(502, f"下载 {name} 超过单文件体积上限")
+                        if cumulative_written + next_file_bytes > MAX_MODEL_TOTAL_BYTES:
+                            raise ArticleError(502, "下载模型总体积超过安全上限")
                         handle.write(chunk)
-                        on_bytes(current_n + len(chunk))
-            part.replace(target)
+                        hasher.update(chunk)
+                        on_bytes(next_file_bytes)
+            if current_n <= 0:
+                raise ArticleError(502, f"下载 {name} 返回空文件")
+            if size > 0 and current_n != size:
+                raise ArticleError(502, f"下载 {name} 大小不一致（期望 {size}，实际 {current_n}）")
+            if expected_sha and hasher.hexdigest() != expected_sha:
+                raise ArticleError(502, f"下载 {name} SHA256 校验失败")
+            staged.append((part, target))
+            cumulative_written += current_n
             done_bytes += size or current_n
             on_bytes(size or current_n)
+        # 全部文件校验通过后再统一原子切换，避免半套权重损坏现有可用模型。
+        for part, target in staged:
+            part.replace(target)
     except ArticleError:
+        _cleanup_staged(created_parts)
         raise
     except HttpRequestError as exc:
+        _cleanup_staged(created_parts)
         raise ArticleError(502, f"下载 TexTeller 模型失败：{_short_err(exc)}") from exc
     except Exception as exc:
+        _cleanup_staged(created_parts)
         logger.exception("texteller download failed")
         raise ArticleError(502, f"下载 TexTeller 模型失败：{_short_err(exc)}") from exc
 
@@ -359,7 +461,9 @@ def sync_texteller_models(
             download_models(remote, folder, progress=progress)
         else:
             download(remote, folder)
-        (folder / REVISION_NAME).write_text(remote, encoding="utf-8")
+        rev_tmp = folder / f".{REVISION_NAME}.{os.getpid()}.{threading.get_ident()}.tmp"
+        rev_tmp.write_text(remote, encoding="utf-8")
+        rev_tmp.replace(folder / REVISION_NAME)
         reset_runtime()
         logger.info("texteller model ready revision=%s", remote)
         emit("done", percent=100, updated=True, revision=remote)

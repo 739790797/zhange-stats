@@ -8,7 +8,7 @@ import { TarkovHideoutPanel } from "@/features/guides/tarkov/components/TarkovHi
 import { TarkovKeyPacksPanel } from "@/features/guides/tarkov/components/TarkovKeyPacksPanel";
 import { TarkovProfilePanel } from "@/features/guides/tarkov/components/TarkovProfilePanel";
 import { TarkovTaskManagerPanel } from "@/features/guides/tarkov/components/TarkovTaskManagerPanel";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   resolveTarkovMeTab,
   type TarkovMeTabId,

@@ -41,7 +41,7 @@ def env(monkeypatch):
     get_settings.cache_clear()
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(bind=engine)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False)
 
     def _db():
         db = SessionLocal()
@@ -290,3 +290,62 @@ def test_bind_taken_email_is_refused_after_the_code_check(env) -> None:
     assert resp.json()["detail"] == "该邮箱已被其他账号使用"
     with env.SessionLocal() as db:
         assert db.query(User).filter(User.username == "qq_binder").one().email is None
+
+
+def test_idna_and_zero_width_email_cannot_hijack_reset_code(env) -> None:
+    """CR-001: 含重音域名（IDNA punycode）不会命中已有 ASCII 邮箱，控制/零宽字符直接拒收。"""
+    _smtp_configured()
+    # 同形重音域名经 IDNA 规范化为 xn--...，绝不能把 TAKEN 的验证码发往该地址
+    homograph = "taken@exámple.com"
+    resp = _send(env, "send-reset-password-code", homograph)
+    assert resp.status_code == 200
+    assert env.mail["codes"] == []
+    assert len(env.mail["notices"]) == 1
+    assert env.mail["notices"][0][1] == NOTICE_NO_ACCOUNT_RESET
+    assert "xn--" in env.mail["notices"][0][0]
+
+    # 含零宽字符的邮箱在发码接口被直接拒收（Pydantic 422 或应用层 400）
+    zw = _send(env, "send-reset-password-code", "taken\u200b@example.com")
+    assert zw.status_code in (400, 422)
+    assert env.mail["codes"] == []
+    # 直接校验应用层规范化也会拦截零宽/控制字符
+    from fastapi import HTTPException
+
+    from app.api.auth import helpers as auth_helpers
+
+    with pytest.raises(HTTPException) as exc:
+        auth_helpers.normalize_auth_email("taken\u200b@example.com")
+    assert exc.value.status_code == 400
+
+
+def test_collation_collision_in_db_lookup_is_rejected_by_exact_match(env) -> None:
+    """CR-001: 模拟 MariaDB accent-insensitive collation 误命中另一用户行时，应用层精确比对必须拒绝发码。"""
+    from app.api.auth import helpers as auth_helpers
+
+    _smtp_configured()
+    with env.SessionLocal() as db:
+        victim = db.query(User).filter(User.email == TAKEN).one()
+
+    # 验证 exact_email_match（接收已规范化的 email）拒绝同形重音碰撞、接受规范化后的原邮箱
+    norm_taken = auth_helpers.normalize_auth_email(TAKEN.upper())
+    assert auth_helpers.exact_email_match(victim.email, "takén@example.com") is False
+    assert auth_helpers.exact_email_match(victim.email, norm_taken) is True
+
+    # 模拟 SQL `LOWER(email) = :email` 因数据库 collation 返回了不精确相等的 victim 行：
+    # find_user_by_exact_email 必须按应用层精确比对过滤掉假命中
+    class _FakeQuery:
+        def filter(self, *_a, **_k):
+            return self
+
+        def all(self):
+            return [victim]
+
+    class _FakeDB:
+        def query(self, _model):
+            return _FakeQuery()
+
+    assert auth_helpers.find_user_by_exact_email(_FakeDB(), "takén@example.com", verified_only=True) is None
+    assert auth_helpers.find_user_by_exact_email(_FakeDB(), TAKEN, verified_only=True) is victim
+    assert auth_helpers.find_user_by_exact_email(_FakeDB(), norm_taken, verified_only=True) is victim
+    with env.SessionLocal() as db:
+        assert auth_helpers.find_user_by_exact_email(db, TAKEN, verified_only=True) is not None

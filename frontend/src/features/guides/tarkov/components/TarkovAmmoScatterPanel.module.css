@@ -154,7 +154,3 @@
 .chart {
   background: #141414;
 }
-
-.chart :global(canvas) {
-  background: #141414;
-}

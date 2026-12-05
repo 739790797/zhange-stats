@@ -5,6 +5,7 @@ import {
   TARKOV_STASH_FLOOR_EOD,
   TARKOV_STASH_FLOOR_STANDARD,
 } from "@/features/guides/tarkov/model/tarkovHideoutProgress";
+import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
 
 export const TARKOV_GAME_EDITIONS = ["standard", "eod"] as const;
 export type TarkovGameEdition = (typeof TARKOV_GAME_EDITIONS)[number];
@@ -44,14 +45,14 @@ export function tarkovStashFloor(edition: unknown): number {
 }
 
 export function parseTarkovPlayerLevel(raw: unknown): number {
-  const value = Number(raw);
-  if (!Number.isFinite(value)) return TARKOV_PLAYER_LEVEL_MIN;
+  const value = toFiniteNumber(raw);
+  if (value === null) return TARKOV_PLAYER_LEVEL_MIN;
   return Math.min(Math.max(Math.trunc(value), TARKOV_PLAYER_LEVEL_MIN), TARKOV_PLAYER_LEVEL_MAX);
 }
 
 export function parseTarkovTraderLoyalty(raw: unknown): number {
-  const value = Number(raw);
-  if (!Number.isFinite(value)) return TARKOV_TRADER_LOYALTY_MIN;
+  const value = toFiniteNumber(raw);
+  if (value === null) return TARKOV_TRADER_LOYALTY_MIN;
   return Math.min(
     Math.max(Math.trunc(value), TARKOV_TRADER_LOYALTY_MIN),
     TARKOV_TRADER_LOYALTY_MAX,

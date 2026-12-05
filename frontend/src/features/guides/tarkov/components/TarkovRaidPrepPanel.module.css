@@ -337,7 +337,7 @@
 .workspace:fullscreen,
 .workspace:-webkit-full-screen {
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   background: #101010;
 }
 
@@ -1220,7 +1220,7 @@
 
 .taskObjTooltip :global(.ant-popover-inner) {
   max-width: min(420px, calc(100vw - 32px));
-  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
   overflow: hidden;
 }
 
@@ -1487,8 +1487,8 @@
 .guideModalContent {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 24px);
-  max-height: calc(100vh - 24px);
+  height: calc(100dvh - 24px);
+  max-height: calc(100dvh - 24px);
 }
 
 .guideModalBody {
@@ -1627,7 +1627,7 @@
   flex-direction: column;
   width: max-content;
   max-width: 100%;
-  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
   min-height: 0;
   overflow: hidden;
 }

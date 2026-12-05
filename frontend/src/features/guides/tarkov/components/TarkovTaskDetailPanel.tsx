@@ -5,7 +5,8 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovTaskDetail } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { safeHttpUrl } from "@/shared/lib/safeHttpUrl";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   tarkovMapHref,
   tarkovTaskHref,
@@ -17,7 +18,7 @@ import { TarkovTaskDetailSection } from "@/features/guides/tarkov/components/Tar
 import { eftarkovTaskGuideUrl } from "@/features/guides/tarkov/model/eftarkovGuide";
 import { TarkovTraderThumb } from "@/features/guides/tarkov/components/TarkovTraderThumb";
 import { TarkovDataFreshness } from "@/features/guides/tarkov/components/TarkovDataFreshness";
-import { useTarkovDocumentTitle } from "@/features/guides/tarkov/model/tarkovDocumentTitle";
+import { useTarkovDocumentTitle } from "@/features/guides/tarkov/hooks/useTarkovDocumentTitle";
 import {
   TARKOV_TRADER_LOYALTY_REQ_TYPES,
   TARKOV_TRADER_STANDING_REQ_TYPES,
@@ -265,44 +266,42 @@ export function TarkovTaskDetailPanel({ taskId }: Props) {
           <span className={styles.posterBadge}>任务</span>
         </div>
         <div className={styles.heroCopy}>
-          {detail.kappa_required ||
-          detail.lightkeeper_required ||
-          detail.prestige_cycle ||
-          detail.restartable ||
-          detail.wiki_link ||
-          guideUrl ? (
-            <div className={styles.heroTop}>
-              <div className={styles.headRow}>
-                {detail.kappa_required ? <span className={styles.endgameChip}>Kappa</span> : null}
-                {detail.lightkeeper_required ? (
-                  <span className={styles.endgameChip}>Lightkeeper</span>
-                ) : null}
-                {detail.prestige_cycle ? <span className={styles.endgameChip}>转生</span> : null}
-                {detail.restartable ? <span className={styles.progressBadge}>可重开</span> : null}
-              </div>
-              {detail.wiki_link || guideUrl ? (
-                <div className={styles.jumpLinks}>
-                  {detail.wiki_link ? (
-                    <a
-                      className={styles.wiki}
-                      href={detail.wiki_link}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Wiki
-                      <ExportOutlined />
-                    </a>
+          {(() => {
+            const wikiHref = safeHttpUrl(detail.wiki_link);
+            return detail.kappa_required ||
+              detail.lightkeeper_required ||
+              detail.prestige_cycle ||
+              detail.restartable ||
+              wikiHref ||
+              guideUrl ? (
+              <div className={styles.heroTop}>
+                <div className={styles.headRow}>
+                  {detail.kappa_required ? <span className={styles.endgameChip}>Kappa</span> : null}
+                  {detail.lightkeeper_required ? (
+                    <span className={styles.endgameChip}>Lightkeeper</span>
                   ) : null}
-                  {guideUrl ? (
-                    <a className={styles.wiki} href={guideUrl} target="_blank" rel="noreferrer">
-                      eftarkov
-                      <ExportOutlined />
-                    </a>
-                  ) : null}
+                  {detail.prestige_cycle ? <span className={styles.endgameChip}>转生</span> : null}
+                  {detail.restartable ? <span className={styles.progressBadge}>可重开</span> : null}
                 </div>
-              ) : null}
-            </div>
-          ) : null}
+                {wikiHref || guideUrl ? (
+                  <div className={styles.jumpLinks}>
+                    {wikiHref ? (
+                      <a className={styles.wiki} href={wikiHref} target="_blank" rel="noreferrer">
+                        Wiki
+                        <ExportOutlined />
+                      </a>
+                    ) : null}
+                    {guideUrl ? (
+                      <a className={styles.wiki} href={guideUrl} target="_blank" rel="noreferrer">
+                        eftarkov
+                        <ExportOutlined />
+                      </a>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null;
+          })()}
           <h1 className={styles.name}>{detail.name || detail.id}</h1>
           <div className={styles.metaBar}>
             <span className={styles.metaItem}>

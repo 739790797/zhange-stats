@@ -185,7 +185,7 @@ def build_calendar(
         total_seconds += seconds
 
     members = []
-    for mid, meta in member_meta.items():
+    for mid, m_meta in member_meta.items():
         m_cells = [
             {"date": k, "total_seconds": v, "session_count": 1 if v > 0 else 0}
             for k, v in member_day_seconds[mid].items()
@@ -193,7 +193,7 @@ def build_calendar(
         m_total = sum(c["total_seconds"] for c in m_cells)
         if m_total <= 0 and granularity != "year":
             continue
-        members.append({**meta, "cells": m_cells, "total_seconds": m_total})
+        members.append({**m_meta, "cells": m_cells, "total_seconds": m_total})
     members.sort(key=lambda x: x["total_seconds"], reverse=True)
 
     # year 视图即使无游玩也列出可见好友，便于对照活跃图
@@ -441,11 +441,9 @@ def build_range_detail(
             )
 
     known_ids = {m.id for m in steam_members}
-    for mid, segs in list(segments_by_member.items()):
-        if mid not in known_ids and segs:
-            mem = db.query(Member).filter(Member.id == mid).first()
-            if mem:
-                steam_members.append(mem)
+    missing_ids = [mid for mid, segs in segments_by_member.items() if mid not in known_ids and segs]
+    if missing_ids:
+        steam_members.extend(db.query(Member).filter(Member.id.in_(missing_ids)).all())
 
     timeline = []
     for m in steam_members:

@@ -91,7 +91,7 @@ export function parseCssColor(value?: string): [number, number, number] | null {
     ];
   }
   const rgb =
-    /^rgba?\(\s*([0-9.]+)(%?)\s*[, ]\s*([0-9.]+)(%?)\s*[, ]\s*([0-9.]+)(%?)(?:\s*[,/]\s*([0-9.]+))?\s*\)$/.exec(
+    /^rgba?\(\s*([0-9.]+)(%?)(?:\s*,\s*|\s+)([0-9.]+)(%?)(?:\s*,\s*|\s+)([0-9.]+)(%?)(?:\s*[,/]\s*([0-9.]+))?\s*\)$/.exec(
       text,
     );
   if (rgb) {

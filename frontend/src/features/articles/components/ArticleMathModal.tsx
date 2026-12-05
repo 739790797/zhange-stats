@@ -2,7 +2,12 @@ import { Button, Input, Modal, Radio, Space, message } from "antd";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { recognizeArticleMath } from "@/features/articles/api/articlesApi";
 import { apiError } from "@/shared/api/apiError";
-import { normalizeArticleMath, renderArticleMathHtml } from "@/features/articles/model/articleMath";
+import {
+  getLoadedKatex,
+  loadKatex,
+  normalizeArticleMath,
+  renderArticleMathHtml,
+} from "@/features/articles/model/articleMath";
 import {
   isNearWhiteCanvas,
   MATH_RECOGNIZE_ACCEPT,
@@ -69,14 +74,38 @@ export function ArticleMathModal({
   const fileRef = useRef<HTMLInputElement>(null);
   const drawing = useRef(false);
   const dirtyRef = useRef(false);
+  const recognizeAbortRef = useRef<AbortController | null>(null);
   const [draft, setDraft] = useState(latex);
   const [block, setBlock] = useState(display);
   const [padDirty, setPadDirty] = useState(false);
   const [upload, setUpload] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [katexReady, setKatexReady] = useState(() => Boolean(getLoadedKatex()));
+  const [katexFailed, setKatexFailed] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      recognizeAbortRef.current?.abort();
+      recognizeAbortRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    if (getLoadedKatex()) {
+      setKatexReady(true);
+      setKatexFailed(false);
+    } else {
+      setKatexFailed(false);
+      void loadKatex()
+        .then(() => {
+          if (!cancelled) {
+            setKatexReady(true);
+            setKatexFailed(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setKatexFailed(true);
+        });
+    }
     setDraft(latex);
     setBlock(display);
     setPadDirty(false);
@@ -100,6 +129,9 @@ export function ArticleMathModal({
     };
     frame = requestAnimationFrame(attach);
     return () => {
+      cancelled = true;
+      recognizeAbortRef.current?.abort();
+      recognizeAbortRef.current = null;
       cancelAnimationFrame(frame);
       observer?.disconnect();
     };
@@ -142,14 +174,31 @@ export function ArticleMathModal({
       message.error(reject);
       return;
     }
+    recognizeAbortRef.current?.abort();
+    const controller = new AbortController();
+    recognizeAbortRef.current = controller;
     setBusy(true);
     try {
-      const out = await recognizeArticleMath(file);
+      const out = await recognizeArticleMath(file, controller.signal);
+      if (controller.signal.aborted) return;
       setDraft(out.latex);
     } catch (err) {
+      if (controller.signal.aborted) return;
+      const code =
+        err && typeof err === "object" && "code" in err
+          ? String((err as { code?: unknown }).code)
+          : "";
+      const name =
+        err && typeof err === "object" && "name" in err
+          ? String((err as { name?: unknown }).name)
+          : "";
+      if (code === "ERR_CANCELED" || name === "CanceledError" || name === "AbortError") return;
       message.error(apiError(err, "识别失败"));
     } finally {
-      setBusy(false);
+      if (recognizeAbortRef.current === controller) {
+        recognizeAbortRef.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -190,7 +239,12 @@ export function ArticleMathModal({
     }
   };
 
-  const preview = renderArticleMathHtml(draft, block);
+  const ready = katexReady || Boolean(getLoadedKatex());
+  const preview = ready
+    ? renderArticleMathHtml(draft, block)
+    : katexFailed
+      ? { html: "", error: null, loading: false, fallbackText: draft.trim() }
+      : { html: "", error: draft.trim() ? null : "请输入公式", loading: Boolean(draft.trim()) };
   const canInsert = Boolean(normalizeArticleMath(draft));
 
   return (
@@ -271,10 +325,14 @@ export function ArticleMathModal({
           }}
         />
         <div className={styles.mathPreview}>
-          {preview.error ? (
+          {preview.loading ? (
+            <span className={styles.mutedHint}>加载公式引擎…</span>
+          ) : preview.error ? (
             <span className={draft.trim() ? styles.mathPreviewError : styles.mutedHint}>
               {draft.trim() ? preview.error : "预览"}
             </span>
+          ) : "fallbackText" in preview && preview.fallbackText ? (
+            <span className={styles.mutedHint}>{preview.fallbackText}</span>
           ) : (
             <span dangerouslySetInnerHTML={{ __html: preview.html }} />
           )}

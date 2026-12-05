@@ -1,5 +1,3 @@
-import { useCallback, useState } from "react";
-
 const STORAGE_KEY = "zhange.guides.tarkov.raidDock.v1";
 export const TARKOV_RAID_DOCK_DESKTOP_MQ = "(min-width: 981px)";
 
@@ -54,16 +52,4 @@ export function initialTarkovRaidDockOpen(): boolean {
 export function persistTarkovRaidDockOpen(open: boolean) {
   if (!isTarkovRaidDockDesktop()) return;
   saveTarkovRaidDockOpen(open);
-}
-
-export function useTarkovRaidDockOpen() {
-  const [dockOpen, setDockOpenState] = useState(initialTarkovRaidDockOpen);
-  const setDockOpen = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
-    setDockOpenState((prev) => {
-      const value = typeof next === "function" ? next(prev) : next;
-      persistTarkovRaidDockOpen(value);
-      return value;
-    });
-  }, []);
-  return [dockOpen, setDockOpen] as const;
 }

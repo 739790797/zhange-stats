@@ -45,6 +45,10 @@ def _user_ids(room: dict[WebSocket, _Seat]) -> set[int]:
     return {int(user_id) for user_id, _client in room.values()}
 
 
+def _norm_room_id(public_id: str) -> str:
+    return str(public_id or "").strip().lower()
+
+
 class RaidRoomHub:
     def __init__(self) -> None:
         self._rooms: dict[str, dict[WebSocket, _Seat]] = {}
@@ -71,38 +75,44 @@ class RaidRoomHub:
         序号**只增不减**，房间的 socket 走光也不清：清了以后新连接从 0 重新数，
         而前端只按 seq 判新旧（`isNewerRoomSnapshot`），重连后的快照会被自己手上的大 seq 挡掉。
         """
+        pid = _norm_room_id(public_id)
         with self._lock:
-            self._seq[public_id] = int(self._seq.get(public_id) or 0) + 1
-            return self._seq[public_id]
+            self._seq[pid] = int(self._seq.get(pid) or 0) + 1
+            return self._seq[pid]
 
     def reserve_seq(self, public_id: str) -> int:
         """有听众才占号：没人听的房间不建 `_seq` 条目，否则写完就走人的房间会一直攒着。"""
+        pid = _norm_room_id(public_id)
         with self._lock:
-            if not self._rooms.get(public_id):
+            if not self._rooms.get(pid):
                 return 0
-            self._seq[public_id] = int(self._seq.get(public_id) or 0) + 1
-            return self._seq[public_id]
+            self._seq[pid] = int(self._seq.get(pid) or 0) + 1
+            return self._seq[pid]
 
     def current_seq(self, public_id: str) -> int:
         """最近一次已占用的序号；读快照带上它，客户端据此丢弃更旧的帧。"""
+        pid = _norm_room_id(public_id)
         with self._lock:
-            return int(self._seq.get(public_id) or 0)
+            return int(self._seq.get(pid) or 0)
 
     def known_public_ids(self) -> set[str]:
         with self._lock:
             return set(self._rooms.keys())
 
     def online_user_ids(self, public_id: str) -> set[int]:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            return _user_ids(self._rooms.get(public_id) or {})
+            return _user_ids(self._rooms.get(pid) or {})
 
     def is_connected(self, public_id: str, ws: WebSocket) -> bool:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            return ws in (self._rooms.get(public_id) or {})
+            return ws in (self._rooms.get(pid) or {})
 
     def online_clients(self, public_id: str) -> list[dict[str, Any]]:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            seats = list((self._rooms.get(public_id) or {}).values())
+            seats = list((self._rooms.get(pid) or {}).values())
         grouped: dict[int, list[str]] = {}
         for user_id, client in seats:
             if not client:
@@ -111,54 +121,62 @@ class RaidRoomHub:
         return [{"user_id": user_id, "clients": sorted(clients)} for user_id, clients in sorted(grouped.items())]
 
     def log_phases(self, public_id: str) -> list[dict[str, Any]]:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            room = dict(self._log_phases.get(public_id) or {})
+            room = dict(self._log_phases.get(pid) or {})
         return [{"user_id": uid, **dict(payload)} for uid, payload in room.items()]
 
     def log_phase_of(self, public_id: str, user_id: int) -> dict[str, Any] | None:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            payload = (self._log_phases.get(public_id) or {}).get(int(user_id))
+            payload = (self._log_phases.get(pid) or {}).get(int(user_id))
         return dict(payload) if payload else None
 
     def set_log_phase(self, public_id: str, user_id: int, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            room = self._log_phases.setdefault(public_id, {})
+            room = self._log_phases.setdefault(pid, {})
             room[int(user_id)] = dict(payload)
-        return self.log_phases(public_id)
+        return self.log_phases(pid)
 
     def player_fixes(self, public_id: str) -> list[dict[str, Any]]:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            room = dict(self._player_fixes.get(public_id) or {})
+            room = dict(self._player_fixes.get(pid) or {})
         return [{"user_id": uid, **dict(payload)} for uid, payload in room.items()]
 
     def set_player_fix(self, public_id: str, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
         """记住最近一次截图坐标，供晚加入的手机端从 snapshot 拿到。"""
+        pid = _norm_room_id(public_id)
         body = dict(payload)
         body["at"] = int(time.time() * 1000)
         with self._lock:
-            self._player_fixes.setdefault(public_id, {})[int(user_id)] = body
+            self._player_fixes.setdefault(pid, {})[int(user_id)] = body
         return {"user_id": int(user_id), **body}
 
     def view_maps(self, public_id: str) -> list[dict[str, Any]]:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            room = dict(self._view_maps.get(public_id) or {})
+            room = dict(self._view_maps.get(pid) or {})
         return [{"user_id": uid, "map_slug": slug} for uid, slug in sorted(room.items(), key=lambda item: item[0])]
 
     def view_map_of(self, public_id: str, user_id: int) -> str:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            return str((self._view_maps.get(public_id) or {}).get(int(user_id)) or "")
+            return str((self._view_maps.get(pid) or {}).get(int(user_id)) or "")
 
     def set_view_map(self, public_id: str, user_id: int, map_slug: str) -> list[dict[str, Any]]:
+        pid = _norm_room_id(public_id)
         slug = str(map_slug or "").strip()
         with self._lock:
-            room = self._view_maps.setdefault(public_id, {})
+            room = self._view_maps.setdefault(pid, {})
             if slug:
                 room[int(user_id)] = slug
             else:
                 room.pop(int(user_id), None)
             if not room:
-                self._view_maps.pop(public_id, None)
-        return self.view_maps(public_id)
+                self._view_maps.pop(pid, None)
+        return self.view_maps(pid)
 
     def _drop_member_live_locked(self, public_id: str, uid: int) -> None:
         for bucket in (self._view_maps, self._log_phases, self._player_fixes):
@@ -170,8 +188,9 @@ class RaidRoomHub:
                 bucket.pop(public_id, None)
 
     def drop_offline_player_fixes(self, public_id: str, online_ids: set[int]) -> None:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            self._drop_offline_player_fixes_locked(public_id, online_ids)
+            self._drop_offline_player_fixes_locked(pid, online_ids)
 
     def _drop_offline_player_fixes_locked(self, public_id: str, online_ids: set[int]) -> None:
         room = self._player_fixes.get(public_id)
@@ -219,13 +238,14 @@ class RaidRoomHub:
 
         先查再建：被拒时不留下空房间条目（否则没人听的房会在 `_rooms` 里攒着）。
         """
+        pid = _norm_room_id(public_id)
         self.bind_loop(asyncio.get_running_loop())
         uid = int(user_id)
         with self._lock:
-            room = self._rooms.get(public_id)
+            room = self._rooms.get(pid)
             if room is None:
                 room = {}
-                self._rooms[public_id] = room
+                self._rooms[pid] = room
             elif len(room) >= MAX_SOCKETS_PER_ROOM:
                 raise RoomSocketLimit("room")
             elif sum(1 for seat_uid, _client in room.values() if seat_uid == uid) >= MAX_SOCKETS_PER_USER:
@@ -234,18 +254,19 @@ class RaidRoomHub:
             return _user_ids(room)
 
     async def leave(self, public_id: str, ws: WebSocket) -> set[int]:
+        pid = _norm_room_id(public_id)
         with self._lock:
-            room = self._rooms.get(public_id)
+            room = self._rooms.get(pid)
             if not room:
                 return set()
             if ws not in room:
                 return _user_ids(room)
             room.pop(ws, None)
             if not room:
-                self._forget_listeners_locked(public_id)
+                self._forget_listeners_locked(pid)
                 return set()
             remaining = _user_ids(room)
-            self._drop_offline_player_fixes_locked(public_id, remaining)
+            self._drop_offline_player_fixes_locked(pid, remaining)
             return remaining
 
     def evict(self, public_id: str, user_id: int, *, code: int = CLOSE_EVICTED) -> int:
@@ -253,16 +274,17 @@ class RaidRoomHub:
 
         摘除在调用线程里同步完成，之后的 publish 不会再发给他；告别帧和关闭交给事件循环。
         """
+        pid = _norm_room_id(public_id)
         uid = int(user_id)
         with self._lock:
-            room = self._rooms.get(public_id) or {}
+            room = self._rooms.get(pid) or {}
             sockets = [ws for ws, (seat_uid, _client) in room.items() if seat_uid == uid]
             for ws in sockets:
                 room.pop(ws, None)
-            self._drop_member_live_locked(public_id, uid)
-            if public_id in self._rooms and not room:
+            self._drop_member_live_locked(pid, uid)
+            if pid in self._rooms and not room:
                 # 房间可能还在（只是没人连了）：只丢听众状态，seq / 查看图留给 HTTP 成员与重连。
-                self._forget_listeners_locked(public_id)
+                self._forget_listeners_locked(pid)
         if sockets:
             farewell = {"event": "member_leave", "user_id": uid}
             self._spawn(self._close_sockets(sockets, farewell, code))
@@ -276,9 +298,10 @@ class RaidRoomHub:
         code: int = CLOSE_ROOM_GONE,
     ) -> int:
         """房间解散：清掉进程内全部状态，给还连着的 socket 发最后一帧后关闭。"""
+        pid = _norm_room_id(public_id)
         with self._lock:
-            sockets = list((self._rooms.get(public_id) or {}).keys())
-            self._forget_room_locked(public_id)
+            sockets = list((self._rooms.get(pid) or {}).keys())
+            self._forget_room_locked(pid)
         if sockets:
             self._spawn(self._close_sockets(sockets, payload, code))
         return len(sockets)
@@ -297,69 +320,72 @@ class RaidRoomHub:
         await asyncio.gather(*(one(ws) for ws in sockets))
 
     async def broadcast(self, public_id: str, payload: dict[str, Any]) -> None:
+        pid = _norm_room_id(public_id)
         message = dict(payload)
         with self._lock:
-            targets = list((self._rooms.get(public_id) or {}).keys())
+            targets = list((self._rooms.get(pid) or {}).keys())
             if not targets:
                 return
             if "seq" not in message:
-                message["seq"] = self.next_seq(public_id)
+                message["seq"] = self.next_seq(pid)
         results = await asyncio.gather(*(send_json_timeout(ws, message) for ws in targets))
         dead = [ws for ws, ok in zip(targets, results, strict=True) if not ok]
         if not dead:
             return
         with self._lock:
-            room = self._rooms.get(public_id)
+            room = self._rooms.get(pid)
             if room is not None:
                 for ws in dead:
                     room.pop(ws, None)
                 if not room:
-                    self._forget_listeners_locked(public_id)
+                    self._forget_listeners_locked(pid)
                 else:
-                    self._drop_offline_player_fixes_locked(public_id, _user_ids(room))
+                    self._drop_offline_player_fixes_locked(pid, _user_ids(room))
         await asyncio.gather(*(close_quietly(ws, CLOSE_SLOW_CONSUMER) for ws in dead))
 
     def publish(self, public_id: str, payload: dict[str, Any]) -> None:
         """按 seq 排队后广播：早提交的帧先落盘，晚到的高 seq 帧不会插到前面。"""
+        pid = _norm_room_id(public_id)
         message = dict(payload)
         with self._lock:
-            if not self._rooms.get(public_id):
+            if not self._rooms.get(pid):
                 # 空房没人听：不占序号、不建状态，否则一份临时 dict 会一直留在 _seq / _pending。
                 return
             if "seq" not in message:
-                message["seq"] = self.next_seq(public_id)
+                message["seq"] = self.next_seq(pid)
             seq = int(message["seq"] or 0)
-            sent = int(self._sent_seq.get(public_id) or 0)
+            sent = int(self._sent_seq.get(pid) or 0)
             if seq and seq <= sent:
                 return
-            self._pending.setdefault(public_id, {})[seq] = message
-            if self._flushing.get(public_id):
+            self._pending.setdefault(pid, {})[seq] = message
+            if self._flushing.get(pid):
                 return
-            self._flushing[public_id] = True
-        self._spawn(self._flush(public_id))
+            self._flushing[pid] = True
+        self._spawn(self._flush(pid))
 
     async def _flush(self, public_id: str) -> None:
         """一条条等前一条发完再发下一条；某条失败只关掉慢消费者，不阻塞后续帧。"""
+        pid = _norm_room_id(public_id)
         try:
             while True:
                 with self._lock:
-                    pending = self._pending.get(public_id)
+                    pending = self._pending.get(pid)
                     if not pending:
-                        self._flushing.pop(public_id, None)
+                        self._flushing.pop(pid, None)
                         return
                     seq = min(pending)
                     message = pending.pop(seq)
                     if not pending:
-                        self._pending.pop(public_id, None)
-                    self._sent_seq[public_id] = seq
+                        self._pending.pop(pid, None)
+                    self._sent_seq[pid] = seq
                 try:
-                    await self.broadcast(public_id, message)
+                    await self.broadcast(pid, message)
                 except Exception:  # noqa: BLE001
                     logger.debug("raid room broadcast failed", exc_info=True)
         finally:
             with self._lock:
-                if not self._pending.get(public_id):
-                    self._flushing.pop(public_id, None)
+                if not self._pending.get(pid):
+                    self._flushing.pop(pid, None)
 
     def _spawn(self, coro: Coroutine[Any, Any, Any]) -> None:
         try:

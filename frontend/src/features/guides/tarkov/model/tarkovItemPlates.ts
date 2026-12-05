@@ -10,6 +10,7 @@ import {
   formatArmorZoneList,
 } from "@/features/guides/tarkov/model/tarkovArmorLabels";
 import { itemDetailHref, itemSlugFromTypes } from "@/features/guides/tarkov/model/tarkovItemTypes";
+import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
 
 export type PlatePresetKind = "default" | "stripped";
 
@@ -50,8 +51,7 @@ function stringList(value: unknown): string[] {
 }
 
 function finiteNumber(value: unknown): number | null {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
+  return toFiniteNumber(value);
 }
 
 function displayName(value: unknown): string {

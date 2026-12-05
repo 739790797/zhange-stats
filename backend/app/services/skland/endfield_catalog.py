@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from app.core import timeutil
 from app.services.skland.endfield_releases import OFFICIAL_AVATAR_BASE, RELEASES, VersionRelease
-from app.services.upstream_repos import REPO_ENDFIELD, RepoError, ensure_repo, repo_dir
+from app.services.upstream_repos import REPO_ENDFIELD, RepoError, ensure_repo, repo_dir, repo_read_lock
 
 _PLAYABLE_EXTRA_IDS = {"chr_0002_endminm", "chr_0003_endminf"}
+_cache_lock = threading.Lock()
 _cache_signature: tuple[tuple[str, int], ...] | None = None
 _cache_catalog: list[dict[str, Any]] | None = None
 
@@ -108,46 +110,45 @@ def parse_character_tables(
 def list_operators(*, root: Path | None = None) -> list[dict[str, Any]]:
     """读取本地上游克隆；提供 root 仅用于无网络的临时目录测试。"""
     global _cache_signature, _cache_catalog
-    if root is None:
+    names = (
+        "CharacterTable.json",
+        "GachaCharInfoTable.json",
+        "CharProfessionTable.json",
+        "I18nTextTable_CN.json",
+    )
+    if root is not None:
+        tables = {name: _read_table(root, name) for name in names}
+        return parse_character_tables(
+            tables["CharacterTable.json"],
+            tables["GachaCharInfoTable.json"],
+            tables["CharProfessionTable.json"],
+            tables["I18nTextTable_CN.json"],
+        )
+
+    with _cache_lock, repo_read_lock(REPO_ENDFIELD):
         try:
             ensure_repo(REPO_ENDFIELD)
         except RepoError:
             raise
-        root = repo_dir(REPO_ENDFIELD)
-        names = (
-            "CharacterTable.json",
-            "GachaCharInfoTable.json",
-            "CharProfessionTable.json",
-            "I18nTextTable_CN.json",
-        )
+        live = repo_dir(REPO_ENDFIELD)
         signature = tuple(
             (
                 name,
-                (root / "TableCfg" / name).stat().st_mtime_ns if (root / "TableCfg" / name).is_file() else 0,
+                (live / "TableCfg" / name).stat().st_mtime_ns if (live / "TableCfg" / name).is_file() else 0,
             )
             for name in names
         )
         if signature == _cache_signature and _cache_catalog is not None:
             return _cache_catalog
-    else:
-        signature = None
-        names = (
-            "CharacterTable.json",
-            "GachaCharInfoTable.json",
-            "CharProfessionTable.json",
-            "I18nTextTable_CN.json",
+        tables = {name: _read_table(live, name) for name in names}
+        result = parse_character_tables(
+            tables["CharacterTable.json"],
+            tables["GachaCharInfoTable.json"],
+            tables["CharProfessionTable.json"],
+            tables["I18nTextTable_CN.json"],
         )
-
-    tables = {name: _read_table(root, name) for name in names}
-    result = parse_character_tables(
-        tables["CharacterTable.json"],
-        tables["GachaCharInfoTable.json"],
-        tables["CharProfessionTable.json"],
-        tables["I18nTextTable_CN.json"],
-    )
-    if signature is not None:
         _cache_signature, _cache_catalog = signature, result
-    return result
+        return result
 
 
 def build_version_catalog(

@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   clearTarkovTaskProgress,
-  fetchTarkovTaskDones,
+  fetchTarkovTaskDonesFor,
   fetchTarkovTasks,
   writeTaskProgressLedger,
   type TarkovTaskListItem,
@@ -12,12 +12,11 @@ import {
 import { TarkovTraderThumb } from "@/features/guides/tarkov/components/TarkovTraderThumb";
 import { TarkovTaskFlowBoard } from "@/features/guides/tarkov/components/TarkovTaskFlowBoard";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { type TarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { useAuthStore } from "@/features/auth/model/authStore";
-import {
-  filterTasksByFaction,
-  useTarkovPmcFaction,
-} from "@/features/guides/tarkov/model/tarkovPmcFaction";
+import { filterTasksByFaction } from "@/features/guides/tarkov/model/tarkovPmcFaction";
+import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
 import { tarkovTaskHref, traderDisplayName } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import {
   orderObjectiveTypes,
@@ -299,6 +298,7 @@ export function TarkovTaskManagerPanel() {
   const qRef = useRef(q);
   const hydratedModeRef = useRef("");
   const touchedRef = useRef(false);
+  const autoReconciledSigRef = useRef("");
   const [doneIds, setDoneIds] = useState<string[]>(() => loadTaskDoneIds(gameMode));
   const [startedIds, setStartedIds] = useState<string[]>(() => loadTaskStartedIds(gameMode));
   const [failedIds, setFailedIds] = useState<string[]>(() => loadTaskFailedIds(gameMode));
@@ -321,6 +321,7 @@ export function TarkovTaskManagerPanel() {
     setLastSyncAt(loadTaskSyncAt(gameMode));
     hydratedModeRef.current = "";
     touchedRef.current = false;
+    autoReconciledSigRef.current = "";
   }, [gameMode]);
 
   const applyProgress = useCallback(
@@ -397,7 +398,7 @@ export function TarkovTaskManagerPanel() {
 
   const donesQuery = useQuery({
     queryKey: ["guides-tarkov-task-dones", gameMode],
-    queryFn: fetchTarkovTaskDones,
+    queryFn: () => fetchTarkovTaskDonesFor(gameMode),
     staleTime: 60_000,
     retry: 1,
     enabled: loggedIn,
@@ -405,6 +406,7 @@ export function TarkovTaskManagerPanel() {
 
   const writeMut = useMutation({
     mutationFn: (payload: {
+      gameMode: TarkovGameMode;
       done: string[];
       started: string[];
       failed: string[];
@@ -417,31 +419,44 @@ export function TarkovTaskManagerPanel() {
           done: payload.done,
           started: payload.started,
           failed: payload.failed,
-          objectives: loadTaskObjectivePairs(gameMode),
+          objectives: loadTaskObjectivePairs(payload.gameMode),
         },
         {
           done: payload.prevDone,
           started: payload.prevStarted,
           failed: payload.prevFailed,
         },
+        { gameMode: payload.gameMode },
       ),
     onSuccess: (data, payload) => {
-      applyProgress(
-        payload.done,
-        payload.started,
-        true,
-        true,
-        data.objective_dones,
-        payload.failed,
-      );
+      if (payload.gameMode === gameMode) {
+        applyProgress(
+          payload.done,
+          payload.started,
+          true,
+          true,
+          data.objective_dones,
+          payload.failed,
+        );
+      } else {
+        saveTaskProgress(
+          payload.gameMode,
+          payload.done,
+          payload.started,
+          true,
+          true,
+          data.objective_dones,
+          payload.failed,
+        );
+      }
       if (Array.isArray(data.cleared)) {
-        queryClient.setQueryData(["guides-tarkov-task-dones", gameMode], (prev) =>
+        queryClient.setQueryData(["guides-tarkov-task-dones", payload.gameMode], (prev) =>
           overlayTaskProgressCache(
             prev,
             taskProgressQueryData(
               payload.done,
               payload.started,
-              data.objective_dones ?? loadTaskObjectivePairs(gameMode),
+              data.objective_dones ?? loadTaskObjectivePairs(payload.gameMode),
               payload.failed,
             ),
             data,
@@ -473,10 +488,12 @@ export function TarkovTaskManagerPanel() {
           started: data.started_ids,
           failed: data.failed_ids,
         },
+        { gameMode: payload.gameMode },
       ).catch(() => {});
     },
     onError: async (error) => {
       if (requestStatus(error) === 401) return;
+      message.error(apiError(error, "保存任务进度失败"));
       const result = await donesQuery.refetch();
       if (result.data) applyServerProgress(result.data);
     },
@@ -511,7 +528,7 @@ export function TarkovTaskManagerPanel() {
 
   const catalogQuery = useQuery({
     queryKey: ["guides-tarkov-task-list", gameMode],
-    queryFn: () => fetchTarkovTasks({ layout: "all" }),
+    queryFn: ({ signal }) => fetchTarkovTasks({ layout: "all", signal }),
     staleTime: 5 * 60_000,
     retry: 1,
     placeholderData: keepPreviousData,
@@ -536,6 +553,9 @@ export function TarkovTaskManagerPanel() {
     ) {
       return;
     }
+    const reconcileSig = `${gameMode}|${prev.done.join(",")}|${prev.started.join(",")}|${prev.failed.join(",")}`;
+    if (autoReconciledSigRef.current === reconcileSig) return;
+    autoReconciledSigRef.current = reconcileSig;
     applyProgress(next.done, next.started, true, false, undefined, next.failed);
     notifyTarkovTaskProgress({
       mode: gameMode,
@@ -547,6 +567,7 @@ export function TarkovTaskManagerPanel() {
     });
     if (!loggedIn) return;
     writeMut.mutate({
+      gameMode,
       done: next.done,
       started: next.started,
       failed: next.failed,
@@ -758,7 +779,9 @@ export function TarkovTaskManagerPanel() {
       changed: true,
       source: "user",
     });
+    if (!loggedIn) return;
     writeMut.mutate({
+      gameMode,
       done: next.done,
       started: next.started,
       failed: next.failed,
@@ -924,7 +947,7 @@ export function TarkovTaskManagerPanel() {
                               // 先清账号：失败就不动本机，免得只清了本机、下次又从账号并回来
                               let data;
                               try {
-                                data = await clearTarkovTaskProgress();
+                                data = await clearTarkovTaskProgress(gameMode);
                               } catch (error) {
                                 message.error(apiError(error, "清空任务进度失败"));
                                 return;

@@ -44,7 +44,7 @@ def test_sqlite_create_all_then_admin(tmp_path: Path, monkeypatch: pytest.Monkey
     from app.core.migrate import run_migrations
 
     run_migrations()
-    Session = sessionmaker(bind=engine)
+    Session = sessionmaker(bind=engine, autoflush=False)
     db = Session()
     try:
         assert needs_setup(db) is True

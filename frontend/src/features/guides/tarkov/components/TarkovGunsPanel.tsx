@@ -9,7 +9,7 @@ import {
   type TarkovGunItem,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { formatCaliberLabel } from "@/features/guides/tarkov/model/tarkovGunCategories";
 import { TarkovGunsTable } from "@/features/guides/tarkov/components/TarkovGunsTable";
 import styles from "./TarkovGunsPanel.module.css";

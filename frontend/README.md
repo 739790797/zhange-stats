@@ -30,6 +30,6 @@ node scripts/find-unused-css-modules.mjs   # 只读：列出 *.module.css 里没
 - `AdminRoute`：`isAdminUser`（只信 `role === admin`；`is_admin` 为 API 派生，仅旧缓存缺 role 时回退）；非管理员看 403 页。
 - `PlatformRoute`：受 `platform_features` 有效开关控制；关闭时看功能不可用页。
 - `/legal/terms`、`/legal/privacy`：公开页，未登录可看（`AuthGuestShell`）。
-- `/guides/tarkov`：公开图鉴（`PlatformRoute allowGuest`）；个人中心 / 开房入座在塔科夫壳内提示登录。Minecraft 页面目前停用。
+- `/guides/tarkov`：公开图鉴（`PlatformRoute allowGuest`）；个人中心 / 开房入座在塔科夫壳内提示登录。
 - 页脚 ICP 备案号：`IcpBeianLink`（登录壳、`AppLayout` 主栏、塔科夫正文末尾，随页面滚动；不钉视口），号码来自 `GET /api/settings/site/public`，在管理端「安全设置」配置；留空不展示。
 - 未知路径：`NotFoundPage`。

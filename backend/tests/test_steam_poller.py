@@ -17,7 +17,7 @@ from app.services.steam import poller
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def _playing(steam_id: str, app_id: str = "730") -> SteamPresence:

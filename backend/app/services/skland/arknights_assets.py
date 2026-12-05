@@ -20,6 +20,7 @@ from app.services.upstream_repos import (
 ASSET_URL_PREFIX = "/api/skland/arknights/assets/"
 _KINDS = frozenset({"avatar", "enemy", "item", "portrait", "skill", "skin"})
 _PNG_NAME = re.compile(r"[A-Za-z0-9_.+#\[\]-]+\.png")
+MAX_ASSET_BYTES = 8 * 1024 * 1024
 
 
 def _valid_asset(kind: str, name: str) -> bool:
@@ -63,9 +64,32 @@ def asset_available(kind: str, name: str) -> bool:
         return False
 
 
-def read_asset(kind: str, name: str, *, head_only: bool = False) -> tuple[bytes, int]:
+def read_asset_with_meta(
+    kind: str,
+    name: str,
+    *,
+    head_only: bool = False,
+    if_none_match: str | None = None,
+) -> tuple[bytes, int, str, bool]:
+    """读取方舟 PNG 并返回 (bytes, size, etag, not_modified)，超限拒绝读取。"""
     with _asset_path(kind, name) as path:
+        st = path.stat()
+        size = int(st.st_size)
+        if size > MAX_ASSET_BYTES:
+            raise RepoError("图片文件超过大小限制")
+        etag = f'W/"{size:x}-{st.st_mtime_ns:x}"'
+        if if_none_match:
+            candidates = {tag.strip() for tag in if_none_match.split(",") if tag.strip()}
+            if "*" in candidates or etag in candidates or etag.removeprefix("W/") in candidates:
+                return b"", size, etag, True
         if head_only:
-            return b"", path.stat().st_size
+            return b"", size, etag, False
         content = path.read_bytes()
-        return content, len(content)
+        if len(content) > MAX_ASSET_BYTES:
+            raise RepoError("图片文件超过大小限制")
+        return content, len(content), etag, False
+
+
+def read_asset(kind: str, name: str, *, head_only: bool = False) -> tuple[bytes, int]:
+    content, size, _etag, _not_modified = read_asset_with_meta(kind, name, head_only=head_only)
+    return content, size

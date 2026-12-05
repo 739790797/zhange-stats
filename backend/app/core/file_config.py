@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -230,20 +231,36 @@ class DatabaseSettingsError(ValueError):
     """Invalid engine / URL, or MySQL ping failed."""
 
 
+_CRED_IN_URL = re.compile(r"(://)([^@/\s]+)@")
+_CRED_IN_QUERY = re.compile(r"([?&](?:password|passwd)=)[^&\s'\"]+", re.I)
+
+
+def _redact_db_exc(exc: BaseException) -> str:
+    text = " ".join(str(exc).split())
+    text = _CRED_IN_URL.sub(r"\1***@", text)
+    text = _CRED_IN_QUERY.sub(r"\1***", text)
+    return text[:240] or exc.__class__.__name__
+
+
 def load_database_settings() -> dict[str, str]:
     data = read_json("database") or {}
+    path = str(data.get("path") or "").strip() or default_sqlite_rel()
+    env_url = (os.environ.get("DATABASE_URL") or "").strip()
+    if env_url:
+        if env_url.startswith(("mysql", "mariadb")):
+            return {"db_engine": "mysql", "db_path": path, "db_url": env_url}
+        if env_url.startswith("sqlite"):
+            raw = env_url.split("///", 1)[1] if "///" in env_url else ""
+            return {"db_engine": "sqlite", "db_path": raw or path, "db_url": ""}
     engine = str(data.get("engine") or "").strip().lower()
-    path = str(data.get("path") or "").strip()
     url = str(data.get("url") or "").strip()
     if engine not in {"sqlite", "mysql"}:
-        live = url or (os.environ.get("DATABASE_URL") or "").strip()
-        if live.startswith("mysql"):
+        live = url or env_url
+        if live.startswith(("mysql", "mariadb")):
             engine = "mysql"
             url = url or live
         else:
             engine = "sqlite"
-    if not path:
-        path = default_sqlite_rel()
     return {"db_engine": engine, "db_path": path, "db_url": url}
 
 
@@ -271,7 +288,7 @@ def save_database_settings(*, engine: str, path: str = "", url: str = "") -> dic
     except DatabaseSettingsError:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise DatabaseSettingsError(f"无法连接数据库：{exc}") from exc
+        raise DatabaseSettingsError(f"无法连接数据库：{_redact_db_exc(exc)}") from exc
     current["engine"] = "mysql"
     current["url"] = mysql_url
     current["path"] = ""

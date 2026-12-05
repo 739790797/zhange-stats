@@ -49,9 +49,9 @@ def main(argv: list[str] | None = None) -> int:
         help="清空演示账号游玩/在线记录并按作息重生成（上月1日～今天）",
     )
     args = parser.parse_args(argv)
-    if args.wipe and get_settings().is_production:
+    if get_settings().is_production:
         print(
-            "APP_ENV=production：--wipe 会删除除 admin 外的全部用户，只能用于本地开发库",
+            "APP_ENV=production：local_dev.seed_local 仅限本地开发库使用（拒绝灌数或 --wipe）",
             file=sys.stderr,
         )
         return 2

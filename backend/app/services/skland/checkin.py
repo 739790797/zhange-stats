@@ -51,6 +51,7 @@ from app.services.skland.attendance import (
     fetch_endfield_attendance,
     friendly_error_message,
     list_roles,
+    looks_like_skland_auth_error,
     query_role_today,
     query_today_all as skland_query_today_all,
     sort_skland_results,
@@ -71,14 +72,7 @@ def get_bind_for_member(db: Session, member_id: int) -> SklandBind | None:
 
 
 def _looks_like_skland_auth_error(message: str | None) -> bool:
-    text = (message or "").strip()
-    if not text:
-        return False
-    low = text.lower()
-    return (
-        any(k in text for k in ("未登录", "登录", "凭证", "cred", "token", "授权", "过期", "失效"))
-        or "unauthorized" in low
-    )
+    return looks_like_skland_auth_error(message)
 
 
 def bind_skland(db: Session, member: Member, raw_token: str) -> SklandBind:
@@ -198,15 +192,15 @@ def get_arknights_box_for_member(db: Session, member: Member, uid: str | None = 
     bind = get_bind_for_member(db, member.id)
     if bind is None:
         raise SklandApiError("尚未绑定森空岛")
-    session = _session_for_bind(db, bind)
-    roles = [r for r in list_roles(session) if r.game_code == GAME_ARKNIGHTS]
+    session_box = _lazy_session(db, bind)
+    roles = [r for r in session_box.call(list_roles) if r.game_code == GAME_ARKNIGHTS]
     if not roles:
         raise SklandApiError(NO_ARKNIGHTS_BOX_ROLE)
     target_uid = str(uid or "").strip()
     role = next((r for r in roles if r.uid == target_uid), None) if target_uid else roles[0]
     if role is None:
         raise SklandApiError("UID 不在当前森空岛绑定列表中")
-    box = fetch_arknights_box(session, role.uid)
+    box = session_box.call(lambda s: fetch_arknights_box(s, role.uid))
     return box, role, roles
 
 
@@ -259,7 +253,7 @@ def get_arknights_attendance_calendar_for_member(
 
         roles = skland_arknights_roles_from_raws(db, member.id)
     if roles is None:
-        roles = [r for r in list_roles(_ensure_session()) if r.game_code == GAME_ARKNIGHTS]
+        roles = [r for r in _ensure_session.call(list_roles) if r.game_code == GAME_ARKNIGHTS]
     if not roles:
         raise SklandApiError("未找到明日方舟绑定角色")
     target_uid = str(uid or "").strip()
@@ -290,7 +284,20 @@ def get_arknights_attendance_calendar_for_member(
     need_fetch = force or row is None or not _same_beijing_month(row.synced_at)
     if need_fetch:
         try:
-            resp = fetch_arknights_attendance(_ensure_session(), role)
+            if not str(role.channel_master_id or "").strip():
+                live_roles = [r for r in _ensure_session.call(list_roles) if r.game_code == GAME_ARKNIGHTS]
+                if live_roles:
+                    roles = live_roles
+                    refreshed = next((r for r in roles if r.uid == role.uid), None)
+                    if refreshed is None:
+                        raise SklandApiError("UID 不在当前森空岛绑定列表中")
+                    role = refreshed
+            resp = _ensure_session.call(lambda s: fetch_arknights_attendance(s, role))
+            if not isinstance(resp, dict) or resp.get("code") != 0 or not isinstance(resp.get("data"), dict):
+                raise SklandApiError(
+                    str((resp.get("message") if isinstance(resp, dict) else None) or "获取签到日历失败"),
+                    code=resp.get("code") if isinstance(resp, dict) else None,
+                )
             raw_json = json.dumps(resp, ensure_ascii=False)
             note_raw_payload(
                 "skland_attendance_raw",
@@ -393,7 +400,7 @@ def get_endfield_attendance_calendar_for_member(
 
         roles = skland_endfield_roles_from_raws(db, member.id)
     if roles is None:
-        roles = [r for r in list_roles(_ensure_session()) if r.game_code == GAME_ENDFIELD]
+        roles = [r for r in _ensure_session.call(list_roles) if r.game_code == GAME_ENDFIELD]
     if not roles:
         raise SklandApiError("未找到终末地绑定角色")
     target_uid = str(uid or "").strip()
@@ -433,7 +440,7 @@ def get_endfield_attendance_calendar_for_member(
     need_fetch = force or row is None or not _same_beijing_month(row.synced_at)
     if need_fetch:
         try:
-            resp = fetch_endfield_attendance(_ensure_session(), role)
+            resp = _ensure_session.call(lambda s: fetch_endfield_attendance(s, role))
             raw_json = json.dumps(resp, ensure_ascii=False)
             note_raw_payload(
                 "endfield_attendance_raw",
@@ -518,7 +525,7 @@ def get_endfield_box_for_member(
 
         roles = skland_endfield_roles_from_raws(db, member.id)
     if roles is None:
-        roles = [r for r in list_roles(_ensure_session()) if r.game_code == GAME_ENDFIELD]
+        roles = [r for r in _ensure_session.call(list_roles) if r.game_code == GAME_ENDFIELD]
     if not roles:
         raise SklandApiError("未找到终末地绑定角色")
     target_uid = str(uid or "").strip()
@@ -547,7 +554,7 @@ def get_endfield_box_for_member(
     if force or row is None:
         log_key = f"skland-endfield-card:{member.id}:{role.role_id}"
         try:
-            raw = fetch_endfield_card_detail(_ensure_session(), role)
+            raw = _ensure_session.call(lambda s: fetch_endfield_card_detail(s, role))
             raw_json = json.dumps(raw, ensure_ascii=False)
             from app.services.raw_payload_monitor import note_raw_payload
 
@@ -620,19 +627,34 @@ def _session_for_bind(db: Session, bind: SklandBind):
     return session
 
 
-def _lazy_session(db: Session, bind: SklandBind) -> Callable[[], SklandSession]:
-    """首次调用才取会话；每次调用后都紧跟上游请求，先交还连接。"""
-    session: SklandSession | None = None
+class _LazySklandSession:
+    """首次调用才取会话；支持缓存 cred 鉴权失败后单次换票重试。"""
 
-    def get() -> SklandSession:
-        nonlocal session
-        if session is None:
-            session = _session_for_bind(db, bind)
+    def __init__(self, db: Session, bind: SklandBind) -> None:
+        self._db = db
+        self._bind = bind
+        self._session: SklandSession | None = None
+
+    def __call__(self) -> SklandSession:
+        if self._session is None:
+            self._session = _session_for_bind(self._db, self._bind)
         else:
-            db.commit()
-        return session
+            self._db.commit()
+        return self._session
 
-    return get
+    def call(self, fn: Callable[[SklandSession], Any]) -> Any:
+        try:
+            return fn(self())
+        except SklandApiError as exc:
+            if not skland_adapter.renew_session_after_auth_error(self._db, self._bind, exc):
+                raise
+        self._session = None
+        return fn(self())
+
+
+def _lazy_session(db: Session, bind: SklandBind) -> _LazySklandSession:
+    """首次调用才取会话；每次调用后都紧跟上游请求，先交还连接。"""
+    return _LazySklandSession(db, bind)
 
 
 _EMPTY_ROLES_MSG = "未找到可签到的游戏角色（请确认已在森空岛绑定明日方舟 / 终末地）"
@@ -754,6 +776,8 @@ class SklandCheckinAdapter(CheckinAdapterBase):
                                 awards_text=result.awards_text,
                                 awards=result.awards,
                             )
+                elif _looks_like_skland_auth_error(msg):
+                    raise
                 else:
                     result = CheckinResult(
                         game_code=role.game_code,

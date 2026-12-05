@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
+from app.core.url_safety import safe_http_url
 from app.models.tarkov import TarkovMapsRaw
 from app.services.tarkov import sync_lock
 from app.services.tarkov.ammo import SOURCE_JSON_API
@@ -1653,7 +1654,7 @@ def _project_mob(
         "behavior_zh": _behavior_zh(behavior),
         "description": str(i18n.get("description") or "").strip(),
         "bio": str(i18n.get("bio") or "").strip(),
-        "wiki_link": wiki,
+        "wiki_link": safe_http_url(wiki),
         "portrait_link": str(raw.get("imagePortraitLink") or ""),
         "poster_link": str(raw.get("imagePosterLink") or ""),
         "health_total": total_hp,
@@ -1960,14 +1961,15 @@ def _public_summary(row: dict[str, Any]) -> dict[str, Any]:
         "health_total": int(row.get("health_total") or 0),
         "portrait_link": row.get("portrait_link") or "",
         "poster_link": row.get("poster_link") or "",
-        "wiki_link": row.get("wiki_link") or "",
+        "wiki_link": safe_http_url(row.get("wiki_link")),
         "parent_ids": list(row.get("parent_ids") or []),
         "spawn_groups": list(row.get("spawn_groups") or []),
     }
 
 
-def list_bosses(db: Session) -> dict[str, Any]:
-    ensure_maps(db)
+def list_bosses(db: Session, *, ensure: bool = True) -> dict[str, Any]:
+    if ensure:
+        ensure_maps(db)
     source, rows, synced_at, note = load_parsed_bosses(db)
     return {
         "items": [_public_summary(r) for r in rows],

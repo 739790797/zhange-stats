@@ -3,7 +3,7 @@
 import { escapeHtml } from "@/shared/lib/escapeHtml";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { pos } from "@/features/guides/tarkov/model/tarkovMapCrs";
+import { pos } from "@/features/guides/tarkov/components/mapViewer/tarkovMapCrs";
 import { colorForUserId } from "@/features/guides/tarkov/model/tarkovRaidPrep";
 import {
   RAID_ROOM_OTHER_FLOOR_OPACITY,

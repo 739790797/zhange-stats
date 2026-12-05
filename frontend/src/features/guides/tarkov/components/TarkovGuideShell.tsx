@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovBosses } from "@/features/guides/tarkov/api/guidesApi";
-import { useTarkovDocumentTitle } from "@/features/guides/tarkov/model/tarkovDocumentTitle";
+import { useTarkovDocumentTitle } from "@/features/guides/tarkov/hooks/useTarkovDocumentTitle";
 import {
   TARKOV_ADMIN_NAV,
   TARKOV_HOME_PATH,
@@ -31,11 +31,11 @@ import {
   formatLiveWatchLogLine,
   formatLiveWatchShotLine,
 } from "@/features/guides/tarkov/model/tarkovLiveWatch";
+import { TARKOV_GAME_MODES } from "@/features/guides/tarkov/model/tarkovGameMode";
 import {
-  TARKOV_GAME_MODES,
   useTarkovGameMode,
   useTarkovGameModeControls,
-} from "@/features/guides/tarkov/model/tarkovGameMode";
+} from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import styles from "./TarkovGuideShell.module.css";
 
 export function TarkovSoonMark({ status }: { status: TarkovNavStatus }) {

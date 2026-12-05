@@ -915,11 +915,7 @@ def list_game_roles(creds: MihoyoCredentials) -> list[GameRole]:
         data = _assert_ok(payload)
         return data.get("list") if isinstance(data.get("list"), list) else []
 
-    rows: list[Any] = []
-    try:
-        rows = call_with_cookie_refresh(creds, _fetch)
-    except MihoyoApiError as exc:
-        logger.warning("mihoyo getUserGameRolesByCookie failed: %s", exc.message)
+    rows = call_with_cookie_refresh(creds, _fetch)
 
     out: list[GameRole] = []
     for row in rows:
@@ -955,7 +951,12 @@ def bind_with_cookie(raw_cookie: str) -> MihoyoCredentials:
     creds = MihoyoCredentials(cookie=cookie)
     creds = _normalize_creds(creds)
     working = ensure_session(creds)
-    list_game_roles(working)
+    try:
+        list_game_roles(working)
+    except MihoyoApiError as exc:
+        if is_auth_failure(code=exc.code, message=exc.message):
+            raise
+        logger.warning("mihoyo bind_with_cookie list_game_roles failed: %s", exc.message)
     return working
 
 

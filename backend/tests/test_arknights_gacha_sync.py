@@ -33,7 +33,7 @@ def game_db(monkeypatch):
     )
     Base.metadata.create_all(engine, tables=[model.__table__ for model in models])
     monkeypatch.setattr(sync, "decrypt_secret", lambda text: text)
-    with Session(engine) as db:
+    with Session(engine, autoflush=False) as db:
         for i, (included, bound, game, anonymized) in enumerate(
             [
                 (True, True, "arknights", False),
@@ -153,11 +153,11 @@ def test_checkpoints_resume_after_failure_and_page_budget(game_db):
     assert db.query(ArknightsGachaOfficialPull).count() == 10
     db.rollback()
 
-    with Session(db.get_bind()) as second_db:
+    with Session(db.get_bind(), autoflush=False) as second_db:
         second_run = History(pulls)
         assert sync.sync_gacha_role(second_db, second_run, target, 60, page_budget=1) == ("partial", 10)
         assert second_run.calls == [("normal", pulls[9].cursor)]
-    with Session(db.get_bind()) as third_db:
+    with Session(db.get_bind(), autoflush=False) as third_db:
         third_run = History(pulls)
         assert sync.sync_gacha_role(third_db, third_run, target, 60) == ("ok", 5)
         assert third_run.calls == [("normal", pulls[19].cursor)]
@@ -181,7 +181,7 @@ def test_role_removed_during_read_cannot_archive_the_inflight_page(game_db):
     history = History([_pull(100)])
 
     def leave(_category, _cursor):
-        with Session(db.get_bind()) as db2, db2.begin():
+        with Session(db.get_bind(), autoflush=False) as db2, db2.begin():
             db2.scalar(select(CheckinRolePref).where(CheckinRolePref.role_uid == "101")).included = False
 
     history.page_hook = leave
@@ -196,7 +196,7 @@ def test_deleted_history_cannot_be_repopulated_by_inflight_read(game_db):
     history = History([_pull(100)])
 
     def pause(_category, _cursor):
-        with Session(db.get_bind()) as db2, db2.begin():
+        with Session(db.get_bind(), autoflush=False) as db2, db2.begin():
             state = _state(db2)
             state.status, state.progress = "paused", {}
 

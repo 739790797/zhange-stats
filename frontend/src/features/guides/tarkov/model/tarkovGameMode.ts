@@ -1,5 +1,3 @@
-import { createContext, useContext } from "react";
-
 export type TarkovGameMode = "pvp" | "pve";
 
 export const TARKOV_GAME_MODE_STORAGE_KEY = "zhange.guides.tarkov.gameMode";
@@ -61,24 +59,6 @@ export function resetTarkovGameModeRuntime() {
 
 if (typeof window !== "undefined") {
   getTarkovGameMode();
-}
-
-export type TarkovGameModeContextValue = {
-  mode: TarkovGameMode;
-  setMode: (mode: TarkovGameMode) => void;
-};
-
-export const TarkovGameModeContext = createContext<TarkovGameModeContextValue>({
-  mode: "pvp",
-  setMode: () => undefined,
-});
-
-export function useTarkovGameMode(): TarkovGameMode {
-  return useContext(TarkovGameModeContext).mode;
-}
-
-export function useTarkovGameModeControls(): TarkovGameModeContextValue {
-  return useContext(TarkovGameModeContext);
 }
 
 export const TARKOV_GAME_MODES = MODES;

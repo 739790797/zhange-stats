@@ -12,6 +12,8 @@ import json
 import logging
 import os
 import shutil
+import stat
+import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -265,6 +267,7 @@ def _patch_json(path: Path, mutator: Callable[[dict[str, Any]], bool]) -> None:
     if not path.is_file():
         return
     try:
+        orig_mode = stat.S_IMODE(path.stat().st_mode)
         payload = json.loads(path.read_text(encoding="utf-8") or "{}")
     except (OSError, json.JSONDecodeError):
         return
@@ -272,7 +275,20 @@ def _patch_json(path: Path, mutator: Callable[[dict[str, Any]], bool]) -> None:
         return
     if not mutator(payload):
         return
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    content = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.name != "nt":
+            os.chmod(tmp_path, orig_mode)
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _rewrite_site_config_paths(install: Path) -> None:

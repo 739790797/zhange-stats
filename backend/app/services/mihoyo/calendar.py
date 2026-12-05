@@ -74,7 +74,11 @@ def select_today_awards(
     total_sign_day: int,
     today_index: int | None = None,
 ) -> list[dict[str, Any]]:
-    """从月奖励列表取出「今日」一条；短列表视为已是今日奖励。"""
+    """从月奖励列表取出「今日」一条；短列表视为已是今日奖励。
+
+    米游社月签到按累计签到天数（total_sign_day）领取对应档位奖励，而非公历日；
+    仅当上游异常返回 signed=True 且 total_sign_day<=0 时才回退 today_index。
+    """
     parsed: list[dict[str, Any]] = []
     for row in awards:
         item = award_from_mihoyo_row(row)
@@ -84,10 +88,10 @@ def select_today_awards(
         return []
     if len(parsed) <= 2:
         return parsed
-    idx = today_index
-    if idx is None:
-        idx = (total_sign_day - 1) if signed else total_sign_day
-    if 0 <= idx < len(parsed):
+    idx: int | None = (total_sign_day - 1) if signed else total_sign_day
+    if idx < 0:
+        idx = today_index
+    if idx is not None and 0 <= idx < len(parsed):
         return [parsed[idx]]
     return []
 

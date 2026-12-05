@@ -26,6 +26,7 @@ import {
   Tag,
   Tooltip,
   Typography,
+  message,
   theme,
 } from "antd";
 import type { MenuProps } from "antd";
@@ -33,6 +34,7 @@ import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { fetchAppUpdateStatus } from "@/features/admin/api/appUpdateApi";
 import { fetchMe, logoutRequest } from "@/features/auth/api/authApi";
+import { apiError } from "@/shared/api/apiError";
 import { fetchMyProfile } from "@/features/profile/api/usersApi";
 import { fetchPlatformFeaturesEffective } from "@/features/platforms/shared/api/platformFeaturesApi";
 import { AppReloadBanner } from "@/app/shell/AppReloadBanner";
@@ -45,7 +47,7 @@ import { RouteErrorBoundary } from "@/app/router/RouteErrorBoundary";
 import { CompleteProfileModal } from "@/features/profile/components/CompleteProfileModal";
 import { PlatformIcon } from "@/features/platforms/shared/components/PlatformIcon";
 import { adminContentShell } from "@/features/admin/model/adminContentShell";
-import { BRAND_NAVY } from "@/shared/styles/tokens";
+import { BRAND_NAVY, TARKOV_DARK_BG } from "@/shared/styles/tokens";
 import {
   ADMIN_HUBS,
   ADMIN_LEAF_PATHS,
@@ -63,7 +65,6 @@ import {
 } from "@/features/guides/shared/model/guideNav";
 import {
   PLATFORM_NAV,
-  firstEnabledPlatformPath,
   isFeatureOn,
   platformFeatureMenuKey,
 } from "@/features/platforms/shared/model/platformFeatures";
@@ -200,8 +201,12 @@ export function AppLayout() {
   }, [profileQuery.data, setUser]);
 
   useEffect(() => {
+    if (!loggedIn) {
+      setCompleteOpen(false);
+      return;
+    }
     // 等 /auth/me 返回后再判断，避免 zustand 水合 / 首屏时 email 暂空误弹「完善账号」
-    if (!loggedIn || !meQuery.isSuccess) {
+    if (!meQuery.isSuccess) {
       return;
     }
     const state = location.state as { promptCompleteProfile?: boolean } | null;
@@ -306,7 +311,6 @@ export function AppLayout() {
     staleTime: 5 * 60_000,
     refetchInterval: 30 * 60_000,
     refetchOnWindowFocus: true,
-    retry: 1,
   });
   const hasAppUpdate = Boolean(appUpdateQuery.data?.has_new_version);
 
@@ -419,32 +423,6 @@ export function AppLayout() {
       : []),
   ];
 
-  useEffect(() => {
-    if (!loggedIn || featuresQuery.isLoading) return;
-    if (/^\/members\/\d+\/profile/.test(location.pathname)) return;
-    const hit = PLATFORM_NAV.find(
-      (item) =>
-        location.pathname === item.path ||
-        location.pathname.startsWith(`${item.path}/`) ||
-        (item.path === "/steam" &&
-          location.pathname.startsWith("/members") &&
-          !location.pathname.endsWith("/profile")),
-    );
-    if (!hit) return;
-    if (featuresQuery.isError || !isFeatureOn(features, hit.featureId)) {
-      navigate(firstEnabledPlatformPath(featuresQuery.isError ? null : features), {
-        replace: true,
-      });
-    }
-  }, [
-    features,
-    featuresQuery.isError,
-    featuresQuery.isLoading,
-    loggedIn,
-    location.pathname,
-    navigate,
-  ]);
-
   const displayName =
     profileQuery.data?.display_name ||
     profileQuery.data?.nickname ||
@@ -463,10 +441,19 @@ export function AppLayout() {
   const homeHref = TAVERN_PATH;
   const pageGutter = contentShell === "flush" ? 0 : isMobile ? 12 : 24;
 
-  const onLogout = () => {
-    void logoutRequest().catch(() => undefined);
-    logout();
-    navigate("/login");
+  const logoutPendingRef = useRef(false);
+  const onLogout = async () => {
+    if (logoutPendingRef.current) return;
+    logoutPendingRef.current = true;
+    try {
+      await logoutRequest();
+    } catch (e: unknown) {
+      message.warning(apiError(e, "服务端退出请求失败，已清除本地登录状态"));
+    } finally {
+      logout();
+      navigate("/login");
+      logoutPendingRef.current = false;
+    }
   };
 
   const toggleSider = (collapsed: boolean) => {
@@ -606,15 +593,15 @@ export function AppLayout() {
                 </Tooltip>
               </>
             ) : (
-              <Link
-                to="/login"
-                state={{ from: location }}
-                style={{ display: "block", width: "100%" }}
+              <Button
+                type="primary"
+                block
+                size="small"
+                icon={<LoginOutlined />}
+                onClick={() => navigate("/login", { state: { from: location } })}
               >
-                <Button type="primary" block size="small" icon={<LoginOutlined />}>
-                  登录
-                </Button>
-              </Link>
+                登录
+              </Button>
             )}
           </div>
         </div>
@@ -627,7 +614,7 @@ export function AppLayout() {
       style={{
         height: "100vh",
         overflow: "hidden",
-        background: isTarkovGuide ? "#161710" : undefined,
+        background: isTarkovGuide ? TARKOV_DARK_BG : undefined,
       }}
     >
       {isFullBleedGuide ? null : (
@@ -670,7 +657,7 @@ export function AppLayout() {
           overflow: "hidden",
           display: "flex",
           flexDirection: "column",
-          background: isTarkovGuide ? "#161710" : undefined,
+          background: isTarkovGuide ? TARKOV_DARK_BG : undefined,
         }}
       >
         {isMobile ? (
@@ -736,7 +723,7 @@ export function AppLayout() {
         >
           {isFullBleedGuide ? (
             <Suspense fallback={<RouteFallback />}>
-              <RouteErrorBoundary resetKey="/guides/tarkov">
+              <RouteErrorBoundary resetKey={location.pathname}>
                 <Outlet />
               </RouteErrorBoundary>
             </Suspense>
@@ -794,7 +781,7 @@ export function AppLayout() {
         </div>
       )}
       <CompleteProfileModal
-        open={completeOpen}
+        open={loggedIn && completeOpen}
         onClose={() => setCompleteOpen(false)}
         onCompleted={() => {
           setCompleteOpen(false);

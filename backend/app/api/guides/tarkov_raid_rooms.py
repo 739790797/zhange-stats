@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import TypeVar
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, WebSocket
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.api.guides.schemas import (
@@ -63,6 +63,10 @@ def _stamp_seq(result: _T) -> _T:
     return result
 
 
+def _norm_pid(public_id: str) -> str:
+    return rooms_svc.normalize_public_id(public_id) or str(public_id or "").strip().lower()
+
+
 def room_action(
     db: Session,
     public_id: str,
@@ -77,12 +81,20 @@ def room_action(
     `extra_keys` 给换房用的**其他房间号**（旧房）：和 `key` 一起按房间号排序后上锁，
     两笔换房不会以相反顺序互等；不给也能跑（`_require_room_locks` 会报缺锁后补锁重跑）。
     """
+    pid = rooms_svc.normalize_public_id(public_id)
+
+    def _on_commit(res: _T) -> None:
+        if publish is not None:
+            publish(res)
+        # 在仍持有房间锁时写入本笔事务对应的 seq，避免解锁后读到并发事务的较新 seq。
+        _stamp_seq(res)
+
     try:
         result = rooms_svc.run_in_room_tx(
             db,
             run,
-            key=public_id,
-            on_commit=publish,
+            key=pid,
+            on_commit=_on_commit,
             extra_keys=extra_keys,
         )
     except rooms_svc.RaidRoomError as exc:
@@ -90,14 +102,21 @@ def room_action(
         raise
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="房间状态刚变过，请刷新后重试") from exc
-    return _stamp_seq(result)
+    except OperationalError as exc:
+        if rooms_svc.is_retryable_db_error(exc):
+            raise HTTPException(status_code=409, detail="房间状态刚变过，请刷新后重试") from exc
+        raise
+    return result
 
 
 def _my_other_rooms(db: Session, user: User, keep: str) -> Callable[[], list[str]]:
     """本人在座的其他房间号（换房时要连旧房的锁一起拿）。"""
+    keep_key = rooms_svc.normalize_public_id(keep)
 
     def keys() -> list[str]:
-        return [pid for pid in rooms_svc.occupant_public_ids(db, user.id) if pid != keep]
+        return [
+            pid for pid in rooms_svc.occupant_public_ids(db, user.id) if rooms_svc.normalize_public_id(pid) != keep_key
+        ]
 
     return keys
 
@@ -158,16 +177,17 @@ def _publish(
     seq: int | None = None,
 ) -> None:
     """广播房间事件。seq 缺省由 hub 现占，调用方在房间锁内传入帧的提交顺序。"""
+    pid = _norm_pid(public_id)
     payload = room_ws_payload(
         event,
         _strip_viewer_flags(snapshot),
         extra,
-        online_user_ids=list(hub.online_user_ids(public_id)),
-        online_clients=hub.online_clients(public_id),
+        online_user_ids=list(hub.online_user_ids(pid)),
+        online_clients=hub.online_clients(pid),
     )
     if seq:
         payload["seq"] = seq
-    hub.publish(public_id, payload)
+    hub.publish(pid, payload)
 
 
 def _publisher(
@@ -181,6 +201,7 @@ def _publisher(
 
     `when` 收到事务的完整返回值（通常是 `(snapshot, added)`）；返回 False 则不发。
     """
+    pid = _norm_pid(public_id)
 
     def publish(result: object) -> None:
         if when is not None and not when(result):
@@ -189,7 +210,7 @@ def _publisher(
         if snapshot is None:
             return
         extra = extra_fn(result) if extra_fn is not None else None
-        _publish(public_id, event, snapshot, extra=extra)
+        _publish(pid, event, snapshot, extra=extra)
 
     return publish
 
@@ -249,7 +270,7 @@ def _publish_vacated(vacated: list[dict], user_id: int) -> None:
     这帧完整快照再拿 N+1，晚到却更旧，把那笔写在各端盖掉。
     """
     for snap in vacated:
-        vacated_id = str(snap.get("public_id") or "").strip()
+        vacated_id = _norm_pid(str(snap.get("public_id") or ""))
         if not vacated_id:
             continue
         # room_lock 可重入：on_commit 里旧房的锁已在手，这里只是兜底。
@@ -335,7 +356,11 @@ def create_tarkov_raid_room(
     platform_limiter.hit(f"tarkov-raid-create:ip:{ip}", limit=20, window_sec=600)
     platform_limiter.hit(f"tarkov-raid-create:uid:{user.id}", limit=10, window_sec=600)
     # 密码哈希（bcrypt）在事务外先算：不能占着房间锁跑上百毫秒。
-    is_listed, raw_password = rooms_svc.clean_create_visibility(bool(body.listed), body.password)
+    try:
+        is_listed, raw_password = rooms_svc.clean_create_visibility(bool(body.listed), body.password)
+    except rooms_svc.RaidRoomError as exc:
+        _raise(exc)
+        raise
     password_hash = hash_password(raw_password) if raw_password else None
     title = body.title
     listed = is_listed
@@ -1009,4 +1034,4 @@ async def tarkov_raid_room_ws(websocket: WebSocket, public_id: str) -> None:
     if not allowed:
         await websocket.close(code=CLOSE_ORIGIN_FORBIDDEN)
         return
-    await room_ws_svc.run_room_session(websocket, public_id)
+    await room_ws_svc.run_room_session(websocket, _norm_pid(public_id))

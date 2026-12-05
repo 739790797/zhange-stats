@@ -68,10 +68,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function openOperatorInfo(listView: boolean, userId = 17) {
+async function openOperatorInfo(listView: boolean, userId = 17) {
   useAuthStore.setState({ user: { id: userId } as User });
   const entry = `/skland?tab=arknights&pane=compare${listView ? "&view=list" : ""}`;
-  act(() => {
+  await act(async () => {
     root.render(
       createElement(
         QueryClientProvider,
@@ -88,21 +88,24 @@ function openOperatorInfo(listView: boolean, userId = 17) {
       ),
     );
   });
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
 }
 
 const mayTrigger = 'button[aria-label="梅，已获得，查看练度"]';
 
 describe("明日方舟干员信息的获得状态", () => {
-  it.each([false, true])("两种视图共用当前角色的获得状态 (list=%s)", (listView) => {
-    openOperatorInfo(listView);
+  it.each([false, true])("两种视图共用当前角色的获得状态 (list=%s)", async (listView) => {
+    await openOperatorInfo(listView);
     expect(host.querySelector(listView ? 'table[aria-label="干员检索结果"]' : "h3")).toBeTruthy();
     expect(host.querySelector(mayTrigger)).toBeTruthy();
     expect(host.textContent).toContain("阿米娅");
     expect(host.querySelector('button[aria-label="阿米娅，已获得，查看练度"]')).toBeNull();
   });
 
-  it("使用当前站点登录用户隔离客户端快照", () => {
-    openOperatorInfo(true, 18);
+  it("使用当前站点登录用户隔离客户端快照", async () => {
+    await openOperatorInfo(true, 18);
     expect(host.querySelector('table[aria-label="干员检索结果"]')).toBeTruthy();
     expect(host.textContent).toContain("绑定森空岛后可查看");
     expect(host.querySelector(mayTrigger)).toBeNull();

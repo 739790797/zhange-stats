@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
@@ -52,6 +54,7 @@ from app.services.skland.checkin import (
 from app.services.skland.client import SklandApiError
 from app.services.skland.qr import poll_qr_bind, start_qr_bind
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["skland"])
 
 
@@ -104,10 +107,14 @@ def skland_status(
 @router.post("/bind", response_model=SklandStatusOut)
 def skland_bind(
     payload: SklandBindRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     member = _member_or_404(db, user)
+    ip = client_ip(request)
+    platform_limiter.hit(f"skland-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"skland-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_skland(db, member, payload.token)
     except SklandApiError as exc:
@@ -118,10 +125,14 @@ def skland_bind(
 @router.post("/bind/password", response_model=SklandStatusOut)
 def skland_bind_password(
     payload: SklandBindPasswordRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     member = _member_or_404(db, user)
+    ip = client_ip(request)
+    platform_limiter.hit(f"skland-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"skland-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_skland_with_password(db, member, payload.phone, payload.password)
     except SklandApiError as exc:
@@ -151,10 +162,14 @@ def skland_bind_sms_send(
 @router.post("/bind/sms", response_model=SklandStatusOut)
 def skland_bind_sms(
     payload: SklandBindSmsRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     member = _member_or_404(db, user)
+    ip = client_ip(request)
+    platform_limiter.hit(f"skland-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"skland-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_skland_with_sms(db, member, payload.phone, payload.code)
     except SklandApiError as exc:
@@ -164,26 +179,35 @@ def skland_bind_sms(
 
 @router.post("/qr/start", response_model=SklandQrStartResponse)
 def skland_qr_start(
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     member = _member_or_404(db, user)
+    ip = client_ip(request)
+    platform_limiter.hit(f"skland-qr-start:ip:{ip}", limit=20, window_sec=300)
+    platform_limiter.hit(f"skland-qr-start:uid:{user.id}", limit=10, window_sec=300)
     try:
         out = start_qr_bind(user_id=user.id, member=member)
     except SklandApiError as exc:
         raise HTTPException(status_code=400, detail=exc.message) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"生成二维码失败：{exc}") from exc
+        logger.exception("skland qr start failed user_id=%s", user.id)
+        raise HTTPException(status_code=500, detail="生成二维码失败，请稍后重试") from exc
     return SklandQrStartResponse(**out)
 
 
 @router.get("/qr/poll", response_model=SklandQrPollResponse)
 def skland_qr_poll(
+    request: Request,
     scan_id: str = Query(min_length=4, max_length=128),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     member = _member_or_404(db, user)
+    ip = client_ip(request)
+    platform_limiter.hit(f"skland-qr-poll:ip:{ip}", limit=240, window_sec=300)
+    platform_limiter.hit(f"skland-qr-poll:uid:{user.id}", limit=120, window_sec=300)
     try:
         out = poll_qr_bind(db, user_id=user.id, member=member, scan_id=scan_id)
     except SklandApiError as exc:
@@ -331,6 +355,7 @@ def skland_checkin_now(
     user: User = Depends(get_current_user),
 ):
     member = _member_or_404(db, user)
+    platform_limiter.hit(f"skland-checkin:mid:{member.id}", limit=10, window_sec=300)
     role_keys = role_keys_from_now_body(body)
     try:
         out = run_checkin_for_member(db, member, force=True, role_keys=role_keys)

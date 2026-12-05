@@ -174,3 +174,108 @@ def test_bilibili_checkin_missing_channel_master_id_fails() -> None:
     result = checkin_arknights(SimpleNamespace(), role)  # type: ignore[arg-type]
     assert result.status == STATUS_ERROR
     assert "channelMasterId" in (result.message or "")
+
+
+def test_unknown_channel_does_not_guess_official_game_id() -> None:
+    role = _bili_role(channel_name="", channel_master_id="")
+    assert _arknights_game_ids(role) == []
+    official = _bili_role(channel_name="官服", channel_master_id="")
+    assert _arknights_game_ids(official) == ["1"]
+
+
+def test_query_role_today_never_marks_missing_params_or_nonzero_code_as_pending() -> None:
+    import pytest
+
+    from app.services.skland.client import GAME_ENDFIELD, SklandApiError
+
+    missing_mid = _bili_role(channel_master_id="")
+    res = query_role_today(SimpleNamespace(), missing_mid)  # type: ignore[arg-type]
+    assert res.status == STATUS_ERROR
+
+    missing_ef = _bili_role(game_code=GAME_ENDFIELD, game_name="终末地", role_id=None, server_id=None)
+    res_ef = query_role_today(SimpleNamespace(), missing_ef)  # type: ignore[arg-type]
+    assert res_ef.status == STATUS_ERROR
+
+    role = _bili_role()
+    with patch(
+        "app.services.skland.attendance._attendance_get",
+        return_value={"code": 5000, "message": "服务维护中", "data": {}},
+    ):
+        res_err = query_role_today(SimpleNamespace(), role)  # type: ignore[arg-type]
+    assert res_err.status == STATUS_ERROR
+    assert "服务维护中" in res_err.message
+
+    with patch(
+        "app.services.skland.attendance._attendance_get",
+        return_value={"code": 10001, "message": "用户未登录", "data": {}},
+    ):
+        with pytest.raises(SklandApiError, match="用户未登录"):
+            query_role_today(SimpleNamespace(), role)  # type: ignore[arg-type]
+
+
+def test_fetch_arknights_attendance_raises_on_nonzero_code_and_preserves_cache() -> None:
+    import json
+    from datetime import datetime
+
+    import pytest
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core.database import Base
+    from app.models.member import Member
+    from app.models.skland import SklandAttendanceRaw, SklandBind
+    from app.services.skland.attendance import fetch_arknights_attendance
+    from app.services.skland.checkin import get_arknights_attendance_calendar_for_member
+    from app.services.skland.client import SklandApiError, SklandSession
+
+    role = _bili_role()
+    with patch(
+        "app.services.skland.attendance._attendance_get",
+        return_value={"code": 10001, "message": "用户未登录", "data": {}},
+    ):
+        with pytest.raises(SklandApiError, match="用户未登录"):
+            fetch_arknights_attendance(SklandSession(cred="c", sign_token="s"), role)  # type: ignore[arg-type]
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine, autoflush=False)()
+    member = Member(id=1, nickname="m1")
+    db.add(member)
+    db.add(SklandBind(member_id=1, token_enc="enc"))
+    valid_raw = {
+        "code": 0,
+        "data": {
+            "calendar": [{"resource": {"name": "合成玉", "type": "DIAMOND_SHD"}, "count": 80, "done": True}],
+            "records": [],
+        },
+    }
+    db.add(
+        SklandAttendanceRaw(
+            member_id=1,
+            uid="52430798",
+            channel_name="B服",
+            role_name="白衣#0719",
+            raw_json=json.dumps(valid_raw),
+            synced_at=datetime(2026, 1, 1, 8, 0),
+        )
+    )
+    db.commit()
+
+    with (
+        patch(
+            "app.services.skland.checkin._session_for_bind",
+            return_value=SklandSession(cred="c", sign_token="s"),
+        ),
+        patch(
+            "app.services.skland.attendance._attendance_get",
+            return_value={"code": 10001, "message": "服务暂不可用", "data": {}},
+        ),
+    ):
+        parsed, _role, _roles, _synced_at, stale = get_arknights_attendance_calendar_for_member(
+            db, member, uid="52430798", force=False
+        )
+    assert stale is True
+    assert parsed["total_days"] == 1
+    row = db.query(SklandAttendanceRaw).one()
+    assert json.loads(row.raw_json)["code"] == 0
+    db.close()

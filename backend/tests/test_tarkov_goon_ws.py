@@ -113,3 +113,49 @@ def test_goon_hub_drops_stalled_client_without_blocking_others(monkeypatch) -> N
         assert hub._clients == {fast}
 
     asyncio.run(run())
+
+
+def test_goons_ws_closes_on_idle_recheck_when_feature_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = {"enabled": True}
+
+    def fake_load(_token: str) -> None:
+        if not state["enabled"]:
+            raise PermissionError("feature")
+        return None
+
+    monkeypatch.setattr(goon_ws_svc, "AUTH_RECHECK_SEC", 0.05)
+    monkeypatch.setattr(goon_ws_svc, "_load_user", fake_load)
+    monkeypatch.setattr(goon_ws_svc.goon_svc, "snapshot_payload", lambda: {"event": "goons", "maps": []})
+    with _client().websocket_connect("/goons/ws") as ws:
+        ws.send_json({"event": "auth", "token": "t"})
+        assert ws.receive_json()["event"] == "goons"
+        state["enabled"] = False
+        with pytest.raises(WebSocketDisconnect) as caught:
+            ws.receive_json()
+    assert caught.value.code == goon_ws_svc.CLOSE_FORBIDDEN
+
+
+def test_goons_ws_noop_frames_cannot_bypass_periodic_auth_recheck(monkeypatch: pytest.MonkeyPatch) -> None:
+    """持续发送 {} 帧不能推迟三狗推送 WS 的周期性鉴权重验。"""
+    import time
+
+    state = {"authed": True}
+
+    def fake_load(_token: str) -> None:
+        if not state["authed"]:
+            raise PermissionError("unauth")
+        return None
+
+    monkeypatch.setattr(goon_ws_svc, "AUTH_RECHECK_SEC", 0.05)
+    monkeypatch.setattr(goon_ws_svc, "_load_user", fake_load)
+    monkeypatch.setattr(goon_ws_svc.goon_svc, "snapshot_payload", lambda: {"event": "goons", "maps": []})
+    with _client().websocket_connect("/goons/ws") as ws:
+        ws.send_json({"event": "auth", "token": "t"})
+        assert ws.receive_json()["event"] == "goons"
+        state["authed"] = False
+        for _ in range(5):
+            ws.send_json({})
+            time.sleep(0.02)
+        with pytest.raises(WebSocketDisconnect) as caught:
+            ws.receive_json()
+    assert caught.value.code == goon_ws_svc.CLOSE_UNAUTHORIZED

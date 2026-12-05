@@ -5,6 +5,7 @@ import {
   TARKOV_COLLECTION_OWNS_STORAGE_KEY,
 } from "./tarkovCollection";
 import { TARKOV_KEY_PACKS_STORAGE_KEY } from "./tarkovKeyPacks";
+import { TARKOV_MAP_VIEWER_STORAGE_KEY } from "./tarkovMapViewerPrefs";
 import { TARKOV_PMC_FACTION_STORAGE_KEY } from "./tarkovPmcFaction";
 import {
   TARKOV_GUEST_OWNER,
@@ -88,6 +89,7 @@ describe("claimTarkovProgressOwner", () => {
         TARKOV_COLLECTION_LAYOUT_V3_STORAGE_KEY,
         TARKOV_PMC_FACTION_STORAGE_KEY,
         RAID_PREP_OBJ_DONE_STORAGE,
+        TARKOV_MAP_VIEWER_STORAGE_KEY,
       ].sort(),
     );
   });

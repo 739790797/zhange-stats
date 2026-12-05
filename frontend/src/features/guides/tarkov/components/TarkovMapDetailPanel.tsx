@@ -5,8 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovMapDetail, type TarkovMapDetail } from "@/features/guides/tarkov/api/guidesApi";
 import { useTarkovMapPlaceEditor } from "@/features/guides/tarkov/components/TarkovMapPlaceEditor";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
-import { useTarkovDocumentTitle } from "@/features/guides/tarkov/model/tarkovDocumentTitle";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
+import { useTarkovDocumentTitle } from "@/features/guides/tarkov/hooks/useTarkovDocumentTitle";
 import {
   parseTarkovMaintainMode,
   tarkovMapHref,

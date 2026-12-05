@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.api.skland.helpers import _member_or_404
@@ -12,7 +12,7 @@ from app.api.upstream_repo_errors import upstream_repo_not_synced_http_error
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.platform_deps import require_feature
-from app.core.rate_limit import platform_limiter
+from app.core.rate_limit import client_ip, platform_limiter
 from app.models.user import User
 from app.schemas import (
     ArknightsAttendanceDayOut,
@@ -108,11 +108,13 @@ def skland_endfield_inn_topics() -> InnTopicsOut:
     dependencies=[Depends(require_feature("skland.endfield"))],
 )
 def skland_endfield_inn_plan(
+    http_request: Request,
     topic_id: str = Query(..., min_length=1, max_length=64),
     level: int = Query(..., ge=1, le=4),
     expansions: list[str] | None = Query(default=None, max_length=16),
 ) -> InnPlanOut:
     """为主题和客栈等级生成菜单、厨师与五星目标估算。"""
+    platform_limiter.hit(f"endfield-inn-plan:ip:{client_ip(http_request)}", limit=60, window_sec=60)
     try:
         return InnPlanOut(**build_plan(topic_id=topic_id, level=level, expansions=expansions))
     except (InnDataError, RepoError) as exc:
@@ -124,8 +126,9 @@ def skland_endfield_inn_plan(
     response_model=InnQueryOut,
     dependencies=[Depends(require_feature("skland.endfield"))],
 )
-def skland_endfield_inn_query(request: InnQueryIn) -> InnQueryOut:
+def skland_endfield_inn_query(request: InnQueryIn, http_request: Request) -> InnQueryOut:
     """查询客栈图鉴、解锁状态与可选主题推荐（不保存用户配置）。"""
+    platform_limiter.hit(f"endfield-inn-query:ip:{client_ip(http_request)}", limit=60, window_sec=60)
     try:
         return InnQueryOut(
             **build_inn_query(

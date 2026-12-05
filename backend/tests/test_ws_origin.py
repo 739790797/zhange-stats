@@ -76,3 +76,35 @@ def test_dev_vite_origin_allowed_by_default_regex(monkeypatch) -> None:
         assert origin_allowed("https://evil.example", request_hosts={"127.0.0.1:6130"}) is False
     finally:
         get_settings.cache_clear()
+
+
+def test_forwarded_host_ignored_unless_trusted_and_uses_rightmost(prod_env, monkeypatch) -> None:
+    monkeypatch.setenv("TRUST_X_FORWARDED_FOR", "false")
+    get_settings.cache_clear()
+    ws = _FakeWs(
+        {
+            "origin": "https://evil.example",
+            "host": "stats.example.org",
+            "x-forwarded-host": "evil.example",
+        }
+    )
+    assert websocket_origin_allowed(ws) is False
+
+    monkeypatch.setenv("TRUST_X_FORWARDED_FOR", "true")
+    get_settings.cache_clear()
+    ws_multi = _FakeWs(
+        {
+            "origin": "https://evil.example",
+            "host": "127.0.0.1:8000",
+            "x-forwarded-host": "evil.example, stats.example.org",
+        }
+    )
+    assert websocket_origin_allowed(ws_multi) is False
+    ws_trusted = _FakeWs(
+        {
+            "origin": "https://stats.example.org",
+            "host": "127.0.0.1:8000",
+            "x-forwarded-host": "evil.example, stats.example.org",
+        }
+    )
+    assert websocket_origin_allowed(ws_trusted) is True

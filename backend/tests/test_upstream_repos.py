@@ -575,7 +575,7 @@ def repo_job_db(monkeypatch: pytest.MonkeyPatch):
     ArknightsOperator.__table__.create(engine)
     ArknightsCatalogMeta.__table__.create(engine)
     StrongholdVersion.__table__.create(engine)
-    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
     monkeypatch.setattr(database, "SessionLocal", session_factory)
     monkeypatch.setattr(job_run_progress, "SessionLocal", session_factory)
     monkeypatch.setattr(repos, "_configured_repo_sync_timeout_minutes", lambda _repo_id: 95)

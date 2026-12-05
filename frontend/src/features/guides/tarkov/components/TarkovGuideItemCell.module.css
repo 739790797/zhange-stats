@@ -71,7 +71,7 @@
   z-index: 1;
   padding: 0 5px;
   background: var(--hb-orange, #c8932a);
-  color: #161710;
+  color: var(--hb-bg, #161710);
   font-size: 10px;
   font-weight: 700;
   line-height: 16px;

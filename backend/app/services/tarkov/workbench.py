@@ -378,7 +378,7 @@ def load_index(db: Session) -> WorkbenchIndex:
     except TarkovItemsError as exc:
         raise TarkovWorkbenchError(str(exc)) from exc
     _source, synced, _note = items_svc.items_raw_header(db)
-    hit = _index_cache.get(parsed_cache_key(db, synced))
+    hit = _index_cache.get(parsed_cache_key(db, synced, resource="items"))
     if hit is not None:
         return hit
     try:
@@ -386,7 +386,7 @@ def load_index(db: Session) -> WorkbenchIndex:
     except TarkovItemsError as exc:
         raise TarkovWorkbenchError(str(exc)) from exc
     index = build_index(source, payload)
-    _index_cache.put(parsed_cache_key(db, synced_at), index)
+    _index_cache.put(parsed_cache_key(db, synced_at, resource="items"), index)
     return index
 
 

@@ -296,28 +296,12 @@ FEATURE_TREE: list[dict[str, Any]] = [
                     },
                 ],
             },
-            # Minecraft 页面已停用（总览 / 启动 / 管理 / 插件 / 模组，以及在线时长轮询）。
-            # {
-            #     "id": "guides.minecraft",
-            #     "name": "Minecraft",
-            #     "kind": "game",
-            #     "children": [
-            #         {
-            #             "id": "guides.minecraft.presence",
-            #             "name": "玩家在线时长轮询",
-            #             "kind": "job",
-            #             "job_id": "minecraft_presence",
-            #             "schedule": "interval",
-            #         },
-            #     ],
-            # },
         ],
     },
 ]
 
 JOB_FEATURE_IDS: dict[str, str] = {
     "steam_presence": "steam.presence",
-    # "minecraft_presence": "guides.minecraft.presence",
     "skland_checkin": "skland.checkin",
     "arknights_box_sync": "skland.arknights.box_sync",
     "arknights_gacha_sync": "skland.arknights.gacha_sync",
@@ -363,7 +347,6 @@ PLATFORM_SHORT_NAMES: dict[str, str] = {
     "arknights_repo": "明日方舟外部仓库",
     "tarkov_overlay_repo": "塔科夫 overlay 仓库",
     "tarkov_svg_repo": "塔科夫 SVG 仓库",
-    # "minecraft": "Minecraft",
     "tarkov_full": "攻略数据全量更新",
 }
 
@@ -396,6 +379,8 @@ _RETIRED_FEATURE_FLAGS = frozenset(
         "guides.ror2.wiki_sync",
         "guides.ror2.weblate_sync",
         "guides.ror2.lang_sync",
+        "guides.minecraft",
+        "guides.minecraft.presence",
     }
 )
 

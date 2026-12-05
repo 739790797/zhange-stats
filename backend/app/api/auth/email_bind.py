@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.auth.helpers import (
@@ -10,6 +11,9 @@ from app.api.auth.helpers import (
     _require_email_delivery,
     _upsert_register_challenge,
     _user_out,
+    find_user_by_exact_email,
+    normalize_auth_email,
+    user_login_lock_key,
 )
 from app.api.auth.schemas import (
     BindEmailRequest,
@@ -46,7 +50,7 @@ router = APIRouter()
 
 
 def _email_taken(db: Session, email: str, user: User) -> bool:
-    return db.query(User.id).filter(User.email == email, User.id != user.id).first() is not None
+    return find_user_by_exact_email(db, email, exclude_user_id=user.id) is not None
 
 
 @router.post("/send-bind-email-code", response_model=RegisterResponse)
@@ -60,7 +64,7 @@ def send_bind_email_code(
     if user.email:
         raise HTTPException(status_code=400, detail="当前账号已绑定邮箱")
     ip = client_ip(request)
-    email = str(body.email).strip().lower()
+    email = normalize_auth_email(body.email)
     auth_limiter.hit(f"bind-email-code:ip:{ip}", limit=10, window_sec=600)
     auth_limiter.hit(f"bind-email-code:uid:{user.id}", limit=5, window_sec=600)
     auth_limiter.hit(f"bind-email-code:email:{email}", limit=5, window_sec=600)
@@ -88,7 +92,7 @@ def bind_email(
     if user.email:
         raise HTTPException(status_code=400, detail="当前账号已绑定邮箱")
     ip = client_ip(request)
-    email = str(body.email).strip().lower()
+    email = normalize_auth_email(body.email)
     code = body.code.strip()
     auth_limiter.hit(f"bind-email:ip:{ip}", limit=20, window_sec=600)
     auth_limiter.hit(f"bind-email:uid:{user.id}", limit=10, window_sec=600)
@@ -114,7 +118,11 @@ def bind_email(
     if password:
         user.password_hash = hash_password(password)
     member = ensure_user_member(db, user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="该邮箱已被其他账号使用") from exc
     db.refresh(user)
     db.refresh(member)
     user.member = member
@@ -135,7 +143,7 @@ def link_existing_account(
         raise HTTPException(status_code=400, detail="当前账号已绑定邮箱，无需合并")
 
     ip = client_ip(request)
-    email = str(body.email).strip().lower()
+    email = normalize_auth_email(body.email)
     auth_limiter.hit(f"link-existing:ip:{ip}", limit=20, window_sec=600)
     auth_limiter.hit(f"link-existing:uid:{user.id}", limit=10, window_sec=600)
 
@@ -171,15 +179,17 @@ def link_existing_account(
             detail="临时账号已绑定其他平台，请先解绑后再合并到已有账号",
         )
 
-    # 校验的是目标账号的密码：与登录共用 (账号, IP) 失败锁，不能拿这里绕过
-    ensure_login_not_locked(email, ip)
-    target = db.query(User).filter(User.email == email).first()
+    # 校验的是目标账号的密码：与登录共用账号级失败锁（按规范 user.id 计键），不能拿这里绕过
+    target = find_user_by_exact_email(db, email)
     if target is not None and user_is_anonymized(target):
         target = None
+    lock_key = user_login_lock_key(target) if target is not None else email
+    ensure_login_not_locked(lock_key, ip)
     password_ok = verify_login_password(body.password, target.password_hash if target else None)
     if target is None or not password_ok:
-        record_login_failure(email, ip)
+        record_login_failure(lock_key, ip)
         raise HTTPException(status_code=401, detail="邮箱或密码错误")
+    clear_login_failures(lock_key, ip)
     clear_login_failures(email, ip)
     if target.id == user.id:
         raise HTTPException(status_code=400, detail="不能与当前账号合并")

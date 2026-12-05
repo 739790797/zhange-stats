@@ -8,9 +8,10 @@ import {
   type TarkovTraderOffer,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { safeHttpUrl } from "@/shared/lib/safeHttpUrl";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { TARKOV_TASKS_PATH, tarkovTaskHref } from "@/features/guides/tarkov/model/tarkovHomeNav";
-import { useTarkovDocumentTitle } from "@/features/guides/tarkov/model/tarkovDocumentTitle";
+import { useTarkovDocumentTitle } from "@/features/guides/tarkov/hooks/useTarkovDocumentTitle";
 import { formatMoney } from "@/features/guides/tarkov/model/tarkovItemFormat";
 import { hdPreviewUrl, transparentThumbUrl } from "@/features/guides/tarkov/model/tarkovItemImages";
 import { itemHrefFromTypes } from "@/features/guides/tarkov/model/tarkovItemTypes";
@@ -103,7 +104,9 @@ export function TarkovTraderPanel({ slug }: Props) {
     retry: 1,
     enabled: Boolean(slug),
     placeholderData: (previousData, previousQuery) => {
-      if (previousQuery?.queryKey[1] === slug) return previousData;
+      if (previousQuery?.queryKey[1] === gameMode && previousQuery?.queryKey[2] === slug) {
+        return previousData;
+      }
       return undefined;
     },
   });
@@ -211,6 +214,7 @@ export function TarkovTraderPanel({ slug }: Props) {
   const rows = detail.items ?? [];
   const total = typeof detail.offer_count === "number" ? detail.offer_count : 0;
   const title = detail.english || slug;
+  const wikiHref = safeHttpUrl(detail.wiki_link);
 
   return (
     <div className={styles.stack}>
@@ -228,8 +232,8 @@ export function TarkovTraderPanel({ slug }: Props) {
           <span className={styles.badge}>商人</span>
           <div className={styles.nameRow}>
             <h2 className={styles.name}>{title}</h2>
-            {detail.wiki_link ? (
-              <a className={styles.wiki} href={detail.wiki_link} target="_blank" rel="noreferrer">
+            {wikiHref ? (
+              <a className={styles.wiki} href={wikiHref} target="_blank" rel="noreferrer">
                 Wiki
               </a>
             ) : null}
@@ -245,6 +249,8 @@ export function TarkovTraderPanel({ slug }: Props) {
               onError={() => {
                 if (detail.image_link && portraitSrc !== detail.image_link) {
                   setPortraitSrc(detail.image_link);
+                } else {
+                  setPortraitSrc("");
                 }
               }}
             />

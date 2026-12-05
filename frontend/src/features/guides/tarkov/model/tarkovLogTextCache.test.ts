@@ -218,4 +218,28 @@ describe("readTarkovLogText", () => {
       }
     }
   });
+
+  it("carries probe across short incremental output.log appends and avoids splitting UTF-8 at 2048B", async () => {
+    const stop = (at: string) => `${at}|1|Info|application|EFT.NetworkGame\`1:GameStopping()`;
+    const head = `${"a".repeat(300)}\n${stop("2026-10-13 08:00:00.000 +01:00")}\n`;
+    const firstFile = trackedOutput(encoder.encode(head), 1);
+    const first = await readTarkovLogText("output.log", firstFile.file);
+    expect(first.probe.length).toBe(256);
+
+    // Append fewer than 256 bytes without a full line, then append another short complete line:
+    // probe must stay intact so subsequent appends still do incremental scans without full re-read.
+    const partial = `${head}tiny-partial`;
+    const secondFile = trackedOutput(encoder.encode(partial), 2);
+    const second = await readTarkovLogText("output.log", secondFile.file, first);
+    expect(second.probe.length).toBe(256);
+    expect(secondFile.reads.every(([from]) => from > 0)).toBe(true);
+
+    const longUtf8 = `${stop("2026-10-13 08:05:00.000 +01:00")}|${"中".repeat(800)}`;
+    const thirdText = `${partial}-done\n${longUtf8}\n`;
+    const thirdFile = trackedOutput(encoder.encode(thirdText), 3);
+    const third = await readTarkovLogText("output.log", thirdFile.file, second);
+    expect(thirdFile.reads.every(([from]) => from > 0)).toBe(true);
+    expect(third.read.text).toContain(stop("2026-10-13 08:05:00.000 +01:00"));
+    expect(third.read.text).not.toContain("\uFFFD");
+  });
 });

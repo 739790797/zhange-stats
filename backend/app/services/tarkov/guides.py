@@ -350,10 +350,11 @@ def get_hideout_raw(db: Session) -> TarkovHideoutRaw | None:
 def guides_cache_token(db: Session) -> str:
     """藏身处 / 交换 / 制作的 raw 版本，给图鉴 ETag。
 
-    正文里的物品名与跳蚤价来自 items raw，藏身处 locale 另占一行；
+    正文里的物品名与跳蚤价来自 items raw，藏身处 locale 与 overlay 另占独立行；
     任一变化都要换 token，否则浏览器一直吃旧 304。一次事务内只查一遍。
     """
     from app.services.tarkov import items as items_svc
+    from app.services.tarkov import overlay as overlay_svc
     from app.services.tarkov import upstream as upstream_svc
 
     memo = upstream_svc.session_memo(db)
@@ -367,6 +368,8 @@ def guides_cache_token(db: Session) -> str:
         parts.append(upstream_svc.locale_synced(db, resource))
     _items_source, items_synced, _items_note = items_svc.items_raw_header(db)
     parts.append(items_synced or "")
+    parts.append(upstream_svc.locale_synced(db, "items"))
+    parts.append(overlay_svc.overlay_cache_token(db))
     token = "|".join(parts)
     if memo is not None:
         memo[memo_key] = token
@@ -535,14 +538,26 @@ def _load_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | N
     return source, envelope, synced, note
 
 
+def _guides_parse_key(db: Session, hideout_synced: str | None) -> str:
+    from app.services.tarkov import upstream as upstream_svc
+
+    _bs, barters_synced, _bn = upstream_svc.raw_row_header(upstream_svc.load_raw_row(db, "barters"))
+    _cs, crafts_synced, _cn = upstream_svc.raw_row_header(upstream_svc.load_raw_row(db, "crafts"))
+    return parsed_cache_key(
+        db,
+        f"{hideout_synced or ''}|{barters_synced or ''}|{crafts_synced or ''}",
+        resource="hideout",
+    )
+
+
 def load_parsed_guides(db: Session) -> tuple[str, dict[str, Any], str | None, str | None]:
-    """hideout 表头键未变则直接用进程缓存，不再读三份 raw。"""
+    """hideout / barters / crafts / locale / overlay 表头键未变则直接用进程缓存。"""
     from app.services.tarkov import upstream as upstream_svc
 
     row = get_hideout_raw(db)
     if row is not None:
         source, synced, note = upstream_svc.raw_row_header(row)
-        hit = _parsed_cache.get(parsed_cache_key(db, synced, resource="hideout"))
+        hit = _parsed_cache.get(_guides_parse_key(db, synced))
         if hit is not None:
             return source or "", hit, synced, note
     source, payload, synced_at, note = _load_payload(db)
@@ -551,7 +566,7 @@ def load_parsed_guides(db: Session) -> tuple[str, dict[str, Any], str | None, st
         "barters": parse_barters(payload),
         "crafts": parse_crafts(payload),
     }
-    _parsed_cache.put(parsed_cache_key(db, synced_at, resource="hideout"), parsed)
+    _parsed_cache.put(_guides_parse_key(db, synced_at), parsed)
     return source, parsed, synced_at, note
 
 

@@ -74,7 +74,7 @@ def test_save_article_bytes_uses_user_files(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr("app.services.user_files.store.upload_root", lambda: tmp_path)
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine, tables=[User.__table__, UserFile.__table__])
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     user = User(
         username="w",
         display_name="w",

@@ -17,7 +17,8 @@ import {
   type TarkovSpawnKindFlags,
 } from "./tarkovMapSpawns";
 
-const STORAGE_KEY = "zhange.guides.tarkov.mapViewer.v1";
+export const TARKOV_MAP_VIEWER_STORAGE_KEY = "zhange.guides.tarkov.mapViewer.v1";
+const STORAGE_KEY = TARKOV_MAP_VIEWER_STORAGE_KEY;
 
 export type TarkovMapOverlayMode = "all" | "boss-spawns" | "locks";
 

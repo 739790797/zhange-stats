@@ -174,8 +174,10 @@ def downgrade():
     conn.execute(views.insert().from_select(["match_id", "role_id"], sa.select(records.c.match_id, records.c.role_id)))
     op.drop_table(_ALIASES)
     op.drop_column(_BONDS, "icon_url")
+    record_fk = _foreign_key(_RECORDS, "match_id")
     with op.batch_alter_table(_RECORDS, naming_convention=_NAMING) as batch:
-        batch.drop_constraint("fk_sh_record_match", type_="foreignkey")
+        if record_fk:
+            batch.drop_constraint(record_fk, type_="foreignkey")
         batch.alter_column("match_id", existing_type=sa.String(32), nullable=True)
         batch.create_foreign_key("fk_sh_record_match_old", _MATCHES, ["match_id"], ["id"], ondelete="SET NULL")
         batch.drop_column("details")
@@ -187,9 +189,13 @@ def downgrade():
             bind_id=sa.select(binds.c.id).where(binds.c.member_id == roles.c.member_id).scalar_subquery()
         )
     )
+    role_member_fk = _foreign_key(_ROLES, "member_id")
+    role_uqs = {u["name"] for u in sa.inspect(conn).get_unique_constraints(_ROLES)}
     with op.batch_alter_table(_ROLES, naming_convention=_NAMING, table_kwargs={"sqlite_autoincrement": True}) as batch:
-        batch.drop_constraint("fk_sh_role_member", type_="foreignkey")
-        batch.drop_constraint(_MEMBER_UQ, type_="unique")
+        if role_member_fk:
+            batch.drop_constraint(role_member_fk, type_="foreignkey")
+        if _MEMBER_UQ in role_uqs:
+            batch.drop_constraint(_MEMBER_UQ, type_="unique")
         batch.drop_column("member_id")
         batch.add_column(sa.Column("link_allowed", sa.Boolean(), server_default=sa.text("0"), nullable=False))
         batch.alter_column("bind_id", existing_type=sa.Integer(), nullable=False)

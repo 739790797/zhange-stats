@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
-from app.services.upstream_repos import REPO_ENDFIELD, RepoError, ensure_repo, repo_dir
+from app.services.upstream_repos import REPO_ENDFIELD, RepoError, ensure_repo, repo_dir, repo_read_lock
 
 _REQUIRED = (
     "InnTopicTable.json",
@@ -57,6 +58,7 @@ CATEGORY_CN = {
     "drink": "饮料",
 }
 
+_cache_lock = threading.Lock()
 _cache_sig: tuple | None = None
 _cache_data: dict[str, Any] | None = None
 
@@ -207,14 +209,15 @@ def load_tables(*, root: Path | None = None) -> dict[str, Any]:
     if root is not None:
         return _build(root)
     try:
-        ensure_repo(REPO_ENDFIELD)
+        with _cache_lock, repo_read_lock(REPO_ENDFIELD):
+            ensure_repo(REPO_ENDFIELD)
+            live = repo_dir(REPO_ENDFIELD)
+            sig = _signature(live)
+            if _cache_sig == sig and _cache_data is not None:
+                return _cache_data
+            data = _build(live)
+            _cache_sig = sig
+            _cache_data = data
+            return data
     except RepoError as exc:
         raise InnDataUnavailable(exc.message) from exc
-    live = repo_dir(REPO_ENDFIELD)
-    sig = _signature(live)
-    if _cache_sig == sig and _cache_data is not None:
-        return _cache_data
-    data = _build(live)
-    _cache_sig = sig
-    _cache_data = data
-    return data

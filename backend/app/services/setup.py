@@ -11,6 +11,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import (
@@ -156,7 +157,7 @@ def snapshot_database_settings() -> bytes | None:
 def roll_back_database_choice(snapshot: bytes | None) -> None:
     """选库后建表失败：放回原来的 database.json 并断开那个库，否则下次启动还会去连它。"""
     from app.core.config import get_settings
-    from app.core.database import get_engine
+    from app.core.database import reset_engine
     from app.core.file_config import clear_cache, config_path
 
     path = config_path("database")
@@ -169,10 +170,7 @@ def roll_back_database_choice(snapshot: bytes | None) -> None:
         logger.error("setup: could not roll back %s (%s); remove it before restarting", path, exc)
     clear_cache("database")
     get_settings.cache_clear()
-    try:
-        get_engine().dispose()
-    except Exception:  # noqa: BLE001
-        pass
+    reset_engine()
 
 
 def ensure_setup_marker_if_admins_exist(db: Session) -> None:
@@ -234,19 +232,25 @@ def complete_initial_admin(
         role=UserRole.admin,
         email_verified=True,
     )
-    db.add(user)
-    db.flush()
+    try:
+        db.add(user)
+        db.flush()
 
-    # 极窄竞态：若已有其他管理员，撤销本次创建
-    others = db.query(User).filter(User.role == UserRole.admin, User.id != user.id).count()
-    if others > 0:
+        # 极窄竞态：若已有其他管理员，撤销本次创建
+        others = db.query(User).filter(User.role == UserRole.admin, User.id != user.id).count()
+        if others > 0:
+            db.rollback()
+            raise SetupError("系统已完成初始化", status_code=409)
+
+        ensure_user_member(db, user)
+        if db.get(SystemConfig, SETUP_COMPLETED_KEY) is None:
+            db.add(SystemConfig(key=SETUP_COMPLETED_KEY, value="1"))
+        db.commit()
+    except IntegrityError as exc:
         db.rollback()
-        raise SetupError("系统已完成初始化", status_code=409)
-
-    ensure_user_member(db, user)
-    if db.get(SystemConfig, SETUP_COMPLETED_KEY) is None:
-        db.add(SystemConfig(key=SETUP_COMPLETED_KEY, value="1"))
-    db.commit()
+        if not setup_open(db):
+            raise SetupError("系统已完成初始化", status_code=409) from exc
+        raise SetupError("初始化请求冲突，请重试", status_code=409) from exc
     db.refresh(user)
     token = create_user_access_token(user)
     return user, token

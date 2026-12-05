@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
-import { resetLogoutOnce, shouldLogoutOn401, takeLogoutOnce } from "./shouldLogoutOn401";
+import { describe, expect, it, vi } from "vitest";
+import {
+  resetLogoutOnce,
+  scheduleResetLogoutOnce,
+  shouldLogoutOn401,
+  takeLogoutOnce,
+} from "./shouldLogoutOn401";
 
 describe("shouldLogoutOn401", () => {
   it("does not logout on 403", () => {
@@ -18,6 +23,23 @@ describe("shouldLogoutOn401", () => {
         status: 401,
         url: "/auth/login",
         hasSession: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("does not logout on link-existing-account wrong password 401", () => {
+    expect(
+      shouldLogoutOn401({
+        status: 401,
+        url: "/auth/link-existing-account",
+        hasSession: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldLogoutOn401({
+        status: 401,
+        url: "/api/auth/link-existing-account?from=modal",
+        hasSession: true,
       }),
     ).toBe(false);
   });
@@ -59,5 +81,27 @@ describe("shouldLogoutOn401", () => {
     resetLogoutOnce();
     expect(takeLogoutOnce()).toBe(true);
     resetLogoutOnce();
+  });
+
+  it("cancels scheduled reset when resetLogoutOnce is called immediately", () => {
+    vi.useFakeTimers();
+    try {
+      resetLogoutOnce();
+      expect(takeLogoutOnce()).toBe(true);
+      scheduleResetLogoutOnce(500);
+      resetLogoutOnce();
+      // 新会话再次触发登出锁后，旧 timer 不得在 500ms 时把新锁提前解开
+      expect(takeLogoutOnce()).toBe(true);
+      vi.advanceTimersByTime(600);
+      expect(takeLogoutOnce()).toBe(false);
+
+      // 正常调度在到期后解锁
+      scheduleResetLogoutOnce(500);
+      vi.advanceTimersByTime(500);
+      expect(takeLogoutOnce()).toBe(true);
+    } finally {
+      resetLogoutOnce();
+      vi.useRealTimers();
+    }
   });
 });

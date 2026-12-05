@@ -38,7 +38,7 @@ from app.services.user_files.store import (
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine, tables=[User.__table__, Member.__table__, UserFile.__table__])
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def test_format_serial() -> None:

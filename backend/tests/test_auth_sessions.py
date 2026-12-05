@@ -43,7 +43,7 @@ def env(monkeypatch):
     reset_ephemeral_kv_for_tests()
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(bind=engine)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False)
 
     def _db():
         db = SessionLocal()
@@ -467,3 +467,19 @@ def test_token_of_a_deleted_user_does_not_open_a_recycled_id(env, monkeypatch) -
         fresh = {"Authorization": f"Bearer {create_user_access_token(db.get(User, gone_id))}"}
     assert client.get("/r", headers=stale).status_code == 401
     assert client.get("/r", headers=fresh).json() == {"id": gone_id}
+
+
+def test_login_lock_is_shared_across_username_and_email_and_rejects_zero_width(env) -> None:
+    """CR-001: 同一账号无论用 username 还是 email 尝试都共享 uid 锁定键，且零宽字符直接失败。"""
+    api, _, _ = env
+    client = TestClient(api)
+    # 含零宽字符的用户名/邮箱不能匹配真实账号
+    assert _login(client, PASSWORD, "ali\u200bce").status_code == 401
+    assert _login(client, PASSWORD, "alice\u200b@example.com").status_code == 401
+
+    # 交替用 username 与 email 输错密码，累计达到阈值后两者同时被锁
+    for idx in range(LOGIN_FAILURES_BEFORE_LOCK + 1):
+        account = "alice" if idx % 2 == 0 else EMAIL
+        assert _login(client, "wrong-password", account).status_code == 401
+    assert _login(client, PASSWORD, "alice").status_code == 429
+    assert _login(client, PASSWORD, EMAIL).status_code == 429

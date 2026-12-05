@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { AuthGuestContentBoundaryContext } from "@/features/auth/components/AuthGuestContentBoundary";
 import { AuthGuestVersion } from "@/features/auth/components/AuthGuestVersion";
 import { BrandLogo } from "@/shared/ui/BrandLogo";
+import { BRAND_NAVY } from "@/shared/styles/tokens";
 import { IcpBeianLink } from "@/features/site/components/IcpBeianLink";
 import { useDocumentTitle } from "@/shared/hooks/documentTitle";
 
@@ -40,7 +41,7 @@ export function AuthGuestShell({
         minHeight: "100vh",
         display: "flex",
         flexDirection: "column",
-        background: "radial-gradient(ellipse at top left, #2c3e50 0%, #1a2332 45%, #0f1419 100%)",
+        background: `radial-gradient(ellipse at top left, #2c3e50 0%, ${BRAND_NAVY} 45%, #0f1419 100%)`,
       }}
     >
       <div
@@ -78,13 +79,13 @@ export function AuthGuestShell({
                   marginBottom: 8,
                 }}
               >
-                <BrandLogo size={48} color="#1a2332" />
+                <BrandLogo size={48} color={BRAND_NAVY} />
                 <Typography.Title
                   level={1}
                   style={{
                     margin: 0,
                     fontSize: brandTitleSize,
-                    color: "#1a2332",
+                    color: BRAND_NAVY,
                     letterSpacing: 2,
                   }}
                 >
@@ -92,7 +93,7 @@ export function AuthGuestShell({
                 </Typography.Title>
               </div>
             ) : title ? (
-              <Typography.Title level={2} style={{ margin: 0, color: "#1a2332" }}>
+              <Typography.Title level={2} style={{ margin: 0, color: BRAND_NAVY }}>
                 {title}
               </Typography.Title>
             ) : null}

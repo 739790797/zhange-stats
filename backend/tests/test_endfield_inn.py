@@ -446,8 +446,9 @@ def test_theme_stars_unlock_recipes_and_feed_topic_recommendations(endfield_root
 def test_catalog_query_rejects_invalid_progress_and_expansion_prerequisites(endfield_root: Path) -> None:
     with pytest.raises(InnInvalidInput, match="0 至 5 星"):
         build_inn_query(level=4, topic_stars={"inn_topic_1": 6}, root=endfield_root)
-    with pytest.raises(InnInvalidInput, match="未知主题星级"):
-        build_inn_query(level=4, topic_stars={"unknown": 1}, root=endfield_root)
+    with pytest.raises(InnInvalidInput, match="未知主题星级") as exc_info:
+        build_inn_query(level=4, topic_stars={"unknown_secret_probe": 1}, root=endfield_root)
+    assert "unknown_secret_probe" not in exc_info.value.message
     with pytest.raises(InnInvalidInput, match="需先完成 expand_1"):
         build_inn_query(level=4, expansions=["expand_3"], root=endfield_root)
     with pytest.raises(InnInvalidInput, match="档位无效"):

@@ -92,7 +92,7 @@ def test_batch_rebuild_keeps_child_rows_only_with_foreign_keys_off(
     migration_fks: str,
 ) -> None:
     run_migrations()
-    with Session(sqlite_app_db) as db:
+    with Session(sqlite_app_db, autoflush=False) as db:
         member = Member(nickname="m1")
         db.add(member)
         db.flush()
@@ -163,7 +163,7 @@ def test_cli_upgrade_marks_utc_era_databases_through_env_py(
     # What `alembic upgrade` on the command line runs: env.py, without run_migrations().
     command.upgrade(cfg, "zz_noop_probe")
 
-    with Session(sqlite_app_db) as db:
+    with Session(sqlite_app_db, autoflush=False) as db:
         row = db.get(SystemConfig, "time_storage")
         assert (row.value if row is not None else None) == expected
 

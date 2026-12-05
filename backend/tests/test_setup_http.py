@@ -21,14 +21,67 @@ _SECRET_PARTS = ("s3cret-pw", "zhange_user", "db.internal")
 
 
 def _cleanup_engine() -> None:
-    if dbmod._engine is not None:
-        try:
-            dbmod._engine.dispose()
-        except Exception:  # noqa: BLE001
-            pass
-    dbmod._engine = None
-    dbmod._SessionLocal = None
+    dbmod.reset_engine()
     get_settings.cache_clear()
+
+
+def _build_setup_test_app():
+    """最小 FastAPI 测试应用：仅挂载向导中间件、/health 与相关路由，避免启动完整 app.main lifespan 副作用。"""
+    from contextlib import asynccontextmanager
+
+    from fastapi import APIRouter, FastAPI
+    from fastapi.responses import JSONResponse
+
+    from app.api import auth, settings as settings_api, setup
+    from app.core.error_handlers import install_error_handlers
+    from app.core.file_config import database_is_configured, ensure_config_dir
+    from app.core.setup_middleware import SetupRequiredMiddleware
+    from app.services.setup import ensure_setup_token
+
+    @asynccontextmanager
+    async def _lifespan(_: FastAPI):
+        ensure_config_dir()
+        get_settings.cache_clear()
+        _ = get_settings().SECRET_KEY
+        if not database_is_configured():
+            ensure_setup_token()
+        yield
+        dbmod.reset_engine()
+
+    test_app = FastAPI(lifespan=_lifespan)
+    install_error_handlers(test_app)
+    test_app.add_middleware(SetupRequiredMiddleware)
+
+    api = APIRouter(prefix="/api")
+    api.include_router(setup.router)
+    api.include_router(auth.router)
+    api.include_router(settings_api.router)
+    test_app.include_router(api)
+
+    @test_app.get("/health")
+    def _health():
+        cfg = get_settings()
+        if not database_is_configured():
+            return JSONResponse(
+                content={
+                    "status": "setup",
+                    "version": cfg.APP_VERSION,
+                    "database": "unconfigured",
+                    "scheduler": "stopped",
+                },
+                status_code=200,
+            )
+        return JSONResponse(
+            content={
+                "status": "ok",
+                "version": cfg.APP_VERSION,
+                "database": "ok",
+                "scheduler": "stopped",
+            },
+            status_code=200,
+        )
+
+    return test_app
 
 
 @pytest.fixture
@@ -80,7 +133,8 @@ def test_unversioned_database_refused_and_choice_rolled_back(
     """有 users 无 alembic_version 的库：409 给修复说明，database.json 恢复原样，向导还能换库。"""
     from app.core.file_config import config_path
     from app.core.migrate import _PRE_ALEMBIC_HELP
-    from app.main import app
+
+    app = _build_setup_test_app()
 
     standin = tmp_path / "legacy.sqlite"
     conn = sqlite3.connect(standin)
@@ -116,7 +170,8 @@ def test_schema_failure_rolls_back_without_leaking_credentials(
 ) -> None:
     from app.core import file_config
     from app.core.file_config import config_path
-    from app.main import app
+
+    app = _build_setup_test_app()
 
     monkeypatch.setattr(file_config, "ping_mysql_url", lambda _url, **_kw: None)
     monkeypatch.setattr("app.api.setup.configure_engine", lambda url=None: None)
@@ -142,7 +197,7 @@ def test_schema_failure_rolls_back_without_leaking_credentials(
 
 
 def test_first_deploy_sqlite_wizard_http(fresh_install: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.main import app
+    app = _build_setup_test_app()
 
     startup_calls: list[str] = []
     monkeypatch.setattr(

@@ -18,7 +18,6 @@ export const PLATFORM_ICON_SRC = {
   zzz: "/platform-icons/zzz.png",
   bh2: "/platform-icons/bh2.png",
   tarkov: "/platform-icons/tarkov.png",
-  minecraft: "/platform-icons/minecraft.png",
 } as const;
 
 export type PlatformIconName = keyof typeof PLATFORM_ICON_SRC;
@@ -43,7 +42,6 @@ const FEATURE_ICON_BY_ID: Record<string, PlatformIconName> = {
   "kujiequ.ww": "ww",
   "kujiequ.pgr": "pgr",
   "guides.tarkov": "tarkov",
-  "guides.minecraft": "minecraft",
 };
 
 export function featureIconName(featureId: string): PlatformIconName | null {

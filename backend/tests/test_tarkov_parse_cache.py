@@ -72,7 +72,7 @@ def engine(tmp_path):
 
 @pytest.fixture
 def db(engine):
-    session = sessionmaker(bind=engine)()
+    session = sessionmaker(bind=engine, autoflush=False)()
     yield session
     session.close()
 
@@ -163,7 +163,7 @@ def test_mode_keyed_cache_drops_old_subkeys_on_new_key() -> None:
 def test_header_query_leaves_raw_json_unloaded(engine, db, clock) -> None:
     with game_mode_scope("pvp"):
         upstream_svc.persist_raw(db, "tasks", {"tasks": {"t1": _task("t1")}}, source="test", note="n")
-    fresh = sessionmaker(bind=engine)()
+    fresh = sessionmaker(bind=engine, autoflush=False)()
     try:
         with game_mode_scope("pvp"):
             with _SqlLog(engine) as header_sql:
@@ -179,7 +179,7 @@ def test_header_query_leaves_raw_json_unloaded(engine, db, clock) -> None:
 
 
 def test_overlay_token_memo_lasts_one_transaction(engine, db, clock) -> None:
-    other = sessionmaker(bind=engine)()
+    other = sessionmaker(bind=engine, autoflush=False)()
     try:
         with game_mode_scope("pvp"):
             overlay_svc.persist_overlay(db, {"tasks": {}})
@@ -487,3 +487,105 @@ def test_locale_only_update_invalidates_task_cache_and_etag(db, clock, monkeypat
     assert key_v1 != key_v2
     assert parts_v1 != parts_v2
     assert parts_v2[1] != parts_v1[1]
+
+
+def test_list_raid_prep_geometry_does_not_mutate_cached_rows(db, clock, monkeypatch) -> None:
+    """list_raid_prep(geometry=True) 富化物品引用时不得原地改坏 _raid_prep_cache。"""
+    task = {
+        "id": "k-task",
+        "name": "Key Task",
+        "trader": PRAPOR,
+        "map": CUSTOMS,
+        "objectives": [
+            {
+                "id": "o1",
+                "type": "findItem",
+                "description": "find key",
+                "maps": [CUSTOMS],
+                "items": [{"id": "item-1", "name": "Raw Name"}],
+            }
+        ],
+        "experience": 100,
+    }
+    monkeypatch.setattr(items_svc, "ensure_items", lambda _db: None)
+    with game_mode_scope("pvp"):
+        upstream_svc.persist_raw(db, "tasks", {"tasks": {"k-task": task}}, source="test", note="n")
+        upstream_svc.persist_raw(
+            db,
+            "items",
+            {
+                "data": {
+                    "items": {
+                        "item-1": {
+                            "id": "item-1",
+                            "name": "item-1 Name",
+                            "shortName": "K1",
+                            "types": ["keys"],
+                            "handbookCategories": {},
+                            "properties": {},
+                        }
+                    }
+                }
+            },
+            source=SOURCE_JSON_API,
+            note="n",
+        )
+        upstream_svc.persist_raw(
+            db,
+            "items",
+            {"data": {"item-1 Name": "中文钥匙名"}},
+            lang="zh",
+            source=SOURCE_JSON_API,
+            note="zh",
+        )
+        _src, _mn, cached_rows, _sync, _note, _qi = tasks_svc.load_raid_prep_rows(db, "customs")
+        before_name = cached_rows[0]["objectives"][0]["items"][0]["name"]
+        res = tasks_svc.list_raid_prep(db, "customs", geometry=True, task_ids=["k-task"])
+        assert res["items"][0]["objectives"][0]["items"][0]["name"] == "中文钥匙名"
+        # 缓存行里保持原样，未被就地修改
+        assert cached_rows[0]["objectives"][0]["items"][0]["name"] == before_name
+
+
+def test_guides_and_traders_cache_tokens_invalidate_on_related_raw_and_overlay(db, clock, monkeypatch) -> None:
+    """guides / traders 的缓存键和 ETag 令牌必须在 barters/crafts/items/locale/overlay 任一变更时失效。"""
+    from app.services.tarkov import guides as guides_svc
+    from app.services.tarkov import traders as traders_svc
+
+    monkeypatch.setattr(items_svc, "ensure_items", lambda _db: None)
+    with game_mode_scope("pvp"):
+        upstream_svc.persist_raw(db, "hideout", {"data": {"s1": {"id": "s1"}}}, source=SOURCE_JSON_API, note="n")
+        upstream_svc.persist_raw(db, "barters", {"data": [{"id": "b1"}]}, source=SOURCE_JSON_API, note="n")
+        upstream_svc.persist_raw(db, "crafts", {"data": [{"id": "c1"}]}, source=SOURCE_JSON_API, note="n")
+        upstream_svc.persist_raw(db, "traders", {"data": {"prapor": {"id": PRAPOR}}}, source=SOURCE_JSON_API, note="n")
+        upstream_svc.persist_raw(db, "items", _items_dump("a1"), source=SOURCE_JSON_API, note="n")
+
+        g_tok_1 = guides_svc.guides_cache_token(db)
+        g_key_1 = guides_svc._guides_parse_key(db, upstream_svc.load_raw_row(db, "hideout").synced_at.isoformat())
+        t_tok_1 = traders_svc.traders_cache_token(db)
+
+        # barters 更新：hideout synced_at 不变，但 guides_cache_token 与 _guides_parse_key 必须变
+        upstream_svc.persist_raw(db, "barters", {"data": [{"id": "b2"}]}, source=SOURCE_JSON_API, note="n2")
+        db.commit()
+        g_tok_2 = guides_svc.guides_cache_token(db)
+        g_key_2 = guides_svc._guides_parse_key(db, upstream_svc.load_raw_row(db, "hideout").synced_at.isoformat())
+        assert g_tok_2 != g_tok_1
+        assert g_key_2 != g_key_1
+
+        # overlay 更新：guides 与 traders 令牌均须变化
+        overlay_svc.persist_overlay(db, {"craftsAdd": {"x1": {"id": "x1"}}})
+        db.commit()
+        assert guides_svc.guides_cache_token(db) != g_tok_2
+        t_tok_2 = traders_svc.traders_cache_token(db)
+        assert t_tok_2 != t_tok_1
+
+        # traders locale 更新：traders 令牌必须变化
+        upstream_svc.persist_raw(
+            db,
+            "traders",
+            {"data": {"prapor": "普拉波尔"}},
+            lang="zh",
+            source=SOURCE_JSON_API,
+            note="zh",
+        )
+        db.commit()
+        assert traders_svc.traders_cache_token(db) != t_tok_2

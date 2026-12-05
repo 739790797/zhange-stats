@@ -9,7 +9,7 @@
     "format": "prettier --write .. --ignore-path ../.prettierignore",
     "format:check": "prettier --check .. --ignore-path ../.prettierignore",
     "tokens:check": "node design-system/scripts/generate-tokens.mjs --check",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "test": "vitest run",
     "preview": "vite preview",
     "export:openapi": "node scripts/export-openapi.mjs",
@@ -17,7 +17,6 @@
   },
   "dependencies": {
     "@ant-design/icons": "^6.3.2",
-    "@ant-design/plots": "^2.6.8",
     "@fontsource-variable/noto-sans-sc": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/ibm-plex-sans": "^5.3.0",

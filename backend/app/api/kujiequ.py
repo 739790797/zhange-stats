@@ -105,10 +105,14 @@ def kujiequ_status(
 @router.post("/bind/token", response_model=KujiequStatusOut)
 def kujiequ_bind_token(
     payload: KujiequBindTokenRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    ip = client_ip(request)
+    platform_limiter.hit(f"kujiequ-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"kujiequ-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_with_token(db, member, payload.token)
     except KujiequApiError as exc:
@@ -144,10 +148,14 @@ def kujiequ_bind_sms_send(
 @router.post("/bind/sms", response_model=KujiequStatusOut)
 def kujiequ_bind_sms(
     payload: KujiequBindSmsRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    ip = client_ip(request)
+    platform_limiter.hit(f"kujiequ-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"kujiequ-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_with_sms(db, member, payload.phone, payload.captcha)
     except KujiequApiError as exc:
@@ -282,6 +290,7 @@ def kujiequ_checkin(
     db: Session = Depends(get_db),
     member: Member = Depends(require_user_member),
 ):
+    platform_limiter.hit(f"kujiequ-checkin:mid:{member.id}", limit=10, window_sec=300)
     role_keys = role_keys_from_now_body(body)
     try:
         result = run_checkin_for_member(db, member, force=True, role_keys=role_keys)
@@ -325,14 +334,18 @@ def kujiequ_do_exchange(
     db: Session = Depends(get_db),
     member: Member = Depends(require_user_member),
 ):
+    from app.services.checkin.orchestrator import member_lock
+
+    platform_limiter.hit(f"kujiequ-exchange:mid:{member.id}", limit=10, window_sec=300)
     try:
-        out = run_exchange_for_member(
-            db,
-            member,
-            commodity_code=payload.commodity_code,
-            game_id=payload.game_id,
-            role_id=payload.role_id,
-        )
+        with member_lock("kujiequ-exchange", member.id):
+            out = run_exchange_for_member(
+                db,
+                member,
+                commodity_code=payload.commodity_code,
+                game_id=payload.game_id,
+                role_id=payload.role_id,
+            )
     except KujiequApiError as exc:
         raise_api_error(exc, KujiequApiError)
     item = out.get("item")

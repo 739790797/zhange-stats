@@ -5,7 +5,7 @@ import {
   ReloadOutlined,
 } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Select, Space, Switch, Tag, Typography, message } from "antd";
+import { Button, Input, Popconfirm, Select, Space, Switch, Tag, Typography, message } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { clearRuntimeLogs, fetchRuntimeLogs } from "@/features/admin/api/runtimeLogsApi";
@@ -115,14 +115,18 @@ export default function PlatformLogsPage() {
             >
               刷新
             </Button>
-            <Button
-              danger
-              icon={<ClearOutlined />}
-              loading={clearMutation.isPending}
-              onClick={() => clearMutation.mutate()}
+            <Popconfirm
+              title="确认清空实时日志缓冲？"
+              description="仅清空内存环形缓冲，不影响已落盘日志文件。"
+              okText="清空"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+              onConfirm={() => clearMutation.mutate()}
             >
-              清空缓冲
-            </Button>
+              <Button danger icon={<ClearOutlined />} loading={clearMutation.isPending}>
+                清空缓冲
+              </Button>
+            </Popconfirm>
           </Space>
         }
       />
@@ -169,7 +173,6 @@ export default function PlatformLogsPage() {
             { value: "mihoyo", label: "mihoyo.*" },
             { value: "checkin", label: "checkin.*" },
             { value: "steam", label: "steam.*" },
-            { value: "minecraft", label: "minecraft.*" },
             { value: "tarkov", label: "tarkov.*" },
             { value: "arknights", label: "arknights.*" },
             { value: "infra", label: "infra.*" },

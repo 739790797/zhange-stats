@@ -277,7 +277,7 @@ export function handbookRootBySlug(raw: string | null | undefined): TarkovHandbo
 }
 
 export function handbookHref(root: TarkovHandbookRoot): string {
-  return `${ITEMS_BASE_PATH}/${root.slug}`;
+  return `${ITEMS_BASE_PATH}/${encodeURIComponent(root.slug)}`;
 }
 
 export function ammoDetailHref(itemId: string): string {
@@ -286,7 +286,7 @@ export function ammoDetailHref(itemId: string): string {
 
 export function itemTypeHref(key: string): string {
   const root = handbookRootBySlug(key) || TARKOV_HANDBOOK_ROOTS.find((r) => r.panel === key);
-  return root ? handbookHref(root) : `${ITEMS_BASE_PATH}/${key}`;
+  return root ? handbookHref(root) : `${ITEMS_BASE_PATH}/${encodeURIComponent(key)}`;
 }
 
 export function resolveItemTypeKey(raw: string | null | undefined): string | null {
@@ -524,10 +524,10 @@ export function catalogPresetSlug(page: TarkovItemPage, child: TarkovHandbookChi
 /** 列表入口：叶子跳到手册一级 `?child=`，一级保持原路径。 */
 export function itemListingHref(slug: string): string {
   const page = itemPageBySlug(slug);
-  if (!page) return `${ITEMS_BASE_PATH}/${slug}`;
-  if (!page.parentSlug) return `${ITEMS_BASE_PATH}/${page.slug}`;
+  if (!page) return `${ITEMS_BASE_PATH}/${encodeURIComponent(slug)}`;
+  if (!page.parentSlug) return `${ITEMS_BASE_PATH}/${encodeURIComponent(page.slug)}`;
   const parent = handbookRootBySlug(page.parentSlug);
-  if (!parent) return `${ITEMS_BASE_PATH}/${page.slug}`;
+  if (!parent) return `${ITEMS_BASE_PATH}/${encodeURIComponent(page.slug)}`;
   const childId = page.categoryIds[0];
   if (!childId) return handbookHref(parent);
   return `${handbookHref(parent)}?child=${encodeURIComponent(childId)}`;

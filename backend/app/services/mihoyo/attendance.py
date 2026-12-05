@@ -8,6 +8,7 @@ from typing import Any
 
 from app.services.checkin.common import (
     CheckinResult,
+    STATUS_UNKNOWN,
     award_item,
     format_upstream_request,
     format_upstream_response,
@@ -478,7 +479,7 @@ def _community_result(
             status = "pending"
             message = "讨论区未签到"
         else:
-            status = "pending"
+            status = STATUS_UNKNOWN
             message = "讨论区签到状态未知"
     extra = None
     if attach_tasks:

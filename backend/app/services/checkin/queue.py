@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 RoleKey = tuple[str, str]
 
@@ -23,6 +23,21 @@ class CheckinQueueItem:
     hour: int
     minute: int
     attempts: int = 0
+    scheduled_date: date | None = None
+
+
+def scheduled_date_for(
+    scheduled_hour: int,
+    scheduled_minute: int,
+    now: datetime,
+) -> date:
+    """该设定时分在当前窗口内对应的北京排班日：23:31-23:59 在 00:00-00:28 仍属于昨天。"""
+    elapsed = elapsed_scheduled_minutes(scheduled_hour, scheduled_minute, now.hour, now.minute)
+    if elapsed is not None and (int(scheduled_hour) * 60 + int(scheduled_minute)) > (
+        int(now.hour) * 60 + int(now.minute)
+    ):
+        return now.date() - timedelta(days=1)
+    return now.date()
 
 
 def window_minutes_of_day(now_hour: int, now_minute: int) -> list[int]:

@@ -77,6 +77,35 @@ def test_spoofed_origin_falls_back_to_site(production) -> None:
     assert allowed_frontend_base(EVIL, req) == ""
 
 
+def test_forwarded_headers_require_trust_and_validate_host(production, monkeypatch) -> None:
+    from app.core.public_url import resolve_backend_base
+
+    monkeypatch.setenv("TRUST_X_FORWARDED_FOR", "false")
+    get_settings.cache_clear()
+    req = _request(
+        {"x-forwarded-host": "evil.example", "x-forwarded-proto": "http"},
+        base=SITE,
+    )
+    assert resolve_backend_base(req) == SITE
+
+    monkeypatch.setenv("TRUST_X_FORWARDED_FOR", "true")
+    get_settings.cache_clear()
+    multi = _request(
+        {
+            "x-forwarded-host": "evil.example, proxy.example",
+            "x-forwarded-proto": "http, https",
+        },
+        base="http://127.0.0.1:8000",
+    )
+    assert resolve_backend_base(multi) == "https://proxy.example"
+
+    injected = _request(
+        {"x-forwarded-host": "user:pass@evil.example"},
+        base="http://127.0.0.1:8000",
+    )
+    assert resolve_backend_base(injected) == ""
+
+
 def test_referer_inside_allowlist_is_kept(production) -> None:
     assert resolve_frontend_base(_request({"referer": f"{SITE}/login?next=/me"})) == SITE
 
@@ -110,7 +139,7 @@ def oauth_app(production, monkeypatch):
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(bind=engine)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False)
 
     def _db():
         db = SessionLocal()

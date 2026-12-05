@@ -9,15 +9,10 @@ export function GameStoreHoverCard({
   appId: string;
   fallbackName: string;
 }) {
-  const {
-    data: card,
-    isLoading,
-    isError,
-  } = useQuery({
+  const { data: card, isLoading } = useQuery({
     queryKey: ["steam-app-store", appId],
     queryFn: () => fetchSteamAppStore(appId),
     staleTime: 30 * 60 * 1000,
-    retry: 1,
   });
 
   const title = card?.name || fallbackName;
@@ -46,6 +41,7 @@ export function GameStoreHoverCard({
           <img
             src={card.header_image}
             alt={title}
+            referrerPolicy="no-referrer"
             style={{
               width: "100%",
               height: "100%",
@@ -67,7 +63,7 @@ export function GameStoreHoverCard({
               lineHeight: 1.4,
             }}
           >
-            {isLoading ? "加载中…" : isError ? "暂无宣传图" : "加载中…"}
+            {isLoading ? "加载中…" : "暂无宣传图"}
           </div>
         )}
       </div>

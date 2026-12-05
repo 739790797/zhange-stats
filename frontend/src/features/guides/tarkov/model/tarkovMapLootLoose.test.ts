@@ -158,4 +158,10 @@ describe("tarkov loot loose tooltip html", () => {
       }),
     ).toBeNull();
   });
+
+  it("escapes single quotes in loot tooltip html via shared escapeHtml", () => {
+    const html = tarkovLootLooseTooltipHtml([{ id: "i'1", name: "O'Neil's Key" }], classes);
+    expect(html).toContain("O&#39;Neil&#39;s Key");
+    expect(html).toContain('data-tarkov-loot-item="i&#39;1"');
+  });
 });

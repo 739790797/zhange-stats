@@ -105,12 +105,34 @@ def test_same_server_with_another_db_keeps_credentials() -> None:
 
 @pytest.mark.parametrize(
     "submitted",
-    ["redis://attacker.example:6380/2", "redis://cache.internal:6381/2", "redis://cache.internal/2"],
+    [
+        "redis://attacker.example:6380/2",
+        "redis://cache.internal:6381/2",
+        "redis://cache.internal/2",
+        "rediss://cache.internal:6380/2",
+    ],
 )
 def test_another_host_or_port_never_inherits_the_stored_password(submitted: str) -> None:
     _store(STORED)
     _put(redis_url=submitted)
     assert _saved() == submitted
+
+
+def test_tls_downgrade_and_driver_change_never_inherit_stored_password() -> None:
+    from app.api.settings import _merge_db_url, _merge_redis_url
+
+    tls_stored = "rediss://:s3cret@cache.internal:6380/2?ssl_cert_reqs=required"
+    assert _merge_redis_url("redis://cache.internal:6380/2", tls_stored) == "redis://cache.internal:6380/2"
+    assert (
+        _merge_redis_url("rediss://@cache.internal:6380/2", tls_stored)
+        == "rediss://:s3cret@cache.internal:6380/2?ssl_cert_reqs=required"
+    )
+    db_stored = "mysql+pymysql://zhange:dbsecret@db.internal:3306/zhange?charset=utf8mb4"
+    assert (
+        _merge_db_url("mysql+mysqldb://zhange@db.internal:3306/zhange", db_stored)
+        == "mysql+mysqldb://zhange@db.internal:3306/zhange"
+    )
+    assert _merge_db_url("mysql+pymysql://zhange@db.internal:3306/zhange", db_stored) == db_stored
 
 
 @pytest.mark.parametrize(

@@ -65,12 +65,33 @@ python_is_supported() {
   "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1
 }
 
+safe_chmod_dir() {
+  local mode="$1" dir="$2"
+  [[ -e "${dir}" ]] || return 0
+  [[ ! -L "${dir}" ]] || die "拒绝修改符号链接目录权限: ${dir}"
+  chmod "${mode}" "${dir}"
+}
+
+tighten_runtime_perms() {
+  safe_chmod_dir 750 "${REPO_ROOT}"
+  safe_chmod_dir 700 "${REPO_ROOT}/config"
+  safe_chmod_dir 700 "${DATA_DIR}"
+  safe_chmod_dir 700 "${UPLOAD_DIR}"
+  if [[ -d "${REPO_ROOT}/config" && ! -L "${REPO_ROOT}/config" ]]; then
+    local f
+    for f in "${REPO_ROOT}/config"/*.json "${REPO_ROOT}/config/systemd.env"; do
+      [[ -f "${f}" && ! -L "${f}" ]] || continue
+      chmod 600 "${f}"
+    done
+  fi
+}
+
 ensure_runtime_dirs() {
   mkdir -p "${DATA_DIR}" "${UPLOAD_DIR}" "${MODELS_DIR}" "${STATIC_DIR}" "${DEV_DIR}" \
     "${REPO_ROOT}/data/backups" "${CACHE_DIR}" "${TMP_DIR}" \
     "${PYTHONPYCACHEPREFIX}" "${HF_HOME}" "${PIP_CACHE_DIR}" \
     "${REPO_ROOT}/config"
-  chmod 700 "${REPO_ROOT}/config" 2>/dev/null || true
+  safe_chmod_dir 700 "${REPO_ROOT}/config" || true
 }
 
 sync_site_config() {
@@ -178,10 +199,21 @@ has_systemd_unit() {
 write_systemd_unit() {
   [[ -f "${SERVICE_SRC}" ]] || return 0
   install -d -m 0755 /etc/systemd/system
-  sed \
-    -e "s|__REPO_ROOT__|${REPO_ROOT}|g" \
-    -e "s|__SERVICE_USER__|${SERVICE_USER}|g" \
-    "${SERVICE_SRC}" > "/etc/systemd/system/${SERVICE_NAME}"
+  local tmp_unit
+  tmp_unit="$(mktemp "/etc/systemd/system/.${SERVICE_NAME}.XXXXXX")"
+  if ! python3 - "${SERVICE_SRC}" "${tmp_unit}" "${REPO_ROOT}" "${SERVICE_USER}" <<'PY'
+import pathlib, sys
+src, dst, repo_root, svc_user = sys.argv[1:5]
+text = pathlib.Path(src).read_text(encoding="utf-8")
+text = text.replace("__REPO_ROOT__", repo_root).replace("__SERVICE_USER__", svc_user)
+pathlib.Path(dst).write_text(text, encoding="utf-8")
+PY
+  then
+    rm -f "${tmp_unit}"
+    die "渲染 systemd 单元失败"
+  fi
+  chmod 0644 "${tmp_unit}"
+  mv -f "${tmp_unit}" "/etc/systemd/system/${SERVICE_NAME}"
   if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
     systemctl daemon-reload
     systemctl enable "${SERVICE_NAME}"
@@ -216,7 +248,7 @@ wait_http() {
   return 1
 }
 
-# systemd 单元监听地址：config/systemd.env 的 UVICORN_HOST / UVICORN_PORT，缺省 0.0.0.0:8000。
+# systemd 单元监听地址：config/systemd.env 的 UVICORN_HOST / UVICORN_PORT，缺省 127.0.0.1:8000。
 service_base_url() {
   local env_file="${REPO_ROOT}/config/systemd.env" host="" port=""
   if [[ -r "${env_file}" ]]; then
@@ -252,20 +284,58 @@ show_setup_token() {
   log "浏览器打开站点走安装向导时填写；向导完成后令牌自动删除。"
 }
 
+pid_belongs_to_repo() {
+  local pid="$1" name="$2"
+  [[ -r "/proc/${pid}/cmdline" ]] || return 0
+  local cmdline cwd=""
+  cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+  cwd="$(readlink -f "/proc/${pid}/cwd" 2>/dev/null || true)"
+  if [[ "${cmdline}" == *"${REPO_ROOT}"* || "${cwd}" == "${REPO_ROOT}"* ]]; then
+    return 0
+  fi
+  if [[ "${name}" == "backend" && "${cmdline}" == *"uvicorn"*"app.main:app"* ]]; then
+    return 0
+  fi
+  if [[ "${name}" == "frontend" && "${cmdline}" == *"vite"* ]]; then
+    return 0
+  fi
+  return 1
+}
+
+port_is_free() {
+  python3 - "$1" <<'PY' 2>/dev/null
+import socket, sys
+port = int(sys.argv[1])
+if not (1 <= port <= 65535):
+    sys.exit(2)
+s = socket.socket()
+try:
+    s.bind(("127.0.0.1", port))
+finally:
+    s.close()
+PY
+}
+
 stop_pidfile() {
-  local name="$1" pidfile="$2" port="$3"
-  local pid=""
-  if [[ -f "${pidfile}" ]]; then
+  local name="$1" pidfile="$2" _port="$3"
+  local pid="" i
+  if [[ -f "${pidfile}" && ! -L "${pidfile}" ]]; then
     pid="$(tr -d '[:space:]' < "${pidfile}" || true)"
   fi
-  if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
-    log "停止 ${name} pid=${pid}"
-    kill "${pid}" 2>/dev/null || true
-    sleep 1
-    kill -9 "${pid}" 2>/dev/null || true
-  fi
-  if command -v fuser >/dev/null 2>&1; then
-    fuser -k "${port}/tcp" >/dev/null 2>&1 || true
+  if [[ "${pid}" =~ ^[0-9]+$ ]] && (( pid > 1 )) && kill -0 "${pid}" 2>/dev/null; then
+    if pid_belongs_to_repo "${pid}" "${name}"; then
+      log "停止 ${name} pid=${pid}"
+      kill "${pid}" 2>/dev/null || true
+      for ((i = 0; i < 25; i++)); do
+        kill -0 "${pid}" 2>/dev/null || break
+        sleep 0.2
+      done
+      if kill -0 "${pid}" 2>/dev/null; then
+        kill -9 "${pid}" 2>/dev/null || true
+      fi
+    else
+      log "WARN: 跳过非本仓库进程 ${name} pid=${pid}"
+    fi
   fi
   rm -f "${pidfile}"
 }
@@ -273,7 +343,7 @@ stop_pidfile() {
 start_dev_stack() {
   local py="${VENV_PY}"
   mkdir -p "${DEV_DIR}"
-  if ! python3 -c "import socket; s=socket.socket(); s.bind(('127.0.0.1', ${BACKEND_PORT}))" 2>/dev/null; then
+  if ! port_is_free "${BACKEND_PORT}"; then
     log "backend 已在 :${BACKEND_PORT}"
   else
     log "启动 backend :${BACKEND_PORT}"
@@ -287,7 +357,7 @@ start_dev_stack() {
     wait_http "http://127.0.0.1:${BACKEND_PORT}/health" 60 || die "backend /health 未就绪（见 ${DEV_DIR}/backend.err.log）"
   fi
   if [[ -f "${REPO_ROOT}/frontend/package.json" ]] && command -v npm >/dev/null 2>&1; then
-    if ! python3 -c "import socket; s=socket.socket(); s.bind(('127.0.0.1', ${FRONTEND_PORT}))" 2>/dev/null; then
+    if ! port_is_free "${FRONTEND_PORT}"; then
       log "frontend 已在 :${FRONTEND_PORT}"
     else
       log "启动 frontend :${FRONTEND_PORT}"

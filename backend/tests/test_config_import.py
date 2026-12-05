@@ -19,8 +19,7 @@ from app.services.auth_config import load_auth_config
 from app.services.config_import import import_legacy_system_configs
 from app.services.email_config import load_email_config
 from app.services.integrations_config import (
-    get_minecraft_public_address,
-    get_minecraft_rcon_credentials,
+    get_qq_credentials,
     load_integrations,
     save_integrations,
 )
@@ -39,7 +38,7 @@ def install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def db():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    session = sessionmaker(bind=engine)()
+    session = sessionmaker(bind=engine, autoflush=False)()
     yield session
     session.close()
     engine.dispose()
@@ -59,8 +58,8 @@ def test_template_created_files_do_not_block_the_import(install: Path, db: Sessi
         db,
         integrations={
             "steam_api_key": encrypt_secret("S" * 32),
-            "minecraft_public_host": "mc.example.com",
-            "minecraft_public_port": 25566,
+            "qq_app_id": "10002",
+            "qq_app_key": encrypt_secret("qq-secret-123"),
         },
         email_smtp={
             "enabled": True,
@@ -78,7 +77,7 @@ def test_template_created_files_do_not_block_the_import(install: Path, db: Sessi
 
     import_legacy_system_configs(db)
 
-    assert get_minecraft_public_address() == ("mc.example.com", 25566)
+    assert get_qq_credentials() == ("10002", "qq-secret-123")
     assert load_integrations()["steam_api_key"] == "S" * 32
     email = load_email_config()
     assert (email["enabled"], email["smtp_host"], email["smtp_port"]) == (True, "smtp.example.com", 587)
@@ -94,7 +93,7 @@ def test_template_created_files_do_not_block_the_import(install: Path, db: Sessi
 
 def test_values_the_admin_already_set_are_kept(install: Path, db: Session) -> None:
     sync_site_config()
-    save_integrations(None, {"steam_api_key": "user-steam", "minecraft_public_host": "new.example.com"})
+    save_integrations(None, {"steam_api_key": "user-steam", "qq_app_id": "new-qq-id"})
     email = read_json("email")
     email.update(
         enabled=True,
@@ -108,10 +107,9 @@ def test_values_the_admin_already_set_are_kept(install: Path, db: Session) -> No
         db,
         integrations={
             "steam_api_key": encrypt_secret("legacy-steam"),
-            "minecraft_public_host": "old.example.com",
-            "minecraft_public_port": 25566,
-            "minecraft_rcon_host": "rcon.old.example",
-            "minecraft_rcon_password": encrypt_secret("rcon-pw"),
+            "qq_app_id": "old-qq-id",
+            "qq_app_key": encrypt_secret("old-qq-key"),
+            "github_token": encrypt_secret("gh-old-token"),
         },
         email_smtp={
             "enabled": True,
@@ -127,9 +125,9 @@ def test_values_the_admin_already_set_are_kept(install: Path, db: Session) -> No
     import_legacy_system_configs(db)
 
     assert load_integrations()["steam_api_key"] == "user-steam"
-    # 新主机不配旧端口：同组有一项改过就整组保留
-    assert get_minecraft_public_address() == ("new.example.com", 25565)
-    assert get_minecraft_rcon_credentials() == ("rcon.old.example", 25575, "rcon-pw")
+    # 新 qq_app_id 不配旧 qq_app_key：同组有一项改过就整组保留
+    assert get_qq_credentials() == ("new-qq-id", "")
+    assert load_integrations()["github_token"] == "gh-old-token"
     email = load_email_config()
     assert (email["smtp_host"], email["smtp_port"], email["encryption"]) == ("smtp.new.example", 465, "SSL")
     assert email["smtp_password"] == "new-pw"
@@ -143,18 +141,18 @@ def test_import_runs_once_per_database(install: Path, db: Session) -> None:
     _rows(
         db,
         integrations={
-            "minecraft_rcon_host": "rcon.example",
-            "minecraft_rcon_password": encrypt_secret("rcon-pw"),
+            "qq_app_id": "10086",
+            "qq_app_key": encrypt_secret("qq-pw"),
         },
     )
     import_legacy_system_configs(db)
-    assert get_minecraft_rcon_credentials() == ("rcon.example", 25575, "rcon-pw")
+    assert get_qq_credentials() == ("10086", "qq-pw")
     assert db.get(SystemConfig, "legacy_config_imported") is not None
 
-    save_integrations(None, {"minecraft_rcon_host": "", "clear_minecraft_rcon_password": True})
+    save_integrations(None, {"qq_app_id": "", "clear_qq_app_key": True})
     import_legacy_system_configs(db)
 
-    assert get_minecraft_rcon_credentials() == ("", 25575, "")
+    assert get_qq_credentials() == ("", "")
 
 
 def test_env_fallbacks_follow_the_old_reading(install: Path, db: Session) -> None:

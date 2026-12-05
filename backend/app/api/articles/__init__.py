@@ -339,9 +339,11 @@ def patch_article(
 @router.delete("/id/{article_id}", status_code=204)
 def remove_article(
     article_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_tavern_writer),
 ) -> None:
+    _hit_article_write_limit(request, user)
     try:
         articles_svc.delete_article(db, article_id, actor=user)
     except ArticleError as exc:
@@ -383,9 +385,11 @@ def get_article_version(
 def restore_article_version(
     article_id: int,
     version_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_tavern_writer),
 ) -> dict:
+    _hit_article_write_limit(request, user)
     try:
         row = articles_svc.restore_version(db, article_id, version_id, user)
     except ArticleError as exc:
@@ -432,11 +436,15 @@ def post_comment(
 def remove_comment(
     slug: str,
     comment_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ) -> None:
+    ip = client_ip(request)
+    platform_limiter.hit(f"articles-comment-del:ip:{ip}", limit=60, window_sec=600)
+    platform_limiter.hit(f"articles-comment-del:uid:{admin.id}", limit=60, window_sec=600)
     try:
-        articles_svc.get_published_by_slug(db, slug)
-        articles_svc.delete_comment(db, comment_id)
+        article = articles_svc.get_published_by_slug(db, slug)
+        articles_svc.delete_comment(db, comment_id, article_id=article.id)
     except ArticleError as exc:
         _raise(exc)

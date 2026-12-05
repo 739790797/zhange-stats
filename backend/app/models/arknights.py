@@ -48,9 +48,7 @@ class ArknightsBoxSnapshot(Base):
     __table_args__ = (UniqueConstraint("member_id", "uid", name="uq_arknights_box_snapshot_member_uid"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    member_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
     uid: Mapped[str] = mapped_column(String(64), nullable=False)
     # 满练度盒子含技能/模组，JSON 常超 TEXT(64KB)，需 LONGTEXT
     payload_json: Mapped[str] = mapped_column(LongText, nullable=False)

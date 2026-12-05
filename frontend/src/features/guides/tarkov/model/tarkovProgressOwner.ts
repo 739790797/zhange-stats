@@ -16,6 +16,7 @@ export const TARKOV_PERSONAL_STORAGE_KEYS = [
   "zhange.guides.tarkov.collectionLayout.v3",
   "zhange.guides.tarkov.pmcFaction.v1",
   "zhange.tarkov.raidPrep.objDone.v1",
+  "zhange.guides.tarkov.mapViewer.v1",
 ] as const;
 
 export type TarkovProgressOwnerAction = "keep" | "adopt" | "clear" | "stash";
@@ -23,6 +24,26 @@ export type TarkovProgressOwnerAction = "keep" | "adopt" | "clear" | "stash";
 export type TarkovGuestProgress = Partial<Record<string, string>>;
 
 type ProgressStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+const progressOwnerResetListeners = new Set<() => void>();
+
+/** 注册本机进度归属切换（登出 / 换号 / 访客暂存）后的内存状态清理回调。 */
+export function onTarkovProgressOwnerReset(listener: () => void): () => void {
+  progressOwnerResetListeners.add(listener);
+  return () => {
+    progressOwnerResetListeners.delete(listener);
+  };
+}
+
+function notifyProgressOwnerReset(): void {
+  for (const listener of progressOwnerResetListeners) {
+    try {
+      listener();
+    } catch {
+      /* 单个监听器异常不影响其它清理 */
+    }
+  }
+}
 
 export function browserLocalStorage(): Storage | null {
   try {
@@ -104,6 +125,7 @@ export function claimTarkovProgressOwner(
     }
     if (action === "stash" || action === "clear") {
       for (const key of TARKOV_PERSONAL_STORAGE_KEYS) storage.removeItem(key);
+      notifyProgressOwnerReset();
     }
     storage.setItem(TARKOV_PROGRESS_OWNER_KEY, next);
     return action;

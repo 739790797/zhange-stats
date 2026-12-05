@@ -1,4 +1,4 @@
-import { Alert, Input, Modal, Spin } from "antd";
+import { Alert, Input, Modal, Spin, message } from "antd";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -33,12 +33,12 @@ import {
   type TarkovRaidRoomDetail,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
+import { parseTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
 import {
-  parseTarkovGameMode,
   useTarkovGameMode,
   useTarkovGameModeControls,
-} from "@/features/guides/tarkov/model/tarkovGameMode";
-import { useTarkovPmcFaction } from "@/features/guides/tarkov/model/tarkovPmcFaction";
+} from "@/features/guides/tarkov/providers/tarkovGameModeContext";
+import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
 import { mergeRaidPrepGuideTasks } from "@/features/guides/tarkov/model/eftarkovGuide";
 import {
   TARKOV_HOME_PATH,
@@ -68,10 +68,10 @@ import {
   raidPrepSkipMapForViewer,
   skipMapToObjectiveDones,
   pinSelectedRaidPrepRows,
-  useRaidPrepObjectiveDone,
   selectedTasksFromCatalog,
   settleRaidPrepSelection,
 } from "@/features/guides/tarkov/model/tarkovRaidPrep";
+import { useRaidPrepObjectiveDone } from "@/features/guides/tarkov/hooks/useRaidPrepObjectiveDone";
 import {
   TARKOV_TASK_PROGRESS_EVENT,
   type TarkovTaskProgressDetail,
@@ -83,11 +83,9 @@ import {
   useTarkovLastLogPhase,
 } from "@/features/guides/tarkov/hooks/useTarkovLiveWatch";
 import { useRaidPrepGeometry } from "@/features/guides/tarkov/hooks/useRaidPrepGeometry";
-import { useTarkovRaidDockOpen } from "@/features/guides/tarkov/model/tarkovRaidDockPrefs";
-import {
-  mapFullscreenEnabled,
-  TarkovMapFullscreenRootContext,
-} from "@/features/guides/tarkov/model/tarkovMapFullscreen";
+import { useTarkovRaidDockOpen } from "@/features/guides/tarkov/hooks/useTarkovRaidDockOpen";
+import { mapFullscreenEnabled } from "@/features/guides/tarkov/model/tarkovMapFullscreen";
+import { TarkovMapFullscreenRootContext } from "@/features/guides/tarkov/components/mapViewer/tarkovMapFullscreenContext";
 import { useRaidRoomSession } from "@/features/guides/tarkov/hooks/useRaidRoomSession";
 import { applyTarkovKeyOwnsCache } from "@/features/guides/tarkov/model/tarkovKeyPacks";
 import {
@@ -102,7 +100,7 @@ import {
   type RaidPrepStateBody,
 } from "@/features/guides/tarkov/model/tarkovObjectivePairs";
 import { useTarkovRaidTaskActions } from "@/features/guides/tarkov/hooks/useTarkovRaidTaskActions";
-import { useStableValue } from "@/features/guides/tarkov/model/tarkovStableValues";
+import { useStableValue } from "@/features/guides/tarkov/hooks/useStableValue";
 import {
   sameMemberPhases,
   sameRaidRoomPhaseList as sameRaidRoomPhaseListOf,
@@ -1029,14 +1027,20 @@ export function TarkovRaidRoomPanel({ publicId }: { publicId: string }) {
           .then(() => {
             lastSavedRef.current.set(mapId, body);
           })
-          .catch(() => {});
+          .catch((error) => {
+            message.error(apiError(error, "保存本图步骤状态失败"));
+          });
       }
     }
     if (!canEdit) return;
     const request = checked
       ? markTarkovRaidRoomObjectivesDone(publicId, [{ task_id: taskId, objective_id: objectiveId }])
       : unmarkTarkovRaidRoomObjectiveDone(publicId, taskId, objectiveId);
-    void request.then((nextRoom) => applyRoom(nextRoom)).catch(() => {});
+    void request
+      .then((nextRoom) => applyRoom(nextRoom))
+      .catch((error) => {
+        message.error(apiError(error, "同步房间步骤状态失败"));
+      });
   };
   const viewerObjectiveDones = useMemo(() => {
     const others = (room?.objective_dones || []).filter((row) => row.user_id !== me?.id);
@@ -1365,6 +1369,32 @@ export function TarkovRaidRoomPanel({ publicId }: { publicId: string }) {
   }
   if (!room) return null;
 
+  const askLeaveRoom = () => {
+    Modal.confirm({
+      title: "离开房间？",
+      content: room.is_host
+        ? "你是当前房主，离开后房主会移交给其他成员；若房间无人则会自动清空。"
+        : "离开后会移出你在房间的座位和任务勾选。",
+      okText: "离开房间",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: () => leaveMut.mutateAsync(),
+    });
+  };
+  const askClearBoard = () => {
+    Modal.confirm({
+      title: "清掉本图全部记号？",
+      content: "会删除所有成员在这张地图上的画笔、钉点、直线和文字标记，无法撤销。",
+      okText: "清板",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: async () => {
+        const ok = await run(() => clearTarkovRaidRoomMarks(publicId));
+        if (ok) setPendingMarks([]);
+      },
+    });
+  };
+
   const mapPickHint =
     "点一张图，只切换你自己看的地图。方块下面是正在这张图里的人，匹配中会另外标出。";
   const mapBoard = (
@@ -1432,6 +1462,25 @@ export function TarkovRaidRoomPanel({ publicId }: { publicId: string }) {
         showOverlap ? (
           room.is_member ? (
             <div className={styles.mapPickPane}>
+              <div className={styles.joinGate}>
+                {room.is_host ? (
+                  <button
+                    type="button"
+                    className={styles.dockChip}
+                    onClick={() => setManageOpen(true)}
+                  >
+                    房间管理
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={styles.dockChip}
+                  disabled={leaveMut.isPending}
+                  onClick={askLeaveRoom}
+                >
+                  {leaveMut.isPending ? "离开中…" : "离开房间"}
+                </button>
+              </div>
               <p className={styles.mapPickHint}>{mapPickHint}</p>
               {mapBoard}
             </div>
@@ -1478,11 +1527,12 @@ export function TarkovRaidRoomPanel({ publicId }: { publicId: string }) {
                       <button type="button" onClick={askChangeMap}>
                         更换地图
                       </button>
-                      <button
-                        type="button"
-                        disabled={leaveMut.isPending}
-                        onClick={() => leaveMut.mutate()}
-                      >
+                      {room.is_host ? (
+                        <button type="button" onClick={() => setManageOpen(true)}>
+                          房间管理
+                        </button>
+                      ) : null}
+                      <button type="button" disabled={leaveMut.isPending} onClick={askLeaveRoom}>
                         {leaveMut.isPending ? "离开中…" : "离开房间"}
                       </button>
                     </>
@@ -1555,12 +1605,7 @@ export function TarkovRaidRoomPanel({ publicId }: { publicId: string }) {
                       className={styles.dockIcon}
                       title="清掉这张图上的全部记号"
                       aria-label="清板"
-                      onClick={() =>
-                        void (async () => {
-                          const ok = await run(() => clearTarkovRaidRoomMarks(publicId));
-                          if (ok) setPendingMarks([]);
-                        })()
-                      }
+                      onClick={askClearBoard}
                     >
                       <DrawToolIcon name="clear" />
                     </button>
@@ -1573,11 +1618,9 @@ export function TarkovRaidRoomPanel({ publicId }: { publicId: string }) {
                     aria-label={sidebarsOpen ? "收起侧边栏" : "展开侧边栏"}
                     title={sidebarsOpen ? "收起侧边栏" : "展开侧边栏"}
                     onClick={() => {
-                      setSidebarsOpen((open) => {
-                        const next = !open;
-                        setDockOpen(next);
-                        return next;
-                      });
+                      const next = !sidebarsOpen;
+                      setSidebarsOpen(next);
+                      setDockOpen(next);
                     }}
                   >
                     <DrawToolIcon name="sidebars" />
@@ -1774,6 +1817,7 @@ export function TarkovRaidRoomPanel({ publicId }: { publicId: string }) {
                           title: `移除 ${row.display_name}？`,
                           content: "会请出房间，并去掉此人的任务勾选、钥匙声明和完成进度。",
                           okText: "移除",
+                          okButtonProps: { danger: true },
                           cancelText: "取消",
                           onOk: () => kickMut.mutateAsync(row.user_id),
                         });
@@ -1799,6 +1843,7 @@ export function TarkovRaidRoomPanel({ publicId }: { publicId: string }) {
                 title: "清空房间？",
                 content: "会请出所有人，并清空地图、点位、任务勾选、钥匙声明、完成进度和密码。",
                 okText: "清空房间",
+                okButtonProps: { danger: true },
                 cancelText: "取消",
                 onOk: () => resetMut.mutateAsync(),
               });

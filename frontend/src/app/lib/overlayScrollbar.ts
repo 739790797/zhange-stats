@@ -32,6 +32,7 @@ type Track = {
   z: number;
   y: HTMLDivElement | null;
   x: HTMLDivElement | null;
+  cancelDrag: (() => void) | null;
 };
 
 type Host = Window & { [STOP_KEY]?: () => void };
@@ -211,7 +212,7 @@ function install(): () => void {
     }
     let track = tracks.get(el);
     if (!track) {
-      track = { el, axisY, axisX, onDark: false, z: BASE_Z, y: null, x: null };
+      track = { el, axisY, axisX, onDark: false, z: BASE_Z, y: null, x: null, cancelDrag: null };
       tracks.set(el, track);
       resizeObserver.observe(el);
     }
@@ -219,12 +220,15 @@ function install(): () => void {
     track.axisX = axisX;
     track.onDark = !isLightSurface(el);
     track.z = layerZ(el);
-    apply(measure(track));
+    // 统一在 flush 的 read/write 两阶段里测量并应用，避免 syncList 循环中读写交替引发布局抖动。
+    dirty.add(el);
   }
 
   function untrack(el: HTMLElement) {
     const track = tracks.get(el);
     if (!track) return;
+    track.cancelDrag?.();
+    track.cancelDrag = null;
     resizeObserver.unobserve(el);
     track.y?.remove();
     track.x?.remove();
@@ -375,22 +379,28 @@ function ensureThumb(track: Track, axis: Axis): HTMLDivElement {
     axis === "x" ? "app-overlay-scrollbar app-overlay-scrollbar--x" : "app-overlay-scrollbar";
   thumb.hidden = true;
   thumb.setAttribute("aria-hidden", "true");
-  bindThumb(track.el, axis, thumb);
+  bindThumb(track, axis, thumb);
   document.body.appendChild(thumb);
   track[axis] = thumb;
   return thumb;
 }
 
-function bindThumb(el: HTMLElement, axis: Axis, thumb: HTMLDivElement) {
+function bindThumb(track: Track, axis: Axis, thumb: HTMLDivElement) {
+  const el = track.el;
   thumb.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     const snapshot = readSnapshot(thumb);
     if (!snapshot) return;
+    track.cancelDrag?.();
     const origin = axis === "y" ? event.clientY : event.clientX;
     thumb.classList.add("is-active");
     const move = (ev: PointerEvent) => {
+      if (!el.isConnected) {
+        cleanup();
+        return;
+      }
       const delta = (axis === "y" ? ev.clientY : ev.clientX) - origin;
       const next = scrollForThumbOffset(
         snapshot.offset + delta,
@@ -401,13 +411,19 @@ function bindThumb(el: HTMLElement, axis: Axis, thumb: HTMLDivElement) {
       if (axis === "y") el.scrollTop = next;
       else el.scrollLeft = next;
     };
-    const up = () => {
+    const cleanup = () => {
       thumb.classList.remove("is-active");
       window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      window.removeEventListener("blur", cleanup);
+      if (track.cancelDrag === cleanup) track.cancelDrag = null;
     };
+    track.cancelDrag = cleanup;
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+    window.addEventListener("blur", cleanup);
   });
   thumb.addEventListener(
     "wheel",

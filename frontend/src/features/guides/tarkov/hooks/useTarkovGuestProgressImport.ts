@@ -125,6 +125,7 @@ export function useTarkovGuestProgressImport(
           onOk: () =>
             importTarkovGuestProgress(stash, userId, queryClient)
               .then(({ skippedTaskModes }) => {
+                if (cancelled) return;
                 discardTarkovGuestProgress(storage);
                 if (skippedTaskModes.length) {
                   const names = skippedTaskModes
@@ -140,6 +141,7 @@ export function useTarkovGuestProgressImport(
                 onImportedRef.current();
               })
               .catch((error: unknown) => {
+                if (cancelled) return;
                 message.error(apiError(error, "导入失败，下次打开塔科夫页面会再问"));
               }),
           onCancel: () => discardTarkovGuestProgress(storage),

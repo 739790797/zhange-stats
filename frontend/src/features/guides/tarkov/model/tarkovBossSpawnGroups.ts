@@ -1,5 +1,7 @@
 /** 按随从组合把多张图合成一套刷法（地点横向、随从只写一次）。 */
 
+import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
+
 export type BossSpawnMapChip = {
   slug: string;
   name: string;
@@ -86,11 +88,11 @@ function toSpawnPoints(
 ): BossSpawnPoint[] {
   const out: BossSpawnPoint[] = [];
   for (const row of raw || []) {
-    const x = Number(row.x);
-    const z = Number(row.z);
-    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
-    const y = Number(row.y);
-    out.push({ x, y: Number.isFinite(y) ? y : 0, z });
+    const x = toFiniteNumber(row.x);
+    const z = toFiniteNumber(row.z);
+    if (x === null || z === null) continue;
+    const y = toFiniteNumber(row.y);
+    out.push({ x, y: y ?? 0, z });
   }
   return out;
 }

@@ -38,11 +38,9 @@ ensure_deps
 ensure_static_assets
 
 fix_tree_owner
-chmod 750 "${REPO_ROOT}"
-chmod 700 "${REPO_ROOT}/config" 2>/dev/null || true
-chmod 700 "${DATA_DIR}" "${UPLOAD_DIR}"
+tighten_runtime_perms
 
-chmod a+x "${SCRIPT_DIR}/install.sh" "${SCRIPT_DIR}/run.sh" "${SCRIPT_DIR}/restart.sh" \
+chmod u+rx,g+rx,o-rwx "${SCRIPT_DIR}/install.sh" "${SCRIPT_DIR}/run.sh" "${SCRIPT_DIR}/restart.sh" \
   "${SCRIPT_DIR}/update.sh" "${SCRIPT_DIR}/backup.sh" "${SCRIPT_DIR}/restore.sh"
 
 log "完成。打开站点走安装向导选库：bash ${SCRIPT_DIR}/run.sh"

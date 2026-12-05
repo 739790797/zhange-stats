@@ -32,7 +32,6 @@ KEEP_DAYS = 14
 # 与侧栏业务对齐：游戏 / 平台 / 社区 / 我的 / 管理
 RUM_BIZ_LABELS: dict[str, str] = {
     "tarkov": "逃离塔科夫",
-    "minecraft": "Minecraft",
     "steam": "Steam",
     "skland": "森空岛",
     "taygedo": "塔吉多",
@@ -48,7 +47,6 @@ RUM_BIZ_LABELS: dict[str, str] = {
 
 _API_BIZ_PREFIXES: tuple[tuple[str, str], ...] = (
     ("guides/tarkov", "tarkov"),
-    ("guides/minecraft", "minecraft"),
     ("profile/steam", "steam"),
     ("profile/daily-tasks", "daily"),
     ("profile/daily-task-logs", "daily"),
@@ -137,7 +135,10 @@ def normalize_api_url(raw: str) -> tuple[str, str]:
     host = ""
     path = text.split("#", 1)[0].split("?", 1)[0]
     if "://" in text:
-        parsed = urlparse(text)
+        try:
+            parsed = urlparse(text)
+        except ValueError:
+            return "", ""
         host = _clip((parsed.netloc or "").lower(), HOST_MAX)
         path = parsed.path or "/"
     path = _ensure_api_path(path)
@@ -165,7 +166,10 @@ def normalize_img_url(raw: str) -> tuple[str, str]:
     lower = text.lower()
     if lower.startswith("data:") or lower.startswith("blob:"):
         return "", ""
-    parsed = urlparse(text)
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return "", ""
     host = _clip((parsed.netloc or "").lower(), HOST_MAX)
     path = parsed.path or "/"
     if not host:
@@ -324,14 +328,51 @@ def prune_rum_samples(db: Session, *, now: datetime | None = None) -> int:
     return int(deleted)
 
 
+SUMMARY_STREAM_BATCH = 2000
+MAX_SUMMARY_SAMPLES = 10_000
+MAX_SUMMARY_GROUPS = 2_000
+
+
+def _append_bounded_sample(
+    samples: list[int], total_seen: int, value: int, *, limit: int = MAX_SUMMARY_SAMPLES
+) -> None:
+    """超过上限后采用确定性蓄水池替换，控制汇总内存占用同时保留整体分布。"""
+    if len(samples) < limit:
+        samples.append(value)
+        return
+    slot = (total_seen * 2654435761) % total_seen
+    if slot < limit:
+        samples[slot] = value
+
+
 @dataclass
 class _Acc:
     durations: list[int] = field(default_factory=list)
+    count: int = 0
+    duration_sum: int = 0
+    max_ms: int | None = None
     errors: int = 0
     transfer_sum: int = 0
     transfer_n: int = 0
     host: str = ""
     biz: str = ""
+
+    def add(self, dur: int) -> None:
+        self.count += 1
+        self.duration_sum += dur
+        if self.max_ms is None or dur > self.max_ms:
+            self.max_ms = dur
+        _append_bounded_sample(self.durations, self.count, dur)
+
+
+@dataclass
+class _BucketAcc:
+    durations: list[int] = field(default_factory=list)
+    count: int = 0
+
+    def add(self, dur: int) -> None:
+        self.count += 1
+        _append_bounded_sample(self.durations, self.count, dur)
 
 
 def _row_out(
@@ -343,8 +384,8 @@ def _row_out(
     biz: str = "",
 ) -> dict[str, Any]:
     durs = acc.durations
-    count = len(durs)
-    avg = int(round(sum(durs) / count)) if count else 0
+    count = acc.count
+    avg = int(round(acc.duration_sum / count)) if count else 0
     biz_id = biz or classify_rum_biz(kind, url_key, host)
     out: dict[str, Any] = {
         "url_key": url_key,
@@ -355,7 +396,7 @@ def _row_out(
         "avg_ms": avg,
         "p50_ms": percentile_nearest(durs, 0.50),
         "p95_ms": percentile_nearest(durs, 0.95),
-        "max_ms": max(durs) if durs else None,
+        "max_ms": acc.max_ms,
         "error_count": acc.errors if kind == KIND_API else 0,
         "avg_transfer": (int(round(acc.transfer_sum / acc.transfer_n)) if acc.transfer_n else None),
     }
@@ -364,8 +405,8 @@ def _row_out(
 
 def _biz_out(*, biz: str, acc: _Acc, kind: str) -> dict[str, Any]:
     durs = acc.durations
-    count = len(durs)
-    avg = int(round(sum(durs) / count)) if count else 0
+    count = acc.count
+    avg = int(round(acc.duration_sum / count)) if count else 0
     return {
         "biz": biz,
         "label": rum_biz_label(biz),
@@ -373,7 +414,7 @@ def _biz_out(*, biz: str, acc: _Acc, kind: str) -> dict[str, Any]:
         "avg_ms": avg,
         "p50_ms": percentile_nearest(durs, 0.50),
         "p95_ms": percentile_nearest(durs, 0.95),
-        "max_ms": max(durs) if durs else None,
+        "max_ms": acc.max_ms,
         "error_count": acc.errors if kind == KIND_API else 0,
     }
 
@@ -425,7 +466,7 @@ def _series_points(
     since: datetime,
     moment: datetime,
     step: timedelta,
-    buckets: dict[tuple[datetime, str], list[int]],
+    buckets: dict[tuple[datetime, str], _BucketAcc],
 ) -> list[dict[str, Any]]:
     points: list[dict[str, Any]] = []
     cur = truncate_to_step(since, step)
@@ -433,13 +474,15 @@ def _series_points(
     while cur <= last:
         if len(points) >= 400:
             break
-        api_d = buckets.get((cur, KIND_API), [])
-        img_d = buckets.get((cur, KIND_IMG), [])
+        api_b = buckets.get((cur, KIND_API))
+        img_b = buckets.get((cur, KIND_IMG))
+        api_d = api_b.durations if api_b is not None else []
+        img_d = img_b.durations if img_b is not None else []
         points.append(
             {
                 "at": cur.replace(microsecond=0).isoformat(sep=" "),
-                "api_count": len(api_d),
-                "img_count": len(img_d),
+                "api_count": api_b.count if api_b is not None else 0,
+                "img_count": img_b.count if img_b is not None else 0,
                 "api_p50_ms": percentile_nearest(api_d, 0.50),
                 "api_p95_ms": percentile_nearest(api_d, 0.95),
                 "img_p50_ms": percentile_nearest(img_d, 0.50),
@@ -473,41 +516,45 @@ def summarize_rum(
             RumSample.recorded_at,
         )
         .filter(RumSample.recorded_at >= since)
-        .all()
+        .yield_per(SUMMARY_STREAM_BATCH)
     )
-    groups: dict[tuple[str, str, str], _Acc] = defaultdict(_Acc)
+    groups: dict[tuple[str, str, str], _Acc] = {}
     biz_groups: dict[tuple[str, str], _Acc] = defaultdict(_Acc)
-    buckets: dict[tuple[datetime, str], list[int]] = defaultdict(list)
-    api_durs: list[int] = []
-    img_durs: list[int] = []
+    buckets: dict[tuple[datetime, str], _BucketAcc] = defaultdict(_BucketAcc)
+    api_total = _Acc()
+    img_total = _Acc()
     for kind, url_key, host, duration_ms, status_code, transfer_size, recorded_at in rows:
         dur = int(duration_ms)
         kind_s = str(kind)
         url_s = str(url_key)
         host_s = str(host or "")
         key = (kind_s, url_s, host_s)
-        acc = groups[key]
-        acc.durations.append(dur)
-        acc.host = host_s
-        if not acc.biz:
-            acc.biz = classify_rum_biz(kind_s, url_s, host_s)
-        bacc = biz_groups[(kind_s, acc.biz)]
-        bacc.durations.append(dur)
+        acc = groups.get(key)
+        if acc is None and len(groups) < MAX_SUMMARY_GROUPS:
+            acc = _Acc(host=host_s, biz=classify_rum_biz(kind_s, url_s, host_s))
+            groups[key] = acc
+        biz_name = acc.biz if acc is not None else classify_rum_biz(kind_s, url_s, host_s)
+        if acc is not None:
+            acc.add(dur)
+        bacc = biz_groups[(kind_s, biz_name)]
+        bacc.add(dur)
         at = _as_naive_dt(recorded_at)
         if at is not None:
-            buckets[(truncate_to_step(at, step), kind_s)].append(dur)
+            buckets[(truncate_to_step(at, step), kind_s)].add(dur)
         if kind_s == KIND_API:
-            api_durs.append(dur)
+            api_total.add(dur)
             code = int(status_code) if status_code is not None else 0
             if code == 0 or code >= 400:
-                acc.errors += 1
+                if acc is not None:
+                    acc.errors += 1
                 bacc.errors += 1
         else:
-            img_durs.append(dur)
+            img_total.add(dur)
             if transfer_size:
                 n = int(transfer_size)
-                acc.transfer_sum += n
-                acc.transfer_n += 1
+                if acc is not None:
+                    acc.transfer_sum += n
+                    acc.transfer_n += 1
                 bacc.transfer_sum += n
                 bacc.transfer_n += 1
 
@@ -549,14 +596,14 @@ def summarize_rum(
     return {
         "hours": hours,
         "since": since.replace(microsecond=0).isoformat(sep=" "),
-        "api_count": len(api_durs),
-        "img_count": len(img_durs),
-        "api_p50_ms": percentile_nearest(api_durs, 0.50),
-        "api_p95_ms": percentile_nearest(api_durs, 0.95),
-        "api_max_ms": max(api_durs) if api_durs else None,
-        "img_p50_ms": percentile_nearest(img_durs, 0.50),
-        "img_p95_ms": percentile_nearest(img_durs, 0.95),
-        "img_max_ms": max(img_durs) if img_durs else None,
+        "api_count": api_total.count,
+        "img_count": img_total.count,
+        "api_p50_ms": percentile_nearest(api_total.durations, 0.50),
+        "api_p95_ms": percentile_nearest(api_total.durations, 0.95),
+        "api_max_ms": api_total.max_ms,
+        "img_p50_ms": percentile_nearest(img_total.durations, 0.50),
+        "img_p95_ms": percentile_nearest(img_total.durations, 0.95),
+        "img_max_ms": img_total.max_ms,
         "api": _kind_rows(KIND_API),
         "img": _kind_rows(KIND_IMG),
         "api_biz": _kind_biz(KIND_API),

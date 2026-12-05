@@ -209,6 +209,29 @@ def test_admin_full_sync_runs_in_background_and_frees_lock(monkeypatch) -> None:
     assert _lock_free()
 
 
+def test_admin_full_sync_clears_active_flag_before_releasing_lock(monkeypatch) -> None:
+    """后台同步线程退出时必须在释放 sync_lock 之前清除 _full_sync_active，避免误清下一轮同步的标志。"""
+    active_when_released: list[bool] = []
+    real_held = sync_lock.held
+
+    @contextmanager
+    def spy_held():
+        try:
+            with real_held():
+                yield
+        finally:
+            active_when_released.append(full_sync._full_sync_active.is_set())
+
+    monkeypatch.setattr(sync_lock, "held", spy_held)
+    monkeypatch.setattr(full_sync, "_create_full_sync_run", lambda: 99)
+    monkeypatch.setattr(full_sync, "_run_full_sync", lambda _rid: None)
+
+    assert full_sync.start_full_sync() == 99
+    assert _wait_until(lambda: bool(active_when_released))
+    assert active_when_released == [False]
+    assert _lock_free()
+
+
 def test_admin_full_sync_frees_lock_when_run_row_fails(monkeypatch) -> None:
     def no_db() -> int:
         raise RuntimeError("db down")

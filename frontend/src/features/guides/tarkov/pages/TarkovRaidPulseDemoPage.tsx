@@ -7,7 +7,7 @@ import { TarkovRaidRoomChannelRoster } from "@/features/guides/tarkov/components
 import { TarkovRaidSessionMap } from "@/features/guides/tarkov/components/TarkovRaidSessionMap";
 import { TarkovRaidWorkspace } from "@/features/guides/tarkov/components/TarkovRaidWorkspace";
 import { TARKOV_HOME_PATH } from "@/features/guides/tarkov/model/tarkovHomeNav";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { isAdminUser } from "@/features/auth/model/isAdminUser";
 import {
   PULSE_DEMO_MAP_ID,
@@ -22,11 +22,13 @@ import { useAuthStore } from "@/features/auth/model/authStore";
 
 export default function TarkovRaidPulseDemoPage() {
   const me = useAuthStore((state) => state.user);
+  const allowed = isAdminUser(me) || import.meta.env.DEV;
   const gameMode = useTarkovGameMode();
   // 与地图页/备战同一把 key，按模式分缓存，避免 PVP/PVE 串数据
   const mapQuery = useQuery({
     queryKey: ["guides-tarkov-map", gameMode, PULSE_DEMO_MAP_ID],
     queryFn: () => fetchTarkovMapDetail(PULSE_DEMO_MAP_ID),
+    enabled: allowed,
     staleTime: 5 * 60_000,
     retry: 1,
   });
@@ -37,11 +39,12 @@ export default function TarkovRaidPulseDemoPage() {
   );
   const [mapHop, setMapHop] = useState(0);
   useEffect(() => {
+    if (!allowed) return;
     const timer = window.setInterval(() => {
       setMapHop((hop) => hop + 1);
     }, PULSE_DEMO_MAP_SWITCH_MS);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [allowed]);
   const members = useMemo(() => pulseDemoMembers(self), [self]);
   const channel = useMemo(() => pulseDemoChannel(self, mapHop), [mapHop, self]);
   const questPreview = useMemo(
@@ -53,7 +56,7 @@ export default function TarkovRaidPulseDemoPage() {
     [me?.id, selfName],
   );
 
-  if (!isAdminUser(me) && !import.meta.env.DEV) {
+  if (!allowed) {
     return <Navigate to={TARKOV_HOME_PATH} replace />;
   }
 

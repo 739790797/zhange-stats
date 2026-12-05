@@ -86,6 +86,9 @@ export function TarkovRaidWorkspace({
   const stageRef = useRef<HTMLDivElement>(null);
   const [leftPct, setLeftPct] = useState(() => readSideWidths().left);
   const [rightPct, setRightPct] = useState(() => readSideWidths().right);
+  const leftPctRef = useRef(leftPct);
+  const rightPctRef = useRef(rightPct);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [dragging, setDragging] = useState<"left" | "right" | null>(null);
   const [desktopDock, setDesktopDock] = useState(isTarkovRaidDockDesktop);
   useEffect(() => {
@@ -95,19 +98,31 @@ export function TarkovRaidWorkspace({
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, []);
+  useEffect(
+    () => () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    },
+    [],
+  );
   const dockShown = showDock && sidebarsOpen && (desktopDock || dockOpen);
-  useEffect(() => {
+
+  const persistSideWidths = () => {
     try {
-      localStorage.setItem(SIDE_WIDTH_KEY, JSON.stringify({ left: leftPct, right: rightPct }));
+      localStorage.setItem(
+        SIDE_WIDTH_KEY,
+        JSON.stringify({ left: leftPctRef.current, right: rightPctRef.current }),
+      );
     } catch {
       /* 隐私模式写不进 */
     }
-  }, [leftPct, rightPct]);
+  };
 
   const startResize = (side: "left" | "right", event: ReactPointerEvent<HTMLButtonElement>) => {
     const stage = stageRef.current;
     if (!stage) return;
     event.preventDefault();
+    dragCleanupRef.current?.();
     const rect = stage.getBoundingClientRect();
     const pointerId = event.pointerId;
     event.currentTarget.setPointerCapture(pointerId);
@@ -117,15 +132,26 @@ export function TarkovRaidWorkspace({
       const x = ev.clientX - rect.left;
       const pct = side === "left" ? (x / rect.width) * 100 : ((rect.width - x) / rect.width) * 100;
       const next = clampSideWidth(pct);
-      if (side === "left") setLeftPct(next);
-      else setRightPct(next);
+      if (side === "left") {
+        leftPctRef.current = next;
+        setLeftPct(next);
+      } else {
+        rightPctRef.current = next;
+        setRightPct(next);
+      }
     };
-    const stop = () => {
-      setDragging(null);
+    const cleanupListeners = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", stop);
       window.removeEventListener("pointercancel", stop);
     };
+    const stop = () => {
+      cleanupListeners();
+      dragCleanupRef.current = null;
+      setDragging(null);
+      persistSideWidths();
+    };
+    dragCleanupRef.current = cleanupListeners;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
     window.addEventListener("pointercancel", stop);

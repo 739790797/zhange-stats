@@ -30,7 +30,6 @@ from app.api import (
 from app.api import app_update as app_update_api
 from app.api import client_errors as client_errors_api
 from app.api import rum as rum_api
-from app.api import files as files_api
 from app.api import runtime_health as runtime_health_api
 from app.api import runtime_logs as runtime_logs_api
 from app.api import settings as settings_api
@@ -56,10 +55,8 @@ from app.core.runtime_log_buffer import install_runtime_log_buffer
 from app.core.setup_middleware import SetupRequiredMiddleware
 from app.core.startup import run_post_database_startup, start_background_services
 from app.services import avatar_store
-from app.services import file_manager as file_manager_svc
 from app.services.articles import store as article_store
 from app.services.articles.texteller import MAX_RECOGNIZE_BYTES as MATH_RECOGNIZE_MAX_BYTES
-from app.services.minecraft import files as minecraft_files_svc
 from app.models import arknights as _arknights  # noqa: F401
 from app.models import arknights_rogue as _arknights_rogue  # noqa: F401
 from app.models import exilium as _exilium  # noqa: F401
@@ -75,7 +72,6 @@ from app.models import skland as _skland  # noqa: F401
 from app.models import steam_app as _steam_app  # noqa: F401
 from app.models import system_config as _system_config  # noqa: F401
 from app.models import tarkov as _tarkov  # noqa: F401
-from app.models import minecraft as _minecraft  # noqa: F401
 from app.models import taygedo as _taygedo  # noqa: F401
 from app.models import user as _user  # noqa: F401
 from app.models import articles as _articles  # noqa: F401
@@ -141,8 +137,6 @@ def _body_limit_rules() -> list[tuple[str, int]]:
 
     article_max = max(article_store.MAX_UPLOAD_BYTES, article_store.MAX_ATTACHMENT_BYTES)
     return [
-        ("/api/settings/files/upload", upload(file_manager_svc.MAX_UPLOAD_BYTES)),
-        ("/api/guides/minecraft/files/upload", upload(minecraft_files_svc.MAX_UPLOAD_BYTES)),
         ("/api/articles/assets", upload(article_max)),
         ("/api/articles/math/recognize", upload(MATH_RECOGNIZE_MAX_BYTES)),
         ("/api/profile/me/avatar", upload(avatar_store.MAX_UPLOAD_BYTES)),
@@ -282,9 +276,17 @@ async def lifespan(_: FastAPI):
 
 
 def _shutdown_background() -> None:
+    from app.core.database import reset_engine
+    from app.core.redis_client import close_redis
+    from app.services.job_process_supervisor import stop_all_sync_job_processes
     from app.services.tarkov import goon_tracker as goon_tracker_svc
 
-    from app.services.job_process_supervisor import stop_all_sync_job_processes
+    if scheduler.running:
+        logger.info("shutdown: stopping scheduler")
+        try:
+            scheduler.shutdown(wait=True)
+        except Exception:  # noqa: BLE001
+            logger.warning("shutdown: scheduler wait failed", exc_info=True)
 
     stop_all_sync_job_processes()
 
@@ -296,9 +298,14 @@ def _shutdown_background() -> None:
     except Exception:
         logger.warning("shutdown image-gen browser failed", exc_info=True)
     close_http_client()
-    if scheduler.running:
-        logger.info("shutdown: stopping scheduler")
-        scheduler.shutdown(wait=False)
+    try:
+        close_redis()
+    except Exception:  # noqa: BLE001
+        logger.warning("shutdown: close redis failed", exc_info=True)
+    try:
+        reset_engine()
+    except Exception:  # noqa: BLE001
+        logger.warning("shutdown: dispose db engine failed", exc_info=True)
 
 
 settings = get_settings()
@@ -346,7 +353,6 @@ api.include_router(auth.router)
 api.include_router(members.router)
 api.include_router(profile.router)
 api.include_router(settings_api.router)
-api.include_router(files_api.router)
 api.include_router(app_update_api.router)
 api.include_router(runtime_logs_api.router)
 api.include_router(runtime_health_api.router)

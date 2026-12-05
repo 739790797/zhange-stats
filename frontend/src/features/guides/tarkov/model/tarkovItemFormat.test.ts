@@ -15,9 +15,12 @@ import {
   itemHasFlea,
   matchRigKindFilter,
   namedTraderOffers,
+  numProp,
   parseItemBuyOffers,
   parseVendorOffers,
   splitVendorOffers,
+  strProp,
+  boolProp,
 } from "./tarkovItemFormat";
 
 describe("catalogColumnsForSlug", () => {
@@ -490,5 +493,17 @@ describe("itemHasFlea", () => {
   it("hides flea for noFlea types", () => {
     expect(itemHasFlea({ types: ["keys", "noFlea"] })).toBe(false);
     expect(itemHasFlea({ types: ["ammo"] })).toBe(true);
+  });
+});
+
+describe("prototype key guards", () => {
+  it("ignores inherited prototype keys on property lookups and presets", () => {
+    expect(catalogColumnsForSlug("constructor")).toEqual(["name", "grid", "weight", "price"]);
+    expect(numProp({}, "constructor", "toString")).toBeNull();
+    expect(boolProp({}, "valueOf", "toString")).toBeNull();
+    expect(strProp({}, "toString", "constructor")).toBe("");
+    const proto = { weight: 99 };
+    const inherited = Object.create(proto) as Record<string, unknown>;
+    expect(formatPropertyList(inherited)).toEqual([]);
   });
 });

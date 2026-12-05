@@ -363,4 +363,12 @@ describe("tarkov lock tooltip html", () => {
     expect(html).toContain("lockTipStatus");
     expect(html).toContain("锁的类型：门");
   });
+
+  it("escapes single quotes in lock tooltip html via shared escapeHtml", () => {
+    const html = tarkovLockTooltipHtml(
+      { key_id: "k1", key_name: "Boss's Room", lock_type: "door" },
+      classes,
+    );
+    expect(html).toContain("Boss&#39;s Room");
+  });
 });

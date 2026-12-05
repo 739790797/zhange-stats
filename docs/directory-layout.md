@@ -29,12 +29,12 @@ zhange-stats/
   backend/app/
     api/ cli/                # API；cli/ 提供 python -m app.cli run-job
     services/
-      checkin/ skland/ (endfield_inn/) mihoyo/ kujiequ/ taygedo/ exilium/ steam/ minecraft/ tarkov/ guide_raw/ articles/ user_files/
+      checkin/ skland/ (endfield_inn/) mihoyo/ kujiequ/ taygedo/ exilium/ steam/ tarkov/ guide_raw/ articles/ user_files/
       （横切仍留根上，见下表）
     models/ schemas/ core/
 ```
 
-`services/` 根上只留横切：`account_anonymize`、`app_updator`、`avatar_store`、`auth_config`、`config_import`、`email*`、`file_manager`、`integrations_config`、`member_sync`、`oauth_ticket`、`password_policy`、`platform_features`、`qq_oauth`、`raw_payload_monitor`、`runtime_health`、`rum`、`scheduler_*`、`security_bootstrap`、`seed`、`setup`、`site_config`、`job_run_*`、`job_runner`、`job_execution_lock`、`job_process_supervisor`、`job_runs_prune`、`game_schedule`、`box_role_cache`。同步任务的手动 CLI 入口在 `backend/app/cli/`，运行器与锁仍由 `services/` 共用。用户附件登记进包 `user_files/`（不要叫 `files`，以免和管理端 `file_manager` 撞名）。不要在根上加 `user_file_*.py`。
+`services/` 根上只留横切：`account_anonymize`、`app_updator`、`avatar_store`、`auth_config`、`config_import`、`email*`、`integrations_config`、`member_sync`、`oauth_ticket`、`password_policy`、`platform_features`、`qq_oauth`、`raw_payload_monitor`、`runtime_health`、`rum`、`scheduler_*`、`security_bootstrap`、`seed`、`setup`、`site_config`、`job_run_*`、`job_runner`、`job_execution_lock`、`job_process_supervisor`、`job_runs_prune`、`game_schedule`、`box_role_cache`。同步任务的手动 CLI 入口在 `backend/app/cli/`，运行器与锁仍由 `services/` 共用。用户附件登记进包 `user_files/`，不要在根上加 `user_file_*.py`。
 
 `backend/app/api/`、`models/` 与 `services/adapters/`、`services/mihoyo_bbs/` 保持现有职责；前端页面、业务 API 与模型按 feature owner 归档。
 
@@ -42,7 +42,7 @@ zhange-stats/
 
 ### user_files/
 
-用户上传附件登记（`store` / `backfill`）。命名空间子目录写在 `UPLOAD_DIR`（`articles/`、`avatars/`）。头像裁剪仍走根上 `avatar_store`，落盘与登记走本包（覆盖 `avatars/{member_id}.jpg`，不另开 UUID）。启动时扫盘把存量文件补进登记表（幂等）。管理端占用与安装根增删改查仍走根上 `file_manager`，不要把用户附件元数据塞进盘点模块。
+用户上传附件登记（`store` / `backfill`）。命名空间子目录写在 `UPLOAD_DIR`（`articles/`、`avatars/`）。头像裁剪仍走根上 `avatar_store`，落盘与登记走本包（覆盖 `avatars/{member_id}.jpg`，不另开 UUID）。启动时扫盘把存量文件补进登记表（幂等）。
 
 ## 前端源码目录
 
@@ -65,7 +65,7 @@ zhange-stats/
 
 ## 上游数据仓
 
-`backend/app/services/upstream_repos.py` 将 EndfieldData、ArknightsGameData、ArknightsGameResource、Tarkov overlay 与 Tarkov SVG 浅克隆到安装根 `data/repos/`。明日方舟分别管理 `arknights-game-data/` 和 `arknights-game-resource/`。同步锁按仓库隔离，服务端只读登记仓内的相对路径。`data/repos/` 由 Git 忽略且备份排除，仍可在管理端文件管理中浏览和管理。任务位置、周期、超时和失败恢复见[部署文档](deploy.md#上游数据仓)。
+`backend/app/services/upstream_repos.py` 将 EndfieldData、ArknightsGameData、ArknightsGameResource、Tarkov overlay 与 Tarkov SVG 浅克隆到安装根 `data/repos/`。明日方舟分别管理 `arknights-game-data/` 和 `arknights-game-resource/`。同步锁按仓库隔离，服务端只读登记仓内的相对路径。`data/repos/` 由 Git 忽略且备份排除。任务位置、周期、超时和失败恢复见[部署文档](deploy.md#上游数据仓)。
 
 ## 附录：历史搬家对照（已完成）
 
@@ -100,4 +100,4 @@ zhange-stats/
 
 ### 其它域
 
-去掉平台前缀：`mihoyo_client.py` → `mihoyo.client`，`*_attendance` → `attendance`，`*_checkin` → `checkin`，以及 `auth` / `calendar` / `qr` / `boxes`（有则收）。`steam_bind.py` → `steam.bind`，`tarkov_items.py` → `tarkov.items`。Minecraft 去掉 `minecraft_` 前缀；`pelican_client.py` → `minecraft.pelican`。
+去掉平台前缀：`mihoyo_client.py` → `mihoyo.client`，`*_attendance` → `attendance`，`*_checkin` → `checkin`，以及 `auth` / `calendar` / `qr` / `boxes`（有则收）。`steam_bind.py` → `steam.bind`，`tarkov_items.py` → `tarkov.items`（Minecraft 模块已于后续版本移除）。

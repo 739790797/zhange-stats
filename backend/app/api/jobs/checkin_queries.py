@@ -23,7 +23,7 @@ from app.api.jobs.schemas import (
 )
 from app.core.database import get_db
 from app.core.deps import require_admin
-from app.core.timeutil import BEIJING
+from app.core.timeutil import to_naive
 from app.models.checkin_role_pref import CheckinRolePref
 from app.models.member import Member
 from app.models.user import User
@@ -520,7 +520,7 @@ def query_checkin_logs(
                 merged.append((p, row))
         merged.sort(
             key=lambda pair: (
-                pair[1].checked_at or datetime.min.replace(tzinfo=BEIJING),
+                to_naive(pair[1].checked_at) if pair[1].checked_at is not None else datetime.min,
                 pair[1].id,
             ),
             reverse=True,

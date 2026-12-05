@@ -106,3 +106,61 @@ def test_inn_endpoints_are_in_openapi_and_do_not_require_skland_binding(monkeypa
     assert schema["paths"]["/api/skland/endfield/inn/query"]["post"]["responses"]["200"]["content"]["application/json"][
         "schema"
     ]["$ref"].endswith("InnQueryOut")
+
+
+def test_inn_query_enforces_input_bounds_no_echo_and_rate_limit(monkeypatch) -> None:
+    from app.core.rate_limit import platform_limiter
+    from app.services.skland.endfield_inn.load import InnInvalidInput
+
+    platform_limiter.reset()
+    client = _client(monkeypatch)
+
+    # 超过 64 项 topic_stars
+    too_many = {f"topic_{i}": 1 for i in range(65)}
+    res = client.post("/api/skland/endfield/inn/query", json={"level": 1, "topic_stars": too_many})
+    assert res.status_code == 422
+
+    # key 超过 64 字符
+    res = client.post("/api/skland/endfield/inn/query", json={"level": 1, "topic_stars": {"k" * 65: 1}})
+    assert res.status_code == 422
+
+    # 布尔值或越界星级被 schema 拒绝
+    res = client.post("/api/skland/endfield/inn/query", json={"level": 1, "topic_stars": {"t": True}})
+    assert res.status_code == 422
+    res = client.post("/api/skland/endfield/inn/query", json={"level": 1, "topic_stars": {"t": 6}})
+    assert res.status_code == 422
+
+    # 未知主题星级不回显用户输入 key
+    def raise_invalid(**_kwargs):
+        raise InnInvalidInput("包含未知主题星级")
+
+    monkeypatch.setattr(api, "build_inn_query", raise_invalid)
+    res = client.post(
+        "/api/skland/endfield/inn/query",
+        json={"level": 1, "topic_stars": {"evil_probe_key": 2}},
+    )
+    assert res.status_code == 422
+    assert "evil_probe_key" not in res.json()["detail"]
+
+    # IP 限流生效
+    monkeypatch.setattr(
+        api,
+        "build_inn_query",
+        lambda **kwargs: {
+            "level": kwargs["level"],
+            "topic_id": None,
+            "kitchen_count": 1,
+            "chef_slot_count": 1,
+            "jsspsi_bonus_tier": 1,
+            "jsspsi_rare_rate_bonus": 0.03,
+            "dishes": [],
+            "drinks": [],
+            "chef_catalog": [],
+            "recommendations": None,
+        },
+    )
+    platform_limiter.reset()
+    statuses = [client.post("/api/skland/endfield/inn/query", json={"level": 1}).status_code for _ in range(61)]
+    assert statuses[:60] == [200] * 60
+    assert statuses[60] == 429
+    platform_limiter.reset()

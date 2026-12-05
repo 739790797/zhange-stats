@@ -35,7 +35,6 @@ type FormValues = {
   qq_app_id?: string;
   qq_app_key?: string;
   github_token?: string;
-  // Minecraft 页面已停用，面板 / RCON / 公开地址不再出现在表单里。
 };
 
 type SecretKey = "steam_api_key" | "qq_app_key" | "github_token";
@@ -65,10 +64,6 @@ function toPayload(values: FormValues, clearing: ClearFlags): IntegrationsUpdate
     clear_steam_api_key: clearing.steam_api_key,
     clear_qq_app_key: clearing.qq_app_key,
     clear_github_token: clearing.github_token,
-    // 不回写 Minecraft 面板 / RCON / 公开地址，避免保存其它密钥时清空已有值。
-    clear_pelican_client_token: false,
-    clear_pelican_application_token: false,
-    clear_minecraft_rcon_password: false,
   };
 }
 
@@ -245,124 +240,6 @@ export default function IntegrationsSettingsPage() {
             </Col>
           </Row>
         </IntegrationBlock>
-
-        {/* Minecraft 页面已停用：面板、公开地址、RCON。
-      <IntegrationBlock
-        icon={
-          <IntegrationMark>
-            <PlatformIcon name="minecraft" size={22} />
-          </IntegrationMark>
-        }
-        title="Minecraft"
-        status={
-          <Space size={8} wrap>
-            <Tag color={data?.pelican_configured ? "success" : "default"}>
-              {data?.pelican_configured ? "面板已配置" : "面板未配置"}
-            </Tag>
-            <Tag
-              color={data?.pelican_application_token_set ? "success" : "default"}
-            >
-              {data?.pelican_application_token_set
-                ? "管理端已配置"
-                : "管理端未配置"}
-            </Tag>
-            <Tag
-              color={data?.minecraft_public_configured ? "success" : "default"}
-            >
-              {data?.minecraft_public_configured
-                ? "公开地址已配置"
-                : "公开地址未配置"}
-            </Tag>
-            <Tag
-              color={data?.minecraft_rcon_configured ? "success" : "default"}
-            >
-              {data?.minecraft_rcon_configured ? "RCON 已配置" : "RCON 未配置"}
-            </Tag>
-          </Space>
-        }
-      >
-        <Form.Item name="pelican_base_url" label="Panel 地址">
-          <Input placeholder="https://panel.example.com" />
-        </Form.Item>
-        <Form.Item name="pelican_client_token" label="Client API Token">
-          <Input.Password
-            placeholder="账号设置里创建的 Client API key"
-            autoComplete="new-password"
-          />
-        </Form.Item>
-        <Form.Item name="pelican_application_token" label="管理端 API Token">
-          <Input.Password
-            placeholder="管理后台 Application API 里创建的 key"
-            autoComplete="new-password"
-          />
-        </Form.Item>
-        <Form.Item label="Server UUID">
-          <Space.Compact style={{ width: "100%" }}>
-            <Form.Item name="pelican_server_uuid" noStyle>
-              <Input placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
-            </Form.Item>
-            <Button
-              htmlType="button"
-              loading={testPelican.isPending}
-              onClick={() => testPelican.mutate()}
-            >
-              测试面板
-            </Button>
-          </Space.Compact>
-        </Form.Item>
-        <Row gutter={16}>
-          <Col xs={24} sm={16}>
-            <Form.Item name="minecraft_public_host" label="公开地址">
-              <Input placeholder="mc.example.com" />
-            </Form.Item>
-          </Col>
-          <Col xs={24} sm={8}>
-            <Form.Item name="minecraft_public_port" label="端口">
-              <InputNumber min={1} max={65535} style={{ width: "100%" }} />
-            </Form.Item>
-          </Col>
-        </Row>
-        <Row gutter={16}>
-          <Col xs={24} sm={8}>
-            <Form.Item
-              name="minecraft_rcon_host"
-              label="RCON 地址"
-              style={{ marginBottom: 0 }}
-            >
-              <Input placeholder="127.0.0.1" />
-            </Form.Item>
-          </Col>
-          <Col xs={24} sm={4}>
-            <Form.Item
-              name="minecraft_rcon_port"
-              label="端口"
-              style={{ marginBottom: 0 }}
-            >
-              <InputNumber min={1} max={65535} style={{ width: "100%" }} />
-            </Form.Item>
-          </Col>
-          <Col xs={24} sm={12}>
-            <Form.Item label="密码" style={{ marginBottom: 0 }}>
-              <Space.Compact style={{ width: "100%" }}>
-                <Form.Item name="minecraft_rcon_password" noStyle>
-                  <Input.Password
-                    placeholder="rcon.password"
-                    autoComplete="new-password"
-                  />
-                </Form.Item>
-                <Button
-                  htmlType="button"
-                  loading={testRcon.isPending}
-                  onClick={() => testRcon.mutate()}
-                >
-                  测试 RCON
-                </Button>
-              </Space.Compact>
-            </Form.Item>
-          </Col>
-        </Row>
-      </IntegrationBlock>
-      */}
 
         <IntegrationBlock
           icon={

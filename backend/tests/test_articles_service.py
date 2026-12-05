@@ -20,7 +20,7 @@ from app.services.articles.errors import ArticleError
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def _user(db: Session, username: str, *, admin: bool = False) -> User:

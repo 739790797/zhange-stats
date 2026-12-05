@@ -101,11 +101,25 @@ function scheduleFlush() {
   }, FLUSH_MS);
 }
 
+export function sanitizeRumUrl(kind: RumKind, rawUrl: string): string {
+  const text = String(rawUrl || "").trim();
+  if (!text) return "";
+  if (kind === "img") {
+    try {
+      const parsed = new URL(text);
+      return `${parsed.origin}${parsed.pathname}`.slice(0, 512);
+    } catch {
+      return text.split(/[?#]/, 1)[0].slice(0, 512);
+    }
+  }
+  return text.split(/[?#]/, 1)[0].slice(0, 512);
+}
+
 export function enqueueRum(event: RumEvent) {
   if (!enabled || typeof window === "undefined") return;
   if (!Number.isFinite(event.duration_ms)) return;
   const duration = Math.round(Math.min(MAX_DURATION_MS, Math.max(0, event.duration_ms)));
-  const url = String(event.url || "").slice(0, 512);
+  const url = sanitizeRumUrl(event.kind, event.url);
   if (!url) return;
   if (event.kind === "api" && !shouldCollectApiUrl(url)) return;
   buffer.push({
@@ -126,42 +140,58 @@ export function enqueueRum(event: RumEvent) {
   else scheduleFlush();
 }
 
-function postBatch(payload: string) {
-  // 不走 axios client：避免拦截器自测、访客无 CSRF、卸载时要用 keepalive。
+function sendWithBeacon(payload: string): boolean {
   try {
-    void fetch(INGEST_PATH, {
-      method: "POST",
-      credentials: "same-origin",
-      keepalive: true,
-      headers: { "Content-Type": "application/json" },
-      body: payload,
-    }).catch(() => {
-      /* 上报失败不打扰用户 */
-    });
-    return;
-  } catch {
-    /* 隐私模式等 */
-  }
-  try {
-    if (typeof navigator !== "undefined" && navigator.sendBeacon) {
+    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
       const blob = new Blob([payload], { type: "application/json" });
-      navigator.sendBeacon(INGEST_PATH, blob);
+      return navigator.sendBeacon(INGEST_PATH, blob);
     }
   } catch {
     /* 忽略 */
   }
+  return false;
 }
 
-export function flushRum() {
+function postBatch(payload: string, preferBeacon = false) {
+  // 不走 axios client：避免拦截器自测、访客无 CSRF；页面卸载优先 sendBeacon，失败回退 fetch(keepalive)。
+  if (preferBeacon && sendWithBeacon(payload)) {
+    return;
+  }
+  try {
+    if (typeof fetch === "function") {
+      void fetch(INGEST_PATH, {
+        method: "POST",
+        credentials: "same-origin",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+      }).catch(() => {
+        /* 上报失败不打扰用户 */
+      });
+      return;
+    }
+  } catch {
+    /* 隐私模式等 */
+  }
+  if (!preferBeacon) {
+    sendWithBeacon(payload);
+  }
+}
+
+export function flushRum(options?: { preferBeacon?: boolean }) {
   if (timer != null) {
     clearTimeout(timer);
     timer = null;
   }
   if (!buffer.length) return;
+  const preferBeacon = Boolean(options?.preferBeacon);
   const batch = buffer.splice(0, MAX_BATCH);
   const page = typeof location !== "undefined" ? String(location.pathname || "").slice(0, 256) : "";
-  postBatch(JSON.stringify({ page, events: batch }));
-  if (buffer.length) scheduleFlush();
+  postBatch(JSON.stringify({ page, events: batch }), preferBeacon);
+  if (buffer.length) {
+    if (preferBeacon) flushRum({ preferBeacon: true });
+    else scheduleFlush();
+  }
 }
 
 function onResourceEntries(entries: PerformanceEntryList) {
@@ -178,9 +208,11 @@ function onResourceEntries(entries: PerformanceEntryList) {
     ) {
       continue;
     }
+    const cleanUrl = sanitizeRumUrl("img", resource.name);
+    if (!cleanUrl) continue;
     enqueueRum({
       kind: "img",
-      url: resource.name,
+      url: cleanUrl,
       duration_ms: resource.duration,
       transfer_size: resource.transferSize || null,
     });
@@ -188,7 +220,7 @@ function onResourceEntries(entries: PerformanceEntryList) {
 }
 
 function onHidden() {
-  flushRum();
+  flushRum({ preferBeacon: true });
 }
 
 export function startRum() {

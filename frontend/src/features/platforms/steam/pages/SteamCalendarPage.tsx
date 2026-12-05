@@ -63,6 +63,9 @@ export default function SteamCalendarPage() {
     data: timelineRaw,
     isLoading: timelineLoading,
     isFetching: timelineFetching,
+    isError: timelineError,
+    error: timelineErrorObj,
+    refetch: refetchTimeline,
   } = useQuery({
     queryKey: [
       "steam-timeline",
@@ -221,7 +224,22 @@ export default function SteamCalendarPage() {
             onDayStartHourReset={() => setDayStartHour(0)}
           />
 
-          {(granularity === "day" || granularity === "week") && (
+          {timelineError ? (
+            <Alert
+              type="error"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message="加载 Steam 游玩记录失败"
+              description={apiError(timelineErrorObj, "请稍后重试")}
+              action={
+                <Button size="small" onClick={() => void refetchTimeline()}>
+                  重试
+                </Button>
+              }
+            />
+          ) : null}
+
+          {(!timelineError || timelineRaw) && (granularity === "day" || granularity === "week") && (
             <DayTimeline
               rows={timelineData?.timeline ?? []}
               gamesLegend={timelineData?.games_legend ?? []}

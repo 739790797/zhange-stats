@@ -131,7 +131,7 @@ def db():
     GuideRaw.__table__.create(engine)
     ArknightsOperator.__table__.create(engine)
     try:
-        with Session(engine) as session:
+        with Session(engine, autoflush=False) as session:
             yield session
     finally:
         engine.dispose()

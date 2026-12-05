@@ -58,7 +58,7 @@ def _set_qq_profile(
 
     member.qq_openid = value
     member.qq_unionid = (unionid or "").strip() or None
-    member.qq_nickname = strip_markup_chars(nickname).strip() or None
+    member.qq_nickname = strip_markup_chars(nickname).strip()[:64] or None
     member.qq_avatar_url = (avatar_url or "").strip() or None
     return member.qq_nickname
 

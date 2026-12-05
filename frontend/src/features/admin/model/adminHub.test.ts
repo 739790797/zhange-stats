@@ -23,7 +23,7 @@ describe("adminHubByPath", () => {
     expect(adminHubByPath("/settings/runtime-env")).toBeNull();
     expect(adminHubByPath("/settings/system")?.id).toBe("ops");
     expect(adminHubByPath("/settings/logs")?.id).toBe("ops");
-    expect(adminHubByPath("/settings/files")?.id).toBe("ops");
+    expect(adminHubByPath("/settings/files")).toBeNull();
     expect(adminHubByPath("/settings/task-config")?.id).toBe("jobs");
     expect(adminHubByPath("/settings/jobs")?.id).toBe("jobs");
   });
@@ -41,7 +41,7 @@ describe("adminHubByPath", () => {
 describe("adminHubTabPath", () => {
   it("returns the matching tab path", () => {
     expect(adminHubTabPath("/settings/email")).toBe("/settings/email");
-    expect(adminHubTabPath("/settings/files/extra")).toBe("/settings/files");
+    expect(adminHubTabPath("/settings/logs/extra")).toBe("/settings/logs");
   });
 });
 
@@ -69,7 +69,7 @@ describe("adminPageMotionKey", () => {
     expect(adminPageMotionKey("/settings/auth")).toBe("site");
     expect(adminPageMotionKey("/settings/email")).toBe("site");
     expect(adminPageMotionKey("/settings/runtime")).toBe("ops");
-    expect(adminPageMotionKey("/settings/files")).toBe("ops");
+    expect(adminPageMotionKey("/settings/logs")).toBe("ops");
     expect(adminPageMotionKey("/settings/jobs")).toBe("jobs");
     expect(adminPageMotionKey(ADMIN_USERS_PATH)).toBe("users");
   });
@@ -100,7 +100,6 @@ describe("ADMIN_HUBS", () => {
       "用户等待",
       "系统更新",
       "平台日志",
-      "文件管理",
     ]);
   });
 });

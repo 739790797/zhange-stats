@@ -1,6 +1,6 @@
 """Pydantic schemas — domain modules with re-export for `from app.schemas import X`."""
 
-from app.schemas.auth import LoginRequest, TokenResponse, UserOut
+from app.schemas.auth import UserOut
 from app.schemas.arknights_gacha import (
     ArknightsGachaConfirmOut,
     ArknightsGachaConfirmRequest,
@@ -194,8 +194,6 @@ from app.schemas.taygedo import (
 
 __all__ = [
     "OrmModel",
-    "LoginRequest",
-    "TokenResponse",
     "UserOut",
     "ArknightsGachaPreviewRequest",
     "ArknightsGachaConfirmRequest",

@@ -142,10 +142,14 @@ def mihoyo_bind_sms_send(
 @router.post("/bind/sms", response_model=MihoyoStatusOut)
 def mihoyo_bind_sms(
     payload: MihoyoBindSmsRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    ip = client_ip(request)
+    platform_limiter.hit(f"mihoyo-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"mihoyo-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_member_with_sms(db, member, payload.phone, payload.captcha)
     except MihoyoApiError as exc:
@@ -156,10 +160,14 @@ def mihoyo_bind_sms(
 @router.post("/bind/password", response_model=MihoyoBindPasswordResponse)
 def mihoyo_bind_password(
     payload: MihoyoBindPasswordRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    ip = client_ip(request)
+    platform_limiter.hit(f"mihoyo-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"mihoyo-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_member_with_password(
             db,
@@ -185,11 +193,15 @@ def mihoyo_bind_password(
 
 @router.post("/qr/start", response_model=MihoyoQrStartResponse)
 def mihoyo_qr_start(
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
     _ = db
+    ip = client_ip(request)
+    platform_limiter.hit(f"mihoyo-qr-start:ip:{ip}", limit=20, window_sec=300)
+    platform_limiter.hit(f"mihoyo-qr-start:uid:{user.id}", limit=10, window_sec=300)
     try:
         out = start_qr_bind(user_id=user.id, member=member)
     except MihoyoApiError as exc:
@@ -204,6 +216,7 @@ def mihoyo_qr_poll(
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    platform_limiter.hit(f"mihoyo-qr-poll:uid:{user.id}", limit=120, window_sec=300)
     try:
         out = poll_qr_bind(db, user_id=user.id, member=member, scan_id=payload.scan_id)
     except MihoyoApiError as exc:
@@ -341,6 +354,7 @@ def mihoyo_checkin_now(
     db: Session = Depends(get_db),
     member: Member = Depends(require_user_member),
 ):
+    platform_limiter.hit(f"mihoyo-checkin:mid:{member.id}", limit=10, window_sec=300)
     role_keys = role_keys_from_now_body(body)
     try:
         out = run_checkin_for_member(db, member, force=True, role_keys=role_keys)
@@ -383,15 +397,19 @@ def mihoyo_do_exchange(
     db: Session = Depends(get_db),
     member: Member = Depends(require_user_member),
 ):
+    from app.services.checkin.orchestrator import member_lock
+
+    platform_limiter.hit(f"mihoyo-exchange:mid:{member.id}", limit=10, window_sec=300)
     try:
-        out = run_exchange_for_member(
-            db,
-            member,
-            goods_id=payload.goods_id,
-            game_biz=payload.game_biz,
-            region=payload.region,
-            role_uid=payload.role_uid,
-        )
+        with member_lock("mihoyo-exchange", member.id):
+            out = run_exchange_for_member(
+                db,
+                member,
+                goods_id=payload.goods_id,
+                game_biz=payload.game_biz,
+                region=payload.region,
+                role_uid=payload.role_uid,
+            )
     except MihoyoApiError as exc:
         raise_api_error(exc, MihoyoApiError)
     item = out.get("item")

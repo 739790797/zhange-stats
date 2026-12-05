@@ -186,7 +186,8 @@ def confirm_arknights_gacha_import(
 
     role = _role_for_uid(db, user, payload.uid)
     profile = lock_gacha_profile(db, user.id, payload.uid, create=True)
-    assert profile is not None
+    if profile is None:
+        raise HTTPException(status_code=500, detail="无法创建寻访档案")
     profile.role_name = role.role_name
     profile.channel_name = role.channel_name
 
@@ -242,7 +243,8 @@ def request_arknights_gacha_sync(
         raise HTTPException(status_code=400, detail="请先将该明日方舟角色加入本站")
     role = _role_for_uid(db, user, payload.uid)
     profile = lock_gacha_profile(db, user.id, payload.uid, create=True)
-    assert profile is not None
+    if profile is None:
+        raise HTTPException(status_code=500, detail="无法创建寻访档案")
     profile.role_name, profile.channel_name = role.role_name, role.channel_name
     state = load_gacha_sync_state(db, profile)
     last_synced_at = int(ensure(state.last_synced_at).timestamp()) if state.last_synced_at else None

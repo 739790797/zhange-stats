@@ -134,6 +134,7 @@ export function RoleMembershipTreeModal({
   const platformLabel = CHECKIN_PLATFORM_LABELS[platform] || platform;
 
   const onOk = async () => {
+    if (loading || loadError) return;
     const checked = new Set(checkedKeys);
     const payload = roles.map((r) => ({
       game_code: r.game_code,
@@ -163,6 +164,7 @@ export function RoleMembershipTreeModal({
       onCancel={onClose}
       onOk={() => void onOk()}
       okText="确认加入"
+      okButtonProps={{ disabled: loading || Boolean(loadError) }}
       cancelText="稍后设置"
       confirmLoading={saving}
       destroyOnClose

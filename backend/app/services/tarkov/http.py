@@ -46,6 +46,10 @@ def _raise_http_error(
     raise error_cls(msg)
 
 
+# 塔科夫数据下载上限：json.tarkov.dev items ~17MB，maps ~8.6MB；给上游长胖留足余量
+TARKOV_DUMP_MAX_BYTES = 64 * 1024 * 1024
+
+
 def download_response(
     url: str,
     *,
@@ -55,7 +59,7 @@ def download_response(
     timeout: float | int = 120,
     error_cls: type[Exception] = RuntimeError,
     on_bytes: Callable[[int, int | None], None] | None = None,
-    max_bytes: int | None = None,
+    max_bytes: int | None = TARKOV_DUMP_MAX_BYTES,
 ) -> Any:
     req_headers = {"User-Agent": DEFAULT_UA, **(headers or {})}
     if on_bytes is None:
@@ -98,7 +102,7 @@ def download_bytes(
     headers: dict[str, str] | None = None,
     timeout: float | int = 120,
     error_cls: type[Exception] = RuntimeError,
-    max_bytes: int | None = None,
+    max_bytes: int | None = TARKOV_DUMP_MAX_BYTES,
 ) -> bytes:
     return download_response(
         url,
@@ -120,7 +124,7 @@ def download_bytes_with_meta(
     timeout: float | int = 120,
     error_cls: type[Exception] = RuntimeError,
     on_bytes: Callable[[int, int | None], None] | None = None,
-    max_bytes: int | None = None,
+    max_bytes: int | None = TARKOV_DUMP_MAX_BYTES,
 ) -> tuple[bytes, str | None]:
     resp = download_response(
         url,
@@ -133,10 +137,6 @@ def download_bytes_with_meta(
         max_bytes=max_bytes,
     )
     return resp.content, http_last_modified_iso(getattr(resp, "headers", None))
-
-
-# 塔科夫数据下载上限：json.tarkov.dev items ~17MB，maps ~8.6MB；给上游长胖留足余量
-TARKOV_DUMP_MAX_BYTES = 64 * 1024 * 1024
 
 
 def download_dump(

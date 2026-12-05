@@ -286,21 +286,31 @@ export function overlayDailyLiveStatus<T extends DailyTaskInput>(
         today_awards: [],
       };
     }
-    const rows = status.today_results || [];
-    if (!rows.length) return { ...task, cred_broken: false, cred_error: null };
+    const rows = status.today_results;
+    if (!Array.isArray(rows)) return { ...task, cred_broken: false, cred_error: null };
     const row = rows.find(
       (item) =>
         liveRowKey(item.game_code, item.role_uid) === liveRowKey(task.game_code, task.role_uid),
     );
-    if (!row) return { ...task, cred_broken: false, cred_error: null };
+    if (!row) {
+      return {
+        ...task,
+        cred_broken: false,
+        cred_error: null,
+        today_status: null,
+        today_status_label: null,
+        today_awards_text: null,
+        today_awards: [],
+      };
+    }
     return {
       ...task,
       cred_broken: false,
       cred_error: null,
-      today_status: row.status ?? task.today_status,
-      today_status_label: row.status_label ?? task.today_status_label,
-      today_awards_text: row.awards_text ?? task.today_awards_text,
-      today_awards: row.awards ?? task.today_awards,
+      today_status: row.status ?? null,
+      today_status_label: row.status_label ?? null,
+      today_awards_text: row.awards_text ?? null,
+      today_awards: row.awards ?? [],
       channel_name: row.channel_name ?? task.channel_name,
     };
   });

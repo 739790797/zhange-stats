@@ -135,13 +135,18 @@ export function bindArticleHotkeys(options: {
     const action = matchArticleHotkey(event);
     if (!action) return;
     if (options.disabled?.()) {
-      consume(event);
-      if (action === "save") options.onSave();
+      if (action === "save") {
+        consume(event);
+        options.onSave();
+      }
       return;
     }
     if (action === "save") {
       consume(event);
       options.onSave();
+      return;
+    }
+    if (isArticleHotkeyNativeTarget(event.target)) {
       return;
     }
     if (action === "find") {
@@ -158,13 +163,8 @@ export function bindArticleHotkeys(options: {
       consume(event);
       return;
     }
-    if (isArticleHotkeyNativeTarget(event.target)) {
-      consume(event);
-      return;
-    }
     const editor = options.getEditor();
     if (!editor || editor.isDestroyed) {
-      consume(event);
       return;
     }
     consume(event);

@@ -55,12 +55,18 @@ export async function fetchJobFilterMembers() {
   return data;
 }
 
-export async function fetchUserCheckinTasks(params?: {
-  platform?: string | null;
-  member_id?: number | null;
-  page?: number;
-  page_size?: number;
-}) {
-  const { data } = await client.get<UserCheckinTasksPage>("/settings/jobs/user-tasks", { params });
+export async function fetchUserCheckinTasks(
+  params?: {
+    platform?: string | null;
+    member_id?: number | null;
+    page?: number;
+    page_size?: number;
+  },
+  options?: { signal?: AbortSignal },
+) {
+  const { data } = await client.get<UserCheckinTasksPage>("/settings/jobs/user-tasks", {
+    params,
+    signal: options?.signal,
+  });
   return data;
 }

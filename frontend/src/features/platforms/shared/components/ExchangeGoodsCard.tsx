@@ -27,7 +27,8 @@ export function ExchangeGoodsCard({
   buttonColor,
   onClick,
 }: ExchangeGoodsCardProps) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const imgFailed = Boolean(imageUrl && failedUrl === imageUrl);
   const faded = disabled && !loading;
 
   return (
@@ -84,7 +85,7 @@ export function ExchangeGoodsCard({
             style={{ objectFit: "contain" }}
             loading="lazy"
             referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
+            onError={() => setFailedUrl(imageUrl)}
           />
         ) : (
           <div

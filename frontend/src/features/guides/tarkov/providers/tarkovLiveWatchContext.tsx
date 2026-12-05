@@ -118,10 +118,8 @@ import {
   laterBeijingClock,
   nowBeijingStamp,
 } from "@/shared/lib/time";
-import {
-  useTarkovGameMode,
-  type TarkovGameMode,
-} from "@/features/guides/tarkov/model/tarkovGameMode";
+import { type TarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   adoptQuestBoundary,
   adoptServerTaskLedger,
@@ -256,18 +254,25 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
 
   const catalogQuery = useQuery({
     queryKey: ["guides-tarkov-task-list", gameMode],
-    queryFn: () => fetchTarkovTasks({ layout: "all" }),
+    queryFn: ({ signal }) => fetchTarkovTasks({ layout: "all", signal }),
     staleTime: 5 * 60_000,
     enabled: supported && logPerm === "granted",
     retry: 1,
   });
+  const catalogModeRef = useRef(gameMode);
   const catalogItems = catalogQuery.data?.items;
   const queryCatalog = useMemo(
-    () => (catalogItems ? buildQuestLogCatalog(catalogItems) : emptyQuestLogCatalog()),
+    () => (catalogItems ? buildQuestLogCatalog(catalogItems) : null),
     [catalogItems],
   );
-  catalogRef.current = queryCatalog;
-  if (catalogItems) {
+  if (catalogModeRef.current !== gameMode) {
+    // 切换 PVP/PVE 时立刻清掉旧模式目录，避免把上一模式的任务表误当当前模式。
+    catalogModeRef.current = gameMode;
+    catalogRef.current = emptyQuestLogCatalog();
+    catalogItemsRef.current = [];
+  }
+  if (queryCatalog && catalogItems) {
+    catalogRef.current = queryCatalog;
     catalogItemsRef.current = catalogItems;
   }
 
@@ -450,7 +455,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
       queryClient.setQueryData([TASK_DONES_QUERY_KEY, mode], (prev) =>
         prev && typeof prev === "object" ? overlayTaskProgressCache(prev, progressPatch) : prev,
       );
-      if (opts?.put === false) return;
+      if (opts?.put === false || !loggedInRef.current) return;
       void writeTaskProgressLedger(
         {
           done: next.done,
@@ -461,7 +466,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
             : {}),
         },
         base,
-        opts?.replace ? { replace: true } : undefined,
+        { replace: Boolean(opts?.replace), gameMode: mode },
       )
         .then((data) => {
           if (questLedgerEpochNow() !== epoch) return;
@@ -524,6 +529,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
               started: data.started_ids,
               failed: data.failed_ids,
             },
+            { gameMode: mode },
           );
         })
         .catch(() => {
@@ -799,17 +805,24 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
         }
         applySessions(sessionRows);
         const importPlan = planRaidLogImport(endedRaidKeysRef.current, sessionRows);
-        endedRaidKeysRef.current = importPlan.nextKeys;
         if (importPlan.rows.length) {
-          void importTarkovRaidLogs(importPlan.rows)
-            .then(() => {
-              void queryClient.invalidateQueries({
-                queryKey: ["guides-tarkov-raid-logs"],
+          if (loggedInRef.current) {
+            void importTarkovRaidLogs(importPlan.rows)
+              .then(() => {
+                endedRaidKeysRef.current = new Set([
+                  ...endedRaidKeysRef.current,
+                  ...importPlan.nextKeys,
+                ]);
+                void queryClient.invalidateQueries({
+                  queryKey: ["guides-tarkov-raid-logs"],
+                });
+              })
+              .catch(() => {
+                /* 网络失败时保持 endedRaidKeysRef 不前进，待下一轮重试 */
               });
-            })
-            .catch(() => {
-              /* 未登录或网络失败时本机相位仍已更新 */
-            });
+          }
+        } else {
+          endedRaidKeysRef.current = importPlan.nextKeys;
         }
       } catch {
         // 保留上一次任务进度；目录句柄可能已失效，下一轮重新解析。
@@ -836,7 +849,8 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
     shotPromptBusy.current = true;
     setShotBusy(true);
     try {
-      const permission = await requestScreenshotsDirPermission(handle).catch(() => "prompt");
+      const mode = shotPrunePrefRef.current.enabled ? "readwrite" : "read";
+      const permission = await requestScreenshotsDirPermission(handle, mode).catch(() => "prompt");
       const perm = permission === "granted" ? "granted" : "prompt";
       setShotAccess((current) => (current.handle === handle ? { handle, perm } : current));
     } finally {
@@ -1316,15 +1330,22 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
         const importPlan = planRaidLogImportRows(endedRaidKeysRef.current, raidRows, {
           force: true,
         });
-        endedRaidKeysRef.current = importPlan.nextKeys;
         if (importPlan.rows.length) {
-          void importTarkovRaidLogs(importPlan.rows)
-            .then(() => {
-              void queryClient.invalidateQueries({
-                queryKey: ["guides-tarkov-raid-logs"],
-              });
-            })
-            .catch(() => {});
+          if (loggedInRef.current) {
+            void importTarkovRaidLogs(importPlan.rows)
+              .then(() => {
+                endedRaidKeysRef.current = new Set([
+                  ...endedRaidKeysRef.current,
+                  ...importPlan.nextKeys,
+                ]);
+                void queryClient.invalidateQueries({
+                  queryKey: ["guides-tarkov-raid-logs"],
+                });
+              })
+              .catch(() => {});
+          }
+        } else {
+          endedRaidKeysRef.current = importPlan.nextKeys;
         }
         const nextDone = loadTaskDoneIds(mode);
         const nextStarted = loadTaskStartedIds(mode);

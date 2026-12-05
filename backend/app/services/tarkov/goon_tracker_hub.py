@@ -15,11 +15,14 @@ from app.services.tarkov.ws_limits import close_quietly, send_json_timeout
 logger = logging.getLogger(__name__)
 
 CLOSE_SLOW_CONSUMER = 1013
+CLOSE_TOO_MANY = 4429
+MAX_GOON_CLIENTS = 200
 
 
 class GoonTrackerHub:
-    def __init__(self) -> None:
+    def __init__(self, *, max_clients: int = MAX_GOON_CLIENTS) -> None:
         self._clients: set[WebSocket] = set()
+        self._max_clients = max(1, int(max_clients))
         # 轮询线程 publish、事件循环 join/leave 都会碰；临界区里不 await。
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -28,10 +31,13 @@ class GoonTrackerHub:
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
 
-    async def join(self, ws: WebSocket) -> None:
+    async def join(self, ws: WebSocket) -> bool:
         self.bind_loop(asyncio.get_running_loop())
         with self._lock:
+            if ws not in self._clients and len(self._clients) >= self._max_clients:
+                return False
             self._clients.add(ws)
+            return True
 
     async def leave(self, ws: WebSocket) -> None:
         with self._lock:

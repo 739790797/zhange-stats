@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   TARKOV_GAME_MODE_STORAGE_KEY,
-  TarkovGameModeContext,
   applyRuntimeMode,
   getTarkovGameMode,
   loadTarkovGameMode,
   persistTarkovGameMode,
   type TarkovGameMode,
 } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { TarkovGameModeContext } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 
 export function TarkovGameModeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<TarkovGameMode>(() => getTarkovGameMode());

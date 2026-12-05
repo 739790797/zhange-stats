@@ -107,10 +107,14 @@ def taygedo_status(
 @router.post("/bind/password", response_model=TaygedoStatusOut)
 def taygedo_bind_password(
     payload: TaygedoBindPasswordRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    ip = client_ip(request)
+    platform_limiter.hit(f"taygedo-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"taygedo-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_with_password(db, member, payload.phone, payload.password)
     except TaygedoApiError as exc:
@@ -141,10 +145,14 @@ def taygedo_bind_sms_send(
 @router.post("/bind/sms", response_model=TaygedoStatusOut)
 def taygedo_bind_sms(
     payload: TaygedoBindSmsRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    ip = client_ip(request)
+    platform_limiter.hit(f"taygedo-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"taygedo-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_with_sms(db, member, payload.phone, payload.captcha, payload.device_id)
     except TaygedoApiError as exc:
@@ -155,10 +163,14 @@ def taygedo_bind_sms(
 @router.post("/bind/json", response_model=TaygedoStatusOut)
 def taygedo_bind_json(
     payload: TaygedoBindJsonRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     member: Member = Depends(require_user_member),
 ):
+    ip = client_ip(request)
+    platform_limiter.hit(f"taygedo-bind:ip:{ip}", limit=20, window_sec=600)
+    platform_limiter.hit(f"taygedo-bind:uid:{user.id}", limit=10, window_sec=600)
     try:
         bind_with_credentials_json(db, member, payload.credentials_json)
     except TaygedoApiError as exc:
@@ -287,6 +299,7 @@ def taygedo_checkin_now(
     db: Session = Depends(get_db),
     member: Member = Depends(require_user_member),
 ):
+    platform_limiter.hit(f"taygedo-checkin:mid:{member.id}", limit=10, window_sec=300)
     role_keys = role_keys_from_now_body(body)
     try:
         out = run_checkin_for_member(db, member, force=True, role_keys=role_keys)
@@ -333,14 +346,18 @@ def taygedo_do_exchange(
     db: Session = Depends(get_db),
     member: Member = Depends(require_user_member),
 ):
+    from app.services.checkin.orchestrator import member_lock
+
+    platform_limiter.hit(f"taygedo-exchange:mid:{member.id}", limit=10, window_sec=300)
     try:
-        out = run_exchange_for_member(
-            db,
-            member,
-            goods_id=payload.goods_id,
-            game_id=payload.game_id,
-            role_id=payload.role_id,
-        )
+        with member_lock("taygedo-exchange", member.id):
+            out = run_exchange_for_member(
+                db,
+                member,
+                goods_id=payload.goods_id,
+                game_id=payload.game_id,
+                role_id=payload.role_id,
+            )
     except TaygedoApiError as exc:
         raise_api_error(exc, TaygedoApiError)
     item = out.get("item")

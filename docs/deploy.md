@@ -17,7 +17,7 @@
 
 同步逐仓记录提交号或错误。下载失败时保留原工作树。已开始的检出发生错误时，同步任务尝试恢复上次提交，恢复阶段最多 5 分钟。新安装可手动运行对应任务完成首次同步。网络或 Git 恢复后，可等待下一次调度或手动重试。
 
-`data/repos/` 由 Git 忽略且不进备份，恢复安装后等待同步任务重新克隆。管理端文件管理仍可常规浏览和管理该目录。overlay 固定从本地 `tarkov-data-overlay/dist/overlay.json` 读取。
+`data/repos/` 由 Git 忽略且不进备份，恢复安装后等待同步任务重新克隆。overlay 固定从本地 `tarkov-data-overlay/dist/overlay.json` 读取。
 
 ## Linux LXC（推荐）
 
@@ -46,14 +46,14 @@ sudo bash scripts/linux/run.sh       # 向导未完成时会打印安装令牌
 
 进程级变量写在 `config/systemd.env`，每行一个 `KEY=VALUE`。单元用 `EnvironmentFile=-` 读取，文件不存在也照常启动，同名时覆盖单元里的默认值。改完执行 `sudo bash scripts/linux/restart.sh` 生效。
 
-| 变量                  | 单元默认     | 说明                                                                                                                  |
-| --------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `APP_ENV`             | `production` | 见上                                                                                                                  |
-| `UVICORN_HOST`        | `0.0.0.0`    | 只经本机反代访问时改成 `127.0.0.1`                                                                                    |
-| `UVICORN_PORT`        | `8000`       | 监听端口                                                                                                              |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1`  | uvicorn `--proxy-headers` 只采信这些地址发来的 `X-Forwarded-For` / `X-Forwarded-Proto`。反代在另一台机器上时写它的 IP |
+| 变量                  | 单元默认     | 说明                                                                                                                             |
+| --------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_ENV`             | `production` | 见上                                                                                                                             |
+| `UVICORN_HOST`        | `127.0.0.1`  | 默认仅本机回环监听（供本机反代转发）；反代在另一台机器上或需局域网直连时在 `config/systemd.env` 改成 `0.0.0.0`（或内网绑定地址） |
+| `UVICORN_PORT`        | `8000`       | 监听端口                                                                                                                         |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1`  | uvicorn `--proxy-headers` 只采信这些地址发来的 `X-Forwarded-For` / `X-Forwarded-Proto`。反代在另一台机器上时写它的 IP            |
 
-单元另带 `--ws-max-size 4194304`（WebSocket 帧上限 4 MiB）、`NoNewPrivileges=yes`、`UMask=0027`（新文件只给属主和同组读）、`LimitNOFILE=65536`。存量安装要用上新单元，跑一次 `sudo bash scripts/linux/install.sh` 或 `update.sh`。管理端一键更新改不到 `/etc` 下的单元。
+单元另带 `--ws-max-size 4194304`（WebSocket 帧上限 4 MiB）、`NoNewPrivileges=yes`、`PrivateTmp=yes`、`ProtectSystem=strict`、`ReadWritePaths=__REPO_ROOT__`、`ProtectKernelTunables=yes`、`ProtectKernelModules=yes`、`ProtectControlGroups=yes`、`LockPersonality=yes`、`RestrictSUIDSGID=yes`、`CapabilityBoundingSet=`、`UMask=0027`（新文件只给属主和同组读）、`LimitNOFILE=65536`。若将 `DATA_DIR`、`UPLOAD_DIR`、`STATIC_DIR` 或 SQLite 文件放在安装树 `__REPO_ROOT__` 之外，需通过 systemd drop-in 额外追加 `ReadWritePaths`。存量安装要用上新单元，跑一次 `sudo bash scripts/linux/install.sh` 或 `update.sh`。管理端一键更新改不到 `/etc` 下的单元。
 
 ## Windows 本机部署
 
@@ -72,11 +72,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\win\run.ps1
 
 生产日常可用管理端「系统更新」（仅管理员；默认 `APP_ENV=production`，可用 `ALLOW_IN_APP_UPDATE` 覆盖）。主机脚本与管理端走**同一套** GitHub Release：
 
-1. 下载源码包 `zhange-stats-<VERSION>-source.tar.gz` 与预构建 `static`，逐个校验 sha256：以 Release 资产自带的 digest 为准，并与 `SHA256SUMS` 交叉核对；两者不一致或都没有就中止。没有源码包的旧 Release 回退 GitHub zipball，这一份无法校验，日志会写明。对端掐流会自动重试并尝试续传。默认目标是版本号最高的正式 Release（不含草稿与预发布），资产按完整文件名匹配。
+1. 下载源码包 `zhange-stats-<VERSION>-source.tar.gz` 与预构建 `static`，逐个校验 sha256：以 Release 资产自带的 digest 为准，并与 `SHA256SUMS` 交叉核对；两者不一致、缺失校验值或缺少源码包资产就中止（不再静默回退未校验的 GitHub zipball）。对端掐流会自动重试并尝试续传。默认目标是版本号最高的正式 Release（不含草稿与预发布），资产按完整文件名匹配。
 2. 解压到 `data/runtime/update-tmp`，static 先解到 `static.new`。`requirements.txt` / `constraints.txt` 与上次安装不同（对照 `backend/.venv/.zhange-req.stamp`）才 pip；pip 失败时代码不动，当前版本继续运行。
 3. 先给当前白名单代码做快照，再整棵替换（**增 / 改 / 删** `backend/app`、`alembic`、`scripts` 等）；`frontend/` 按文件同步（保留 `node_modules` / `dist`）；不碰 `config/` / `data/` / `.venv`（存量 `.env` 也不覆盖）。落盘后以及随后启动会清根 `config.example/`、`deploy/`、空壳旧目录、未使用的 TexTeller ONNX；**不会**删根 `.env` 或可能不同的旧 `.secret_key`
 4. **先跑 Alembic 迁移**；落盘或迁移失败都从快照回滚代码、**不重启**（避免迁移挂死 → 502），`static/` 也不动
-5. 迁移成功后把 `static.new` 换成 `static/`（旧版留在 `static.prev`），写入 pip 戳。管理端 **`os.execv` 同 PID 换码**；主机 `update`（root）会把 `scripts/linux/zhange-stats.service` 写进 `/etc` 再 `restart`（有 systemd 则 `systemctl`，否则 6130/6131）。管理端更新碰不到 `/etc`，0.5.1 升上来后请另跑一次 `install.sh` 刷新单元
+5. 迁移成功后把 `static.new` 换成 `static/`（旧版留在 `static.prev`），写入 pip 戳。管理端 **`os.execv` 同 PID 换码**；主机 `update`（root）会把 `scripts/linux/zhange-stats.service` 写进 `/etc` 再 `restart`（有 systemd 则 `systemctl`，否则 6130/6131）。管理端更新碰不到 `/etc`，跨版本升级（尤其是 0.5.x 升到 0.6.0 引入 `UVICORN_HOST=127.0.0.1` 与 systemd 沙盒加固）后请按需核对 `config/systemd.env` 并另跑一次 `sudo bash scripts/linux/install.sh` 刷新单元
 
 ```bash
 sudo bash scripts/linux/update.sh              # 升到最新 Release
@@ -188,18 +188,6 @@ location /assets/ {
     add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https://static.geetest.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' ws: wss: https:; font-src 'self'; frame-src 'self' https://static.geetest.com https://gcaptcha4.geetest.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; report-uri /api/csp-report" always;
 }
 
-# 文件管理上传（≤256MB）与 Minecraft 文件上传（≤64MB）；应用按路由再限一次
-location ~ ^/api/(settings/files|guides/minecraft/files)/upload$ {
-    client_max_body_size 260m;
-    proxy_request_buffering off;
-    proxy_pass http://127.0.0.1:8000;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_read_timeout 360s;
-    proxy_send_timeout 360s;
-}
-
 location / {
     # 应用默认请求体上限 8MB，最大的是酒馆附件 10MB；nginx 默认 1m 会把头像、配图、公式截图挡在外面
     client_max_body_size 16m;
@@ -221,7 +209,7 @@ location / {
 }
 ```
 
-`/assets/` 的 `alias` 要 nginx 进程能读到安装树：`install.sh` 把安装根设为 `750`（属 `zhange`），单元 `UMask=0027`，nginx 的 `www-data` 默认进不去，会返回 403。二选一：`sudo usermod -aG zhange www-data` 后重启 nginx；或者删掉这个 `location`，让应用出 `/assets`（应用同样带 immutable 头）。反代与 uvicorn 不在同一台机器时，把反代 IP 写进 `config/systemd.env` 的 `FORWARDED_ALLOW_IPS`，否则 `X-Forwarded-Proto` / `X-Forwarded-For` 不被采信。
+`/assets/` 的 `alias` 要 nginx 进程能读到安装树：`install.sh` 把安装根设为 `750`（属 `zhange`），单元 `UMask=0027`，nginx 的 `www-data` 默认进不去，会返回 403。二选一：`sudo usermod -aG zhange www-data` 后重启 nginx；或者删掉这个 `location`，让应用出 `/assets`（应用同样带 immutable 头）。反代与 uvicorn 不在同一台机器时，需在 `config/systemd.env` 同时配置 `UVICORN_HOST=0.0.0.0`（或内网监听地址，因单元默认只绑 `127.0.0.1`）以及反代 IP 到 `FORWARDED_ALLOW_IPS`，否则外部反代连不上或 `X-Forwarded-Proto` / `X-Forwarded-For` 不被采信。
 
 应用进程也会发同一套头与 `X-Request-ID`（无反代时仍可用）。把 `CSP_ENFORCE=true` 后，应用改发 `Content-Security-Policy`；nginx 把上面的 `Report-Only` 换成 enforce 名。观察 `zhange.csp` 日志无误杀联机 WS / 地图 / KaTeX / 极验后再 enforce。策略须放行 `static.geetest.com` 脚本与 iframe，以及 `worker-src 'self' blob:`（地图等仍可能用 Worker）。
 
@@ -231,8 +219,9 @@ location / {
 
 备份与恢复的实际工作由 `scripts/common/backup_util.py` 完成（只用标准库，系统 Python 即可，不再依赖 `tar` 命令）。归档权限 `0600`，备份目录 `0700`。
 
-- 备份：`sudo ./scripts/linux/backup.sh`（读 `config/database.json` 或环境变量 `DATABASE_URL`，默认写到本安装树 `data/backups/zhange-时间戳.tar.gz`，保留 14 天）。可用 `ZHANGE_BACKUP_DIR`、`ZHANGE_BACKUP_KEEP_DAYS` 覆盖。Windows：`scripts\win\backup.ps1`。
-- 恢复：`sudo ZHANGE_RESTORE_CONFIRM=YES ZHANGE_RESTORE_ARCHIVE=/opt/zhange-stats/data/backups/zhange-时间戳.tar.gz ./scripts/linux/restore.sh`。顺序：安全解包（拒绝绝对路径、`..` 与越界链接）→ 对照 `manifest.json` 核对版本 → 停应用 → 导库 → 换 `config/` 与 `data/` → 以 root 跑时把属主修回 `zhange` → 启动。导库失败时 `config/` 与 `data/` 不动、应用保持停止，处理后重跑。Windows 同样设置这两个环境变量后执行 `scripts\win\restore.ps1`。
+- 备份：`sudo ./scripts/linux/backup.sh`（读 `config/database.json` 或环境变量 `DATABASE_URL`，默认写到本安装树 `data/backups/zhange-时间戳.tar.gz`，保留 14 天；以 root 运行时会自动切到 `zhange` 服务用户执行备份，避免 SQLite 产生 root 属主 `-wal`/`-shm`）。可用 `ZHANGE_BACKUP_DIR`、`ZHANGE_BACKUP_KEEP_DAYS` 覆盖。Windows：`scripts\win\backup.ps1`。
+- 恢复：`sudo ZHANGE_RESTORE_CONFIRM=YES ZHANGE_RESTORE_ARCHIVE=/opt/zhange-stats/data/backups/zhange-时间戳.tar.gz ./scripts/linux/restore.sh`。顺序：安全解包（拒绝绝对路径、`..` 与越界链接）→ 对照 `manifest.json` 核对版本 → 停应用 → 导库 → 暂存替换 `config/` 与 `data/`（中途失败自动回滚）→ 以 root 跑时把属主修回 `zhange` → 启动。导库失败时 `config/` 与 `data/` 不动、应用保持停止，处理后重跑。Windows 同样设置这两个环境变量后执行 `scripts\win\restore.ps1`。
+- 跨机与演练安全护栏：恢复默认优先使用外部 `DATABASE_URL` 或目标机现有的 `config/database.json`，且不会用归档内的 `config/database.json` 覆写目标机连接配置；当目标机尚未配置数据库、回退读取归档内指向**远端主机**的 `database.json` 时，会默认拒绝静默导库以防误覆写线上库（确需写回原远端库时显式设置 `ZHANGE_RESTORE_ALLOW_REMOTE_ARCHIVE_DB=YES`；确需用归档内数据库配置覆写本机时设 `ZHANGE_RESTORE_USE_ARCHIVE_DB_CONFIG=1`）。跨版本回滚需先清目标库残留新表可设 `ZHANGE_RESTORE_CLEAN_DB=1`；演练仅恢复不自动拉起服务可设 `ZHANGE_RESTORE_NO_START=1`。
 - 版本核对只告警、不拦：备份的 `VERSION` 与当前代码不同会提示；库的迁移版本在当前代码里找不到（备份比代码新）时，恢复后应用起不来，应先 `update` 到备份时的版本或更新的版本；库比代码旧则启动时自动迁移。没有 `manifest.json` 的旧备份跳过核对。
 - systemd timer 示例（每日 03:15）：
 
@@ -240,6 +229,7 @@ location / {
 # /etc/systemd/system/zhange-backup.service
 [Service]
 Type=oneshot
+User=zhange
 ExecStart=/opt/zhange-stats/scripts/linux/backup.sh
 
 # /etc/systemd/system/zhange-backup.timer
@@ -250,10 +240,6 @@ Persistent=true
 WantedBy=timers.target
 ```
 
-演练：在非生产或停机窗口 restore 到临时库，确认能登录；把成功日期记在运维笔记即可，不必把备份文件提交进仓库。
+演练：在非生产机预先配置临时库（`config/database.json` 或 `DATABASE_URL`，可配合 `ZHANGE_RESTORE_NO_START=1`）执行 restore，核对配置与数据后启动并确认能登录；把成功日期记在运维笔记即可，不必把备份文件提交进仓库。
 
 请求排障：响应头 `X-Request-ID` 与 journal / 平台日志同一编号。前端白屏会 `POST /api/client-errors`（需登录，限流），写入运行时日志。用户等待时间看管理端「用户等待」（`POST /api/client-rum`）。何时该打 logger 见 [`logging.md`](logging.md)。
-
-## Minecraft / Pelican
-
-圈子只有 Pelican 里那一台服。战鸽不另开 Java。在管理端「集成密钥」填 Panel 根地址、Client API Token（需 files + power）、Server UUID，以及 RCON 地址/端口/密码（服内自行 `enable-rcon`，不要对公网开放）。首次把 Egg 启动改成 `bash zhange/boot.sh <原来的 java 命令>`（示例见页面提示）。写操作走 Pelican Client API，与网页同一入口；在线人数是对公开端口的 status ping，TPS/MSPT 走 RCON。模组版本钉死，不会每次开服拉 latest。

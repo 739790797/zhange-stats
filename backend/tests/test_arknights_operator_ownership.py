@@ -41,7 +41,7 @@ def db():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     try:
-        with Session(engine) as session:
+        with Session(engine, autoflush=False) as session:
             yield session
     finally:
         engine.dispose()

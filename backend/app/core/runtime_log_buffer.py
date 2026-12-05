@@ -83,11 +83,9 @@ class RuntimeLogBuffer(logging.Handler):
 
 
 def get_runtime_log_buffer() -> RuntimeLogBuffer:
-    global _BUFFER
-    if _BUFFER is None:
-        install_runtime_log_buffer()
-    assert _BUFFER is not None
-    return _BUFFER
+    if _BUFFER is not None:
+        return _BUFFER
+    return install_runtime_log_buffer()
 
 
 def install_runtime_log_buffer(capacity: int | None = None) -> RuntimeLogBuffer:

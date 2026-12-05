@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import io
 import logging
 
 log = logging.getLogger("zhange.guide_raw")
@@ -14,6 +15,8 @@ log = logging.getLogger("zhange.guide_raw")
 GZIP_PREFIX = "gz1:"
 GZIP_MIN_BYTES = 4 * 1024 * 1024
 PACKET_BUDGET = 12 * 1024 * 1024
+MAX_UNPACKED_BYTES = 64 * 1024 * 1024
+_UNPACK_CHUNK_BYTES = 64 * 1024
 
 
 class RawTooLarge(Exception):
@@ -45,12 +48,24 @@ def pack_raw_text(
     return packed
 
 
-def unpack_raw_text(stored: str) -> str:
+def unpack_raw_text(stored: str, *, max_bytes: int = MAX_UNPACKED_BYTES) -> str:
     if not stored.startswith(GZIP_PREFIX):
         return stored
+    if max_bytes <= 0:
+        raise ValueError("invalid max_bytes")
     try:
         blob = base64.b64decode(stored[len(GZIP_PREFIX) :], validate=True)
-        return gzip.decompress(blob).decode("utf-8")
+        out = bytearray()
+        with gzip.GzipFile(fileobj=io.BytesIO(blob), mode="rb") as reader:
+            while True:
+                remaining = max_bytes - len(out)
+                chunk = reader.read(min(_UNPACK_CHUNK_BYTES, remaining + 1))
+                if not chunk:
+                    break
+                if len(out) + len(chunk) > max_bytes:
+                    raise ValueError(f"gz1 raw exceeds max unpacked size ({max_bytes} bytes)")
+                out.extend(chunk)
+        return out.decode("utf-8")
     except (OSError, ValueError, EOFError, UnicodeDecodeError) as exc:
         raise ValueError("invalid gz1 raw") from exc
 

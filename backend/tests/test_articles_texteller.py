@@ -55,7 +55,9 @@ def test_sync_skips_when_current(tmp_path: Path) -> None:
     dest.mkdir()
     (dest / "REVISION").write_text("same", encoding="utf-8")
     (dest / "config.json").write_text("{}", encoding="utf-8")
+    (dest / "tokenizer.json").write_text("{}", encoding="utf-8")
     (dest / "encoder_model.onnx").write_bytes(b"x")
+    (dest / "decoder_model.onnx").write_bytes(b"y")
 
     def fetch() -> str:
         return "same"
@@ -204,7 +206,9 @@ def test_sync_emits_skip_progress(tmp_path: Path) -> None:
     dest.mkdir()
     (dest / "REVISION").write_text("same", encoding="utf-8")
     (dest / "config.json").write_text("{}", encoding="utf-8")
+    (dest / "tokenizer.json").write_text("{}", encoding="utf-8")
     (dest / "encoder_model.onnx").write_bytes(b"x")
+    (dest / "decoder_model.onnx").write_bytes(b"y")
     notes: list[str] = []
 
     def progress(message: str, stats: dict) -> None:
@@ -251,6 +255,11 @@ def test_models_ready_needs_revision_and_weights(tmp_path: Path) -> None:
     (dest / "config.json").write_text("{}", encoding="utf-8")
     assert texteller_svc.models_ready(dest) is False
     (dest / "encoder_model.onnx").write_bytes(b"x")
+    # 缺少 decoder_model.onnx 与 tokenizer.json 仍未就绪
+    assert texteller_svc.models_ready(dest) is False
+    (dest / "decoder_model.onnx").write_bytes(b"y")
+    assert texteller_svc.models_ready(dest) is False
+    (dest / "tokenizer.json").write_text("{}", encoding="utf-8")
     assert texteller_svc.models_ready(dest) is True
 
 

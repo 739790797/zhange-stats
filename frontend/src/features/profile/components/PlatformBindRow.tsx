@@ -10,6 +10,8 @@ type PlatformBindRowProps = {
   bound: boolean;
   /** 已绑定时凭证是否可用；false = 失效 */
   credentialOk?: boolean | null;
+  /** 已绑定时探测接口本身失败（网络/5xx） */
+  probeError?: boolean;
   errMsg: string | null;
   borderTop?: boolean;
   unbindConfirmTitle: string;
@@ -25,6 +27,7 @@ export function PlatformBindRow({
   icon,
   bound,
   credentialOk,
+  probeError = false,
   errMsg,
   borderTop = false,
   unbindConfirmTitle,
@@ -51,6 +54,7 @@ export function PlatformBindRow({
           name={name}
           bound={bound}
           credentialOk={credentialOk}
+          probeError={probeError}
           leading={<PlatformIcon name={icon} size={BIND_ROW_ICON_SIZE} />}
         />
       </div>

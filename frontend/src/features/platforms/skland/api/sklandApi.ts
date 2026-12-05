@@ -2,12 +2,7 @@ import { client } from "../../../../shared/api/http";
 import type { components } from "../../../../shared/api/generated/schema";
 import type {
   ArknightsAttendanceCalendar,
-  ArknightsBoxCompare,
-  ArknightsCompareCandidate,
-  EndfieldBox,
-  EndfieldBoxCompare,
   EndfieldAttendanceCalendar,
-  EndfieldCompareCandidate,
   GameScheduleCalendar,
   SklandCheckinResponse,
   SklandQrPoll,
@@ -53,44 +48,6 @@ export async function fetchArknightsOperatorOwnership(uid?: string, signal?: Abo
   return data;
 }
 
-export async function fetchEndfieldBox(uid?: string, force = false) {
-  const { data } = await client.get<EndfieldBox>("/skland/endfield/box", {
-    params: {
-      ...(uid ? { uid } : {}),
-      force,
-    },
-    timeout: 60000,
-  });
-  return data;
-}
-
-export async function fetchEndfieldCompareCandidates() {
-  const { data } = await client.get<EndfieldCompareCandidate[]>(
-    "/skland/endfield/box/compare-candidates",
-  );
-  return data;
-}
-
-export async function fetchEndfieldBoxCompare(
-  memberIds: number[],
-  roleUids?: Record<number, string>,
-) {
-  const roleUidParam =
-    roleUids &&
-    Object.entries(roleUids)
-      .filter(([, uid]) => Boolean(uid))
-      .map(([memberId, uid]) => `${memberId}:${uid}`)
-      .join(",");
-  const { data } = await client.get<EndfieldBoxCompare>("/skland/endfield/box/compare", {
-    params: {
-      member_ids: memberIds.join(","),
-      ...(roleUidParam ? { role_uids: roleUidParam } : {}),
-    },
-    timeout: 120000,
-  });
-  return data;
-}
-
 export async function fetchEndfieldAttendanceCalendar(uid?: string, force = false) {
   const { data } = await client.get<EndfieldAttendanceCalendar>(
     "/skland/endfield/attendance-calendar",
@@ -102,33 +59,6 @@ export async function fetchEndfieldAttendanceCalendar(uid?: string, force = fals
       timeout: 60000,
     },
   );
-  return data;
-}
-
-export async function fetchArknightsCompareCandidates() {
-  const { data } = await client.get<ArknightsCompareCandidate[]>(
-    "/skland/arknights/box/compare-candidates",
-  );
-  return data;
-}
-
-export async function fetchArknightsBoxCompare(
-  memberIds: number[],
-  roleUids?: Record<number, string>,
-) {
-  const roleUidParam =
-    roleUids &&
-    Object.entries(roleUids)
-      .filter(([, uid]) => Boolean(uid))
-      .map(([memberId, uid]) => `${memberId}:${uid}`)
-      .join(",");
-  const { data } = await client.get<ArknightsBoxCompare>("/skland/arknights/box/compare", {
-    params: {
-      member_ids: memberIds.join(","),
-      ...(roleUidParam ? { role_uids: roleUidParam } : {}),
-    },
-    timeout: 120000,
-  });
   return data;
 }
 

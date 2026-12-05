@@ -18,7 +18,7 @@ from app.services.tarkov.game_mode import game_mode_scope
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def _user(db: Session) -> User:

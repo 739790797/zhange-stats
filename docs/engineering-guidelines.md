@@ -4,15 +4,15 @@
 
 ## 权威主题文档
 
-| 主题                                       | 权威来源                                                                                                                                    |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 数据库模型、迁移与表结构                   | [`database.md`](database.md)、[`backend/alembic/README.md`](../backend/alembic/README.md)                                                   |
-| 安全、鉴权、文件管理、上传、跨源与房间权限 | [`security.md`](security.md)                                                                                                                |
-| Python 运行日志                            | [`logging.md`](logging.md)                                                                                                                  |
-| 代码分包与运行时目录                       | [`directory-layout.md`](directory-layout.md)、[`frontend-architecture.md`](frontend-architecture.md)、[`data/README.md`](../data/README.md) |
-| 前端路由权限                               | [`frontend/README.md`](../frontend/README.md)                                                                                               |
-| 开发环境与 CI 质量门                       | [`develop.md`](develop.md)                                                                                                                  |
-| 安装、运行、配置和发版                     | [`deploy.md`](deploy.md)                                                                                                                    |
+| 主题                             | 权威来源                                                                                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| 数据库模型、迁移与表结构         | [`database.md`](database.md)、[`backend/alembic/README.md`](../backend/alembic/README.md)                                                   |
+| 安全、鉴权、上传、跨源与房间权限 | [`security.md`](security.md)                                                                                                                |
+| Python 运行日志                  | [`logging.md`](logging.md)                                                                                                                  |
+| 代码分包与运行时目录             | [`directory-layout.md`](directory-layout.md)、[`frontend-architecture.md`](frontend-architecture.md)、[`data/README.md`](../data/README.md) |
+| 前端路由权限                     | [`frontend/README.md`](../frontend/README.md)                                                                                               |
+| 开发环境与 CI 质量门             | [`develop.md`](develop.md)                                                                                                                  |
+| 安装、运行、配置和发版           | [`deploy.md`](deploy.md)                                                                                                                    |
 
 修改行为时先确认权威文档与实际代码一致；项目事实变化时，在同一改动里更新权威文档，不在多个位置复制容易漂移的长规范。
 
@@ -24,7 +24,7 @@
 - Adapter 的缓存补查、短时 cred/session 缓存、鉴权失败重试、`STATUS_UNKNOWN` 等能力按需留在具体 Adapter/平台服务层；不要为了单个平台把可选 hook 提升成所有平台都必须实现的全局流程。
 - 复用 `app.core.timeutil` 的北京墙钟、`app.core.http_client.http_request` 的进程级 HTTP client、`crypto_secret` 的 Fernet 能力，以及既有路径/缓存/文件安全帮助函数；不要每次请求新建独立 HTTP client 或以当前工作目录猜运行时路径。
 - 安装根配置的权威来源是 `config/*.json`；运行时数据、上传、缓存和临时目录遵守 [`develop.md`](develop.md) 与 [`data/README.md`](../data/README.md)。改 `scripts/config.example/` 字段时递增该文件 `_version`，并验证配置同步。
-- 扫码/短时 KV/限流等使用项目共享存储能力；多实例必须共享 Redis；目前产品按单 `app` 副本设计。用户附件使用 `services/user_files/`，管理端文件管理遵循 [`security.md`](security.md)。
+- 扫码/短时 KV/限流等使用项目共享存储能力；多实例必须共享 Redis；目前产品按单 `app` 副本设计。用户附件使用 `services/user_files/`，上传安全遵循 [`security.md`](security.md)。
 - 数据库结构变更必须加 Alembic migration 并同步 `docs/database.md`；新 migration 需兼容 SQLite 与 MySQL/MariaDB。不要在启动时绕过迁移改表。DDL 方言、`sa.JSON()`、`LongText` 等细节以 [`backend/alembic/README.md`](../backend/alembic/README.md) 为准。
 - 后端契约变化后，在 `frontend/` 执行 `npm run export:openapi && npm run gen:api`，检查并提交 `frontend/src/shared/api/generated/` 文件。不能只改手写前端类型冒充契约。
 
@@ -47,7 +47,7 @@
 - 主要 CTA 使用 `type="primary"`，一个操作区保持一致尺寸；次要/取消/刷新用默认按钮，表格行/工具条用小号 link 或默认按钮，图标按钮用小号 text；破坏性操作须 `danger` 并二次确认。不要显式写默认 `size="middle"`、同一操作区混用 large/small，或用业务页原生 `<button>` 冒充主操作。
 - 主内容区维持键盘可达的跳转链接、明确 `main`/导航标签和换页后的焦点行为；标题与页面切换使用项目现有文档标题、回顶和错误边界能力。新增焦点交互不可只支持鼠标。
 - Modal 高度与窄屏宽度由全局 CSS 约束；不要在业务代码写死 `height`、`maxHeight: 720` 或 `72vh`。近全屏弹窗使用 `100dvh` 约束并让正文按需滚动，内容未溢出视口时不要制造滚动条。
-- 例外保持局部：QQ 官方登录图、塔科夫模块和 Minecraft 向导的专用控件；酒馆编辑器可使用 TipTap 但工具栏仍用 Ant Design，公式渲染使用 KaTeX/LaTeX 与现有识别流程，不另加编辑器/公式编辑器主题。塔科夫滚动条统一走 `tarkovScrollbar.css`，不要在模块 CSS 复制原生滚动条规则。
+- 例外保持局部：QQ 官方登录图与塔科夫模块的专用控件；酒馆编辑器可使用 TipTap 但工具栏仍用 Ant Design，公式渲染使用 KaTeX/LaTeX 与现有识别流程，不另加编辑器/公式编辑器主题。塔科夫滚动条统一走 `tarkovScrollbar.css`，不要在模块 CSS 复制原生滚动条规则。
 
 ## 签到、盒子与平台 raw 缓存
 
@@ -67,7 +67,7 @@
 
 ## 上游仓、图鉴 raw 与游戏数据
 
-- 安装根 `data/repos/` 中登记的资源仓由 `backend/app/services/upstream_repos.py` 统一管理，并由任务浅克隆/更新；普通读请求只解析本地登记仓，不按请求运行 Git，也不直接逐文件请求 raw URL。缺仓时用统一提示，引导管理员前往任务配置页手动同步。资源仓、时间、备份与文件管理以 [`data/README.md`](../data/README.md) 和 [`deploy.md`](deploy.md) 为准。
+- 安装根 `data/repos/` 中登记的资源仓由 `backend/app/services/upstream_repos.py` 统一管理，并由任务浅克隆/更新；普通读请求只解析本地登记仓，不按请求运行 Git，也不直接逐文件请求 raw URL。缺仓时用统一提示，引导管理员前往任务配置页手动同步。资源仓、时间与备份以 [`data/README.md`](../data/README.md) 和 [`deploy.md`](deploy.md) 为准。
 - 明日方舟国服游戏表以 `Kengxxiao/ArknightsGameData` 的 `master` 为唯一仓库来源，涵盖图鉴、技能与敌人数据、签到物品映射、卫戍协议配置。`yuanyan3060/ArknightsGameResource` 的 `main` 仅提供站内展示 PNG，包含 `avatar`、`portrait`、`item`、`skill`、`enemy`、`skin` 六类。两个任务独立同步完整工作树。
 - 明日方舟签到奖励优先使用随签到结果提供的官方图标，缺图时按国服 `item_table.json` 的 `resource_id` 对应条目的 `iconId` 查找站内 PNG。新记录和历史记录都在展示时解析，图片缺失时保留文字。卫戍协议按战报所属版本优先使用留档或官方图片，站内 PNG 用于缺图展示。技能的站内图片优先使用国服 `skill_table.json` 的 `iconId`，缺少对应 PNG 时按原技能 ID 查找。
 - 涉及仓生命周期、同步错误、资源解析的 pytest 必须使用本地 fixture、临时目录和注入的 Git runner；不得访问 GitHub/真实服务或执行 Git。更新失败要保留最后一份可用 checkout/raw。

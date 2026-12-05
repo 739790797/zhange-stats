@@ -15,7 +15,7 @@ from app.services.guide_raw.pipeline import GuideRawPipeline, RawSpec, raw_finge
 def _db() -> Session:
     engine = create_engine("sqlite://")
     GuideRaw.__table__.create(engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def test_pack_roundtrip_and_small_text_stays_plain() -> None:
@@ -24,6 +24,16 @@ def test_pack_roundtrip_and_small_text_stays_plain() -> None:
     packed = pack_raw_text("x" * 80, min_bytes=16)
     assert packed.startswith("gz1:")
     assert unpack_raw_text(packed) == "x" * 80
+
+
+def test_unpack_raw_text_rejects_decompression_bomb() -> None:
+    import pytest
+
+    bomb = pack_raw_text("A" * 4096, min_bytes=16)
+    assert bomb.startswith("gz1:")
+    assert len(unpack_raw_text(bomb, max_bytes=4096)) == 4096
+    with pytest.raises(ValueError, match="invalid gz1 raw"):
+        unpack_raw_text(bomb, max_bytes=1024)
 
 
 def test_unchanged_body_keeps_synced_at_and_reject_keeps_old_row() -> None:

@@ -2,7 +2,7 @@
 
 表结构的**可执行**记录在 `versions/`。应用启动时会自动执行 `upgrade head`；管理端一键更新会在 **`os.execv` 重启前**先跑迁移，失败则回滚代码、不重启，避免生产 502。
 
-MySQL/MariaDB 走 Alembic `upgrade head`（CI `backend-migrate-mariadb` 在 MariaDB 11 上空库跑两遍）。SQLite 首次安装是 ORM `create_all` + `stamp head`，之后与 MySQL 同一套新 migration。
+生产官方数据库为 **MariaDB 11.4+ / 11.8 LTS**，走 Alembic `upgrade head`（CI `backend-migrate-mariadb` 在 `mariadb:11.8` 上空库跑两遍；不支持 MySQL 8.0）。SQLite 仅用于本地开发与轻量部署，首次安装是 ORM `create_all` + `stamp head`，之后与 MariaDB 同一套新 migration。
 
 ## 日常改表流程
 
@@ -65,6 +65,6 @@ ALTER TABLE users DROP COLUMN verify_code, DROP COLUMN verify_code_expires_at;
 
 别的应用在用的库：给战鸽数据单独建一个库。
 
-旧版每次 MySQL 启动后跑的修补（`register_challenges` 主键、`minecraft_server_profiles.public_*`）和废弃表 DROP 已不在启动路径上：修补在迁移 `20261010_0119` 里只跑一次；废弃表由 baseline 删除，只删列名与旧表完全一致、且没有别的表外键引用的，同名的别家表原样保留并打一条 WARNING。
+旧版每次 MariaDB/MySQL 启动后跑的修补（`register_challenges` 主键、历史 `minecraft_server_profiles.public_*`）和废弃表 DROP 已不在启动路径上：修补在迁移 `20261010_0119` 里只跑一次（Minecraft 相关四张表已于 `20261204_0137` 正式删除）；废弃表由 baseline 删除，只删列名与旧表完全一致、且没有别的表外键引用的，同名的别家表原样保留并打一条 WARNING。
 
 **正常已有 alembic_version 的库**：只跑 `upgrade head`。新表与列变更必须新增 `versions/` 迁移，并同步 [`docs/database.md`](../../docs/database.md)。命令行直接 `alembic upgrade head` 与启动时的 `run_migrations` 效果相同：从 UTC 时代修订出发的升级由 `env.py` 的 `on_version_apply` 钩子记 `utc_pending`，不依赖 `run_migrations`。

@@ -16,7 +16,7 @@ import {
   raidRoomJoinNeedsPassword,
 } from "@/features/guides/tarkov/model/tarkovRaidRooms";
 import { RAID_ROOM_TITLE_POLICY } from "@/features/legal/model/legalDocs";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   raidPrepMapOptions,
   type RaidPrepMapOption,
@@ -190,7 +190,7 @@ export function TarkovRaidPrepEntryModal({
     },
   });
 
-  const createBlocked = createMut.isPending || (!listed && !password.trim());
+  const createBlocked = createMut.isPending;
 
   return (
     <Modal
@@ -251,12 +251,12 @@ export function TarkovRaidPrepEntryModal({
             </label>
             {listed ? null : (
               <label>
-                <div className={styles.entryFieldLabel}>房间密码</div>
+                <div className={styles.entryFieldLabel}>房间密码（可选）</div>
                 <Input.Password
                   value={password}
                   maxLength={32}
                   onChange={(event) => setPassword(event.target.value)}
-                  placeholder="加入时需要"
+                  placeholder="留空则凭链接或房号直接加入"
                   autoComplete="new-password"
                 />
               </label>

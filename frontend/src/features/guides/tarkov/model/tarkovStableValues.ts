@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import type { TarkovLogPhasePayload } from "@/features/guides/tarkov/model/tarkovGameLogs";
 import type { TarkovMapPlayerMark } from "@/features/guides/tarkov/model/tarkovRaidRooms";
 
@@ -113,11 +112,4 @@ export function samePlayerMarks(
       Boolean(row.self) === Boolean(other.self)
     );
   });
-}
-
-/** 结构相等时返回上一次的引用；给 memo 后仍会因上游新对象而抖动的派生值用。 */
-export function useStableValue<T>(next: T, equal: (a: T, b: T) => boolean): T {
-  const ref = useRef(next);
-  if (ref.current !== next && !equal(ref.current, next)) ref.current = next;
-  return ref.current;
 }

@@ -22,7 +22,7 @@ PATHS = ["/api/profile/daily-tasks", "/api/profile/daily-task-logs"]
 def client():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(bind=engine)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False)
 
     def _db():
         db = SessionLocal()

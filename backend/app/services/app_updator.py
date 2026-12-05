@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import hashlib
+import ipaddress
 import logging
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
+import tarfile as tarfile
 import tempfile
 import threading
 import time
-import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,16 +24,53 @@ import httpx
 
 from app.core.config import get_settings
 from app.core.file_config import database_is_configured
-from app.core.paths import cleanup_legacy_install_tree
 from app.core.paths import resolve_install_dir as resolve_install_dir_from_env
 from app.core.paths import resolve_runtime_path
 from app.core.runtime_cache import pin_library_cache_env, runtime_tmp_dir
+from app.services.app_updator_archive import (
+    MAX_ARCHIVE_FILES as MAX_ARCHIVE_FILES,
+    MAX_ARCHIVE_UNPACKED_BYTES as MAX_ARCHIVE_UNPACKED_BYTES,
+    PIP_STAMP_FILES as PIP_STAMP_FILES,
+    PIP_STAMP_NAME as PIP_STAMP_NAME,
+    PROTECTED_PREFIXES as PROTECTED_PREFIXES,
+    SHA256SUMS_NAME,
+    TREE_SKIP_NAMES as TREE_SKIP_NAMES,
+    ChecksumMismatch,
+    _extract_tar_safe as _extract_tar_safe,
+    _extract_zip_safe as _extract_zip_safe,
+    _ignore_tree_runtime as _ignore_tree_runtime,
+    _is_protected as _is_protected,
+    _normalize_rel_path as _normalize_rel_path,
+    _normalize_sha256,
+    _path_allowed_from_whitelist as _archive_path_allowed_from_whitelist,
+    _pip_stamp_path as _pip_stamp_path,
+    _resolve_within as _resolve_within,
+    _sibling,
+    _sync_merge_tree as _sync_merge_tree,
+    _union_rel_paths,
+    apply_source_tree,
+    apply_static_tar as apply_static_tar,
+    extract_source_archive,
+    parse_py_string_tuple,
+    parse_sha256sums,
+    pip_stamp_matches,
+    remove_legacy_deploy_tree as remove_legacy_deploy_tree,
+    requirements_stamp as requirements_stamp,
+    restore_source_paths as _archive_restore_source_paths,
+    sha256_file,
+    snapshot_source_paths as _archive_snapshot_source_paths,
+    stage_static_tar,
+    swap_static_dir,
+    write_pip_stamp,
+)
 
 logger = logging.getLogger(__name__)
 
 # GitHub zipball / CDN 在国内链路偶发掐流；整文件重试 + Range 续传。
 _DOWNLOAD_ATTEMPTS = 5
 _DOWNLOAD_RETRY_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
+MAX_SHA256SUMS_BYTES = 1024 * 1024
 
 # Relative to install root — only these are overwritten from source zip.
 SOURCE_WHITELIST: tuple[str, ...] = (
@@ -50,26 +86,12 @@ SOURCE_WHITELIST: tuple[str, ...] = (
     "README.md",
 )
 
-SHA256SUMS_NAME = "SHA256SUMS"
-# 与 scripts/linux/_lib.sh、scripts/win/_lib.ps1 共用：内容为 requirements/constraints 的 sha256
-PIP_STAMP_NAME = ".zhange-req.stamp"
-PIP_STAMP_FILES: tuple[str, ...] = ("requirements.txt", "constraints.txt")
+
 _GITHUB_HOSTS = frozenset({"api.github.com", "github.com", "www.github.com"})
 
-PROTECTED_PREFIXES: tuple[str, ...] = (
-    ".env",
-    "config/",
-    "var/",
-    "data/",
-    "uploads/",
-    "backend/.venv/",
-    "frontend/node_modules/",
-    "static/",  # replaced only via static asset, not source zip
-)
 
 # 目录同步（增删改文件，保留 node_modules / dist 等运行时）。
 MERGE_TREES: tuple[str, ...] = ("frontend",)
-TREE_SKIP_NAMES: frozenset[str] = frozenset({"node_modules", "dist", ".git", ".venv", "__pycache__"})
 
 _state_lock = threading.Lock()
 _progress: dict[str, Any] = {
@@ -115,7 +137,13 @@ class _UpdateLock:
                 self._thread.release()
                 raise PermissionError(_writable_hint(lock_path)) from e
             try:
-                if sys.platform != "win32":
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    fd.seek(0)
+                    mode = msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK
+                    msvcrt.locking(fd.fileno(), mode, 1)
+                else:
                     import fcntl
 
                     flags = fcntl.LOCK_EX
@@ -147,7 +175,15 @@ class _UpdateLock:
     def release(self) -> None:
         try:
             if self._fd is not None:
-                if sys.platform != "win32":
+                if sys.platform == "win32":
+                    try:
+                        import msvcrt
+
+                        self._fd.seek(0)
+                        msvcrt.locking(self._fd.fileno(), msvcrt.LK_UNLCK, 1)
+                    except OSError:
+                        pass
+                else:
                     try:
                         import fcntl
 
@@ -305,13 +341,55 @@ def update_allowed(*, host: bool = False) -> tuple[bool, str]:
     return True, ""
 
 
+def validate_proxy_url(proxy: str | None) -> str | None:
+    """校验可选 GitHub 下载代理前缀：仅允许公网 HTTPS，禁止内网/回环/保留 IP 及凭据注入。"""
+    text = (proxy or "").strip()
+    if not text:
+        return None
+    if len(text) > 512 or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise ValueError("代理地址格式非法")
+    try:
+        parsed = urlparse(text)
+    except ValueError as exc:
+        raise ValueError("代理地址格式非法") from exc
+    if parsed.scheme != "https":
+        raise ValueError("代理地址必须使用 https://")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("代理地址不允许包含账号或密码")
+    if parsed.query or parsed.fragment or parsed.params:
+        raise ValueError("代理地址不允许包含查询串或锚点")
+    try:
+        hostname = (parsed.hostname or "").strip().lower()
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("代理地址主机或端口非法") from exc
+    if not hostname or hostname in {"localhost", "localhost.localdomain"} or hostname.endswith(".localhost"):
+        raise ValueError("代理地址不能指向本机")
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        if "." not in hostname or hostname.endswith(".") or ".." in hostname:
+            raise ValueError("代理地址主机名非法")
+    else:
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            raise ValueError("代理地址不能指向内网或保留地址")
+    return text.rstrip("/")
+
+
 def _proxy_url(url: str, proxy: str | None) -> str:
-    if not proxy:
+    validated = validate_proxy_url(proxy)
+    if not validated:
         return url
-    p = proxy.rstrip("/")
     if url.startswith("https://") or url.startswith("http://"):
-        return f"{p}/{url}"
-    return urljoin(p + "/", url)
+        return f"{validated}/{url}"
+    return urljoin(validated + "/", url)
 
 
 def _github_api_base() -> str:
@@ -528,8 +606,14 @@ def trigger_restart(*, delay_sec: float = 1.5) -> None:
             argv = _build_reboot_argv(executable)
             logger.warning("self-update execv executable=%s argv=%s", executable, argv)
             os.execv(executable, argv)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
             logger.exception("重启失败，请手动 systemctl restart zhange-stats")
+            _set_progress(
+                busy=False,
+                phase="error",
+                message="自动重启失败，请手动重启服务",
+                error=str(exc)[:300],
+            )
 
     threading.Thread(target=_run, name="zhange-self-update-restart", daemon=True).start()
 
@@ -690,11 +774,15 @@ async def _download_follow(
     *,
     token: str,
     user_agent: str,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
 ) -> None:
     """Follow redirects then stream to dest. Resume with Range if dest is partial."""
     current = url
     for _ in range(12):
         have = _partial_size(dest)
+        if have > max_bytes:
+            await asyncio.to_thread(dest.unlink, missing_ok=True)
+            have = 0
         headers = _github_download_headers(current, token=token, user_agent=user_agent)
         if _download_send_range(current, have):
             headers["Range"] = f"bytes={have}-"
@@ -717,6 +805,11 @@ async def _download_follow(
         try:
             resp.raise_for_status()
             if resp.status_code == 206:
+                cr = resp.headers.get("content-range")
+                parsed = _parse_content_range(str(cr or ""))
+                if not parsed or parsed[0] != have or parsed[1] < parsed[0] or parsed[2] <= parsed[1]:
+                    await asyncio.to_thread(dest.unlink, missing_ok=True)
+                    raise IncompleteDownload("服务器返回的 Content-Range 与本地续传偏移不匹配，将整文件重试")
                 mode = "ab"
                 resume_from = have
             else:
@@ -727,8 +820,14 @@ async def _download_follow(
                 headers=resp.headers,
                 resume_from=resume_from,
             )
+            if expected is not None and expected > max_bytes:
+                raise RuntimeError(f"下载文件超过大小上限（{expected} > {max_bytes} 字节）")
+            written = resume_from
             with dest.open(mode) as f:
                 async for chunk in resp.aiter_bytes():
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise RuntimeError(f"下载文件超过大小上限（>{max_bytes} 字节）")
                     f.write(chunk)
         finally:
             await resp.aclose()
@@ -737,7 +836,13 @@ async def _download_follow(
     raise RuntimeError("下载重定向次数过多")
 
 
-async def _download(url: str, dest: Path, proxy: str | None = None) -> None:
+async def _download(
+    url: str,
+    dest: Path,
+    proxy: str | None = None,
+    *,
+    max_bytes: int = MAX_DOWNLOAD_BYTES,
+) -> None:
     """Download URL to dest.
 
     Do **not** forward Authorization across redirects to codeload/objects CDN —
@@ -764,6 +869,7 @@ async def _download(url: str, dest: Path, proxy: str | None = None) -> None:
                     dest,
                     token=token,
                     user_agent=user_agent,
+                    max_bytes=max_bytes,
                 )
             return
         except Exception as exc:
@@ -785,35 +891,6 @@ async def _download(url: str, dest: Path, proxy: str | None = None) -> None:
     raise RuntimeError(_format_download_error(last_exc or RuntimeError("下载失败")))
 
 
-class ChecksumMismatch(RuntimeError):
-    """Downloaded bytes do not match the release sha256."""
-
-
-def _normalize_sha256(digest: str) -> str:
-    value = (digest or "").strip().lower()
-    if value.startswith("sha256:"):
-        value = value[len("sha256:") :]
-    return value if re.fullmatch(r"[0-9a-f]{64}", value) else ""
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def parse_sha256sums(text: str) -> dict[str, str]:
-    """``sha256sum`` output (``<hex>  <name>`` or ``<hex> *<name>``) → {name: hex}."""
-    out: dict[str, str] = {}
-    for line in text.splitlines():
-        match = re.match(r"^([0-9a-fA-F]{64})\s+\*?(\S.*?)\s*$", line)
-        if match:
-            out[match.group(2).removeprefix("./")] = match.group(1).lower()
-    return out
-
-
 def expected_sha256(release: ReleaseInfo, name: str, sums: dict[str, str]) -> str:
     asset = release.assets.get(name)
     from_api = _normalize_sha256(asset.digest) if asset else ""
@@ -830,12 +907,16 @@ async def _download_verified(
     sha256: str,
     label: str,
     proxy: str | None,
+    max_bytes: int | None = None,
 ) -> None:
     want = _normalize_sha256(sha256)
     if not want:
         raise ChecksumMismatch(f"{label} 缺少 sha256 校验值，已拒绝安装")
     for attempt in (1, 2):
-        await _download(url, dest, proxy=proxy)
+        if max_bytes is None:
+            await _download(url, dest, proxy=proxy)
+        else:
+            await _download(url, dest, proxy=proxy, max_bytes=max_bytes)
         if await asyncio.to_thread(sha256_file, dest) == want:
             return
         await asyncio.to_thread(dest.unlink, missing_ok=True)
@@ -863,9 +944,13 @@ async def download_release_files(
                 sha256=sums_asset.digest,
                 label=SHA256SUMS_NAME,
                 proxy=proxy,
+                max_bytes=MAX_SHA256SUMS_BYTES,
             )
         else:
-            await _download(sums_asset.url, sums_path, proxy=proxy)
+            await _download(sums_asset.url, sums_path, proxy=proxy, max_bytes=MAX_SHA256SUMS_BYTES)
+        sums_size = await asyncio.to_thread(lambda: sums_path.stat().st_size if sums_path.exists() else 0)
+        if sums_size > MAX_SHA256SUMS_BYTES:
+            raise RuntimeError(f"{SHA256SUMS_NAME} 文件过大，已拒绝解析")
         sums = parse_sha256sums(await asyncio.to_thread(sums_path.read_text, encoding="utf-8", errors="replace"))
 
     static_name = _static_asset_name(target.tag_name)
@@ -886,28 +971,18 @@ async def download_release_files(
 
     source_name = _source_asset_name(target.tag_name)
     source_asset = target.assets.get(source_name)
-    if source_asset is not None:
-        source_path = work / source_name
-        _set_progress(busy=True, phase="download", message=f"下载 {source_name}…")
-        await _download_verified(
-            source_asset.url,
-            source_path,
-            sha256=expected_sha256(target, source_name, sums),
-            label=source_name,
-            proxy=proxy,
-        )
-        return source_path, static_path
-    if not target.zipball_url:
-        raise RuntimeError(f"Release {target.tag_name} 缺少源码包 {source_name} 与 zipball_url")
-    logger.warning(
-        "release %s has no %s asset; falling back to GitHub zipball (not checksum-verified)",
-        target.tag_name,
-        source_name,
+    if source_asset is None:
+        raise ChecksumMismatch(f"Release {target.tag_name} 缺少可校验的源码包资产 {source_name}，已拒绝安装")
+    source_path = work / source_name
+    _set_progress(busy=True, phase="download", message=f"下载 {source_name}…")
+    await _download_verified(
+        source_asset.url,
+        source_path,
+        sha256=expected_sha256(target, source_name, sums),
+        label=source_name,
+        proxy=proxy,
     )
-    _set_progress(busy=True, phase="download", message="该 Release 无源码包资产，回退 zipball（无法校验）…")
-    zip_path = work / "source.zip"
-    await _download(target.zipball_url, zip_path, proxy=proxy)
-    return zip_path, static_path
+    return source_path, static_path
 
 
 def _resolve_target_release(
@@ -940,81 +1015,32 @@ def _resolve_target_release(
     return UpdateResult(ok=False, message=f"未找到版本 {ver}")
 
 
-def _is_protected(rel_posix: str) -> bool:
-    r = rel_posix.lstrip("./")
-    for p in PROTECTED_PREFIXES:
-        if p.endswith("/"):
-            if r == p.rstrip("/") or r.startswith(p):
-                return True
-        elif r == p:
-            return True
-    return False
-
-
 def _path_allowed_from_whitelist(
     rel_posix: str,
     whitelist: tuple[str, ...] | None = None,
 ) -> bool:
-    r = rel_posix.lstrip("./")
-    if _is_protected(r):
-        return False
-    allowed = whitelist if whitelist is not None else SOURCE_WHITELIST
-    for w in allowed:
-        if r == w or r.startswith(w.rstrip("/") + "/"):
-            return True
-    return False
-
-
-def parse_py_string_tuple(text: str, name: str) -> tuple[str, ...] | None:
-    """Read ``NAME = ("a", "b")`` from a Python source snippet."""
-    match = re.search(
-        rf"{re.escape(name)}\s*(?::[^=]+)?=\s*\((.*?)\)",
-        text,
-        re.S,
+    return _archive_path_allowed_from_whitelist(
+        rel_posix,
+        whitelist if whitelist is not None else SOURCE_WHITELIST,
     )
-    if not match:
-        return None
-    found = re.findall(r"\"([^\"]*)\"|'([^']*)'", match.group(1))
-    items = tuple(a or b for a, b in found if (a or b))
-    return items or None
 
 
-def _union_rel_paths(*groups: tuple[str, ...]) -> tuple[str, ...]:
-    seen: list[str] = []
-    for group in groups:
-        for raw in group:
-            rel = raw.replace("\\", "/").strip().lstrip("./")
-            if not rel or rel in seen or _is_protected(rel):
-                continue
-            seen.append(rel)
-    return tuple(seen)
+def snapshot_source_paths(
+    install_dir: Path,
+    backup_dir: Path,
+    whitelist: tuple[str, ...] = SOURCE_WHITELIST,
+    merge: tuple[str, ...] = MERGE_TREES,
+) -> list[str]:
+    return _archive_snapshot_source_paths(install_dir, backup_dir, whitelist, merge)
 
 
-def _ignore_tree_runtime(_directory: str, names: list[str]) -> set[str]:
-    return {n for n in names if n in TREE_SKIP_NAMES}
-
-
-def _sync_merge_tree(src: Path, dest: Path) -> None:
-    """Add / overwrite / delete files under dest to match src; keep TREE_SKIP_NAMES."""
-    dest.mkdir(parents=True, exist_ok=True)
-    src_names = {p.name for p in src.iterdir()}
-    for child in list(dest.iterdir()):
-        if child.name in TREE_SKIP_NAMES:
-            continue
-        if child.name not in src_names:
-            if child.is_dir():
-                shutil.rmtree(child)
-            else:
-                child.unlink(missing_ok=True)
-    for child in src.iterdir():
-        if child.name in TREE_SKIP_NAMES:
-            continue
-        target = dest / child.name
-        if child.is_dir():
-            _sync_merge_tree(child, target)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(child, target)
+def restore_source_paths(
+    install_dir: Path,
+    backup_dir: Path,
+    whitelist: tuple[str, ...] = SOURCE_WHITELIST,
+    merge: tuple[str, ...] = MERGE_TREES,
+) -> None:
+    _archive_restore_source_paths(install_dir, backup_dir, whitelist, merge)
 
 
 def load_update_paths_from_extracted(
@@ -1036,180 +1062,12 @@ def load_update_paths_from_extracted(
     return whitelist, merge
 
 
-def remove_legacy_deploy_tree(install_dir: Path) -> bool:
-    """systemd 单元已迁到 scripts/linux/；旧顶层 deploy/ 删掉避免残留。"""
-    unit = install_dir / "scripts" / "linux" / "zhange-stats.service"
-    leftover = install_dir / "deploy"
-    if not unit.is_file() or not leftover.exists():
-        return False
-    if leftover.is_dir():
-        shutil.rmtree(leftover)
-    else:
-        leftover.unlink()
-    return True
-
-
-def _extract_tar_safe(tar_path: Path, dest: Path) -> None:
-    with tarfile.open(tar_path, "r:*") as tf:
-        if hasattr(tarfile, "data_filter"):
-            tf.extractall(dest, filter=tarfile.data_filter)
-            return
-        members: list[tarfile.TarInfo] = []
-        for member in tf.getmembers():
-            name = member.name.replace("\\", "/")
-            if name.startswith("/") or ".." in name.split("/"):
-                raise RuntimeError(f"归档包含不安全路径: {member.name}")
-            if member.isfile() or member.isdir():
-                members.append(member)
-        tf.extractall(dest, members=members)
-
-
-def extract_source_archive(archive: Path, dest: Path) -> Path:
-    """Extract a GitHub zipball or ``git archive`` tarball; return the source root."""
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir(parents=True)
-    if zipfile.is_zipfile(archive):
-        with zipfile.ZipFile(archive, "r") as zf:
-            zf.extractall(dest)
-    else:
-        _extract_tar_safe(archive, dest)
-    # zipball / ``git archive --prefix``: single top-level directory
-    children = list(dest.iterdir())
-    return children[0] if len(children) == 1 and children[0].is_dir() else dest
-
-
-def apply_source_tree(
-    src_root: Path,
-    install_dir: Path,
-    whitelist: tuple[str, ...],
-    merge: tuple[str, ...],
-) -> list[str]:
-    """Add/replace/delete whitelist paths and sync merge trees from an extracted tree."""
-    applied: list[str] = []
-    for rel in whitelist:
-        if not _path_allowed_from_whitelist(rel, whitelist):
-            continue
-        src = src_root / rel
-        dest = install_dir / rel
-        if not src.exists():
-            if dest.is_file():
-                dest.unlink()
-                applied.append(f"-{rel}")
-            continue
-        if src.is_dir():
-            if dest.exists():
-                shutil.rmtree(dest)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(src, dest)
-            applied.append(rel.rstrip("/") + "/")
-        else:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
-            applied.append(rel)
-
-    for rel in merge:
-        if _is_protected(rel):
-            continue
-        src = src_root / rel
-        dest = install_dir / rel
-        if not src.is_dir():
-            continue
-        _sync_merge_tree(src, dest)
-        applied.append(rel.rstrip("/") + "/")
-    for rel_leftover in cleanup_legacy_install_tree(install_dir):
-        applied.append(f"-{rel_leftover}")
-    return applied
-
-
 def apply_source_zip(zip_path: Path, install_dir: Path) -> list[str]:
     """Extract a source archive, then add/replace/delete whitelist paths in install_dir."""
     with tempfile.TemporaryDirectory(prefix="zhange-src-", dir=str(runtime_tmp_dir(install_dir))) as tmp:
         src_root = extract_source_archive(zip_path, Path(tmp) / "src")
         whitelist, merge = load_update_paths_from_extracted(src_root)
         return apply_source_tree(src_root, install_dir, whitelist, merge)
-
-
-def snapshot_source_paths(
-    install_dir: Path,
-    backup_dir: Path,
-    whitelist: tuple[str, ...] = SOURCE_WHITELIST,
-    merge: tuple[str, ...] = MERGE_TREES,
-) -> list[str]:
-    """Copy the paths an update will touch aside so any later failure can restore disk.
-
-    Pass the same ``whitelist`` / ``merge`` to ``restore_source_paths`` — paths
-    absent at snapshot time are then deleted on restore.
-    """
-    if backup_dir.exists():
-        shutil.rmtree(backup_dir)
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    saved: list[str] = []
-    for rel in whitelist:
-        src = install_dir / rel
-        if not src.exists():
-            continue
-        dest = backup_dir / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if src.is_dir():
-            shutil.copytree(src, dest)
-        else:
-            shutil.copy2(src, dest)
-        saved.append(rel)
-    for rel in merge:
-        src = install_dir / rel
-        if not src.exists():
-            continue
-        dest = backup_dir / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if src.is_dir():
-            shutil.copytree(src, dest, ignore=_ignore_tree_runtime)
-        else:
-            shutil.copy2(src, dest)
-        saved.append(rel)
-    return saved
-
-
-def restore_source_paths(
-    install_dir: Path,
-    backup_dir: Path,
-    whitelist: tuple[str, ...] = SOURCE_WHITELIST,
-    merge: tuple[str, ...] = MERGE_TREES,
-) -> None:
-    """Restore paths from a ``snapshot_source_paths`` backup taken with the same lists."""
-    if not backup_dir.is_dir():
-        raise RuntimeError(f"回滚目录不存在: {backup_dir}")
-    for rel in whitelist:
-        dest = install_dir / rel
-        src = backup_dir / rel
-        if dest.exists():
-            if dest.is_dir():
-                shutil.rmtree(dest)
-            else:
-                dest.unlink()
-        if not src.exists():
-            continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if src.is_dir():
-            shutil.copytree(src, dest)
-        else:
-            shutil.copy2(src, dest)
-    for rel in merge:
-        dest = install_dir / rel
-        src = backup_dir / rel
-        if src.is_dir():
-            _sync_merge_tree(src, dest)
-            continue
-        if dest.exists() and dest.is_dir():
-            for child in list(dest.iterdir()):
-                if child.name in TREE_SKIP_NAMES:
-                    continue
-                if child.is_dir():
-                    shutil.rmtree(child)
-                else:
-                    child.unlink(missing_ok=True)
-        elif dest.is_file():
-            dest.unlink(missing_ok=True)
 
 
 def _resolve_venv_python(install_dir: Path) -> Path:
@@ -1246,14 +1104,19 @@ def run_install_migrations(install_dir: Path) -> None:
         "from app.core.migrate import run_migrations; run_migrations()",
     ]
     logger.info("pre-restart migrate: %s (cwd=%s)", " ".join(cmd), backend)
-    proc = subprocess.run(
-        cmd,
-        cwd=str(backend),
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(backend),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+    except subprocess.TimeoutExpired as exc:
+        logger.error("pre-restart migrate timed out after 600s")
+        raise RuntimeError("数据库迁移超时（超过 600 秒），已中止重启") from exc
     if proc.returncode == 0:
         if proc.stdout.strip():
             logger.info("pre-restart migrate stdout:\n%s", proc.stdout.strip())
@@ -1271,55 +1134,6 @@ def resolve_static_dir(install_dir: Path) -> Path:
     return static_dir
 
 
-def _sibling(path: Path, suffix: str) -> Path:
-    return path.with_name(path.name + suffix)
-
-
-def stage_static_tar(tar_path: Path, staged_dir: Path) -> None:
-    """Extract the static asset next to the live dir (same filesystem → rename swap)."""
-    if staged_dir.exists():
-        shutil.rmtree(staged_dir)
-    staged_dir.mkdir(parents=True)
-    _extract_tar_safe(tar_path, staged_dir)
-    if not (staged_dir / "index.html").is_file():
-        shutil.rmtree(staged_dir, ignore_errors=True)
-        raise RuntimeError("前端资产缺少 index.html，已中止")
-
-
-def swap_static_dir(staged_dir: Path, static_dir: Path) -> None:
-    """Put ``staged_dir`` in place of ``static_dir``; the old tree stays at ``<name>.prev``."""
-    prev = _sibling(static_dir, ".prev")
-    if prev.exists():
-        shutil.rmtree(prev)
-    if static_dir.exists():
-        try:
-            os.replace(static_dir, prev)
-        except OSError:
-            # Mount point, or (Windows) a file inside is open: copy in place instead.
-            logger.warning("static dir rename failed; replacing contents in place", exc_info=True)
-            shutil.copytree(static_dir, prev)
-            for child in list(static_dir.iterdir()):
-                if child.is_dir():
-                    shutil.rmtree(child)
-                else:
-                    child.unlink()
-            shutil.copytree(staged_dir, static_dir, dirs_exist_ok=True)
-            shutil.rmtree(staged_dir, ignore_errors=True)
-            return
-    try:
-        os.replace(staged_dir, static_dir)
-    except OSError:
-        if prev.exists() and not static_dir.exists():
-            os.replace(prev, static_dir)
-        raise
-
-
-def apply_static_tar(tar_path: Path, static_dir: Path) -> None:
-    staged = _sibling(static_dir, ".new")
-    stage_static_tar(tar_path, staged)
-    swap_static_dir(staged, static_dir)
-
-
 # 截图文字识别下线后不再需要的大包（torch 及其 CUDA 依赖可达数 GB）。升级时从老 venv 卸掉，不影响公式识别（走 onnxruntime）。
 RETIRED_PIP_PACKAGES = (
     "easyocr",
@@ -1335,7 +1149,13 @@ def retired_pip_uninstall_cmd(python: Path) -> list[str]:
     return [str(python), "-m", "pip", "uninstall", "-y", *RETIRED_PIP_PACKAGES]
 
 
-def _run_pip(cmd: list[str], *, cwd: Path, progress_prefix: str) -> None:
+def _run_pip(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    progress_prefix: str,
+    timeout_sec: float = 900.0,
+) -> None:
     logger.info("pip install: %s", " ".join(cmd))
     proc = subprocess.Popen(
         cmd,
@@ -1345,47 +1165,49 @@ def _run_pip(cmd: list[str], *, cwd: Path, progress_prefix: str) -> None:
         text=True,
         bufsize=1,
     )
-    assert proc.stdout is not None
+    if proc.stdout is None:
+        proc.kill()
+        proc.wait()
+        raise RuntimeError("无法读取 pip 输出流")
+    timed_out = threading.Event()
+
+    def _on_timeout() -> None:
+        timed_out.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout_sec, _on_timeout)
+    timer.daemon = True
+    timer.start()
     last = ""
-    for raw in proc.stdout:
-        line = raw.rstrip()
-        if not line:
-            continue
-        last = line
-        logger.info("pip: %s", line)
-        shown = line[-160:] if len(line) > 160 else line
-        _set_progress(busy=True, phase="pip", message=f"{progress_prefix}{shown}")
-    rc = proc.wait()
+    try:
+        for raw in proc.stdout:
+            line = raw.rstrip()
+            if not line:
+                continue
+            last = line
+            logger.info("pip: %s", line)
+            shown = line[-160:] if len(line) > 160 else line
+            _set_progress(busy=True, phase="pip", message=f"{progress_prefix}{shown}")
+        rc = proc.wait()
+    finally:
+        timer.cancel()
+        poll = getattr(proc, "poll", None)
+        if callable(poll) and poll() is None:
+            kill = getattr(proc, "kill", None)
+            if callable(kill):
+                kill()
+            proc.wait()
+        close_stdout = getattr(proc.stdout, "close", None)
+        if callable(close_stdout):
+            close_stdout()
+    if timed_out.is_set():
+        raise RuntimeError(f"pip 安装超时（超过 {int(timeout_sec)} 秒）")
     if rc != 0:
         tail = last[-400:] if last else f"exit={rc}"
         raise RuntimeError(f"pip 安装失败（exit={rc}）。{tail}")
-
-
-def requirements_stamp(backend_dir: Path) -> str:
-    """``sha256sum``-format lines for requirements + constraints (host scripts write the same)."""
-    lines = [f"{sha256_file(backend_dir / name)}  {name}" for name in PIP_STAMP_FILES if (backend_dir / name).is_file()]
-    return "".join(f"{line}\n" for line in lines)
-
-
-def _pip_stamp_path(install_dir: Path) -> Path:
-    return install_dir / "backend" / ".venv" / PIP_STAMP_NAME
-
-
-def pip_stamp_matches(install_dir: Path, backend_dir: Path) -> bool:
-    want = requirements_stamp(backend_dir)
-    try:
-        have = _pip_stamp_path(install_dir).read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return bool(want) and have.split() == want.split()
-
-
-def write_pip_stamp(install_dir: Path) -> None:
-    path = _pip_stamp_path(install_dir)
-    try:
-        path.write_text(requirements_stamp(install_dir / "backend"), encoding="utf-8")
-    except OSError as exc:
-        logger.warning("could not write pip stamp %s: %s", path, exc)
 
 
 def pip_install_requirements(install_dir: Path, source_backend: Path | None = None) -> None:
@@ -1405,8 +1227,11 @@ def pip_install_requirements(install_dir: Path, source_backend: Path | None = No
         cwd=backend,
         progress_prefix="pip · ",
     )
-    # 老 venv 里截图识别留下的 torch / easyocr 等：没装就是空操作，失败也不挡更新
-    subprocess.run(retired_pip_uninstall_cmd(python), check=False, cwd=str(backend))
+    # 老 venv 里截图识别留下的 torch / easyocr 等：没装就是空操作，失败或超时也不挡更新
+    try:
+        subprocess.run(retired_pip_uninstall_cmd(python), check=False, cwd=str(backend), timeout=300)
+    except subprocess.TimeoutExpired:
+        logger.warning("retired pip uninstall timed out after 300s; continuing")
 
 
 _HOST_REPAIR_HINT = "若库结构已半更新、管理端也无法再升，请在主机执行 scripts/linux/update.sh 或 scripts/win/update.ps1"
@@ -1538,6 +1363,10 @@ async def apply_update(
     allowed, reason = update_allowed(host=host)
     if not allowed:
         return UpdateResult(ok=False, message=reason)
+    try:
+        proxy = validate_proxy_url(proxy)
+    except ValueError as e:
+        return UpdateResult(ok=False, message=str(e))
 
     try:
         got_lock = _lock.acquire(blocking=False)
@@ -1588,6 +1417,10 @@ async def enqueue_update(
     allowed, reason = update_allowed()
     if not allowed:
         return UpdateResult(ok=False, message=reason)
+    try:
+        proxy = validate_proxy_url(proxy)
+    except ValueError as e:
+        return UpdateResult(ok=False, message=str(e))
 
     try:
         got_lock = _lock.acquire(blocking=False)
@@ -1676,6 +1509,10 @@ async def install_static_only(*, proxy: str | None = None) -> UpdateResult:
 
     Touches neither source nor database, so it works before the setup wizard.
     """
+    try:
+        proxy = validate_proxy_url(proxy)
+    except ValueError as e:
+        return UpdateResult(ok=False, message=str(e))
     install_dir = resolve_install_dir()
     version_file = install_dir / "VERSION"
     if not version_file.is_file():

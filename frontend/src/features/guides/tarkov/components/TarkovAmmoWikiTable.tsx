@@ -192,6 +192,8 @@ export function TarkovAmmoWikiTable({
 }: Props) {
   const [sortKey, setSortKey] = useState<SortKey>("penetration");
   const [sortOrder, setSortOrder] = useState<"ascend" | "descend">("ascend");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const defaultId = (defaultAmmoId || "").trim();
   const hoverId = (highlightedId || "").trim();
   const w = {
@@ -217,7 +219,13 @@ export function TarkovAmmoWikiTable({
     });
   }, [data, sortKey, sortOrder]);
 
-  const caliberRowSpan = useMemo(() => buildCaliberRowSpan(rows), [rows]);
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pageRows = useMemo(
+    () => rows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [rows, currentPage, pageSize],
+  );
+  const caliberRowSpan = useMemo(() => buildCaliberRowSpan(pageRows), [pageRows]);
 
   const statCol = {
     width: w.num,
@@ -226,7 +234,14 @@ export function TarkovAmmoWikiTable({
     onCell: () => ({ className: styles.statTd }),
   };
 
-  const onTableChange: TableProps<TarkovAmmoItem>["onChange"] = (_pagination, _filters, sorter) => {
+  const onTableChange: TableProps<TarkovAmmoItem>["onChange"] = (pagination, _filters, sorter) => {
+    const nextSize = pagination.pageSize || pageSize;
+    if (nextSize !== pageSize) {
+      setPageSize(nextSize);
+      setPage(1);
+    } else if (pagination.current) {
+      setPage(pagination.current);
+    }
     const s = Array.isArray(sorter) ? sorter[0] : sorter;
     const key = s?.columnKey;
     if (SORT_KEYS.includes(key as SortKey)) {
@@ -457,7 +472,8 @@ export function TarkovAmmoWikiTable({
       columns={visibleColumns}
       dataSource={rows}
       pagination={{
-        pageSize: 50,
+        current: currentPage,
+        pageSize,
         showSizeChanger: true,
         pageSizeOptions: ["20", "50", "100"],
       }}

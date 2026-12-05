@@ -11,6 +11,7 @@ from app.core.biz_logging import log_until_change
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.public_url import resolve_backend_base, resolve_frontend_base
+from app.core.rate_limit import auth_limiter, client_ip
 from app.core.session_cookies import (
     STEAM_OPENID_NONCE_COOKIE,
     clear_steam_openid_nonce_cookie,
@@ -58,11 +59,15 @@ def _steam_return_to(backend: str, state: str) -> str:
 @router.post("/profile/steam/preview", response_model=SteamBindPreviewResponse)
 def preview_steam_bind(
     body: SteamBindPreviewRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> SteamBindPreviewResponse:
     from app.services.steam.bind import lookup_steam_profile
 
+    ip = client_ip(request)
+    auth_limiter.hit(f"steam-preview:ip:{ip}", limit=30, window_sec=600)
+    auth_limiter.hit(f"steam-preview:uid:{user.id}", limit=20, window_sec=600)
     _require_steam_feature(db)
     try:
         profile = lookup_steam_profile(body.steam_input)
@@ -94,6 +99,9 @@ def steam_openid_start(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> SteamOpenIdStartResponse:
+    ip = client_ip(request)
+    auth_limiter.hit(f"steam-bind:ip:{ip}", limit=20, window_sec=600)
+    auth_limiter.hit(f"steam-bind:uid:{user.id}", limit=10, window_sec=600)
     _require_steam_feature(db)
     from app.services.integrations_config import get_steam_api_key
 
@@ -144,6 +152,8 @@ def steam_openid_callback(
     state: str = Query(..., max_length=4096),
 ) -> RedirectResponse:
     """回跳只带 steam_bind=ok|error 与固定 reason 码（码表见 docs/security.md），不带任何文案。"""
+    ip = client_ip(request)
+    auth_limiter.hit(f"steam-callback:ip:{ip}", limit=40, window_sec=600)
 
     def _redirect(frontend: str, path: str, reason: str | None = None) -> RedirectResponse:
         params = {"steam_bind": "error", "reason": reason} if reason else {"steam_bind": "ok"}

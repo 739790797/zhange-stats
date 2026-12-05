@@ -5,8 +5,9 @@ import { Link, Navigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovItemDetail } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
-import { useTarkovDocumentTitle } from "@/features/guides/tarkov/model/tarkovDocumentTitle";
+import { safeHttpUrl } from "@/shared/lib/safeHttpUrl";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
+import { useTarkovDocumentTitle } from "@/features/guides/tarkov/hooks/useTarkovDocumentTitle";
 import { inspectImageUrl } from "@/features/guides/tarkov/model/tarkovItemImages";
 import {
   extractContentLines,
@@ -267,7 +268,7 @@ export function TarkovItemDetailPanel({ itemId, variant = "full" }: Props) {
   const categoryList =
     Array.isArray(handbookCats) && handbookCats.length ? handbookCats : item.categories;
   const image = inspectImageUrl(item, detail.id);
-  const wiki = String(item.wikiLink || "").trim();
+  const wiki = safeHttpUrl(item.wikiLink);
   const description = (detail.description || "").trim() || String(item.description || "").trim();
   const buyOffers = parseItemBuyOffers(item);
   const sellOffers = parseItemSellOffers(item);

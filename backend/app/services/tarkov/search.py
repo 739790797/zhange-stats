@@ -183,7 +183,7 @@ def _task_rows(db: Session) -> list[dict[str, Any]]:
     if tasks_svc.get_tasks_raw(db) is None:
         return []
     try:
-        _source, rows, _locale, _synced, _note = tasks_svc.load_parsed_tasks(db)
+        _source, rows, _locale, _synced, _note = tasks_svc.load_parsed_tasks(db, ensure=False)
         return rows
     except TarkovTasksError as exc:
         logger.debug("site search tasks skipped: %s", exc)
@@ -194,7 +194,7 @@ def _trader_rows(db: Session) -> list[dict[str, Any]]:
     if traders_svc.get_traders_raw(db) is None:
         return []
     try:
-        return list(traders_svc.list_traders(db).get("items") or [])
+        return list(traders_svc.list_traders(db, ensure=False).get("items") or [])
     except TarkovTradersError as exc:
         logger.debug("site search traders skipped: %s", exc)
         return []
@@ -204,7 +204,7 @@ def _boss_rows(db: Session) -> list[dict[str, Any]]:
     if bosses_svc.get_maps_raw(db) is None:
         return []
     try:
-        return _boss_search_rows(list(bosses_svc.list_bosses(db).get("items") or []))
+        return _boss_search_rows(list(bosses_svc.list_bosses(db, ensure=False).get("items") or []))
     except TarkovBossesError as exc:
         logger.debug("site search bosses skipped: %s", exc)
         return []

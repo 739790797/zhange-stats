@@ -16,7 +16,7 @@ from app.services.tarkov.game_mode import game_mode_scope
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def _user(db: Session, username: str, display: str) -> User:
@@ -448,3 +448,26 @@ def test_failed_merge_replace_and_done_wins() -> None:
     assert done == ["keep-done", "dead"]
     assert started == ["live"]
     assert failed == ["only-fail"]
+
+
+def test_task_dones_enforces_per_mode_row_caps(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = _session()
+    user = _user(db, "cap", "上限")
+    monkeypatch.setattr(dones, "MERGE_MAX", 2)
+    monkeypatch.setattr(dones, "OBJECTIVE_MERGE_MAX", 2)
+
+    assert dones.merge_dones(db, user, ["a", "b"], game_mode="pvp") == ["a", "b"]
+    # 再合并新任务不得突破总量封顶
+    assert dones.merge_dones(db, user, ["c"], game_mode="pvp") == ["a", "b"]
+    with pytest.raises(dones.TarkovTaskDonesError, match="最多记录"):
+        dones.add_done(db, user, "c", game_mode="pvp")
+
+    dones.merge_objective_dones(
+        db,
+        user,
+        [{"task_id": "a", "objective_id": "o1"}, {"task_id": "a", "objective_id": "o2"}],
+        game_mode="pvp",
+    )
+    assert len(dones.merge_objective_dones(db, user, [{"task_id": "a", "objective_id": "o3"}], game_mode="pvp")) == 2
+    with pytest.raises(dones.TarkovTaskDonesError, match="最多记录"):
+        dones.add_objective(db, user, "a", "o3", game_mode="pvp")

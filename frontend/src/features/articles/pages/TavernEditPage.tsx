@@ -23,12 +23,14 @@ import {
 import {
   ARTICLE_AUTOSAVE_MS,
   EMPTY_ARTICLE_FORM,
+  type ArticleDraftSnapshot,
   articleDraftIsDirty,
   articleDraftSnapshot,
   articleEditorFormValues,
   autosaveTitle,
   autosaveWriteStatus,
   canAutosaveDraft,
+  manualSaveWriteStatus,
 } from "@/features/articles/model/articleDraft";
 import {
   articleAttachmentLabel,
@@ -52,7 +54,11 @@ type FormValues = {
   cover_url?: string;
 };
 
-type SavePayload = FormValues & { silent?: boolean };
+type SavePayload = FormValues & {
+  silent?: boolean;
+  publishAction?: boolean;
+  snap: ArticleDraftSnapshot;
+};
 
 export default function TavernEditPage() {
   const { articleId } = useParams();
@@ -74,11 +80,10 @@ export default function TavernEditPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [saveHint, setSaveHint] = useState("");
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
-  const persistRef = useRef<(status: "draft" | "published") => Promise<void>>(
-    async () => undefined,
-  );
+  const persistRef = useRef<(action: "save" | "publish") => Promise<void>>(async () => undefined);
   const persistedId = useRef<number | null>(id);
   const hydratedId = useRef<number | null>(null);
+  const persistedStatus = useRef<"draft" | "published">("draft");
   const savedSnap = useRef(articleDraftSnapshot({}));
   const createLock = useRef<Promise<ArticleDetail> | null>(null);
   const autosaveCtx = useRef({
@@ -173,25 +178,17 @@ export default function TavernEditPage() {
     },
     onSuccess: (saved, values) => {
       persistedId.current = saved.id;
-      const latest = articleDraftSnapshot(form.getFieldsValue(true));
-      savedSnap.current = latest;
+      persistedStatus.current = saved.status === "published" ? "published" : "draft";
+      savedSnap.current = values.snap;
       setSaveHint(
         values.silent
           ? `已自动保存 ${nowBeijing().format("HH:mm")}`
           : `已保存 ${nowBeijing().format("HH:mm")}`,
       );
       if (!values.silent) {
-        message.success(saved.status === "published" ? "已发布" : "已保存");
+        message.success(values.publishAction && saved.status === "published" ? "已发布" : "已保存");
       }
-      queryClient.setQueryData(["article-editor", saved.id], {
-        ...saved,
-        title: latest.title || saved.title,
-        slug: latest.slug || saved.slug,
-        summary: latest.summary,
-        body: latest.body,
-        body_format: latest.body_format,
-        cover_url: latest.cover_url || null,
-      });
+      queryClient.setQueryData(["article-editor", saved.id], saved);
       queryClient.invalidateQueries({ queryKey: ["articles"] });
       queryClient.invalidateQueries({ queryKey: ["articles-mine"] });
       queryClient.invalidateQueries({ queryKey: ["articles-admin"] });
@@ -210,39 +207,103 @@ export default function TavernEditPage() {
   const canAdmin = Boolean(capQuery.data?.can_admin);
   const canWrite = Boolean(capQuery.data?.can_write);
 
+  const bypassLeaveGuard = useRef(false);
+
   useEffect(() => {
-    if (id != null) persistedId.current = id;
-  }, [id]);
+    bypassLeaveGuard.current = false;
+    if (id != null) {
+      persistedId.current = id;
+      return;
+    }
+    persistedId.current = null;
+    hydratedId.current = null;
+    persistedStatus.current = "draft";
+    setSaveHint("");
+    form.setFieldsValue(EMPTY_ARTICLE_FORM);
+    savedSnap.current = articleDraftSnapshot(EMPTY_ARTICLE_FORM);
+  }, [id, form]);
 
   useEffect(() => {
     if (!initial) return;
     if (hydratedId.current === initial.id) return;
     const values = articleEditorFormValues(initial);
     form.setFieldsValue(values);
+    persistedStatus.current = values.status;
     savedSnap.current = articleDraftSnapshot(values);
     hydratedId.current = initial.id;
   }, [form, initial]);
 
   useEffect(() => {
+    const isDirty = () =>
+      articleDraftIsDirty(articleDraftSnapshot(form.getFieldsValue(true)), savedSnap.current);
+
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (
-        !articleDraftIsDirty(articleDraftSnapshot(form.getFieldsValue(true)), savedSnap.current)
-      ) {
+      if (bypassLeaveGuard.current || !isDirty()) {
         return;
       }
       event.preventDefault();
       event.returnValue = "";
     };
+
+    const onDocumentClick = (event: MouseEvent) => {
+      if (
+        bypassLeaveGuard.current ||
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const anchor = target.closest("a[href]");
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      if (anchor.target && anchor.target !== "_self") return;
+      if (anchor.hasAttribute("download")) return;
+      let dest: URL;
+      try {
+        dest = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (dest.origin !== window.location.origin) return;
+      const currentPath = `${window.location.pathname}${window.location.search}`;
+      const nextPath = `${dest.pathname}${dest.search}`;
+      if (currentPath === nextPath) return;
+      if (!isDirty()) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      Modal.confirm({
+        title: "有未保存的更改",
+        content: "当前文章仍有未保存的内容，离开页面后修改将丢失。",
+        okText: "离开页面",
+        cancelText: "继续编辑",
+        okButtonProps: { danger: true },
+        onOk: () => {
+          bypassLeaveGuard.current = true;
+          navigate(`${dest.pathname}${dest.search}${dest.hash}`);
+        },
+      });
+    };
+
     window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [form]);
+    document.addEventListener("click", onDocumentClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onDocumentClick, true);
+    };
+  }, [form, navigate]);
 
   const savePending = saveMut.isPending;
   const silentSaving = savePending && Boolean(saveMut.variables?.silent);
   autosaveCtx.current = {
     canWrite,
     isNew,
-    articleStatus: initial?.status,
+    articleStatus: initial?.status ?? persistedStatus.current,
     articleId: initial?.id ?? null,
     savePending,
     uploading,
@@ -279,12 +340,13 @@ export default function TavernEditPage() {
       if (!values.title?.trim()) {
         form.setFieldValue("title", nextTitle);
       }
+      const nextPayload = { ...values, title: nextTitle };
       setSaveHint("正在保存…");
       latest.mutate({
-        ...values,
-        title: nextTitle,
+        ...nextPayload,
         status: autosaveWriteStatus(latest.articleStatus),
         silent: true,
+        snap: articleDraftSnapshot(nextPayload),
       });
     }, ARTICLE_AUTOSAVE_MS);
     return () => window.clearTimeout(timer);
@@ -305,12 +367,19 @@ export default function TavernEditPage() {
     form,
   ]);
 
-  const persist = async (status: "draft" | "published") => {
+  const persist = async (action: "save" | "publish") => {
     if (savePending) return;
-    if (status === "published") {
+    const targetStatus = manualSaveWriteStatus(action, initial?.status ?? persistedStatus.current);
+    if (targetStatus === "published") {
       try {
-        const values = await form.validateFields();
-        saveMut.mutate({ ...form.getFieldsValue(true), ...values, status });
+        const validated = await form.validateFields();
+        const merged = { ...form.getFieldsValue(true), ...validated };
+        saveMut.mutate({
+          ...merged,
+          status: targetStatus,
+          publishAction: action === "publish",
+          snap: articleDraftSnapshot(merged),
+        });
       } catch {
         const cats = form.getFieldValue("category_ids") || [];
         if (!cats.length) {
@@ -334,7 +403,13 @@ export default function TavernEditPage() {
     if (!values.title?.trim()) {
       form.setFieldValue("title", nextTitle);
     }
-    saveMut.mutate({ ...values, title: nextTitle, status: "draft" });
+    const nextPayload = { ...values, title: nextTitle };
+    saveMut.mutate({
+      ...nextPayload,
+      status: targetStatus,
+      publishAction: false,
+      snap: articleDraftSnapshot(nextPayload),
+    });
   };
   persistRef.current = persist;
 
@@ -342,6 +417,20 @@ export default function TavernEditPage() {
     return (
       <div className={styles.loading}>
         <Spin />
+      </div>
+    );
+  }
+
+  const invalidArticleId = !isNew && (!Number.isInteger(id) || (id ?? 0) <= 0);
+  if (!isNew && (invalidArticleId || detailQuery.isError)) {
+    return (
+      <div className={styles.guard}>
+        <Result
+          status="error"
+          title="加载文章失败"
+          subTitle={invalidArticleId ? "无效的文章编号" : apiError(detailQuery.error, "请稍后重试")}
+          extra={<Button onClick={() => navigate(TAVERN_PATH)}>返回酒馆</Button>}
+        />
       </div>
     );
   }
@@ -389,7 +478,7 @@ export default function TavernEditPage() {
               <Button
                 loading={saveMut.isPending && !silentSaving}
                 onClick={() => {
-                  void persist("draft").catch(() => undefined);
+                  void persist("save").catch(() => undefined);
                 }}
               >
                 保存
@@ -399,7 +488,7 @@ export default function TavernEditPage() {
               type="primary"
               loading={saveMut.isPending && !silentSaving}
               onClick={() => {
-                void persist("published").catch(() => undefined);
+                void persist("publish").catch(() => undefined);
               }}
             >
               发布
@@ -436,7 +525,7 @@ export default function TavernEditPage() {
             uploadFiles={uploadImages}
             toolbarHost={toolbarHost}
             onSave={() => {
-              void persistRef.current("draft").catch(() => undefined);
+              void persistRef.current("save").catch(() => undefined);
             }}
           />
         </Form.Item>

@@ -36,7 +36,12 @@ def encrypt_secret(plain: str) -> str:
     if not value:
         return ""
     if value.startswith(_PREFIX):
-        return value
+        try:
+            _fernet().decrypt(value[len(_PREFIX) :].encode("ascii"))
+        except (InvalidToken, ValueError):
+            pass
+        else:
+            return value
     token = _fernet().encrypt(value.encode("utf-8")).decode("ascii")
     return f"{_PREFIX}{token}"
 

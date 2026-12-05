@@ -10,8 +10,7 @@
 | `runtime/` | `DATA_DIR`：`.secret_key`、应用 JSONL 日志、更新锁 / `update-tmp`（下载校验与解包）、安装令牌 `setup-token`（向导完成即删）、SQLite 时的 `zhange.sqlite` |
 | `uploads/` | `UPLOAD_DIR`：站内头像 `avatars/`、酒馆配图/附件 `articles/` |
 | `models/` | 下载权重：TexTeller（公式识别）。截图识别下线后，旧的 RapidOCR / EasyOCR 权重与 `ocr_REVISION` / `key_ocr_REVISION` 启动时自动删除 |
-| `repos/` | 上游仓的浅克隆，包括 EndfieldData、明日方舟游戏表和图片、Tarkov overlay 和 SVG。任务管理可按仓同步，周期和超时见[部署文档](../docs/deploy.md#上游数据仓)。此目录由 Git 忽略，备份排除，管理端文件管理可浏览和管理 |
-
+| `repos/` | 上游仓的浅克隆，包括 EndfieldData、明日方舟游戏表和图片、Tarkov overlay 和 SVG。任务管理可按仓同步，周期和超时见[部署文档](../docs/deploy.md#上游数据仓)。此目录由 Git 忽略，备份排除 |
 | `run/` | `run` / `restart` 的 pid 与 stdout（Windows 与无 systemd 的 Linux） |
 | `backups/` | `backup` 默认输出目录 |
 | `mariadb/` | Windows 便携 MariaDB（发行包 `dist/`、数据目录 `data/`、`provision.json`） |
@@ -24,5 +23,4 @@
 
 卫戍协议的 `runtime/stronghold/` 随站点备份保存。`catalogs/` 存放按内容哈希去重的 gzip 历史配置，`source-archives/` 可保存有来源与摘要的基准配置，`assets/` 存放图片。恢复时配套使用同次备份的数据库与文件。
 
-管理端「运行维护 → 文件管理」统计这些目录的磁盘占用，并可从安装根点进去增删改查。密钥、MariaDB 数据目录与备份仍不可下载/改/删；`.git`、`config/` 等普通目录可进可删。
 `frontend/src/shared/api/generated/` 是提交进仓库的 OpenAPI 契约，不是缓存。

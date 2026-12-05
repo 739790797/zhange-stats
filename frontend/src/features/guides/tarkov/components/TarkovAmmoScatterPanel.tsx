@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { fetchTarkovAmmo, type TarkovAmmoItem } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   AMMO_TYPE_ORDER,
   formatAmmoTypeLabel,
@@ -65,11 +65,16 @@ export function TarkovAmmoScatterPanel() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (!allCalibers.length) return;
+    if (!ammoQuery.isSuccess) return;
+    if (!allCalibers.length) {
+      setSelectedCalibers([]);
+      setReady(true);
+      return;
+    }
     const next = resolveCaliberSelection(allCalibers, savedSelection);
     setSelectedCalibers(next);
     setReady(true);
-  }, [allCalibers, savedSelection]);
+  }, [allCalibers, ammoQuery.isSuccess, savedSelection]);
 
   const selectedSet = useMemo(() => new Set(selectedCalibers), [selectedCalibers]);
 
@@ -128,14 +133,6 @@ export function TarkovAmmoScatterPanel() {
 
   const axisMax = useMemo(() => ammoScatterAxisMax(items), [items]);
 
-  if (ammoQuery.isLoading || !ready) {
-    return (
-      <div className={styles.status}>
-        <Spin tip="加载弹药数据…" />
-      </div>
-    );
-  }
-
   if (ammoQuery.isError) {
     return (
       <Alert
@@ -143,7 +140,20 @@ export function TarkovAmmoScatterPanel() {
         showIcon
         message="弹药数据加载失败"
         description={apiError(ammoQuery.error, "弹药数据加载失败")}
+        action={
+          <Button size="small" onClick={() => void ammoQuery.refetch()}>
+            重试
+          </Button>
+        }
       />
+    );
+  }
+
+  if (ammoQuery.isLoading || !ready) {
+    return (
+      <div className={styles.status}>
+        <Spin tip="加载弹药数据…" />
+      </div>
     );
   }
 

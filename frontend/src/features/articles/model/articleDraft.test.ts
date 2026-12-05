@@ -8,6 +8,7 @@ import {
   autosaveTitle,
   autosaveWriteStatus,
   canAutosaveDraft,
+  manualSaveWriteStatus,
 } from "./articleDraft";
 import { describe, expect, it } from "vitest";
 
@@ -41,10 +42,14 @@ describe("articleDraft", () => {
     expect(autosaveTitle("标题")).toBe("标题");
   });
 
-  it("keeps published articles published", () => {
+  it("keeps published articles published on both autosave and manual save", () => {
     expect(autosaveWriteStatus("published")).toBe("published");
     expect(autosaveWriteStatus("draft")).toBe("draft");
     expect(autosaveWriteStatus(undefined)).toBe("draft");
+    expect(manualSaveWriteStatus("save", "published")).toBe("published");
+    expect(manualSaveWriteStatus("save", "draft")).toBe("draft");
+    expect(manualSaveWriteStatus("save", undefined)).toBe("draft");
+    expect(manualSaveWriteStatus("publish", "draft")).toBe("published");
   });
 
   it("hydrates editor form from a saved article", () => {

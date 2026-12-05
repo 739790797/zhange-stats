@@ -27,19 +27,10 @@ def get_url() -> str:
 
 
 def run_migrations_offline() -> None:
-    """Run migrations in 'offline' mode."""
-    url = get_url()
-    context.configure(
-        url=url,
-        target_metadata=target_metadata,
-        literal_binds=True,
-        dialect_opts={"paramstyle": "named"},
-        compare_type=True,
-        compare_server_default=compare_server_default,
+    """Offline (--sql) mode is unsupported because migrations rely on live sa.inspect and UTC-era hooks."""
+    raise RuntimeError(
+        "本项目 Alembic 迁移包含 sa.inspect 幂等校验与北京时区标记，不支持 --sql 离线模式；请在线执行 alembic upgrade head。"
     )
-
-    with context.begin_transaction():
-        context.run_migrations()
 
 
 def run_migrations_online() -> None:

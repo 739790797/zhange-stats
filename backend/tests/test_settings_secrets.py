@@ -18,13 +18,9 @@ _TOKENS = {
     "steam_api_key": "0123456789ABCDEF0123456789ABCDEF",
     "qq_app_key": "qqkey-0123456789abcdef-qqkq",
     "github_token": "github_pat_11AAAAAAA0123456789_zzzz",
-    "pelican_client_token": "ptlc_abcdefghijklmnop1234",
-    "pelican_application_token": "papp_abcdefghijklmnop5678",
 }
-_RCON_PASSWORD = "rcon-password-long-enough-1234"
 _ALL_SECRETS = {
     **_TOKENS,
-    "minecraft_rcon_password": _RCON_PASSWORD,
 }
 _SMTP_PASSWORD = "smtp-secret-password"
 
@@ -35,9 +31,6 @@ def _store_all() -> None:
         {
             **_ALL_SECRETS,
             "qq_app_id": "101",
-            "pelican_base_url": "https://panel.example.com",
-            "pelican_server_uuid": "abcd1234",
-            "minecraft_rcon_host": "127.0.0.1",
         },
     )
 
@@ -78,16 +71,12 @@ def test_public_integrations_never_echoes_secrets() -> None:
         assert pub[f"{key}_set"] is True
     for key, value in _TOKENS.items():
         assert pub[f"{key}_hint"] == value[-4:]
-    assert "minecraft_rcon_password_hint" not in pub
     assert pub["steam_configured"] is True
     assert pub["qq_configured"] is True
     assert pub["github_configured"] is True
-    assert pub["pelican_configured"] is True
-    assert pub["minecraft_rcon_configured"] is True
     assert ic.get_steam_api_key() == _TOKENS["steam_api_key"]
     assert ic.get_github_token() == _TOKENS["github_token"]
     assert ic.get_qq_credentials() == ("101", _TOKENS["qq_app_key"])
-    assert ic.get_minecraft_rcon_credentials()[2] == _RCON_PASSWORD
 
 
 def test_hint_only_for_long_tokens() -> None:
@@ -116,11 +105,9 @@ def test_save_keeps_blank_secrets_and_clears_only_on_flag() -> None:
     assert ic.get_github_token() == "new-github-token-0000"
     ic.save_integrations(None, {"clear_github_token": True, "github_token": "ignored-when-clearing"})
     assert ic.get_github_token() == ""
-    ic.save_integrations(None, {"clear_minecraft_rcon_password": True})
     cfg = ic.load_integrations()
-    assert cfg["minecraft_rcon_password"] == ""
     assert cfg["steam_api_key"] == _TOKENS["steam_api_key"]
-    assert cfg["pelican_application_token"] == _TOKENS["pelican_application_token"]
+    assert cfg["qq_app_key"] == _TOKENS["qq_app_key"]
 
 
 def test_integrations_api_is_write_only(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,9 +120,9 @@ def test_integrations_api_is_write_only(monkeypatch: pytest.MonkeyPatch) -> None
     assert body["github_token"] == ""
     assert body["github_token_set"] is True
     assert body["github_token_hint"] == _TOKENS["github_token"][-4:]
-    assert body["pelican_application_token_hint"] == _TOKENS["pelican_application_token"][-4:]
-    assert body["minecraft_rcon_password"] == ""
-    assert body["minecraft_rcon_password_set"] is True
+    assert body["qq_app_key"] == ""
+    assert body["qq_app_key_set"] is True
+    assert body["qq_app_key_hint"] == _TOKENS["qq_app_key"][-4:]
 
     saved = _call(app, "PUT", "/api/settings/integrations", json={"qq_app_id": "202"})
     assert saved.status_code == 200, saved.text
@@ -256,44 +243,3 @@ def test_email_api_refuses_plaintext_auth_to_remote_host(monkeypatch: pytest.Mon
     assert tested.status_code == 200, tested.text
     assert tested.json() == {"ok": False, "message": refusal}
     assert connects == []
-
-
-def test_connection_tests_keep_saved_secret_on_saved_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.services.minecraft import pelican, rcon
-
-    _store_all()
-    pelican_calls: list[tuple[str, str]] = []
-    rcon_calls: list[tuple[str, str]] = []
-
-    def _get_server(base: str, token: str, server_uuid: str) -> dict[str, Any]:
-        pelican_calls.append((base, token))
-        return {"attributes": {"name": "srv"}}
-
-    def _query_list(host: str, port: int, password: str) -> list[str]:
-        rcon_calls.append((host, password))
-        return []
-
-    monkeypatch.setattr(pelican, "get_server", _get_server)
-    monkeypatch.setattr(pelican, "get_resources", lambda *args: {})
-    monkeypatch.setattr(rcon, "query_list", _query_list)
-    app = _app(monkeypatch)
-    pelican_url = "/api/settings/integrations/pelican-test"
-    rcon_url = "/api/settings/integrations/minecraft-rcon-test"
-
-    elsewhere = _call(app, "POST", pelican_url, json={"base_url": "https://evil.example/api/client"})
-    assert elsewhere.json()["ok"] is False
-    assert _call(app, "POST", pelican_url, json={}).json()["ok"] is True
-    assert _call(app, "POST", pelican_url, json={"base_url": "https://panel.example.com/"}).json()["ok"] is True
-    typed = _call(app, "POST", pelican_url, json={"base_url": "https://other.example", "token": "typed-token"})
-    assert typed.json()["ok"] is True
-    saved_token = _TOKENS["pelican_client_token"]
-    assert pelican_calls == [
-        ("https://panel.example.com", saved_token),
-        ("https://panel.example.com", saved_token),
-        ("https://other.example", "typed-token"),
-    ]
-
-    assert _call(app, "POST", rcon_url, json={"host": "10.0.0.9"}).json()["ok"] is False
-    assert _call(app, "POST", rcon_url, json={}).json()["ok"] is True
-    assert _call(app, "POST", rcon_url, json={"host": "10.0.0.9", "password": "typed"}).json()["ok"] is True
-    assert rcon_calls == [("127.0.0.1", _RCON_PASSWORD), ("10.0.0.9", "typed")]

@@ -21,6 +21,7 @@ import type {
   GameScheduleEvent,
 } from "@/features/platforms/skland/api/types";
 import { apiError } from "@/shared/api/apiError";
+import { safeHttpUrl } from "@/shared/lib/safeHttpUrl";
 import { formatBeijing, nowBeijing, parseBeijing } from "@/shared/lib/time";
 
 import tactical from "./ArknightsEventTimeline.module.css";
@@ -314,13 +315,16 @@ function EventTimeline({ events, arknights }: { events: GameScheduleEvent[]; ark
                   placement="topLeft"
                   getPopupContainer={() => document.body}
                 >
-                  {event.link_url ? (
-                    <a href={event.link_url} target="_blank" rel="noreferrer" style={labelStyle}>
-                      {barContent}
-                    </a>
-                  ) : (
-                    <div style={labelStyle}>{barContent}</div>
-                  )}
+                  {(() => {
+                    const href = safeHttpUrl(event.link_url);
+                    return href ? (
+                      <a href={href} target="_blank" rel="noreferrer" style={labelStyle}>
+                        {barContent}
+                      </a>
+                    ) : (
+                      <div style={labelStyle}>{barContent}</div>
+                    );
+                  })()}
                 </Tooltip>
               </div>
             </div>
@@ -479,10 +483,11 @@ function GameEventsTimeline({ game, arknights = false }: { game: GameTab; arknig
                   </div>
                 </div>
               );
-              return event.link_url ? (
+              const href = safeHttpUrl(event.link_url);
+              return href ? (
                 <a
                   key={event.id}
-                  href={event.link_url}
+                  href={href}
                   target="_blank"
                   rel="noreferrer"
                   style={{ color: "inherit", display: "block" }}

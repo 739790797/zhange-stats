@@ -60,9 +60,25 @@
   background: #14150f;
   color: var(--hb-text, #eee9d6);
   text-align: left;
-  cursor: pointer;
   font-family: inherit;
   box-sizing: border-box;
+}
+
+.selectBtn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
 }
 
 .node:hover {

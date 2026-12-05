@@ -11,6 +11,7 @@ import {
   itemHrefFromTypes,
 } from "@/features/guides/tarkov/model/tarkovItemTypes";
 import { formatMoney } from "@/features/guides/tarkov/model/tarkovMoney";
+import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
 
 /** formatMoney 在轻模块 tarkovMoney（钥匙包等外壳常驻代码用）；这里保留再导出。 */
 export { formatMoney };
@@ -295,7 +296,9 @@ export const DEFAULT_AMMO_HINT =
   "标「默认」的是参考弹：瞄具归零按它的初速算；商人默认预设和战局里刷出的枪，弹匣里通常也是它。游戏检视界面不会单独列出。";
 
 export function catalogColumnsForSlug(slug: string): CatalogColumnId[] {
-  return COLUMN_PRESETS[slug] || DEFAULT_COLUMNS;
+  return Object.prototype.hasOwnProperty.call(COLUMN_PRESETS, slug)
+    ? COLUMN_PRESETS[slug]
+    : DEFAULT_COLUMNS;
 }
 
 export function catalogColumnLabel(slug: string, id: CatalogColumnId): string {
@@ -403,14 +406,16 @@ export function propsOf(row: Pick<CatalogPriceRow, "properties">): Record<string
 
 export function numProp(props: Record<string, unknown>, ...keys: string[]): number | null {
   for (const key of keys) {
-    const n = Number(props[key]);
-    if (Number.isFinite(n)) return n;
+    if (!Object.prototype.hasOwnProperty.call(props, key)) continue;
+    const n = toFiniteNumber(props[key]);
+    if (n !== null) return n;
   }
   return null;
 }
 
 export function boolProp(props: Record<string, unknown>, ...keys: string[]): boolean | null {
   for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(props, key)) continue;
     const v = props[key];
     if (typeof v === "boolean") return v;
   }
@@ -419,6 +424,7 @@ export function boolProp(props: Record<string, unknown>, ...keys: string[]): boo
 
 export function strProp(props: Record<string, unknown>, ...keys: string[]): string {
   for (const key of keys) {
+    if (!Object.prototype.hasOwnProperty.call(props, key)) continue;
     const v = props[key];
     if (typeof v === "string" && v.trim()) return v.trim();
   }
@@ -647,17 +653,18 @@ export function formatPropertyList(
 ): FormattedProp[] {
   if (!properties) return [];
   const preferred = Object.keys(PROP_LABELS).filter(
-    (key) => key in properties && !SKIP_PROP_KEYS.has(key),
+    (key) => Object.prototype.hasOwnProperty.call(properties, key) && !SKIP_PROP_KEYS.has(key),
   );
   const rows: FormattedProp[] = [];
   for (const key of preferred) {
-    const value = formatPropValue(key, properties[key]);
+    const rawValue = properties[key];
+    const value = formatPropValue(key, rawValue);
     if (value == null) continue;
-    const links = extractPropLinks(key, properties[key]);
+    const links = extractPropLinks(key, rawValue);
     const itemChips = links.filter((link) => Boolean(link.id)).length;
     rows.push({
       key,
-      label: PROP_LABELS[key] || key,
+      label: Object.prototype.hasOwnProperty.call(PROP_LABELS, key) ? PROP_LABELS[key] : key,
       value,
       large: key === "grids" || itemChips > 1 || value.length >= 40 || links.length > 4,
       links: links.length ? links : undefined,
@@ -840,11 +847,11 @@ function vendorFromOffer(offer: Record<string, unknown>): {
     const named = String(vendor.normalizedName || vendor.name || "").trim();
     const fromId = isBareTarkovId(ident) ? resolveTraderSlug(ident) : "";
     const key = fromId || resolveTraderSlug(named) || named || ident;
-    const min = Number(vendor.minTraderLevel ?? vendor.min_trader_level);
+    const min = toFiniteNumber(vendor.minTraderLevel ?? vendor.min_trader_level);
     return {
       key,
       name: traderDisplayName(key, named || key || "—"),
-      minLevel: Number.isFinite(min) ? min : null,
+      minLevel: min,
     };
   }
   if (typeof raw === "string" && raw.trim()) {
@@ -866,16 +873,16 @@ export function parseVendorOffers(value: unknown): VendorOffer[] {
     const offer = asRecord(row);
     if (!offer) continue;
     const vendor = vendorFromOffer(offer);
-    const price = Number(offer.price);
-    const priceRub = Number(offer.priceRUB ?? offer.price);
-    const rowLevel = Number(offer.minTraderLevel ?? offer.min_trader_level);
+    const price = toFiniteNumber(offer.price);
+    const priceRub = toFiniteNumber(offer.priceRUB ?? offer.price);
+    const rowLevel = toFiniteNumber(offer.minTraderLevel ?? offer.min_trader_level);
     out.push({
       vendor: vendor.key,
       vendorName: vendor.name,
-      price: Number.isFinite(price) ? price : null,
+      price,
       currency: String(offer.currency || "RUB"),
-      priceRub: Number.isFinite(priceRub) ? priceRub : null,
-      minLevel: Number.isFinite(rowLevel) ? rowLevel : (vendor.minLevel ?? loyaltyLevel(offer)),
+      priceRub,
+      minLevel: rowLevel ?? vendor.minLevel ?? loyaltyLevel(offer),
     });
   }
   return out;
@@ -914,8 +921,8 @@ function loyaltyLevel(offer: Record<string, unknown>): number | null {
     const req = asRecord(row);
     if (!req) continue;
     if (String(req.type || "") !== "loyaltyLevel") continue;
-    const n = Number(req.value);
-    if (Number.isFinite(n)) return n;
+    const n = toFiniteNumber(req.value);
+    if (n !== null) return n;
   }
   return null;
 }

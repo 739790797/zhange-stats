@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -19,7 +20,7 @@ from app.services.steam import stats
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def _wall(y: int, m: int, d: int, h: int = 0, mi: int = 0) -> datetime:
@@ -199,3 +200,68 @@ def test_range_detail_never_fetches_store_on_read(monkeypatch) -> None:
     stats.build_overview(db, viewer)
     stats.list_now_playing(db, viewer)
     assert calls == []
+
+
+@pytest.mark.parametrize("granularity", ["day", "week", "month", "year"])
+def test_steam_calendar_api_returns_valid_visibility_meta(granularity: str) -> None:
+    """CR-016: build_calendar 循环变量不再遮蔽外层 visibility_meta，/api/steam/calendar 返回有效结构。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.steam import router as steam_router
+    from app.core.database import get_db
+    from app.core.deps import get_current_user
+
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False})
+    from sqlalchemy.pool import StaticPool
+
+    engine.dispose()
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(bind=engine)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False)
+    try:
+        with SessionLocal() as db:
+            viewer = _user(db, "alice")
+            alice = _member(db, viewer, steam_id="76561198000000001", persona="Alice")
+            bob_user = _user(db, "bob")
+            bob = _member(db, bob_user, steam_id="76561198000000002", persona="Bob")
+            _cache_app(db, "730", "CS")
+            _play(db, alice, "730", "CS", _wall(2026, 9, 3, 10), _wall(2026, 9, 3, 12))
+            _play(db, bob, "730", "CS", _wall(2026, 9, 3, 11), _wall(2026, 9, 3, 14))
+            db.commit()
+            viewer_id = viewer.id
+            alice_id = alice.id
+
+        def _db():
+            s = SessionLocal()
+            try:
+                yield s
+            finally:
+                s.close()
+
+        def _current():
+            with SessionLocal() as s:
+                user = s.get(User, viewer_id)
+                s.expunge(user)
+                return user
+
+        api = FastAPI()
+        api.include_router(steam_router, prefix="/api")
+        api.dependency_overrides[get_db] = _db
+        api.dependency_overrides[get_current_user] = _current
+
+        resp = TestClient(api).get("/api/steam/calendar", params={"granularity": granularity, "date": "2026-09-03"})
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["granularity"] == granularity
+        assert isinstance(body["visibility"], dict)
+        assert body["visibility"]["mode"] == "site_members"
+        assert body["visibility"]["self_member_id"] == alice_id
+        assert body["visibility"]["visible_member_count"] >= 2
+        # 顶层 members 列表中，当前查看者成员应排在第一位
+        assert body["members"][0]["member_id"] == alice_id
+        active_day = next((c for c in body["cells"] if c["date"] == "2026-09-03"), None)
+        assert active_day is not None
+        assert active_day["total_seconds"] > 0
+    finally:
+        engine.dispose()

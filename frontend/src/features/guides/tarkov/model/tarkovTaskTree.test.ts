@@ -59,6 +59,7 @@ import {
 } from "./tarkovTaskTree";
 import type { TaskListItem } from "./tarkovTaskTree";
 import { mutexIndexFromTasks } from "./tarkovTaskMutex";
+import { claimTarkovProgressOwner } from "./tarkovProgressOwner";
 
 function task(id: string, name: string, extra: Partial<TaskListItem> = {}): TaskListItem {
   return { id, name, trader_slug: "prapor", ...extra };
@@ -842,5 +843,89 @@ describe("task level and loyalty marks", () => {
     expect(taskLoyaltyLevel(3)).toBe(3);
     expect(taskLoyaltyLevel(4)).toBe(4);
     expect(taskLoyaltyLevel(9)).toBe(4);
+  });
+
+  it("marks upload=true when clearedDone filters out server started/failed tasks", () => {
+    const plan = planAccountTaskHydrate({
+      serverDone: [],
+      serverStarted: ["task-a"],
+      serverFailed: ["task-b"],
+      localDone: [],
+      localStarted: [],
+      localFailed: [],
+      clearedDone: new Map([
+        ["task-a", "2026-10-13 15:00:00"],
+        ["task-b", "2026-10-13 15:00:00"],
+      ]),
+    });
+    expect(plan.started).toEqual([]);
+    expect(plan.failed).toEqual([]);
+    expect(plan.upload).toBe(true);
+
+    // localStarted / localFailed 中已被 done 覆盖的条目被 cleanTaskProgress 过滤后与服务端一致，无需上传
+    const noopPlan = planAccountTaskHydrate({
+      serverDone: ["task-done"],
+      serverStarted: ["task-keep"],
+      serverFailed: [],
+      localDone: [],
+      localStarted: ["task-done"],
+      localFailed: ["task-done"],
+      clearedDone: new Map(),
+    });
+    expect(noopPlan.done).toEqual(["task-done"]);
+    expect(noopPlan.started).toEqual(["task-keep"]);
+    expect(noopPlan.failed).toEqual([]);
+    expect(noopPlan.upload).toBe(false);
+
+    // 清除后本地重新标记为 started/failed 应保留并触发 upload=true
+    const reMarkedPlan = planAccountTaskHydrate({
+      serverDone: [],
+      serverStarted: [],
+      serverFailed: [],
+      localDone: [],
+      localStarted: ["task-cleared-a"],
+      localFailed: ["task-cleared-b"],
+      clearedDone: new Map([
+        ["task-cleared-a", "2026-10-13 15:00:00"],
+        ["task-cleared-b", "2026-10-13 15:00:00"],
+      ]),
+    });
+    expect(reMarkedPlan.started).toEqual(["task-cleared-a"]);
+    expect(reMarkedPlan.failed).toEqual(["task-cleared-b"]);
+    expect(reMarkedPlan.upload).toBe(true);
+
+    // 服务端返回已完成任务且本地新完成服务端进行中/失败项时，应过滤并标记 upload=true
+    const promotedPlan = planAccountTaskHydrate({
+      serverDone: [],
+      serverStarted: ["task-promoted", "task-live"],
+      serverFailed: ["task-promoted-b"],
+      localDone: ["task-promoted", "task-promoted-b"],
+      localStarted: [],
+      localFailed: [],
+      clearedDone: new Map(),
+    });
+    expect(promotedPlan.done).toEqual(["task-promoted", "task-promoted-b"]);
+    expect(promotedPlan.started).toEqual(["task-live"]);
+    expect(promotedPlan.failed).toEqual([]);
+    expect(promotedPlan.upload).toBe(true);
+  });
+
+  it("clears in-memory tabQuestEpochs when progress owner changes on logout or account switch", () => {
+    const mem = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        mem.set(k, v);
+      },
+      removeItem: (k: string) => {
+        mem.delete(k);
+      },
+    };
+    claimTarkovProgressOwner(storage, 1);
+    saveQuestServerEpoch("pvp", 4);
+    expect(loadTabQuestEpoch("pvp")).toBe(4);
+
+    claimTarkovProgressOwner(storage, null, 1);
+    expect(loadTabQuestEpoch("pvp")).toBeUndefined();
   });
 });

@@ -20,10 +20,11 @@ _CLIENT_KWARGS: dict[str, Any] = {
     "socket_connect_timeout": 2,
     "socket_timeout": 2,
     "health_check_interval": 30,
-    "retry_on_timeout": True,
+    "retry_on_timeout": False,
 }
 _LOG_KEY = "redis_client.connect"
-_CRED_IN_URL = re.compile(r"((?:redis|rediss|unix)://)([^@\s/]+)@", re.I)
+_CRED_IN_URL = re.compile(r"(://)([^@\s/]+)@", re.I)
+_CRED_IN_QUERY = re.compile(r"([?&](?:password|passwd)=)[^&\s'\"]+", re.I)
 
 _lock = threading.Lock()
 _client: Any | None = None
@@ -43,6 +44,7 @@ def _configured_url() -> str:
 
 def _redact(exc: BaseException) -> str:
     text = _CRED_IN_URL.sub(r"\1***@", str(exc).replace("\n", " ").strip())
+    text = _CRED_IN_QUERY.sub(r"\1***", text)
     return text[:240] or exc.__class__.__name__
 
 
@@ -104,6 +106,34 @@ def get_redis() -> Any | None:
         return _connect_locked(url)
     finally:
         _lock.release()
+
+
+def mark_redis_unavailable(client: Any, exc: BaseException) -> None:
+    """运行期操作失败时熔断共享连接，进入 RETRY_AFTER_SEC 退避窗口以免请求逐个卡超时。"""
+    global _client, _retry_at
+    with _lock:
+        if client is None or client is not _client:
+            return
+        _client = None
+        _retry_at = _monotonic() + RETRY_AFTER_SEC
+    _close_quietly(client)
+    log_until_change(
+        logger,
+        _LOG_KEY,
+        "redis_client: runtime error (%s), callers fallback to memory; retry every %.0fs",
+        _redact(exc),
+        RETRY_AFTER_SEC,
+    )
+
+
+def close_redis() -> None:
+    """进程停机时主动关闭共享 Redis 连接。"""
+    global _client
+    with _lock:
+        old = _client
+        _client = None
+    if old is not None:
+        _close_quietly(old)
 
 
 def reset_redis_for_tests() -> None:

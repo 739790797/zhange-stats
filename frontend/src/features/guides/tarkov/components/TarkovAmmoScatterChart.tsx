@@ -1,5 +1,4 @@
-import { Scatter } from "@ant-design/plots";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TarkovAmmoItem } from "@/features/guides/tarkov/api/guidesApi";
 import {
   ARMOR_EFFECT_COLORS,
@@ -10,161 +9,32 @@ import {
 import { distinctCaliberColor } from "@/features/guides/tarkov/model/tarkovAmmoScatter";
 
 const DEFAULT_HEIGHT = 520;
+const DEFAULT_WIDTH = 720;
+const PAD = { top: 20, right: 20, bottom: 48, left: 58 };
+const POINT_R = 5;
+const POINT_R_HOVER = 8;
+const POINT_R_HIGHLIGHT = 11;
+const HIT_RADIUS_PX = 20;
+const TOOLTIP_WIDTH = 344;
 
 export type AmmoScatterColorField = "caliber" | "name" | "short_name";
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function itemValue(items: Array<{ name?: string; value?: unknown }>, name: string): number {
-  const raw = items.find((it) => it.name === name)?.value;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : 0;
-}
-
-function renderAmmoTooltip(
-  title: string,
-  items: Array<{ name?: string; value?: unknown }>,
-): string {
-  const penetration = itemValue(items, "穿透");
-  const damage = itemValue(items, "伤害");
-  const armorDamage = itemValue(items, "对甲");
-  const effects = armorEffectsForAmmo(penetration, armorDamage);
-
-  const cells = effects
-    .map((level: ArmorEffectLevel, idx) => {
-      const { bg, fg } = ARMOR_EFFECT_COLORS[level];
-      const label = ARMOR_EFFECT_LABELS[level];
-      return `<div style="width:36px;flex:0 0 36px;box-sizing:border-box;background:${bg};color:${fg};border-radius:3px;padding:4px 0;text-align:center;line-height:1.15">
-        <div style="font-size:10px;opacity:0.9">${idx + 1}级</div>
-        <div style="font-size:11px;font-weight:600;margin-top:2px">${label}</div>
-      </div>`;
-    })
-    .join("");
-
-  const safeTitle = escapeHtml(title || "—");
-  return `<div style="width:320px;box-sizing:border-box;padding:0">
-    <div style="font-size:13px;font-weight:600;color:#f2f2f2;margin-bottom:8px;line-height:1.35;word-break:break-word">${safeTitle}</div>
-    <div style="display:flex;gap:10px;align-items:flex-start">
-      <div style="flex:0 0 72px;font-size:12px;color:#c8c8c8;line-height:1.7">
-        <div>穿透　${penetration}</div>
-        <div>伤害　${damage}</div>
-        <div>对甲　${armorDamage}</div>
-      </div>
-      <div style="flex:0 0 auto">
-        <div style="font-size:11px;color:#8a8a8a;margin-bottom:4px">对护甲效果（估）</div>
-        <div style="display:flex;gap:2px;width:226px">${cells}</div>
-      </div>
-    </div>
-  </div>`;
-}
-
-type ScatterPlotInstance = {
-  container?: HTMLElement;
-  options?: { data?: TarkovAmmoItem[] };
-  chart?: {
-    on: (event: string, handler: (ev: unknown) => void) => void;
-    getContext?: () => {
-      canvas?: { document?: { documentElement?: unknown } };
-    };
-  };
-  on: (event: string, handler: (ev: unknown) => void) => void;
-};
-
-function ammoFromPlotEvent(event: { data?: { data?: unknown } | unknown }): TarkovAmmoItem | null {
-  const raw = (event?.data as { data?: unknown } | undefined)?.data ?? event?.data;
-  const candidates = Array.isArray(raw) ? raw : [raw];
-  for (const item of candidates) {
-    if (!item || typeof item !== "object") continue;
-    const row = item as TarkovAmmoItem & { origin?: TarkovAmmoItem };
-    const candidate = row.id ? row : row.origin;
-    if (candidate && typeof candidate.id === "string" && candidate.id) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
-/** 色点很小，tooltip 靠邻近拾取能出，点击却经常 miss；按坐标找最近 element。 */
-function ammoNearestFromClick(
-  plot: ScatterPlotInstance,
-  event: {
-    data?: unknown;
-    clientX?: number;
-    clientY?: number;
-    nativeEvent?: { clientX?: number; clientY?: number };
-  },
-): TarkovAmmoItem | null {
-  const direct = ammoFromPlotEvent(event);
-  if (direct) return direct;
-
-  const clientX = event.clientX ?? event.nativeEvent?.clientX;
-  const clientY = event.clientY ?? event.nativeEvent?.clientY;
-  if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
-
-  const canvas = plot.container?.querySelector?.("canvas");
-  if (!canvas) return null;
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
-  // G2 getBounds 是画布缓冲像素；client 坐标是 CSS 像素，需按 DPR 换算
-  const scaleX = canvas.width / rect.width;
-  const scaleY = canvas.height / rect.height;
-  const x = (Number(clientX) - rect.left) * scaleX;
-  const y = (Number(clientY) - rect.top) * scaleY;
-  const data = plot.options?.data;
-  if (!Array.isArray(data) || !data.length) return null;
-
-  type G2Node = {
-    className?: string;
-    childNodes?: G2Node[];
-    __data__?: { index?: number };
-    getBounds?: () => { min: [number, number]; max: [number, number] };
-  };
-
-  let bestDist = Number.POSITIVE_INFINITY;
-  let bestAmmo: TarkovAmmoItem | null = null;
-  const hitPx = 20 * Math.max(scaleX, scaleY);
-
-  const walk = (node: G2Node | null | undefined) => {
-    if (!node) return;
-    if (node.className === "element" && node.getBounds) {
-      const b = node.getBounds();
-      const cx = (b.min[0] + b.max[0]) / 2;
-      const cy = (b.min[1] + b.max[1]) / 2;
-      const dist = Math.hypot(cx - x, cy - y);
-      if (dist <= hitPx && dist < bestDist) {
-        const idx = node.__data__?.index;
-        const row = typeof idx === "number" ? data[idx] : undefined;
-        if (row?.id) {
-          bestDist = dist;
-          bestAmmo = row;
-        }
-      }
-    }
-    for (const child of node.childNodes || []) walk(child);
-  };
-
-  try {
-    const root = plot.chart?.getContext?.()?.canvas?.document?.documentElement as
-      | G2Node
-      | undefined;
-    walk(root);
-  } catch {
-    return null;
-  }
-
-  return bestAmmo;
-}
 
 function colorKeyOf(row: TarkovAmmoItem, field: AmmoScatterColorField): string {
   if (field === "caliber") return row.caliber;
   if (field === "short_name") return row.short_name || row.name || row.id;
   return row.name || row.short_name || row.id;
+}
+
+function buildAxisTicks(maxVal: number, spanPx: number, minGapPx: number): number[] {
+  const safeMax = Number.isFinite(maxVal) && maxVal > 0 ? maxVal : 10;
+  const rawCount = Math.floor(safeMax / 10) + 1;
+  const stepMult = Math.max(1, Math.ceil((rawCount * minGapPx) / Math.max(spanPx, 1)));
+  const step = 10 * stepMult;
+  const ticks: number[] = [];
+  for (let v = 0; v <= safeMax + 1e-9; v += step) {
+    ticks.push(v);
+  }
+  return ticks;
 }
 
 type Props = {
@@ -180,8 +50,15 @@ type Props = {
   onHoverAmmo?: (ammo: TarkovAmmoItem | null) => void;
 };
 
-const POINT_SIZE = 5;
-const POINT_SIZE_HOVER = 12;
+type PlottedPoint = {
+  ammo: TarkovAmmoItem;
+  cx: number;
+  cy: number;
+  color: string;
+  penetration: number;
+  damage: number;
+  armorDamage: number;
+};
 
 export function TarkovAmmoScatterChart({
   data,
@@ -193,208 +70,429 @@ export function TarkovAmmoScatterChart({
   highlightedId,
   onHoverAmmo,
 }: Props) {
-  const clickRef = useRef(onAmmoClick);
-  clickRef.current = onAmmoClick;
-  const hoverRef = useRef(onHoverAmmo);
-  hoverRef.current = onHoverAmmo;
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(DEFAULT_WIDTH);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const lastNavRef = useRef<{ id: string; at: number }>({ id: "", at: 0 });
   const lastHoverIdRef = useRef<string | null>(null);
 
-  const plotData = useMemo(() => {
-    const activeId = (highlightedId || "").trim();
-    if (!activeId) return data;
-    const sized = data.map((row) => ({
-      ...row,
-      point_size: row.id === activeId ? POINT_SIZE_HOVER : POINT_SIZE,
-    }));
-    const hi = sized.filter((row) => row.id === activeId);
-    const rest = sized.filter((row) => row.id !== activeId);
-    return [...rest, ...hi];
-  }, [data, highlightedId]);
-
-  const domain = useMemo(() => {
-    if (colorDomain?.length) return colorDomain;
-    return Array.from(new Set(plotData.map((row) => colorKeyOf(row, colorField)))).sort((a, b) =>
-      a.localeCompare(b, "zh", { numeric: true }),
-    );
-  }, [colorDomain, colorField, plotData]);
-
-  const colors = useMemo(() => domain.map((_, i) => distinctCaliberColor(i)), [domain]);
-
-  const onReady = useCallback((plot: ScatterPlotInstance) => {
-    const handle = (ev: unknown) => {
-      const ammo = ammoNearestFromClick(
-        plot,
-        ev as {
-          data?: unknown;
-          clientX?: number;
-          clientY?: number;
-          nativeEvent?: { clientX?: number; clientY?: number };
-        },
-      );
-      if (!ammo) return;
-      const now = Date.now();
-      if (lastNavRef.current.id === ammo.id && now - lastNavRef.current.at < 400) {
-        return;
-      }
-      lastNavRef.current = { id: ammo.id, at: now };
-      clickRef.current?.(ammo);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const measure = () => {
+      const next = Math.round(el.clientWidth);
+      if (next > 0) setWidth(next);
     };
-    plot.chart?.on("element:click", handle);
-    plot.chart?.on("point:click", handle);
-    plot.on("click", handle);
-
-    const hover = (ev: unknown) => {
-      if (!hoverRef.current) return;
-      const ammo = ammoNearestFromClick(
-        plot,
-        ev as {
-          data?: unknown;
-          clientX?: number;
-          clientY?: number;
-          nativeEvent?: { clientX?: number; clientY?: number };
-        },
-      );
-      const nextId = ammo?.id ?? null;
-      if (lastHoverIdRef.current === nextId) return;
-      lastHoverIdRef.current = nextId;
-      hoverRef.current(ammo);
-    };
-    const clearHover = () => {
-      if (!hoverRef.current || lastHoverIdRef.current == null) return;
-      lastHoverIdRef.current = null;
-      hoverRef.current(null);
-    };
-    plot.container?.addEventListener("mousemove", hover as EventListener);
-    plot.container?.addEventListener("mouseleave", clearHover);
-    try {
-      plot.on("pointermove", hover);
-      plot.on("pointerleave", clearHover);
-    } catch {
-      /* DOM 监听已覆盖 */
-    }
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
-  const clickable = Boolean(onAmmoClick);
-  const enlarge = Boolean((highlightedId || "").trim());
+  const maxX = Number.isFinite(axisMax.x) && axisMax.x > 0 ? axisMax.x : 70;
+  const maxY = Number.isFinite(axisMax.y) && axisMax.y > 0 ? axisMax.y : 120;
+  const plotW = Math.max(40, width - PAD.left - PAD.right);
+  const plotH = Math.max(40, height - PAD.top - PAD.bottom);
 
-  const config = useMemo(
-    () => ({
-      data: plotData,
-      xField: "penetration",
-      yField: "damage",
-      colorField,
-      sizeField: enlarge ? "point_size" : POINT_SIZE,
-      shapeField: "point",
-      autoFit: true,
-      height,
-      theme: "classicDark",
-      viewStyle: {
-        viewFill: "#141414",
-        plotFill: "#141414",
-      },
-      axis: {
-        x: {
-          title: "穿透 (Penetration)",
-          titleFill: "#8a8a8a",
-          labelFill: "#8a8a8a",
-          lineStroke: "#2a2a2a",
-          tickStroke: "#2a2a2a",
-          gridStroke: "#1f1f1f",
-          gridStrokeOpacity: 1,
-        },
-        y: {
-          title: "伤害 (Damage)",
-          titleFill: "#8a8a8a",
-          labelFill: "#8a8a8a",
-          lineStroke: "#2a2a2a",
-          tickStroke: "#2a2a2a",
-          gridStroke: "#1f1f1f",
-          gridStrokeOpacity: 1,
-        },
-      },
-      legend: false,
-      tooltip: {
-        title: (d: TarkovAmmoItem) => d.name || d.short_name || d.id,
-        items: [
-          { field: "penetration", name: "穿透" },
-          { field: "damage", name: "伤害" },
-          { field: "armor_damage", name: "对甲" },
-        ],
-      },
-      interaction: {
-        tooltip: {
-          position: "top",
-          mount: "body",
-          css: {
-            ".g2-tooltip": {
-              width: "auto",
-              "max-width": "none",
-              "min-width": "0",
-              padding: "10px 12px",
-              "box-sizing": "border-box",
-              overflow: "visible",
-              background: "#161616",
-              color: "#f2f2f2",
-              border: "1px solid #2a2a2a",
-              "box-shadow": "none",
-              "pointer-events": "none",
-            },
-            ".g2-tooltip-title": {
-              display: "none",
-            },
-            ".g2-tooltip-list": {
-              display: "none",
-            },
-          },
-          render: (
-            _event: unknown,
-            {
-              title,
-              items,
-            }: {
-              title?: string;
-              items?: Array<{ name?: string; value?: unknown }>;
-            },
-          ) => renderAmmoTooltip(title || "", items || []),
-        },
-      },
-      style: {
-        fillOpacity: 1,
-        lineWidth: 1,
-        stroke: "rgba(13,13,13,0.55)",
-        cursor: clickable ? "pointer" : "default",
-      },
-      scale: {
-        x: {
-          domainMin: 0,
-          domainMax: axisMax.x,
-          nice: false,
-          tickMethod: () => Array.from({ length: axisMax.x / 10 + 1 }, (_, i) => i * 10),
-        },
-        y: {
-          domainMin: 0,
-          domainMax: axisMax.y,
-          nice: false,
-          tickMethod: () => Array.from({ length: axisMax.y / 10 + 1 }, (_, i) => i * 10),
-        },
-        color: {
-          domain,
-          range: colors,
-        },
-        ...(enlarge
-          ? {
-              size: {
-                domainMin: POINT_SIZE,
-                domainMax: POINT_SIZE_HOVER,
-                range: [POINT_SIZE, POINT_SIZE_HOVER],
-              },
-            }
-          : {}),
-      },
-    }),
-    [axisMax.x, axisMax.y, clickable, colorField, colors, domain, enlarge, height, plotData],
+  const colorMap = useMemo(() => {
+    const domain = colorDomain?.length
+      ? colorDomain
+      : Array.from(new Set(data.map((row) => colorKeyOf(row, colorField)))).sort((a, b) =>
+          a.localeCompare(b, "zh", { numeric: true }),
+        );
+    const map = new Map<string, string>();
+    domain.forEach((key, idx) => {
+      map.set(key, distinctCaliberColor(idx));
+    });
+    return map;
+  }, [colorDomain, colorField, data]);
+
+  const points = useMemo<PlottedPoint[]>(() => {
+    const activeId = (highlightedId || "").trim();
+    const mapped = data.map((ammo) => {
+      const penetration = Number.isFinite(ammo.penetration) ? ammo.penetration : 0;
+      const damage = Number.isFinite(ammo.damage) ? ammo.damage : 0;
+      const armorDamage = Number.isFinite(ammo.armor_damage) ? ammo.armor_damage : 0;
+      const cx = PAD.left + (Math.max(0, Math.min(maxX, penetration)) / maxX) * plotW;
+      const cy = PAD.top + (1 - Math.max(0, Math.min(maxY, damage)) / maxY) * plotH;
+      const color = colorMap.get(colorKeyOf(ammo, colorField)) ?? distinctCaliberColor(0);
+      return { ammo, cx, cy, color, penetration, damage, armorDamage };
+    });
+    if (!activeId) return mapped;
+    const rest: PlottedPoint[] = [];
+    const hi: PlottedPoint[] = [];
+    for (const pt of mapped) {
+      if (pt.ammo.id === activeId) hi.push(pt);
+      else rest.push(pt);
+    }
+    return [...rest, ...hi];
+  }, [colorField, colorMap, data, highlightedId, maxX, maxY, plotH, plotW]);
+
+  const xTicks = useMemo(() => buildAxisTicks(maxX, plotW, 34), [maxX, plotW]);
+  const yTicks = useMemo(() => buildAxisTicks(maxY, plotH, 24), [maxY, plotH]);
+  const xGridTicks = useMemo(() => buildAxisTicks(maxX, plotW, 18), [maxX, plotW]);
+  const yGridTicks = useMemo(() => buildAxisTicks(maxY, plotH, 16), [maxY, plotH]);
+
+  const findNearest = useCallback(
+    (clientX: number, clientY: number): PlottedPoint | null => {
+      const el = wrapRef.current;
+      if (!el || !points.length) return null;
+      const rect = el.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      let best: PlottedPoint | null = null;
+      let bestDist = HIT_RADIUS_PX;
+      // 反向遍历：叠在最上层的点距离相等时优先命中
+      for (let i = points.length - 1; i >= 0; i -= 1) {
+        const pt = points[i]!;
+        const d = Math.hypot(pt.cx - x, pt.cy - y);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = pt;
+        }
+      }
+      return best;
+    },
+    [points],
   );
 
-  return <Scatter {...config} onReady={onReady} />;
+  const hovered = useMemo(
+    () => (hoveredId ? (points.find((pt) => pt.ammo.id === hoveredId) ?? null) : null),
+    [hoveredId, points],
+  );
+
+  useEffect(() => {
+    if (hoveredId && !hovered) {
+      setHoveredId(null);
+      if (lastHoverIdRef.current !== null) {
+        lastHoverIdRef.current = null;
+        onHoverAmmo?.(null);
+      }
+    }
+  }, [hoveredId, hovered, onHoverAmmo]);
+
+  const notifyHover = useCallback(
+    (pt: PlottedPoint | null) => {
+      const nextId = pt?.ammo.id ?? null;
+      setHoveredId((prev) => (prev === nextId ? prev : nextId));
+      if (lastHoverIdRef.current !== nextId) {
+        lastHoverIdRef.current = nextId;
+        onHoverAmmo?.(pt?.ammo ?? null);
+      }
+    },
+    [onHoverAmmo],
+  );
+
+  const handleMouseMove = useCallback(
+    (ev: React.MouseEvent<HTMLDivElement>) => {
+      notifyHover(findNearest(ev.clientX, ev.clientY));
+    },
+    [findNearest, notifyHover],
+  );
+
+  const handleMouseLeave = useCallback(() => {
+    notifyHover(null);
+  }, [notifyHover]);
+
+  const handleClick = useCallback(
+    (ev: React.MouseEvent<HTMLDivElement>) => {
+      if (!onAmmoClick) return;
+      const hit = findNearest(ev.clientX, ev.clientY);
+      if (!hit) return;
+      const now = Date.now();
+      if (lastNavRef.current.id === hit.ammo.id && now - lastNavRef.current.at < 400) {
+        return;
+      }
+      lastNavRef.current = { id: hit.ammo.id, at: now };
+      onAmmoClick(hit.ammo);
+    },
+    [findNearest, onAmmoClick],
+  );
+
+  const handleKeyDown = useCallback(
+    (ev: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!onAmmoClick || !hovered) return;
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      ev.preventDefault();
+      const now = Date.now();
+      if (lastNavRef.current.id === hovered.ammo.id && now - lastNavRef.current.at < 400) {
+        return;
+      }
+      lastNavRef.current = { id: hovered.ammo.id, at: now };
+      onAmmoClick(hovered.ammo);
+    },
+    [hovered, onAmmoClick],
+  );
+
+  const activeHighlightId = (highlightedId || "").trim();
+  const clickable = Boolean(onAmmoClick);
+
+  const tooltipPos = useMemo(() => {
+    if (!hovered) return null;
+    const tipW = Math.min(TOOLTIP_WIDTH, Math.max(180, width - 16));
+    const left = Math.max(8, Math.min(width - tipW - 8, hovered.cx - tipW / 2));
+    const placeBelow = hovered.cy < 170;
+    const top = placeBelow ? hovered.cy + 16 : hovered.cy - 16;
+    return { left, top, width: tipW, placeBelow };
+  }, [hovered, width]);
+
+  const tooltipEffects = useMemo(
+    () => (hovered ? armorEffectsForAmmo(hovered.penetration, hovered.armorDamage) : null),
+    [hovered],
+  );
+
+  const wrapStyle = {
+    position: "relative" as const,
+    width: "100%",
+    height,
+    background: "#141414",
+    userSelect: "none" as const,
+    outline: "none",
+    cursor: clickable && hovered ? "pointer" : "default",
+  };
+
+  const chartContent = (
+    <>
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="弹药穿透与伤害散点图"
+        style={{
+          display: "block",
+        }}
+      >
+        <rect x={PAD.left} y={PAD.top} width={plotW} height={plotH} fill="#141414" />
+
+        {xGridTicks.map((v) => {
+          const x = PAD.left + (v / maxX) * plotW;
+          return (
+            <line
+              key={`xg-${v}`}
+              x1={x}
+              x2={x}
+              y1={PAD.top}
+              y2={PAD.top + plotH}
+              stroke="#1f1f1f"
+              strokeWidth={1}
+            />
+          );
+        })}
+        {yGridTicks.map((v) => {
+          const y = PAD.top + (1 - v / maxY) * plotH;
+          return (
+            <line
+              key={`yg-${v}`}
+              x1={PAD.left}
+              x2={PAD.left + plotW}
+              y1={y}
+              y2={y}
+              stroke="#1f1f1f"
+              strokeWidth={1}
+            />
+          );
+        })}
+
+        <line
+          x1={PAD.left}
+          x2={PAD.left + plotW}
+          y1={PAD.top + plotH}
+          y2={PAD.top + plotH}
+          stroke="#2a2a2a"
+          strokeWidth={1}
+        />
+        <line
+          x1={PAD.left}
+          x2={PAD.left}
+          y1={PAD.top}
+          y2={PAD.top + plotH}
+          stroke="#2a2a2a"
+          strokeWidth={1}
+        />
+
+        {xTicks.map((v) => {
+          const x = PAD.left + (v / maxX) * plotW;
+          return (
+            <g key={`xt-${v}`}>
+              <line
+                x1={x}
+                x2={x}
+                y1={PAD.top + plotH}
+                y2={PAD.top + plotH + 4}
+                stroke="#2a2a2a"
+                strokeWidth={1}
+              />
+              <text x={x} y={PAD.top + plotH + 17} fill="#8a8a8a" fontSize={11} textAnchor="middle">
+                {v}
+              </text>
+            </g>
+          );
+        })}
+
+        {yTicks.map((v) => {
+          const y = PAD.top + (1 - v / maxY) * plotH;
+          return (
+            <g key={`yt-${v}`}>
+              <line
+                x1={PAD.left - 4}
+                x2={PAD.left}
+                y1={y}
+                y2={y}
+                stroke="#2a2a2a"
+                strokeWidth={1}
+              />
+              <text x={PAD.left - 8} y={y + 4} fill="#8a8a8a" fontSize={11} textAnchor="end">
+                {v}
+              </text>
+            </g>
+          );
+        })}
+
+        <text
+          x={PAD.left + plotW / 2}
+          y={height - 10}
+          fill="#8a8a8a"
+          fontSize={12}
+          textAnchor="middle"
+        >
+          穿透 (Penetration)
+        </text>
+        <text
+          x={16}
+          y={PAD.top + plotH / 2}
+          fill="#8a8a8a"
+          fontSize={12}
+          textAnchor="middle"
+          transform={`rotate(-90 16 ${PAD.top + plotH / 2})`}
+        >
+          伤害 (Damage)
+        </text>
+
+        {points.map((pt) => {
+          const isHi = activeHighlightId !== "" && pt.ammo.id === activeHighlightId;
+          const isHover = hovered?.ammo.id === pt.ammo.id;
+          const r = isHi ? POINT_R_HIGHLIGHT : isHover ? POINT_R_HOVER : POINT_R;
+          return (
+            <circle
+              key={pt.ammo.id}
+              cx={pt.cx}
+              cy={pt.cy}
+              r={r}
+              fill={pt.color}
+              stroke={isHover || isHi ? "#f2f2f2" : "rgba(13,13,13,0.55)"}
+              strokeWidth={isHover || isHi ? 1.5 : 1}
+            />
+          );
+        })}
+      </svg>
+
+      {hovered && tooltipPos && tooltipEffects ? (
+        <div
+          role="tooltip"
+          style={{
+            position: "absolute",
+            left: tooltipPos.left,
+            top: tooltipPos.top,
+            transform: tooltipPos.placeBelow ? "none" : "translateY(-100%)",
+            width: tooltipPos.width,
+            padding: "10px 12px",
+            boxSizing: "border-box",
+            background: "#161616",
+            color: "#f2f2f2",
+            border: "1px solid #2a2a2a",
+            pointerEvents: "none",
+            zIndex: 10,
+          }}
+        >
+          <div
+            style={{
+              fontSize: 13,
+              fontWeight: 600,
+              color: "#f2f2f2",
+              marginBottom: 8,
+              lineHeight: 1.35,
+              wordBreak: "break-word",
+            }}
+          >
+            {hovered.ammo.name || hovered.ammo.short_name || hovered.ammo.id || "—"}
+          </div>
+          <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+            <div
+              style={{
+                flex: "0 0 72px",
+                fontSize: 12,
+                color: "#c8c8c8",
+                lineHeight: 1.7,
+              }}
+            >
+              <div>穿透　{hovered.penetration}</div>
+              <div>伤害　{hovered.damage}</div>
+              <div>对甲　{hovered.armorDamage}</div>
+            </div>
+            <div style={{ flex: "0 0 auto" }}>
+              <div style={{ fontSize: 11, color: "#8a8a8a", marginBottom: 4 }}>
+                对护甲效果（估）
+              </div>
+              <div style={{ display: "flex", gap: 2, width: 226 }}>
+                {tooltipEffects.map((level: ArmorEffectLevel, idx) => {
+                  const { bg, fg } = ARMOR_EFFECT_COLORS[level];
+                  const label = ARMOR_EFFECT_LABELS[level];
+                  return (
+                    <div
+                      key={idx}
+                      style={{
+                        width: 36,
+                        flex: "0 0 36px",
+                        boxSizing: "border-box",
+                        background: bg,
+                        color: fg,
+                        borderRadius: 3,
+                        padding: "4px 0",
+                        textAlign: "center",
+                        lineHeight: 1.15,
+                      }}
+                    >
+                      <div style={{ fontSize: 10, opacity: 0.9 }}>{idx + 1}级</div>
+                      <div style={{ fontSize: 11, fontWeight: 600, marginTop: 2 }}>{label}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+
+  if (clickable) {
+    return (
+      <div
+        ref={wrapRef}
+        role="button"
+        tabIndex={0}
+        aria-label="弹药穿透与伤害散点图"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={handleMouseLeave}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
+        style={wrapStyle}
+      >
+        {chartContent}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={wrapRef}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={handleMouseLeave}
+      style={wrapStyle}
+    >
+      {chartContent}
+    </div>
+  );
 }

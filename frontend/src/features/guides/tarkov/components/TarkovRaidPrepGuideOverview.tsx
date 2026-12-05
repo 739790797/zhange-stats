@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ConfigProvider, Modal } from "antd";
-import { useTarkovMapOverlayContainer } from "@/features/guides/tarkov/model/tarkovMapFullscreen";
+import { useTarkovMapOverlayContainer } from "@/features/guides/tarkov/components/mapViewer/tarkovMapFullscreenContext";
 import {
   EFTARKOV_GUIDE_ORIGIN,
   eftarkovTaskGuideUrl,
@@ -267,7 +267,8 @@ export function TarkovRaidPrepGuideOverview({
                       : "eftarkov 任务攻略"
                   }
                   loading="lazy"
-                  referrerPolicy="no-referrer-when-downgrade"
+                  referrerPolicy="no-referrer"
+                  sandbox="allow-scripts allow-same-origin allow-popups"
                 />
               ) : (
                 <div className={styles.summaryEmpty}>当前任务暂无 eftarkov 攻略链接</div>

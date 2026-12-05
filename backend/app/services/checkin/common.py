@@ -7,7 +7,19 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+# MariaDB 11.6+ 快照隔离（1020 ER_CHECKREAD）/ 锁等待超时（1205）/ 死锁（1213）
+_MARIADB_TRANSIENT_ERRNOS = frozenset({1020, 1205, 1213})
+
+
+def is_mariadb_transient_write_error(exc: BaseException) -> bool:
+    """是否可重试的 MariaDB 并发写冲突（1020 / 1205 / 1213）。"""
+    if not isinstance(exc, OperationalError):
+        return False
+    orig = getattr(exc, "orig", None)
+    args = getattr(orig, "args", None)
+    return bool(args and isinstance(args[0], int) and args[0] in _MARIADB_TRANSIENT_ERRNOS)
 
 
 STATUS_OK = "ok"
@@ -464,6 +476,13 @@ def today_done_from_logs(
     return selected if selected else None
 
 
+def _select_one_for_update(db: Any, log_model: Any, filters: tuple[Any, ...]) -> Any | None:
+    query = db.query(log_model).filter(*filters)
+    if hasattr(query, "with_for_update"):
+        query = query.with_for_update()
+    return query.one_or_none()
+
+
 def upsert_day_checkin_logs(
     db: Any,
     log_model: Any,
@@ -499,7 +518,7 @@ def upsert_day_checkin_logs(
             log_model.game_code == game_code,
             log_model.role_uid == role_uid,
         )
-        row = db.query(log_model).filter(*filters).one_or_none()
+        row = _select_one_for_update(db, log_model, filters)
         extra: dict[str, Any] = {}
         if hasattr(log_model, "awards_json"):
             extra["awards_json"] = dumps_awards_json(r.awards)
@@ -527,11 +546,8 @@ def upsert_day_checkin_logs(
         row.game_name = r.game_name or row.game_name
         row.role_name = r.role_name or row.role_name
         row.channel_name = r.channel_name or row.channel_name
-        # 上游残缺查询（如 B 服 GET 无 records）不得把已签降成未签/待确认
-        status_protected = is_success_status(row.status) and r.status in (
-            STATUS_PENDING,
-            STATUS_UNKNOWN,
-        )
+        # 已签状态受保护：上游残缺查询 / 瞬时报错 / 跳过判定均不得将今日已签降级覆盖
+        status_protected = is_success_status(row.status) and not is_success_status(r.status)
         if not status_protected:
             row.status = r.status
             # 状态被保护时，勿用「今日尚未签到」等查询文案覆盖执行摘要
@@ -568,7 +584,7 @@ def _insert_unless_taken(db: Any, log_model: Any, values: dict[str, Any], filter
             db.flush()
     except IntegrityError:
         # 加锁读：MySQL 可重复读下普通 SELECT 停在旧快照，看不到对方刚提交的行
-        row = db.query(log_model).filter(*filters).with_for_update().one_or_none()
+        row = _select_one_for_update(db, log_model, filters)
         if row is None:
             raise
         return row

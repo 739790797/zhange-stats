@@ -9,6 +9,8 @@ import socket
 import tempfile
 
 import pytest
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 # 进程级运行时目录：import app.main 时挂的 JSONL 日志、更新锁等落到临时目录，不写安装根 data/
 _SESSION_DATA_ROOT = tempfile.mkdtemp(prefix="zhange-test-data-")
@@ -29,6 +31,13 @@ from app.core.ephemeral_kv import reset_ephemeral_kv_for_tests  # noqa: E402
 from app.core.file_config import set_config_dir_for_tests  # noqa: E402
 from app.core.rate_limit import reset_rate_limits_for_tests  # noqa: E402
 from app.core.runtime_cache import pin_library_cache_env  # noqa: E402
+
+
+def make_test_sessionmaker(engine: Engine, **kwargs: object) -> sessionmaker[Session]:
+    """与生产 `app.core.database` 保持一致（`autocommit=False, autoflush=False`）的测试会话工厂。"""
+    kwargs.setdefault("autocommit", False)
+    kwargs.setdefault("autoflush", False)
+    return sessionmaker(bind=engine, **kwargs)  # type: ignore[arg-type]
 
 
 def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001

@@ -37,7 +37,7 @@ export function claimQueryPersistOwner(
 
 export function shouldPersistQueryKey(queryKey: readonly unknown[]): boolean {
   const head = queryKey[0];
-  return typeof head === "string" && PERSIST_QUERY_HEADS.has(head);
+  return queryKey.length === 1 && typeof head === "string" && PERSIST_QUERY_HEADS.has(head);
 }
 
 export function shouldDehydratePersistedQuery(query: {

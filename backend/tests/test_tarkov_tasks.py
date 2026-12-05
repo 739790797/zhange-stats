@@ -1549,7 +1549,7 @@ def test_task_detail_fills_images_from_tasks_dump(tmp_path) -> None:
 
     eng = create_engine(f"sqlite:///{tmp_path / 'tarkov.db'}")
     Base.metadata.create_all(bind=eng)
-    db = sessionmaker(bind=eng)()
+    db = sessionmaker(bind=eng, autoflush=False)()
     try:
         with game_mode_scope("pvp"):
             upstream_svc.persist_raw(

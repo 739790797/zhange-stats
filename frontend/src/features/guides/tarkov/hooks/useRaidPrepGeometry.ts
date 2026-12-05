@@ -4,7 +4,7 @@ import {
   fetchTarkovRaidPrep,
   type TarkovRaidPrepTask,
 } from "@/features/guides/tarkov/api/guidesApi";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   mergeRaidPrepGeometryItems,
   missingRaidPrepGeometryIds,
@@ -17,7 +17,7 @@ const EMPTY_GEOMETRY: Record<string, TarkovRaidPrepTask> = {};
 export function useRaidPrepGeometry(mapId: string, ids: readonly string[]) {
   const gameMode = useTarkovGameMode();
   const queryClient = useQueryClient();
-  const cacheKey = raidPrepGeometryQueryKey(gameMode, mapId);
+  const cacheKey = useMemo(() => raidPrepGeometryQueryKey(gameMode, mapId), [gameMode, mapId]);
   const uniqueIds = useMemo(() => {
     const out: string[] = [];
     const seen = new Set<string>();
@@ -31,9 +31,9 @@ export function useRaidPrepGeometry(mapId: string, ids: readonly string[]) {
   }, [ids]);
   const cacheQuery = useQuery({
     queryKey: cacheKey,
-    queryFn: () => ({}) as Record<string, TarkovRaidPrepTask>,
+    queryFn: () => EMPTY_GEOMETRY,
     enabled: false,
-    initialData: {},
+    initialData: EMPTY_GEOMETRY,
     staleTime: Infinity,
   });
   const cached = cacheQuery.data ?? EMPTY_GEOMETRY;

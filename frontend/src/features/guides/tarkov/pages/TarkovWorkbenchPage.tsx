@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Spin } from "antd";
+import { Alert, Button, Space, Spin } from "antd";
+import { apiError } from "@/shared/api/apiError";
 import { TarkovItemsPageShell } from "@/features/guides/tarkov/components/TarkovItemsPageShell";
 import { TarkovWorkbenchBuild } from "@/features/guides/tarkov/components/workbench/TarkovWorkbenchBuild";
 import { TarkovWorkbenchEmpty } from "@/features/guides/tarkov/components/workbench/TarkovWorkbenchEmpty";
@@ -9,7 +10,7 @@ import { TarkovWorkbenchGunPickerModal } from "@/features/guides/tarkov/componen
 import { TarkovWorkbenchGunsmithModal } from "@/features/guides/tarkov/components/workbench/TarkovWorkbenchGunsmithModal";
 import styles from "@/features/guides/tarkov/components/workbench/TarkovWorkbenchBuild.module.css";
 import { fetchTarkovWorkbenchGunsmithTasks } from "@/features/guides/tarkov/api/guidesApi";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   TARKOV_WORKBENCH_PATH,
   tarkovWorkbenchHref,
@@ -102,6 +103,44 @@ export default function TarkovWorkbenchPage() {
         ) : taskId && gunsmithQuery.isLoading ? (
           <div className={styles.status}>
             <Spin tip="加载枪匠任务…" />
+          </div>
+        ) : taskId && gunsmithQuery.isError ? (
+          <div className={styles.status}>
+            <Alert
+              type="error"
+              showIcon
+              message="无法加载枪匠任务"
+              description={apiError(gunsmithQuery.error, "请稍后重试或手动选择枪械")}
+              action={
+                <Space>
+                  <Button size="small" onClick={() => void gunsmithQuery.refetch()}>
+                    重试
+                  </Button>
+                  <Button size="small" onClick={() => navigate(TARKOV_WORKBENCH_PATH)}>
+                    返回工作台
+                  </Button>
+                </Space>
+              }
+            />
+          </div>
+        ) : taskId && gunsmithQuery.isSuccess && (!spec?.loadable || !spec.weapon_id) ? (
+          <div className={styles.status}>
+            <Alert
+              type="warning"
+              showIcon
+              message="未找到对应的可加载枪匠任务"
+              description="该任务可能未包含工作台支持的改枪目标，你可以手动选择其他枪匠任务或枪械。"
+              action={
+                <Space>
+                  <Button size="small" onClick={() => setGunsmithOpen(true)}>
+                    选择枪匠任务
+                  </Button>
+                  <Button size="small" onClick={() => setPickOpen(true)}>
+                    选择枪械
+                  </Button>
+                </Space>
+              }
+            />
           </div>
         ) : (
           <TarkovWorkbenchEmpty

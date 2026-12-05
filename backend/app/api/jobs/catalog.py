@@ -14,14 +14,6 @@ JOB_CATALOG: list[dict[str, Any]] = [
         "kind": "interval",
         "platform": "steam",
     },
-    # Minecraft 页面已停用。
-    # {
-    #     "id": "minecraft_presence",
-    #     "name": "Minecraft 在线时长轮询",
-    #     "description": "轮询 Minecraft 在线名单，累计玩家在线/离线时长",
-    #     "kind": "interval",
-    #     "platform": "minecraft",
-    # },
     {
         "id": "skland_checkin",
         "name": "森空岛每日签到",
@@ -163,7 +155,7 @@ JOB_CATALOG: list[dict[str, Any]] = [
     {
         "id": "job_runs_prune",
         "name": "任务日志清理",
-        "description": "删除超过保留期的 job_runs 与 *_checkin_logs（默认 90 天）；上卷 Minecraft 性能采样；删除超过 14 天的浏览器 RUM 样本",
+        "description": "删除超过保留期的 job_runs 与 *_checkin_logs（默认 90 天）；删除超过 14 天的浏览器 RUM 样本",
         "kind": "cron",
         "platform": None,
     },

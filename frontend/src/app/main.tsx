@@ -17,6 +17,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles/index.css";
 import "@/shared/lib/time";
+import { installCrossTabAuthSync } from "@/app/lib/crossTabAuthSync";
 import { startOverlayScrollbars } from "@/app/lib/overlayScrollbar";
 import { startRum } from "@/app/telemetry/rumCollect";
 import {
@@ -49,7 +50,29 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
-      retry: 1,
+      retry: (failureCount, error) => {
+        if (failureCount >= 1) return false;
+        const status = (error as { response?: { status?: number } } | null)?.response?.status;
+        if (typeof status === "number" && status >= 400 && status < 500) {
+          return false;
+        }
+        return true;
+      },
+      retryDelay: (attemptIndex, error) => {
+        const res = (
+          error as {
+            response?: { status?: number; headers?: Record<string, unknown> };
+          } | null
+        )?.response;
+        if (res?.status === 503) {
+          const raw = res.headers?.["retry-after"] ?? res.headers?.["Retry-After"];
+          const sec = Number(raw);
+          if (Number.isFinite(sec) && sec > 0) {
+            return Math.min(30_000, Math.max(1_000, Math.round(sec * 1000)));
+          }
+        }
+        return Math.min(1_000 * 2 ** attemptIndex, 30_000);
+      },
     },
   },
 });
@@ -91,6 +114,7 @@ useAuthStore.subscribe((state) => {
   if (persistStorage) claimQueryPersistOwner(persistStorage, nextUserId);
   void queryPersister?.removeClient();
 });
+installCrossTabAuthSync();
 
 const appTree = queryPersister ? (
   <PersistQueryClientProvider

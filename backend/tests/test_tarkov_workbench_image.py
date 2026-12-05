@@ -203,6 +203,9 @@ def test_accept_generated_image_url_is_same_origin():
     )
     assert img.accept_generated_image_url("https://evil.example/x.png") is None
     assert img.accept_generated_image_url("//evil.example/x.png") is None
+    assert img.accept_generated_image_url("http://image-gen.tarkov-changes.com/gen.png") is None
+    assert img.accept_generated_image_url("https://image-gen.tarkov-changes.com:8443/gen.png") is None
+    assert img.accept_generated_image_url("https://user:pass@image-gen.tarkov-changes.com/gen.png") is None
 
 
 def test_render_custom_rejects_off_origin_url(index: wb.WorkbenchIndex, monkeypatch: pytest.MonkeyPatch):

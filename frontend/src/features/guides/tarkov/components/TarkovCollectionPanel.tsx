@@ -1,4 +1,4 @@
-import { Alert, Spin, message } from "antd";
+import { Alert, Modal, Spin, message } from "antd";
 import {
   useCallback,
   useEffect,
@@ -43,7 +43,7 @@ import {
   type CollectionSlot,
   type TarkovCollectionItem,
 } from "@/features/guides/tarkov/model/tarkovCollection";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   collectionItemImageUrl,
   inventoryThumbUrl,
@@ -174,7 +174,11 @@ function CollectionItemImage({
       draggable={false}
       decoding="async"
       onError={(event) => {
-        if (fallback && event.currentTarget.src !== fallback) {
+        if (!fallback || event.currentTarget.dataset.fallbackSrc === fallback) {
+          return;
+        }
+        event.currentTarget.dataset.fallbackSrc = fallback;
+        if (event.currentTarget.src !== fallback) {
           event.currentTarget.src = fallback;
         }
       }}
@@ -327,6 +331,7 @@ export function TarkovCollectionPanel() {
         ...layoutToApi(next),
         saved: true,
       });
+      if (!loggedIn) return;
       const gen = (saveGen.current += 1);
       saveTarkovCollectionLayout(layoutToApi(next))
         .then((data) => {
@@ -338,7 +343,7 @@ export function TarkovCollectionPanel() {
           message.error(apiError(error, "收集格子保存失败"));
         });
     },
-    [gameMode, queryClient],
+    [gameMode, loggedIn, queryClient],
   );
 
   useEffect(() => {
@@ -681,7 +686,16 @@ export function TarkovCollectionPanel() {
               <button
                 type="button"
                 className={styles.clearBtn}
-                onClick={() => commitLayout(clearCollectionLayout())}
+                onClick={() => {
+                  Modal.confirm({
+                    title: "清空已收集布局？",
+                    content: "会移除当前格子中的所有收藏家道具，此操作不可撤销。",
+                    okText: "清空",
+                    okButtonProps: { danger: true },
+                    cancelText: "取消",
+                    onOk: () => commitLayout(clearCollectionLayout()),
+                  });
+                }}
               >
                 清空
               </button>

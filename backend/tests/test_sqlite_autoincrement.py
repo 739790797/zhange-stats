@@ -51,7 +51,7 @@ def test_deleted_highest_id_is_not_handed_out_again(tmp_path: Path, table: str) 
         assert "AUTOINCREMENT" in ddl
 
         make = _FACTORIES[table]
-        with Session(engine) as db:
+        with Session(engine, autoflush=False) as db:
             if table == "arknights_stronghold_roles":
                 db.add(Member(id=1, nickname="owner"))
                 db.flush()

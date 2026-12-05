@@ -3,7 +3,7 @@
 import { escapeHtml } from "@/shared/lib/escapeHtml";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { pos } from "@/features/guides/tarkov/model/tarkovMapCrs";
+import { pos } from "@/features/guides/tarkov/components/mapViewer/tarkovMapCrs";
 import {
   pickTooltipVerticalSide,
   TARKOV_MAP_TIP_QUEST,

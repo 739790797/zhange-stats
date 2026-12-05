@@ -17,12 +17,21 @@ logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _memory: dict[str, tuple[str, float]] = {}
+MAX_MEMORY_ENTRIES = 10_000
+_PURGE_INTERVAL_SEC = 30.0
+_last_purge = 0.0
 
 
 def _get_redis() -> Any | None:
     from app.core.redis_client import get_redis
 
     return get_redis()
+
+
+def _mark_redis_unavailable(client: Any, exc: BaseException) -> None:
+    from app.core.redis_client import mark_redis_unavailable
+
+    mark_redis_unavailable(client, exc)
 
 
 def ephemeral_set(key: str, value: str, *, ttl_sec: int) -> None:
@@ -36,15 +45,19 @@ def ephemeral_set(key: str, value: str, *, ttl_sec: int) -> None:
             clear_log_until_change("ephemeral_kv.set")
             return
         except Exception as exc:  # noqa: BLE001
+            _mark_redis_unavailable(r, exc)
             log_until_change(
                 logger,
                 "ephemeral_kv.set",
                 "ephemeral_kv set Redis failed (%s), fallback memory",
                 exc,
             )
-    expires = time.time() + float(ttl_sec)
+    now = time.time()
+    expires = now + float(ttl_sec)
     with _lock:
-        _purge_memory_locked(time.time())
+        _purge_memory_locked(now)
+        if key not in _memory and len(_memory) >= MAX_MEMORY_ENTRIES:
+            _evict_memory_locked(now)
         _memory[key] = (value, expires)
 
 
@@ -59,6 +72,7 @@ def ephemeral_get(key: str) -> str | None:
             # Redis miss：不回退读内存，避免双写不一致
             return None
         except Exception as exc:  # noqa: BLE001
+            _mark_redis_unavailable(r, exc)
             log_until_change(
                 logger,
                 "ephemeral_kv.get",
@@ -85,6 +99,7 @@ def ephemeral_delete(key: str) -> None:
             r.delete(key)
             clear_log_until_change("ephemeral_kv.delete")
         except Exception as exc:  # noqa: BLE001
+            _mark_redis_unavailable(r, exc)
             log_until_change(logger, "ephemeral_kv.delete", "ephemeral_kv delete Redis failed (%s)", exc)
     with _lock:
         _memory.pop(key, None)
@@ -104,6 +119,7 @@ def ephemeral_incr(key: str, *, ttl_sec: int) -> int:
             clear_log_until_change("ephemeral_kv.incr")
             return int(value)
         except Exception as exc:  # noqa: BLE001
+            _mark_redis_unavailable(r, exc)
             log_until_change(
                 logger,
                 "ephemeral_kv.incr",
@@ -114,25 +130,47 @@ def ephemeral_incr(key: str, *, ttl_sec: int) -> int:
     with _lock:
         _purge_memory_locked(now)
         row = _memory.get(key)
+        if row is not None and row[1] <= now:
+            _memory.pop(key, None)
+            row = None
         try:
             current = int(row[0]) if row is not None else 0
         except ValueError:
             current = 0
         current += 1
+        if key not in _memory and len(_memory) >= MAX_MEMORY_ENTRIES:
+            _evict_memory_locked(now)
         _memory[key] = (str(current), now + float(ttl_sec))
         return current
 
 
-def _purge_memory_locked(now: float) -> None:
+def _purge_memory_locked(now: float, *, force: bool = False) -> None:
+    global _last_purge
+    if not force and now - _last_purge < _PURGE_INTERVAL_SEC:
+        return
+    _last_purge = now
     dead = [k for k, (_, exp) in _memory.items() if exp <= now]
     for k in dead:
         _memory.pop(k, None)
 
 
+def _evict_memory_locked(now: float) -> None:
+    """达到容量上限时先清过期键，仍满则淘汰最快过期的一批，防止内存无限增长。"""
+    _purge_memory_locked(now, force=True)
+    if len(_memory) < MAX_MEMORY_ENTRIES:
+        return
+    target = max(1, MAX_MEMORY_ENTRIES // 10)
+    oldest = sorted(_memory.items(), key=lambda item: item[1][1])[:target]
+    for k, _ in oldest:
+        _memory.pop(k, None)
+
+
 def reset_ephemeral_kv_for_tests() -> None:
     """测试用：清空内存态并重置 Redis 探测。"""
+    global _last_purge
     from app.core.redis_client import reset_redis_for_tests
 
     reset_redis_for_tests()
     with _lock:
         _memory.clear()
+        _last_purge = 0.0

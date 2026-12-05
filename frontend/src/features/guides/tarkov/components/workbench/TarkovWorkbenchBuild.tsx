@@ -16,7 +16,7 @@ import {
   type TarkovWorkbenchStats,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   TARKOV_WORKBENCH_PATH,
   tarkovWorkbenchHref,
@@ -387,7 +387,16 @@ export function TarkovWorkbenchBuild({
   }, [gunQuery.data]);
 
   const calcMutation = useMutation({
-    mutationFn: (next: { pairs: TarkovWorkbenchPair[]; ammoId?: string | null; epoch: number }) =>
+    mutationFn: (next: {
+      pairs: TarkovWorkbenchPair[];
+      ammoId?: string | null;
+      epoch: number;
+      rollback?: {
+        pairs: TarkovWorkbenchPair[];
+        slots: TarkovWorkbenchSlotNode[];
+        ammoId: string | null;
+      };
+    }) =>
       fetchTarkovWorkbenchCalculate({
         gunId,
         pairs: next.pairs,
@@ -402,7 +411,12 @@ export function TarkovWorkbenchBuild({
       if (vars.ammoId !== undefined) setAmmoId(vars.ammoId);
       setActiveSlotId((current) => (current && findSlotNode(nextSlots, current) ? current : null));
     },
-    onError: (error) => {
+    onError: (error, vars) => {
+      if (vars.epoch === calcEpoch.current && vars.rollback) {
+        setPairs(vars.rollback.pairs);
+        setSlots(vars.rollback.slots);
+        setAmmoId(vars.rollback.ammoId);
+      }
       message.error(apiError(error, "属性计算失败"));
     },
   });
@@ -425,17 +439,36 @@ export function TarkovWorkbenchBuild({
   );
   const conflicts = useMemo(() => new Set(stats?.conflicts || []), [stats?.conflicts]);
 
-  const applyPairsAsync = (next: TarkovWorkbenchPair[], nextAmmo?: string | null) => {
+  const applyPairsAsync = (
+    next: TarkovWorkbenchPair[],
+    nextAmmo?: string | null,
+    rollback?: {
+      pairs: TarkovWorkbenchPair[];
+      slots: TarkovWorkbenchSlotNode[];
+      ammoId: string | null;
+    },
+  ) => {
     const epoch = ++calcEpoch.current;
     return calcMutation.mutateAsync({
       pairs: next,
       ammoId: nextAmmo,
       epoch,
+      rollback,
     });
   };
 
-  const applyPairs = (next: TarkovWorkbenchPair[], nextAmmo?: string | null) => {
-    void applyPairsAsync(next, nextAmmo);
+  const applyPairs = (
+    next: TarkovWorkbenchPair[],
+    nextAmmo?: string | null,
+    rollback?: {
+      pairs: TarkovWorkbenchPair[];
+      slots: TarkovWorkbenchSlotNode[];
+      ammoId: string | null;
+    },
+  ) => {
+    void applyPairsAsync(next, nextAmmo, rollback).catch(() => {
+      /* calcMutation onError 已提示并回滚 */
+    });
   };
 
   const solveMutation = useMutation({
@@ -450,13 +483,17 @@ export function TarkovWorkbenchBuild({
       const nextPairs = data.pairs || [];
       const nextAmmo = data.ammo_id ?? ammoId;
       const apply = nextPairs.length ? applyPairsAsync(nextPairs, nextAmmo) : Promise.resolve();
-      void apply.then(() => {
-        if (data.status === "optimal") {
-          message.success("已满足枪匠要求");
-        } else {
-          message.warning(data.reason || "当前改装未完全满足要求");
-        }
-      });
+      void apply
+        .then(() => {
+          if (data.status === "optimal") {
+            message.success("已满足枪匠要求");
+          } else {
+            message.warning(data.reason || "当前改装未完全满足要求");
+          }
+        })
+        .catch(() => {
+          /* calcMutation onError 已提示 */
+        });
     },
     onError: (error) => {
       message.error(apiError(error, "枪匠求解失败"));
@@ -469,10 +506,11 @@ export function TarkovWorkbenchBuild({
       message.info("必装槽请改选配件，不能卸空");
       return;
     }
+    const rollback = { pairs, slots, ammoId };
     const next = replacePair(pairs, node.id, null, collectSlotIds(node.children));
     setPairs(next);
     setSlots((current) => replaceSlotInstalled(current, node.id, null));
-    applyPairs(next);
+    applyPairs(next, undefined, rollback);
   };
 
   const closePicker = (slotId?: string) => {
@@ -510,10 +548,11 @@ export function TarkovWorkbenchBuild({
       message.warning("与已装配件冲突");
       return;
     }
+    const rollback = { pairs, slots, ammoId };
     const next = replacePair(pairs, activeSlot.id, part.id, collectSlotIds(activeSlot.children));
     setPairs(next);
     setSlots((current) => replaceSlotInstalled(current, activeSlot.id, part));
-    applyPairs(next);
+    applyPairs(next, undefined, rollback);
     closePicker();
   };
 

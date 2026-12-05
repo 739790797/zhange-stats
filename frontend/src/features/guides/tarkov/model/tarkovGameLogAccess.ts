@@ -5,6 +5,7 @@ import {
   isApplicationLogFileName,
   isReadableTarkovLogFileName,
   isScreenshotFileName,
+  isTarkovGameScreenshotName,
   screenshotNamesToInspect,
   listSessionStubs,
   logWalkCandidatesFrom,
@@ -682,12 +683,9 @@ export async function readSessionLogs(
   for (const fileHandle of rows) {
     if (opts?.fileName && !opts.fileName(fileHandle.name)) continue;
     const file = await fileHandle.getFile();
-    files.push({
-      name: fileHandle.name,
-      text: await file.text(),
-      lastModified: file.lastModified,
-      size: file.size,
-    });
+    // 复用分块/增量读取器，确保大体积 output.log 也只提取 GameStopping() 行，避免历史扫描 OOM。
+    const { read } = await readTarkovLogText(fileHandle.name, file);
+    files.push(read);
   }
   files.sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name));
   const fingerprint = joinFingerprint(files.map((file) => fileFingerprint(file)));
@@ -729,6 +727,7 @@ export async function removeScreenshotFiles(
   if (typeof dir.removeEntry !== "function") return;
   for (const name of names) {
     if (!canRemove()) return;
+    if (!isTarkovGameScreenshotName(name)) continue;
     try {
       await dir.removeEntry(name);
     } catch {

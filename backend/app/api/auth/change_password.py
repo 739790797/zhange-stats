@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.auth.helpers import user_login_lock_key
 from app.api.auth.schemas import PASSWORD_INPUT_MAX
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -58,6 +59,11 @@ def _normalize_username(raw: str) -> str:
             status_code=400,
             detail="用户名须以字母开头，仅含字母/数字/下划线，长度 3～32",
         )
+    if name.lower().startswith("deleted_"):
+        raise HTTPException(
+            status_code=400,
+            detail="用户名不能以 deleted_ 开头",
+        )
     return name
 
 
@@ -78,12 +84,13 @@ def change_password(
     current: User = Depends(get_current_user),
 ) -> dict:
     ip = client_ip(request)
-    ensure_login_not_locked(current.username, ip)
+    lock_key = user_login_lock_key(current)
+    ensure_login_not_locked(lock_key, ip)
     auth_limiter.hit(f"change-password:uid:{current.id}", limit=10, window_sec=600)
     if not verify_login_password(body.current_password, current.password_hash):
-        record_login_failure(current.username, ip)
+        record_login_failure(lock_key, ip)
         raise HTTPException(status_code=400, detail="当前密码不正确")
-    clear_login_failures(current.username, ip)
+    clear_login_failures(lock_key, ip)
     try:
         new_password = validate_password(
             body.new_password,
@@ -112,12 +119,13 @@ def change_username(
     current: User = Depends(get_current_user),
 ) -> ChangeUsernameResponse:
     ip = client_ip(request)
-    ensure_login_not_locked(current.username, ip)
+    lock_key = user_login_lock_key(current)
+    ensure_login_not_locked(lock_key, ip)
     auth_limiter.hit(f"change-username:uid:{current.id}", limit=10, window_sec=600)
     if not verify_login_password(body.current_password, current.password_hash):
-        record_login_failure(current.username, ip)
+        record_login_failure(lock_key, ip)
         raise HTTPException(status_code=400, detail="当前密码不正确")
-    clear_login_failures(current.username, ip)
+    clear_login_failures(lock_key, ip)
     new_username = _normalize_username(body.new_username)
     if new_username.lower() == current.username.lower():
         raise HTTPException(status_code=400, detail="新用户名与当前相同")

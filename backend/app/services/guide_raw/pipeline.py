@@ -26,6 +26,7 @@ import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, undefer
 
 from app.core.timeutil import now_naive
@@ -91,7 +92,9 @@ class GuideRawPipeline:
             row = load_row(db, self.game, spec.resource)
             if row is None or row.synced_at is None:
                 return ""
-            parts.append(f"{spec.resource}@{row.synced_at.isoformat()}")
+            fp = (row.content_fingerprint or "")[:16]
+            stamp = row.synced_at.isoformat()
+            parts.append(f"{spec.resource}@{stamp}:{fp}" if fp else f"{spec.resource}@{stamp}")
         return "|".join(parts)
 
     def load_texts(self, db: Session) -> dict[str, str]:
@@ -116,6 +119,52 @@ def raw_fingerprint(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+def _apply_existing_row_update(
+    db: Session,
+    game: str,
+    resource: str,
+    row: GuideRaw,
+    *,
+    source: str,
+    body: str,
+    packed: str,
+    body_fingerprint: str,
+    now: object,
+    note: str,
+) -> tuple[GuideRaw, bool]:
+    if row.content_fingerprint is None:
+        # Legacy rows are compared by their decoded source, then lazily backfilled.
+        loaded = load_row(db, game, resource, with_body=True)
+        if loaded is None:
+            fresh = GuideRaw(
+                game=game,
+                resource=resource,
+                source=source,
+                raw_body=packed,
+                content_fingerprint=body_fingerprint,
+                synced_at=now,
+                note=note or None,
+            )
+            db.add(fresh)
+            return fresh, True
+        row = loaded
+        changed = unpack_raw_text(row.raw_body) != body
+    else:
+        changed = row.content_fingerprint != body_fingerprint
+
+    row.source = source
+    if changed:
+        row.raw_body = packed
+        row.content_fingerprint = body_fingerprint
+        row.synced_at = now
+        row.note = note or None
+    else:
+        row.content_fingerprint = body_fingerprint
+        if note:
+            row.note = note
+    return row, changed
+
+
 def upsert_raw(
     db: Session,
     game: str,
@@ -136,7 +185,7 @@ def upsert_raw(
     row = load_row(db, game, resource)
     changed = True
     if row is None:
-        row = GuideRaw(
+        new_row = GuideRaw(
             game=game,
             resource=resource,
             source=source,
@@ -145,26 +194,40 @@ def upsert_raw(
             synced_at=now,
             note=note or None,
         )
-        db.add(row)
+        try:
+            with db.begin_nested():
+                db.add(new_row)
+                db.flush()
+            row = new_row
+        except IntegrityError:
+            existing = load_row(db, game, resource)
+            if existing is None:
+                raise
+            row, changed = _apply_existing_row_update(
+                db,
+                game,
+                resource,
+                existing,
+                source=source,
+                body=body,
+                packed=packed,
+                body_fingerprint=body_fingerprint,
+                now=now,
+                note=note,
+            )
     else:
-        if row.content_fingerprint is None:
-            # Legacy rows are compared by their decoded source, then lazily backfilled.
-            row = load_row(db, game, resource, with_body=True)
-            assert row is not None
-            changed = unpack_raw_text(row.raw_body) != body
-        else:
-            changed = row.content_fingerprint != body_fingerprint
-
-        row.source = source
-        if changed:
-            row.raw_body = packed
-            row.content_fingerprint = body_fingerprint
-            row.synced_at = now
-            row.note = note or None
-        else:
-            row.content_fingerprint = body_fingerprint
-            if note:
-                row.note = note
+        row, changed = _apply_existing_row_update(
+            db,
+            game,
+            resource,
+            row,
+            source=source,
+            body=body,
+            packed=packed,
+            body_fingerprint=body_fingerprint,
+            now=now,
+            note=note,
+        )
     if commit:
         db.commit()
     synced = row.synced_at.isoformat() if row.synced_at else now.isoformat()

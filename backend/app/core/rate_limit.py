@@ -18,6 +18,23 @@ from app.core.biz_logging import clear_log_until_change, log_until_change
 logger = logging.getLogger(__name__)
 
 _SWEEP_INTERVAL_SEC = 60.0
+MAX_MEMORY_BUCKETS = 20_000
+_REDIS_SLIDING_WINDOW_LUA = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local cutoff = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+local ttl = tonumber(ARGV[5])
+redis.call('ZREMRANGEBYSCORE', key, 0, cutoff)
+local count = redis.call('ZCARD', key)
+if count >= limit then
+    return 0
+end
+redis.call('ZADD', key, now, member)
+redis.call('EXPIRE', key, ttl)
+return 1
+"""
 # 同一账号 + 同一 IP 前几次输错不锁；之后每错一次锁定时长翻倍（1、2、4、8 分钟…封顶 15 分钟）。
 # 按 (账号, IP) 锁，别人从别处乱输锁不住本人
 LOGIN_FAILURES_BEFORE_LOCK = 4
@@ -63,9 +80,9 @@ class RateLimiter:
             self._hits.clear()
             self._windows.clear()
 
-    def _sweep_locked(self, now: float) -> None:
+    def _sweep_locked(self, now: float, *, force: bool = False) -> None:
         # 按邮箱 / 账号分桶时键不可枚举，定期丢掉窗口外的桶，免得进程内存只涨不落
-        if now - self._last_sweep < _SWEEP_INTERVAL_SEC:
+        if not force and now - self._last_sweep < _SWEEP_INTERVAL_SEC:
             return
         self._last_sweep = now
         dead = [k for k, bucket in self._hits.items() if not bucket or bucket[-1] <= now - self._windows.get(k, 0.0)]
@@ -73,10 +90,25 @@ class RateLimiter:
             self._hits.pop(k, None)
             self._windows.pop(k, None)
 
+    def _evict_buckets_locked(self, now: float) -> None:
+        self._sweep_locked(now, force=True)
+        if len(self._hits) < MAX_MEMORY_BUCKETS:
+            return
+        target = max(1, MAX_MEMORY_BUCKETS // 10)
+        oldest = sorted(
+            self._hits.items(),
+            key=lambda item: item[1][-1] if item[1] else 0.0,
+        )[:target]
+        for k, _ in oldest:
+            self._hits.pop(k, None)
+            self._windows.pop(k, None)
+
     def _hit_memory(self, key: str, *, limit: int, window_sec: float) -> None:
         now = time.monotonic()
         with self._lock:
             self._sweep_locked(now)
+            if key not in self._hits and len(self._hits) >= MAX_MEMORY_BUCKETS:
+                self._evict_buckets_locked(now)
             bucket = self._hits[key]
             self._windows[key] = max(float(window_sec), self._windows.get(key, 0.0))
             cutoff = now - window_sec
@@ -100,14 +132,48 @@ class RateLimiter:
         now = time.time()
         rk = f"zhange:rl:{key}"
         member = f"{now}:{uuid.uuid4().hex}"
+        ttl = max(int(window_sec) + 1, 2)
+        eval_fn = getattr(r, "eval", None)
+        if callable(eval_fn):
+            try:
+                allowed = int(
+                    eval_fn(
+                        _REDIS_SLIDING_WINDOW_LUA,
+                        1,
+                        rk,
+                        now,
+                        now - window_sec,
+                        int(limit),
+                        member,
+                        ttl,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                from app.core.redis_client import mark_redis_unavailable
+
+                mark_redis_unavailable(r, exc)
+                log_until_change(logger, "rate_limit.redis", "rate_limit: Redis error (%s), fallback memory", exc)
+                self._hit_memory(key, limit=limit, window_sec=window_sec)
+                return
+            clear_log_until_change("rate_limit.redis")
+            if not allowed:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="请求过于频繁，请稍后再试",
+                )
+            return
+
         pipe = r.pipeline()
         pipe.zremrangebyscore(rk, 0, now - window_sec)
         pipe.zcard(rk)
         pipe.zadd(rk, {member: now})
-        pipe.expire(rk, max(int(window_sec) + 1, 2))
+        pipe.expire(rk, ttl)
         try:
             _removed, count, *_rest = pipe.execute()
         except Exception as exc:  # noqa: BLE001
+            from app.core.redis_client import mark_redis_unavailable
+
+            mark_redis_unavailable(r, exc)
             log_until_change(logger, "rate_limit.redis", "rate_limit: Redis error (%s), fallback memory", exc)
             self._hit_memory(key, limit=limit, window_sec=window_sec)
             return
@@ -116,8 +182,10 @@ class RateLimiter:
         if int(count) >= limit:
             try:
                 r.zrem(rk, member)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                from app.core.redis_client import mark_redis_unavailable
+
+                mark_redis_unavailable(r, exc)
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="请求过于频繁，请稍后再试",

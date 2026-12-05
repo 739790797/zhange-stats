@@ -21,10 +21,8 @@ _PLATFORM_PREFIXES: tuple[str, ...] = (
     "kujiequ",
     "mihoyo",
     "steam",
-    "minecraft",
     "tarkov",
     "arknights",
-    "pelican",
     "qq",
 )
 
@@ -32,6 +30,7 @@ _LOG_CONTEXT: ContextVar[dict[str, str] | None] = ContextVar("zhange_log_context
 _CONFIGURED = False
 _REPEAT_LOCK = threading.Lock()
 _REPEAT_LAST: dict[str, str] = {}
+MAX_REPEAT_KEYS = 1024
 
 F = TypeVar("F", bound=Callable[..., object])
 
@@ -137,6 +136,9 @@ def log_until_change(
         if _REPEAT_LAST.get(key) == token:
             log.debug(msg, *args, **kwargs)
             return
+        _REPEAT_LAST.pop(key, None)
+        while len(_REPEAT_LAST) >= MAX_REPEAT_KEYS:
+            _REPEAT_LAST.pop(next(iter(_REPEAT_LAST)), None)
         _REPEAT_LAST[key] = token
     log.log(level, msg, *args, **kwargs)
 

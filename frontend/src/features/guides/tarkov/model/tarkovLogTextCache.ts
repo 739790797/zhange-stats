@@ -129,6 +129,31 @@ function lineHasMarker(line: Uint8Array): boolean {
   return false;
 }
 
+function utf8SequenceLength(lead: number): number {
+  if (lead < 0x80) return 1;
+  if ((lead & 0xe0) === 0xc0) return 2;
+  if ((lead & 0xf0) === 0xe0) return 3;
+  if ((lead & 0xf8) === 0xf0) return 4;
+  return 0;
+}
+
+/** 按字节上限截断，避免切在多字节 UTF-8 字符中间产出乱码 U+FFFD。 */
+function sliceUtf8Prefix(bytes: Uint8Array, maxBytes: number): Uint8Array {
+  if (bytes.length <= maxBytes) return bytes;
+  let end = maxBytes;
+  const minLead = Math.max(0, maxBytes - 3);
+  for (let i = maxBytes - 1; i >= minLead; i -= 1) {
+    const b = bytes[i];
+    if ((b & 0xc0) === 0x80) continue;
+    const seqLen = utf8SequenceLength(b);
+    if (seqLen > 1 && i + seqLen > maxBytes) {
+      end = i;
+    }
+    break;
+  }
+  return bytes.subarray(0, end);
+}
+
 /**
  * 从 start 扫到文件末尾。完整行里没有 GameStopping 的直接丢掉；
  * 没写完的最后一行留到下次，不放进文本。
@@ -136,15 +161,16 @@ function lineHasMarker(line: Uint8Array): boolean {
 async function scanOutputLog(
   file: File,
   start: number,
+  initialProbe: Uint8Array = new Uint8Array(0),
 ): Promise<{ lines: string[]; lineEnd: number; probe: Uint8Array }> {
   let offset = start;
   let pending = new Uint8Array(0);
   let consumed = 0;
-  let probe = new Uint8Array(0);
+  let probe = initialProbe;
   const lines: string[] = [];
   const takeLine = (line: Uint8Array, newline: boolean) => {
     if (lineHasMarker(line)) {
-      const sample = line.length > 2048 ? line.subarray(0, 2048) : line;
+      const sample = sliceUtf8Prefix(line, 2048);
       lines.push(decodeFrom(sample));
     }
     const tailLen = Math.min(line.length, PROBE_BYTES);
@@ -212,7 +238,7 @@ async function readOutputLog(
     file.size > prev.read.size &&
     (await outputProbeMatches(file, prev))
   ) {
-    const scanned = await scanOutputLog(file, prev.lineEnd);
+    const scanned = await scanOutputLog(file, prev.lineEnd, prev.probe);
     const text = scanned.lines.length
       ? `${prev.read.text}${scanned.lines.join("\n")}\n`
       : prev.read.text;

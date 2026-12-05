@@ -28,13 +28,12 @@ export default defineConfig({
     },
   },
   build: {
-    // G2 图表块压缩后约 1.4MB，只在图表路由懒加载；阈值略抬高以免误报。
-    chunkSizeWarningLimit: 1600,
+    // 富文本编辑器（TavernEditPage）仅编辑路由懒加载，约 575 kB；阈值留出合理余量。
+    chunkSizeWarningLimit: 700,
     rolldownOptions: {
       output: {
         codeSplitting: {
-          // 分组默认连依赖一起收进组块：给 @ant-design/plots 建组会把 React 也拽进去，首屏就得预载整份 G2。
-          // 图表交给按路由的懒加载自动拆分；leaflet 没有依赖，单独成组不会牵连别的包。
+          // leaflet 没有外部依赖，单独成组不会牵连首屏包；其余页面交由按路由懒加载自动拆分。
           groups: [
             {
               name: "leaflet",

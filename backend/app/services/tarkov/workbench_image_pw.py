@@ -8,22 +8,87 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import re
+import socket
 import subprocess
 import sys
 import threading
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from app.core.config import get_settings
 from app.core.paths import resolve_install_dir, runtime_root
-from app.services.tarkov.workbench_image import ImageGenBusy
+from app.services.tarkov.workbench_image import IMAGE_GEN_ORIGIN, ImageGenBusy, sanitize_status_message
 
 logger = logging.getLogger(__name__)
 
-IMAGE_GEN_BUILD = "https://image-gen.tarkov-changes.com/build"
+IMAGE_GEN_BUILD = f"{IMAGE_GEN_ORIGIN}/build"
+IMAGE_GEN_SW = f"{IMAGE_GEN_ORIGIN}/eft-sw.js"
+_BLOCKED_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
+_ALLOWED_BROWSER_PORTS = frozenset({80, 443})
+
+
+def _ip_is_public(raw_ip: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(raw_ip.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return bool(
+        addr.is_global
+        and not addr.is_multicast
+        and not addr.is_private
+        and not addr.is_loopback
+        and not addr.is_link_local
+        and not addr.is_reserved
+        and not addr.is_unspecified
+    )
+
+
+def is_safe_browser_url(url: str, *, resolve_dns: bool = True) -> bool:
+    """Playwright 出图上下文的 SSRF 守卫：禁止访问内网/环回/元数据/非 http(s) 目标。"""
+    text = str(url or "").strip()
+    if not text:
+        return False
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    if scheme in ("data", "blob"):
+        return True
+    if scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or host == "localhost" or any(host.endswith(suffix) for suffix in _BLOCKED_HOST_SUFFIXES):
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port is not None and port not in _ALLOWED_BROWSER_PORTS:
+        return False
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        pass
+    else:
+        return _ip_is_public(host)
+    if not resolve_dns:
+        return True
+    try:
+        infos = socket.getaddrinfo(host, port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    return all(_ip_is_public(str(info[4][0])) for info in infos if info[4])
+
 
 # 注入到页面 MAIN world，赶在站点脚本之前包住 window.fetch。
 # 逻辑来自 EFTForge backend/main.py（MIT）。
@@ -278,7 +343,8 @@ class PatchrightImageBackend:
             self._thread.start()
         if not self._loop_ready.wait(timeout=10):
             raise RuntimeError("出图浏览器事件循环未能启动")
-        assert self._loop is not None
+        if self._loop is None:
+            raise RuntimeError("出图浏览器事件循环未初始化")
         return self._loop
 
     def generate(
@@ -307,7 +373,7 @@ class PatchrightImageBackend:
                 except Exception as reset_exc:
                     logger.warning("image-gen reset after failure: %s", reset_exc)
                 _kill_profile_chrome()
-                self._last_error = str(exc)
+                self._last_error = sanitize_status_message(str(exc)) or "改装预览图暂时不可用"
                 raise
             url = str(data.get("imageUrl") or data.get("image_url") or "").strip()
             if not url:
@@ -368,7 +434,18 @@ class PatchrightImageBackend:
                 body=_SW_CODE.encode(),
             )
 
-        await self._pw_context.route("**/eft-sw.js", _serve_sw)
+        async def _guard_ssrf(route: Any) -> None:
+            req_url = str(getattr(route.request, "url", "") or "")
+            allowed = await asyncio.to_thread(is_safe_browser_url, req_url)
+            if not allowed:
+                logger.warning("workbench image-gen blocked unsafe browser url=%s", req_url)
+                await route.abort("blockedbyclient")
+                return
+            await route.fallback()
+
+        await self._pw_context.route(IMAGE_GEN_SW, _serve_sw)
+        # 注册在所有上下文路由最后（Playwright 按后注册优先），拦截非公网/非 http(s) 请求防 SSRF。
+        await self._pw_context.route("**/*", _guard_ssrf)
         override_tag = ("<script>" + _FETCH_OVERRIDE_SCRIPT + "</script>").encode()
 
         async def _patch_html(route: Any) -> None:

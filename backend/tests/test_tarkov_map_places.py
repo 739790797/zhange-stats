@@ -13,7 +13,7 @@ from app.services.tarkov import places as svc
 def _session() -> Session:
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    return sessionmaker(bind=engine)()
+    return sessionmaker(bind=engine, autoflush=False)()
 
 
 def test_place_map_key_folds_variants() -> None:

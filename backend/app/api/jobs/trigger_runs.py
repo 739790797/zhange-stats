@@ -199,7 +199,8 @@ def trigger_scheduled_job(
 
     def _run() -> None:
         try:
-            assert runner is not None
+            if runner is None:
+                raise RuntimeError(f"missing runner for job_id={job_id}")
             runner()
         except Exception as exc:  # noqa: BLE001
             logger.exception("manual trigger failed job_id=%s", job_id)

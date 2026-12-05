@@ -49,11 +49,23 @@ def _header_from_scope(scope: Scope, name: bytes) -> str | None:
     return None
 
 
-def _is_https(scope: Scope) -> bool:
-    proto = _header_from_scope(scope, b"x-forwarded-proto")
-    if proto and proto.split(",")[0].strip().lower() == "https":
+def _headers_from_scope(scope: Scope, name: bytes) -> list[str]:
+    return [value.decode("latin-1") for key, value in (scope.get("headers") or []) if key.lower() == name]
+
+
+def _is_https(scope: Scope, *, trust_forwarded: bool = False) -> bool:
+    if str(scope.get("scheme") or "") == "https":
         return True
-    return str(scope.get("scheme") or "") == "https"
+    if trust_forwarded:
+        values = [
+            part.strip().lower()
+            for line in _headers_from_scope(scope, b"x-forwarded-proto")
+            for part in line.split(",")
+            if part.strip()
+        ]
+        if values and values[-1] == "https":
+            return True
+    return False
 
 
 class SecurityHeadersMiddleware:
@@ -65,8 +77,8 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
         request_id = parse_request_id(_header_from_scope(scope, REQUEST_ID_HEADER))
-        https = _is_https(scope)
         settings = get_settings()
+        https = _is_https(scope, trust_forwarded=bool(settings.TRUST_X_FORWARDED_FOR))
 
         async def send_wrapper(message: Message) -> None:
             if message["type"] == "http.response.start":

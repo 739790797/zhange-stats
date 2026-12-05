@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import secrets
 import string
+import unicodedata
 from datetime import timedelta
 
 from fastapi import HTTPException
@@ -32,6 +33,93 @@ _DELIVERY_ERRORS = {
     "smtp_error": "邮件发送失败，请稍后重试",
     "unavailable": ("邮件服务未配置，无法发送验证码。请配置 SMTP，或本地调试时设置 ALLOW_EMAIL_CODE_LOG=true"),
 }
+
+
+_DISALLOWED_UNICODE_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def has_disallowed_auth_chars(value: str) -> bool:
+    """拒绝控制字符、零宽字符、双向覆盖符等在 MariaDB utf8mb4_unicode_ci 下可被忽略的码点。"""
+    return any(unicodedata.category(ch) in _DISALLOWED_UNICODE_CATEGORIES for ch in value)
+
+
+def normalize_auth_email(raw: object) -> str:
+    """规范化认证邮箱：去首尾空白、拒不可见/控制字符、域名转小写 ASCII/IDNA。"""
+    text = str(raw or "").strip()
+    if not text or has_disallowed_auth_chars(text):
+        raise HTTPException(status_code=400, detail="邮箱格式不正确")
+    local, sep, domain = text.rpartition("@")
+    if not sep or not local or not domain:
+        raise HTTPException(status_code=400, detail="邮箱格式不正确")
+    if any(ch.isspace() for ch in local) or any(ch.isspace() for ch in domain):
+        raise HTTPException(status_code=400, detail="邮箱格式不正确")
+    try:
+        domain_ascii = domain.lower().encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        raise HTTPException(status_code=400, detail="邮箱格式不正确") from exc
+    if not domain_ascii or has_disallowed_auth_chars(domain_ascii):
+        raise HTTPException(status_code=400, detail="邮箱格式不正确")
+    return f"{local.lower()}@{domain_ascii}"
+
+
+def _canonical_stored_email(stored: str | None) -> str:
+    text = (stored or "").strip()
+    if not text:
+        return ""
+    local, sep, domain = text.rpartition("@")
+    if not sep or not local or not domain:
+        return text.lower()
+    try:
+        domain_ascii = domain.lower().encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        domain_ascii = domain.lower()
+    return f"{local.lower()}@{domain_ascii}"
+
+
+def exact_email_match(stored: str | None, normalized_email: str) -> bool:
+    """Python 侧精确码点比对，阻断 MariaDB utf8mb4_unicode_ci 重音/零宽排序规则碰撞。"""
+    return bool(stored) and _canonical_stored_email(stored) == normalized_email
+
+
+def exact_username_match(stored: str | None, account: str) -> bool:
+    """用户名精确比对：只允许纯 ASCII 大小写一致，拒绝重音/零宽/可忽略字符碰撞。"""
+    if not stored or not account or has_disallowed_auth_chars(account):
+        return False
+    if stored == account:
+        return True
+    return stored.isascii() and account.isascii() and stored.lower() == account.lower()
+
+
+def user_login_lock_key(user: User) -> str:
+    """已命中账号的统一登录锁键：同一账号不论用用户名还是邮箱登录，都共享退避与 50 次上限。"""
+    return f"uid:{user.id}"
+
+
+def find_user_by_exact_email(
+    db: Session,
+    email: str,
+    *,
+    verified_only: bool = False,
+    exclude_user_id: int | None = None,
+) -> User | None:
+    query = db.query(User).filter(User.email == email)
+    if verified_only:
+        query = query.filter(User.email_verified.is_(True))
+    if exclude_user_id is not None:
+        query = query.filter(User.id != exclude_user_id)
+    for row in query.all():
+        if exact_email_match(row.email, email):
+            return row
+    return None
+
+
+def find_user_by_exact_username(db: Session, username: str) -> User | None:
+    if not username or has_disallowed_auth_chars(username):
+        return None
+    for row in db.query(User).filter(User.username == username).all():
+        if exact_username_match(row.username, username):
+            return row
+    return None
 
 
 def _gen_code() -> str:
@@ -71,22 +159,26 @@ def _upsert_register_challenge(
     """
     from app.services.email_config import load_email_config
 
+    email = normalize_auth_email(email)
     cfg = load_email_config(db)
     code = _gen_code()
     expires = now_naive() + timedelta(minutes=code_expire_minutes(cfg))
-    row = (
+    rows = (
         db.query(RegisterChallenge)
         .filter(
             RegisterChallenge.email == email,
             RegisterChallenge.purpose == purpose,
         )
-        .first()
+        .all()
     )
+    row = next((r for r in rows if exact_email_match(r.email, email)), None)
+    colliding_other = bool(rows) and row is None
     if row:
         row.code = code
         row.expires_at = expires
         row.attempts = 0
-    else:
+        db.commit()
+    elif not colliding_other:
         db.add(
             RegisterChallenge(
                 email=email,
@@ -95,33 +187,41 @@ def _upsert_register_challenge(
                 expires_at=expires,
             )
         )
-    db.commit()
+        db.commit()
+    elif notice is None:
+        # MariaDB 排序规则下主键 (email, purpose) 已被另一精确邮箱占用：不得覆写他人挑战行。
+        raise HTTPException(status_code=400, detail="邮箱格式不正确")
     if notice:
         delivery = send_notice_email(email, notice, db=db)
     else:
         delivery = send_verification_email(email, code, db=db, purpose=purpose)
     mode = delivery.get("mode")
     if mode in _DELIVERY_ERRORS:
-        row = (
-            db.query(RegisterChallenge)
-            .filter(
-                RegisterChallenge.email == email,
-                RegisterChallenge.purpose == purpose,
+        if not colliding_other:
+            cleanup_rows = (
+                db.query(RegisterChallenge)
+                .filter(
+                    RegisterChallenge.email == email,
+                    RegisterChallenge.purpose == purpose,
+                )
+                .all()
             )
-            .first()
-        )
-        if row:
-            db.delete(row)
-            db.commit()
+            cleanup_row = next((r for r in cleanup_rows if exact_email_match(r.email, email)), None)
+            if cleanup_row:
+                db.delete(cleanup_row)
+                db.commit()
         raise HTTPException(status_code=503, detail=_DELIVERY_ERRORS[mode])
     return code, delivery
 
 
 def _delete_challenges_for_email(db: Session, email: str) -> None:
-    ident = (email or "").strip().lower()
+    ident = normalize_auth_email(email) if (email or "").strip() else ""
     if not ident:
         return
-    (db.query(RegisterChallenge).filter(RegisterChallenge.email == ident).delete(synchronize_session=False))
+    rows = db.query(RegisterChallenge).filter(RegisterChallenge.email == ident).all()
+    for row in rows:
+        if exact_email_match(row.email, ident):
+            db.delete(row)
 
 
 def _delivery_user_message(delivery: dict, *, sent: str, logged: str) -> str:
@@ -138,16 +238,25 @@ def _consume_register_challenge(
     purpose: str = PURPOSE_REGISTER,
 ) -> None:
     """校验并删除验证码。码错时失败计数会立即提交，调用前不要留未提交的写入。"""
-    challenge = (
+    email = normalize_auth_email(email)
+    query = db.query(RegisterChallenge).filter(
         RegisterChallenge.email == email,
         RegisterChallenge.purpose == purpose,
     )
-    row = db.query(RegisterChallenge).filter(*challenge).first()
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name != "sqlite":
+        query = query.with_for_update()
+    rows = query.all()
+    row = next((r for r in rows if exact_email_match(r.email, email)), None)
     if not row:
         raise HTTPException(status_code=400, detail="请先发送验证码")
     if to_naive(row.expires_at) < now_naive():
         raise HTTPException(status_code=400, detail="验证码已过期，请重新获取")
     provided = code.strip()
+    challenge = (
+        RegisterChallenge.email == row.email,
+        RegisterChallenge.purpose == purpose,
+    )
     if len(provided) != len(row.code) or not hmac.compare_digest(row.code, provided):
         # 原子自增：并发猜码不会因读-改-写丢计数
         db.query(RegisterChallenge).filter(*challenge).update(
@@ -162,7 +271,14 @@ def _consume_register_challenge(
         if exhausted:
             raise HTTPException(status_code=400, detail="验证码错误次数过多，请重新获取")
         raise HTTPException(status_code=400, detail="验证码错误")
-    db.delete(row)
+    # 条件原子删除：并发重放同一有效验证码时仅首次命中 rowcount == 1
+    deleted = (
+        db.query(RegisterChallenge)
+        .filter(*challenge, RegisterChallenge.code == provided)
+        .delete(synchronize_session=False)
+    )
+    if int(deleted or 0) != 1:
+        raise HTTPException(status_code=400, detail="验证码已失效，请重新获取")
     db.flush()
 
 

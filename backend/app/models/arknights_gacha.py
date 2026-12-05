@@ -14,15 +14,13 @@ class ArknightsGachaProfile(Base):
     __table_args__ = (UniqueConstraint("user_id", "uid", name="uq_arknights_gacha_profile_user_uid"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     uid: Mapped[str] = mapped_column(String(32), nullable=False)
     role_name: Mapped[str] = mapped_column(String(128), nullable=False, default="")
     channel_name: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_naive)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now_naive)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime,
+        DateTime(timezone=True),
         nullable=False,
         default=now_naive,
         onupdate=now_naive,
@@ -31,10 +29,7 @@ class ArknightsGachaProfile(Base):
 
 class ArknightsGachaPull(Base):
     __tablename__ = "arknights_gacha_pulls"
-    __table_args__ = (
-        UniqueConstraint("profile_id", "gacha_ts", "position", name="uq_arknights_gacha_pull_identity"),
-        Index("ix_arknights_gacha_pull_profile_ts", "profile_id", "gacha_ts"),
-    )
+    __table_args__ = (UniqueConstraint("profile_id", "gacha_ts", "position", name="uq_arknights_gacha_pull_identity"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     profile_id: Mapped[int] = mapped_column(
@@ -78,6 +73,6 @@ class ArknightsGachaSyncState(Base):
         Integer, ForeignKey("arknights_gacha_profiles.id", ondelete="CASCADE"), primary_key=True
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
-    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     progress: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)

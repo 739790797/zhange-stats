@@ -465,6 +465,7 @@ def collect_checkin_job_targets(
     from app.services.checkin.queue import (
         CheckinQueueItem,
         plan_checkin_queue,
+        scheduled_date_for,
         window_minutes_of_day,
     )
 
@@ -478,7 +479,6 @@ def collect_checkin_job_targets(
 
     if due_only:
         t = now if now is not None else now_beijing()
-        checkin_date = t.date()
         window = window_minutes_of_day(t.hour, t.minute)
         pref_q = db.query(
             CheckinRolePref.member_id,
@@ -502,6 +502,7 @@ def collect_checkin_job_targets(
                 role_key=role_key(gc, uid),
                 hour=int(hour),
                 minute=int(minute),
+                scheduled_date=scheduled_date_for(int(hour), int(minute), t),
             )
             for mid, gc, uid, hour, minute in pref_q.all()
         ]
@@ -531,17 +532,23 @@ def collect_checkin_job_targets(
                         role_key=None,
                         hour=int(hour),
                         minute=int(minute),
+                        scheduled_date=scheduled_date_for(int(hour), int(minute), t),
                     )
                 )
         if log_model is not None and items:
-            success, failed_members = _action_outcomes_by_member(
-                db,
-                log_model,
-                member_ids=sorted({item.member_id for item in items}),
-                checkin_date=checkin_date,
-            )
+            outcomes_by_date: dict[Any, tuple[dict[int, set[RoleKey]], set[int]]] = {}
+            for day in sorted({item.scheduled_date or t.date() for item in items}):
+                day_member_ids = sorted({item.member_id for item in items if (item.scheduled_date or t.date()) == day})
+                outcomes_by_date[day] = _action_outcomes_by_member(
+                    db,
+                    log_model,
+                    member_ids=day_member_ids,
+                    checkin_date=day,
+                )
             kept: list[CheckinQueueItem] = []
             for item in items:
+                day = item.scheduled_date or t.date()
+                success, failed_members = outcomes_by_date[day]
                 if item.role_key is None:
                     if item.member_id in success and item.member_id not in failed_members:
                         continue
@@ -555,6 +562,69 @@ def collect_checkin_job_targets(
 
     auto_ids = [int(mid) for (mid,) in db.query(bind_model.member_id).filter(bind_model.auto_checkin.is_(True))]
     return enabled_role_keys_by_member(db, platform=platform, member_ids=auto_ids)
+
+
+def split_due_targets_by_schedule_date(
+    db: Session,
+    *,
+    platform: str,
+    bind_model: Any,
+    targets: dict[int, set[RoleKey] | None],
+    now: Any,
+) -> list[tuple[int, set[RoleKey] | None, Any]]:
+    """按逻辑排班日切分 due_only 目标，防止 23:31-23:59 跨午夜尾巴污染次日日志与重试账。"""
+    from app.services.checkin.queue import CHECKIN_QUEUE_WINDOW_MINUTES, scheduled_date_for
+
+    default_day = now.date()
+    if not targets or not (now.hour == 0 and now.minute < CHECKIN_QUEUE_WINDOW_MINUTES):
+        return [(mid, keys, default_day) for mid, keys in targets.items()]
+
+    member_ids = sorted(targets.keys())
+    pref_dates: dict[tuple[int, RoleKey], Any] = {}
+    for mid, gc, uid, hour, minute in (
+        db.query(
+            CheckinRolePref.member_id,
+            CheckinRolePref.game_code,
+            CheckinRolePref.role_uid,
+            CheckinRolePref.checkin_hour,
+            CheckinRolePref.checkin_minute,
+        )
+        .filter(
+            CheckinRolePref.platform == platform,
+            CheckinRolePref.member_id.in_(member_ids),
+            CheckinRolePref.checkin_hour.isnot(None),
+            CheckinRolePref.checkin_minute.isnot(None),
+        )
+        .all()
+    ):
+        pref_dates[(int(mid), role_key(gc, uid))] = scheduled_date_for(int(hour), int(minute), now)
+
+    legacy_ids = [mid for mid, keys in targets.items() if keys is None]
+    legacy_dates: dict[int, Any] = {}
+    if legacy_ids:
+        for mid, hour, minute in (
+            db.query(bind_model.member_id, bind_model.checkin_hour, bind_model.checkin_minute)
+            .filter(bind_model.member_id.in_(legacy_ids))
+            .all()
+        ):
+            if hour is not None and minute is not None:
+                legacy_dates[int(mid)] = scheduled_date_for(int(hour), int(minute), now)
+
+    batches: list[tuple[int, set[RoleKey] | None, Any]] = []
+    for mid, keys in targets.items():
+        if keys is None:
+            batches.append((mid, None, legacy_dates.get(mid, default_day)))
+            continue
+        if len(keys) == 0:
+            batches.append((mid, set(), default_day))
+            continue
+        grouped: dict[Any, set[RoleKey]] = {}
+        for key in keys:
+            day = pref_dates.get((mid, key), default_day)
+            grouped.setdefault(day, set()).add(key)
+        for day in sorted(grouped):
+            batches.append((mid, grouped[day], day))
+    return batches
 
 
 def build_membership_tree_from_roles(

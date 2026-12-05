@@ -83,15 +83,18 @@ def _parse_schedule_time(value: Any) -> datetime | None:
     if not matched:
         return None
     year, month, day, hour, minute, second = matched.groups()
-    return datetime(
-        int(year),
-        int(month),
-        int(day),
-        int(hour or 0),
-        int(minute or 0),
-        int(second or 0),
-        tzinfo=BEIJING,
-    )
+    try:
+        return datetime(
+            int(year),
+            int(month),
+            int(day),
+            int(hour or 0),
+            int(minute or 0),
+            int(second or 0),
+            tzinfo=BEIJING,
+        )
+    except ValueError:
+        return None
 
 
 def _strip_title_ordinal(title: str) -> str:
@@ -143,7 +146,7 @@ def _normalize_event(raw: dict[str, Any], *, game: GameCode) -> dict[str, Any] |
         "title": title,
         "start_time": (start_dt.strftime("%Y-%m-%d %H:%M") if start_dt else str(start_raw or "")),
         "end_time": (end_dt.strftime("%Y-%m-%d %H:%M") if end_dt else str(end_raw or "")),
-        "banner": str(banner).strip() if banner else None,
+        "banner": _safe_link_url(banner),
         "link_url": _safe_link_url(link),
         "event_type": str(event_type).strip() if event_type else None,
     }

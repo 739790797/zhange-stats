@@ -3,7 +3,7 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { fetchTarkovMapSvg } from "@/features/guides/tarkov/api/guidesApi";
-import { getBounds } from "@/features/guides/tarkov/model/tarkovMapCrs";
+import { getBounds } from "@/features/guides/tarkov/components/mapViewer/tarkovMapCrs";
 import {
   mapBaseOffLevel,
   svgFloorGroupClasses,
@@ -158,13 +158,28 @@ function installSvgOverlayCap(overlay: L.SVGOverlay) {
   };
 }
 
+const MAP_SVG_FETCH_TIMEOUT_MS = 15_000;
+const MAP_SVG_MAX_CHARS = 12 * 1024 * 1024;
+const ALLOWED_EXTERNAL_SVG_HOSTS = new Set(["assets.tarkov.dev"]);
+
+function isAllowedExternalSvgUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" && ALLOWED_EXTERNAL_SVG_HOSTS.has(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export async function attachInteractiveSvg(
   runtime: MapRuntime,
   layer: TarkovDevMapLayer,
   bounds: L.LatLngBounds,
+  signal?: AbortSignal,
 ) {
-  if (runtime.svgOverlay || !layer.svgPath) return;
-  const svg = await loadSvgElement(layer.svgPath);
+  if (runtime.svgOverlay || !layer.svgPath || signal?.aborted) return;
+  const svg = await loadSvgElement(layer.svgPath, signal);
+  if (signal?.aborted || runtime.svgOverlay) return;
   runtime.svgRoot = svg;
   setSvgFloor(svg, layer.svgLayer || "", "");
   const svgBounds = getBounds(layer.svgBounds) || bounds;
@@ -175,20 +190,50 @@ export async function attachInteractiveSvg(
   installSvgOverlayCap(runtime.svgOverlay);
 }
 
-async function loadSvgElement(svgPath: string): Promise<SVGSVGElement> {
+async function fetchExternalSvgText(url: string, signal?: AbortSignal): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), MAP_SVG_FETCH_TIMEOUT_MS);
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener("abort", onParentAbort, { once: true });
+  try {
+    // 第三方 CDN 底图直连（不走站内 API client，不携带本站鉴权头）；失败后自动回退到站内 `/api/guides/tarkov/map-svg/` 代理。
+    const res = await fetch(url, {
+      signal: controller.signal,
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (text.length > MAP_SVG_MAX_CHARS) {
+      throw new Error("SVG 地图体积超出上限");
+    }
+    return text;
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener("abort", onParentAbort);
+  }
+}
+
+async function loadSvgElement(svgPath: string, signal?: AbortSignal): Promise<SVGSVGElement> {
   const urls = [svgPath, svgFallbackUrl(svgPath)];
   let lastError: unknown;
   for (const url of urls) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     try {
       let text: string;
       if (url.startsWith("/api/guides/tarkov/map-svg/")) {
         const name = url.slice(url.lastIndexOf("/") + 1);
-        text = await fetchTarkovMapSvg(decodeURIComponent(name));
+        text = await fetchTarkovMapSvg(decodeURIComponent(name), signal);
+        if (text.length > MAP_SVG_MAX_CHARS) {
+          throw new Error("SVG 地图体积超出上限");
+        }
       } else {
-        const res = await fetch(url);
-        if (!res.ok) continue;
-        text = await res.text();
+        if (!isAllowedExternalSvgUrl(url)) continue;
+        const fetched = await fetchExternalSvgText(url, signal);
+        if (fetched == null) continue;
+        text = fetched;
       }
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
       const holder = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       holder.setAttribute("xmlns", "http://www.w3.org/2000/svg");
       holder.innerHTML = sanitizeTarkovMapSvg(text);
@@ -198,6 +243,7 @@ async function loadSvgElement(svgPath: string): Promise<SVGSVGElement> {
       }
       return holder;
     } catch (exc) {
+      if (signal?.aborted) throw exc;
       lastError = exc;
     }
   }

@@ -5,8 +5,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { fetchTarkovTasks, type TarkovTaskListItem } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
-import { useTarkovPmcFaction } from "@/features/guides/tarkov/model/tarkovPmcFaction";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
+import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
 import {
   TARKOV_MAPS,
   tarkovMapHref,
@@ -70,7 +70,7 @@ export function TarkovTasksPanel() {
 
   const catalogQuery = useQuery({
     queryKey: ["guides-tarkov-tasks", gameMode, faction, trader, map, q, pageNo, pageSize],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchTarkovTasks({
         q,
         trader: trader || undefined,
@@ -78,6 +78,7 @@ export function TarkovTasksPanel() {
         faction: faction || undefined,
         page: pageNo,
         pageSize,
+        signal,
       }),
     staleTime: 5 * 60_000,
     retry: 1,

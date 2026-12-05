@@ -96,11 +96,12 @@ export async function uploadArticleAsset(file: File) {
   return data;
 }
 
-export async function recognizeArticleMath(file: File) {
+export async function recognizeArticleMath(file: File, signal?: AbortSignal) {
   const form = new FormData();
   form.append("file", file);
   const { data } = await client.post<ArticleMathRecognizeOut>("/articles/math/recognize", form, {
     timeout: 120000,
+    signal,
   });
   return data;
 }

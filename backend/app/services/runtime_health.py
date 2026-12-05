@@ -22,6 +22,7 @@ _CRED_IN_URL = re.compile(
     r"((?:mysql(?:\+pymysql)?|mariadb|redis|rediss)://)([^@\s]+)@",
     re.I,
 )
+_CRED_IN_QUERY = re.compile(r"([?&](?:password|passwd)=)[^&\s'\"]+", re.I)
 
 
 @dataclass
@@ -51,6 +52,7 @@ def redact_conn_error(exc: BaseException) -> str:
     """Strip credentials that SQLAlchemy / redis-py sometimes embed in errors."""
     text = str(exc).replace("\n", " ").strip()
     text = _CRED_IN_URL.sub(r"\1***@", text)
+    text = _CRED_IN_QUERY.sub(r"\1***", text)
     if len(text) > 240:
         text = text[:237] + "..."
     return text or exc.__class__.__name__

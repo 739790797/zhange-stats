@@ -1,4 +1,5 @@
 import rawLayouts from "@/features/guides/tarkov/data/tarkov-item-grids.json";
+import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
 
 /** tarkov-dev 容器口袋坐标；col/row 可为半格（如 0.5）。 */
 export type GridPocket = {
@@ -38,8 +39,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 function positiveInt(value: unknown): number | null {
-  const n = Number(value);
-  if (!Number.isFinite(n) || n < 0) return null;
+  const n = toFiniteNumber(value);
+  if (n === null || n < 0) return null;
   return Math.floor(n);
 }
 
@@ -47,17 +48,17 @@ function parseLayoutPockets(rows: LayoutPocket[] | undefined): GridPocket[] {
   if (!Array.isArray(rows)) return [];
   const out: GridPocket[] = [];
   for (const raw of rows) {
-    const width = Number(raw.width);
-    const height = Number(raw.height);
-    const col = Number(raw.col);
-    const row = Number(raw.row);
+    const width = toFiniteNumber(raw.width);
+    const height = toFiniteNumber(raw.height);
+    const col = toFiniteNumber(raw.col);
+    const row = toFiniteNumber(raw.row);
     if (
-      !Number.isFinite(width) ||
-      !Number.isFinite(height) ||
+      width === null ||
+      height === null ||
       width <= 0 ||
       height <= 0 ||
-      !Number.isFinite(col) ||
-      !Number.isFinite(row) ||
+      col === null ||
+      row === null ||
       col < 0 ||
       row < 0
     ) {
@@ -124,9 +125,9 @@ function dumpPockets(properties: Record<string, unknown> | undefined): Array<{
   for (const grid of grids) {
     const row = asRecord(grid);
     if (!row) continue;
-    const width = Number(row.width);
-    const height = Number(row.height);
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    const width = toFiniteNumber(row.width);
+    const height = toFiniteNumber(row.height);
+    if (width === null || height === null || width <= 0 || height <= 0) {
       continue;
     }
     out.push({

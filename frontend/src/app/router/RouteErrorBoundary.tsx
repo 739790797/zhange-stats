@@ -1,6 +1,6 @@
 import { Button, Result, Space, Typography } from "antd";
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { RouteFallback } from "@/app/router/RouteFallback";
 import {
   chunkReloadPending,
@@ -8,6 +8,15 @@ import {
   reloadOnceForChunkError,
 } from "@/app/lib/chunkReload";
 import { reportClientError } from "@/app/telemetry/reportClientError";
+
+const REPORT_DEDUPE_WINDOW_MS = 3000;
+let lastReportedKey = "";
+let lastReportedAt = 0;
+
+function HomeNavigateButton() {
+  const navigate = useNavigate();
+  return <Button onClick={() => navigate("/")}>返回首页</Button>;
+}
 
 type Props = {
   /** pathname 变化时清掉错误，避免卡在旧页的 Result 上。 */
@@ -46,6 +55,13 @@ export class RouteErrorBoundary extends Component<Props, State> {
     console.error("route render", error, info.componentStack);
     const requestId = crypto.randomUUID?.() || String(Date.now());
     this.setState({ requestId });
+    const dedupeKey = `${this.props.resetKey}::${error.name}:${error.message}`;
+    const now = Date.now();
+    if (dedupeKey === lastReportedKey && now - lastReportedAt < REPORT_DEDUPE_WINDOW_MS) {
+      return;
+    }
+    lastReportedKey = dedupeKey;
+    lastReportedAt = now;
     void reportClientError({
       message: error.message || "render error",
       componentStack: info.componentStack || "",
@@ -96,9 +112,7 @@ export class RouteErrorBoundary extends Component<Props, State> {
               >
                 重试
               </Button>
-              <Link to="/">
-                <Button>返回首页</Button>
-              </Link>
+              <HomeNavigateButton />
             </Space>
           }
         />

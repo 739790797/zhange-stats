@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
+from app.core.url_safety import safe_http_url
 from app.models.tarkov import TarkovTradersRaw
 from app.services.tarkov import sync_lock
 from app.services.tarkov.ammo import SOURCE_JSON_API
@@ -262,8 +263,10 @@ def project_trader(
         "description": desc,
         "image_link": str(raw.get("imageLink") or ""),
         "portrait_link": trader_portrait_url(slug),
-        "wiki_link": TRADER_WIKI.get(slug)
-        or (f"https://escapefromtarkov.fandom.com/wiki/{english.replace(' ', '_')}" if english else ""),
+        "wiki_link": safe_http_url(
+            TRADER_WIKI.get(slug)
+            or (f"https://escapefromtarkov.fandom.com/wiki/{english.replace(' ', '_')}" if english else "")
+        ),
         "reset_time": str(raw.get("resetTime") or ""),
         "currency": currency_name,
         "levels": levels,
@@ -422,11 +425,13 @@ def _load_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | N
     if not _offers_list(payload):
         try:
             from app.services.tarkov import catalog as catalog_svc
+            from app.services.tarkov import items as items_svc
 
-            items_source, items_payload, _synced, _note = catalog_svc._load_payload(db)
-            if catalog_svc.payload_has_full_items(items_source, items_payload):
-                payload = dict(payload)
-                payload["offers"] = extract_offers_from_items(items_source, items_payload)
+            if items_svc.get_items_raw(db) is not None:
+                items_source, items_payload, _synced, _note = catalog_svc._read_payload(db)
+                if catalog_svc.payload_has_full_items(items_source, items_payload):
+                    payload = dict(payload)
+                    payload["offers"] = extract_offers_from_items(items_source, items_payload)
         except Exception:  # noqa: BLE001
             logger.warning("traders offers from items unavailable", exc_info=True)
     return source, payload, synced, note
@@ -441,20 +446,37 @@ def ensure_traders(db: Session) -> None:
 
 
 def _parse_key(db: Session, traders_synced: str | None) -> str:
-    """报价可能取自 items dump：items 重新同步也要换键。"""
+    """报价可能取自 items dump，译文来自 traders/items locale：任一变化都要换键。"""
     from app.services.tarkov import items as items_svc
+    from app.services.tarkov import upstream as upstream_svc
 
     _source, items_synced, _note = items_svc.items_raw_header(db)
-    return parsed_cache_key(db, f"{traders_synced or ''}|{items_synced or ''}")
+    items_locale = upstream_svc.locale_synced(db, "items")
+    return parsed_cache_key(
+        db,
+        f"{traders_synced or ''}|{items_synced or ''}|{items_locale}",
+        resource="traders",
+    )
+
+
+def traders_cache_token(db: Session) -> str:
+    """商人目录 ETag 令牌：traders/items raw、对应 locale 与 overlay 任一变化即失效。"""
+    from app.services.tarkov import upstream as upstream_svc
+
+    _source, traders_synced, _note = upstream_svc.raw_row_header(get_traders_raw(db))
+    return _parse_key(db, traders_synced)
 
 
 def load_parsed_traders(
     db: Session,
+    *,
+    ensure: bool = True,
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], str | None, str | None]:
     """表头键未变则直接用进程缓存，不再读商人 / items raw。"""
     from app.services.tarkov import upstream as upstream_svc
 
-    ensure_traders(db)
+    if ensure:
+        ensure_traders(db)
     row = get_traders_raw(db)
     if row is not None:
         source, synced, note = upstream_svc.raw_row_header(row)
@@ -468,8 +490,8 @@ def load_parsed_traders(
     return source, rows, offers, synced_at, note
 
 
-def list_traders(db: Session) -> dict[str, Any]:
-    source, rows, _offers, synced_at, note = load_parsed_traders(db)
+def list_traders(db: Session, *, ensure: bool = True) -> dict[str, Any]:
+    source, rows, _offers, synced_at, note = load_parsed_traders(db, ensure=ensure)
     return {
         "items": rows,
         "trader_count": len(rows),

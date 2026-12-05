@@ -13,11 +13,13 @@ trap fix_tree_owner EXIT
 ensure_deps
 
 CHECK=0
+STATIC_ONLY=0
 NO_RESTART=0
 for arg in "$@"; do
   case "${arg}" in
     --check|-h|--help) CHECK=1 ;;
-    --no-restart|--static-only) NO_RESTART=1 ;;
+    --static-only) STATIC_ONLY=1 ;;
+    --no-restart) NO_RESTART=1 ;;
   esac
 done
 
@@ -26,7 +28,7 @@ as_service_user "${VENV_PY}" "${REPO_ROOT}/scripts/common/update.py" "$@"
 rc=$?
 set -e
 
-if [[ "${CHECK}" -eq 1 || "${NO_RESTART}" -eq 1 ]]; then
+if [[ "${CHECK}" -eq 1 || "${STATIC_ONLY}" -eq 1 ]]; then
   exit "${rc}"
 fi
 if [[ "${rc}" -eq 2 ]]; then
@@ -40,10 +42,14 @@ fi
 if [[ "${EUID}" -eq 0 ]]; then
   write_systemd_unit
   fix_tree_owner
-  chmod 700 "${REPO_ROOT}/config" 2>/dev/null || true
-  chmod 700 "${DATA_DIR}" "${UPLOAD_DIR}" 2>/dev/null || true
+  tighten_runtime_perms
 else
   log "WARN: 非 root，未刷新 systemd 单元；请 sudo bash scripts/linux/install.sh 后 restart"
+fi
+
+if [[ "${NO_RESTART}" -eq 1 ]]; then
+  log "更新完成（已指定 --no-restart，未重启）。"
+  exit 0
 fi
 
 restart_app

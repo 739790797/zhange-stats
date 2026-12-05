@@ -1,8 +1,9 @@
 import { QqOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Form, Input, Modal, Select, Space, Table, Tag, message } from "antd";
+import { Alert, Button, Form, Input, Modal, Select, Space, Table, Tag, message } from "antd";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { fetchAuthSettings } from "@/features/admin/api/authSettingsApi";
 import { createUser, deleteUser, fetchUsers, updateUser } from "@/features/profile/api/usersApi";
 import type { UserBrief } from "@/features/profile/api/types";
 import { AdminPageHeader } from "@/features/admin/components/AdminPageHeader";
@@ -104,10 +105,38 @@ export default function UserManagementPage() {
   const [editing, setEditing] = useState<UserBrief | null>(null);
   const [createForm] = Form.useForm<UserFormValues>();
   const [editForm] = Form.useForm<UserFormValues>();
+  const watchedEditRole = Form.useWatch("role", editForm);
 
   const { data: users, isLoading } = useQuery({
     queryKey: ["users"],
     queryFn: fetchUsers,
+  });
+
+  const { data: authSettings } = useQuery({
+    queryKey: ["settings-auth"],
+    queryFn: () => fetchAuthSettings(),
+  });
+
+  const minPasswordLength = authSettings?.min_password_length ?? 8;
+  const enforceSingleAdmin = Boolean(authSettings?.enforce_single_admin);
+  const willTransferSingleAdmin = Boolean(
+    editing && !isAdminUser(editing) && watchedEditRole === "admin" && enforceSingleAdmin,
+  );
+
+  const passwordRule = (required: boolean) => ({
+    validator: async (_: unknown, value: unknown) => {
+      const text = value == null ? "" : String(value);
+      if (!text) {
+        if (required) throw new Error("请输入密码");
+        return;
+      }
+      if (text.length < minPasswordLength) {
+        throw new Error(`密码至少 ${minPasswordLength} 位`);
+      }
+      if (new TextEncoder().encode(text).length > 72) {
+        throw new Error("密码长度不能超过 72 字节");
+      }
+    },
   });
 
   const { data: integrations } = useIntegrationsStatus();
@@ -153,8 +182,8 @@ export default function UserManagementPage() {
         display_name: values.display_name.trim(),
         role: values.role === "admin" ? "admin" : "user",
       };
-      if (values.password?.trim()) {
-        payload.password = values.password.trim();
+      if (values.password) {
+        payload.password = values.password;
       }
       return updateUser(id, payload);
     },
@@ -246,9 +275,11 @@ export default function UserManagementPage() {
                     danger
                     disabled={isSelf || isAdmin}
                     onClick={() => {
+                      const targetName = row.display_name || row.username;
+                      const targetDesc = row.email ? `${targetName}（${row.email}）` : targetName;
                       Modal.confirm({
-                        title: "确定注销该用户？",
-                        content: "此操作不可撤销。",
+                        title: `确定注销用户「${targetName}」？`,
+                        content: `即将注销账号 ${targetDesc}，此操作不可撤销。`,
                         okText: "注销",
                         okButtonProps: { danger: true },
                         cancelText: "取消",
@@ -296,15 +327,11 @@ export default function UserManagementPage() {
           >
             <Input placeholder="展示名称" />
           </Form.Item>
-          <Form.Item
-            name="password"
-            label="密码"
-            rules={[
-              { required: true, message: "请输入密码" },
-              { min: 8, message: "密码至少 8 位" },
-            ]}
-          >
-            <Input.Password placeholder="初始密码" autoComplete="new-password" />
+          <Form.Item name="password" label="密码" rules={[passwordRule(true)]}>
+            <Input.Password
+              placeholder={`初始密码（至少 ${minPasswordLength} 位）`}
+              autoComplete="new-password"
+            />
           </Form.Item>
         </Form>
       </Modal>
@@ -327,6 +354,19 @@ export default function UserManagementPage() {
           layout="vertical"
           onFinish={(values) => {
             if (!editing) return;
+            if (!isAdminUser(editing) && values.role === "admin" && enforceSingleAdmin) {
+              const targetName = editing.display_name || editing.username;
+              Modal.confirm({
+                title: `确认将「${targetName}」设为唯一管理员？`,
+                content:
+                  "当前已开启「单管理员」策略，确认后其他管理员（包括您自己）将被降为普通用户并需要重新登录。",
+                okText: "确认转移管理员",
+                okButtonProps: { danger: true },
+                cancelText: "取消",
+                onOk: () => saveUser.mutate({ id: editing.id, values }),
+              });
+              return;
+            }
             saveUser.mutate({ id: editing.id, values });
           }}
         >
@@ -350,17 +390,8 @@ export default function UserManagementPage() {
           <Form.Item
             name="password"
             label="密码"
-            extra="留空则不修改密码"
-            rules={[
-              {
-                validator: async (_, value) => {
-                  if (!value || !String(value).trim()) return;
-                  if (String(value).trim().length < 8) {
-                    throw new Error("密码至少 8 位");
-                  }
-                },
-              },
-            ]}
+            extra={`留空则不修改密码（至少 ${minPasswordLength} 位，保留首尾空格）`}
+            rules={[passwordRule(false)]}
           >
             <Input.Password placeholder="新密码（可选）" autoComplete="new-password" />
           </Form.Item>
@@ -373,12 +404,21 @@ export default function UserManagementPage() {
             }
           >
             <Select
+              disabled={Boolean(editing && currentUser?.id === editing.id)}
               options={[
                 { value: "user", label: "普通用户" },
                 { value: "admin", label: "管理员" },
               ]}
             />
           </Form.Item>
+          {willTransferSingleAdmin ? (
+            <Alert
+              type="warning"
+              showIcon
+              message="当前已开启「单管理员」策略"
+              description="保存后此用户将成为唯一管理员，其余管理员（包括您自己）将自动降为普通用户并需要重新登录。"
+            />
+          ) : null}
         </Form>
       </Modal>
     </div>

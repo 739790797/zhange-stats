@@ -9,6 +9,7 @@ from typing import Any
 
 from app.services.checkin.common import (
     CheckinResult,
+    STATUS_UNKNOWN,
     award_item,
     awards_text_from_items,
     format_upstream_request,
@@ -391,9 +392,14 @@ def _get_game_sign_state(creds: TaygedoCredentials, game_id: str) -> dict[str, A
             headers=_h5_headers(creds),
         )
         if status != 200 or data.get("code") != 0:
+            _raise_if_auth_failure(status=status, data=data, fallback="查询游戏签到状态失败")
             return None
         payload = data.get("data")
         return payload if isinstance(payload, dict) else None
+    except TaygedoApiError as exc:
+        if is_auth_failure(code=exc.code, message=exc.message):
+            raise
+        return None
     except Exception:  # noqa: BLE001
         return None
 
@@ -939,7 +945,18 @@ def query_game_today(creds: TaygedoCredentials, role: TaygedoRole) -> CheckinRes
     """按官方 signin/state.todaySign 查询游戏今日签到与奖励。"""
     state = _get_game_sign_state(creds, role.game_code)
     channel = role.game_name
-    if state and state.get("todaySign"):
+    if state is None:
+        return CheckinResult(
+            game_code=role.game_code,
+            game_name=role.game_name,
+            role_uid=role.role_id,
+            role_name=role.role_name,
+            channel_name=channel,
+            status=STATUS_UNKNOWN,
+            message="查询游戏签到状态失败，请稍后重试",
+            awards_text=None,
+        )
+    if state.get("todaySign"):
         awards_text, awards_items = _awards_from_game_state(creds, role.game_code, state, role_id=role.role_id)
         return CheckinResult(
             game_code=role.game_code,
@@ -1025,6 +1042,7 @@ def _post_app_signin(creds: TaygedoCredentials, community_id: int) -> tuple[str,
         return "ok", data, msg
     if _is_already(msg):
         return "already", data, msg
+    _raise_if_auth_failure(status=status, data=data, fallback="社区签到失败")
     return "error", data, msg
 
 
@@ -1079,6 +1097,8 @@ def app_signin(creds: TaygedoCredentials) -> CheckinResult:
     try:
         kind2, data2, msg2 = _post_app_signin(creds, LEGACY_APP_COMMUNITY_ID)
     except TaygedoApiError as exc:
+        if is_auth_failure(code=exc.code, message=exc.message):
+            raise
         return CheckinResult(
             game_code=GAME_APP,
             game_name=GAME_APP_NAME,
@@ -1158,6 +1178,7 @@ def game_signin(creds: TaygedoCredentials, role: TaygedoRole) -> CheckinResult:
             upstream_request=upstream_req,
             upstream_response=upstream_resp,
         )
+    _raise_if_auth_failure(status=status, data=data, fallback=f"{role.game_name}签到失败")
     return CheckinResult(
         game_code=role.game_code,
         game_name=role.game_name,
@@ -1197,7 +1218,7 @@ def list_checkin_targets(
     try:
         roles = list_all_game_roles(working)
     except TaygedoApiError as exc:
-        if is_auth_failure(code=exc.code, message=exc.message):
+        if not session_checked and is_auth_failure(code=exc.code, message=exc.message):
             working = recover_session_tokens(working)
             roles = list_all_game_roles(working)
         else:

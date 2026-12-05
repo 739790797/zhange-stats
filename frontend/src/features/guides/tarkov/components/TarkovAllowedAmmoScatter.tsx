@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { fetchTarkovAmmo, type TarkovAmmoItem } from "@/features/guides/tarkov/api/guidesApi";
 import { ammoDetailHref } from "@/features/guides/tarkov/model/tarkovItemTypes";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { TarkovAmmoScatterChart } from "@/features/guides/tarkov/components/TarkovAmmoScatterChart";
 import { TarkovAmmoWikiTable } from "@/features/guides/tarkov/components/TarkovAmmoWikiTable";
 import {

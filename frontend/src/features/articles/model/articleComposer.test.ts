@@ -41,4 +41,12 @@ describe("articleComposer", () => {
     expect(composerHtmlToBody("<p></p>")).toBe("");
     expect(composerHtmlToBody("<p>字</p>")).toBe("<p>字</p>");
   });
+
+  it("preserves image-only and horizontal-rule bodies as non-empty", () => {
+    const figure = '<figure><img src="/uploads/articles/a.png" alt="图"></figure>';
+    expect(isComposerEmptyHtml(figure)).toBe(false);
+    expect(composerHtmlToBody(figure)).toBe(figure);
+    expect(isComposerEmptyHtml("<hr>")).toBe(false);
+    expect(composerHtmlToBody("<hr>")).toBe("<hr>");
+  });
 });

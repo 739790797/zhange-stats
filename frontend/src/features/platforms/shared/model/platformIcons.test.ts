@@ -4,7 +4,7 @@ import { featureIconName, featureTreeIcon } from "./platformIcons";
 describe("featureIconName", () => {
   it("maps the remaining guide games to their logos", () => {
     expect(featureIconName("guides.tarkov")).toBe("tarkov");
-    expect(featureIconName("guides.minecraft")).toBe("minecraft");
+    expect(featureIconName("guides.unknown")).toBeNull();
   });
 });
 

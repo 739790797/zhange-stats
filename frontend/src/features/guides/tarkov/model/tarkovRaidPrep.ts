@@ -1,15 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
 import { MAPS_HREF, traderDisplayName } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import { logMapHref } from "@/features/guides/tarkov/model/tarkovGameLogs";
 import {
   parseTarkovPmcFaction,
   taskVisibleForFaction,
 } from "@/features/guides/tarkov/model/tarkovPmcFaction";
-import { displayTaskProgressName } from "@/features/guides/tarkov/model/tarkovTaskName";
 import {
-  canonicalizeObjectiveType,
   orderObjectiveTypes,
-  tarkovExitStatusLabel,
   tarkovObjectiveTypeLabel,
 } from "@/features/guides/tarkov/model/tarkovTaskObjective";
 import {
@@ -18,6 +14,186 @@ import {
   normalizeRaidPrepMapId,
   raidPrepMapOptions,
 } from "@/features/guides/tarkov/model/tarkovMapSlugs";
+
+import {
+  isFiniteNumber,
+  mapLayerFloorBands,
+  overlayFloorForPoint,
+  overlayFloorForSpan,
+  overlayVisibleOnFloor,
+  pointsHeightSpan,
+  raidPrepPointKey,
+  spansOverlap,
+  uniqueRaidPrepPoints,
+  validPoints,
+  zoneAnchorPoint,
+  zoneDedupeKey,
+  zoneHeightSpan,
+  type RaidPrepFloorAt,
+  type RaidPrepFloorBand,
+  type RaidPrepFloorBounds,
+  type RaidPrepFloorExtent,
+  type RaidPrepHeightSpan,
+  type RaidPrepLocationRef as LocationRef,
+  type RaidPrepPoint,
+  type RaidPrepZoneLike as ZoneLike,
+} from "./tarkovRaidPrepFloors";
+import {
+  collectRaidPrepFailChips,
+  displayRaidPrepTaskName,
+  isGarbledTarkovName,
+  isTarkovHexId,
+  tarkovFailConditionTypeLabel,
+  tarkovReadableName,
+} from "./tarkovRaidPrepText";
+import {
+  RAID_PREP_OBJ_DONE_STORAGE,
+  RAID_PREP_STATE_OBJECTIVE_MAX,
+  clipRaidPrepStateObjectiveDones,
+  importGuestRaidPrepObjectiveDone,
+  indexObjectiveDones,
+  mergeGuestRaidPrepObjectiveDone,
+  mergeRaidPrepSkipMaps,
+  objectiveDoneKey,
+  objectiveDonesToSkipMap,
+  objectivePairsToSkipMap,
+  parseRaidPrepObjectiveDone,
+  parseRaidPrepObjectiveDoneStore,
+  planRaidPrepObjectiveToggle,
+  raidPrepObjectiveDoneLegacyScopes,
+  raidPrepObjectiveDoneScope,
+  raidPrepSkipMapForViewer,
+  raidPrepSkipMapsEqual,
+  readRaidPrepObjectiveDone,
+  readRaidPrepObjectiveDoneWithLegacy,
+  serializeRaidPrepObjectiveDone,
+  skipMapToObjectiveDones,
+  toggleRaidPrepObjectiveDone,
+  userMarkedObjective,
+  writeRaidPrepObjectiveDone,
+  type RaidPrepCompletedUser,
+  type RaidPrepObjectiveDoneLike,
+  type RaidPrepSkipMap,
+  type StoredObjectiveDone,
+} from "./tarkovRaidPrepObjectiveDone";
+import {
+  RAID_PREP_SUMMARY_BRING_GROUP_LABEL,
+  RAID_PREP_SUMMARY_BRING_TYPES,
+  RAID_PREP_SUMMARY_SHOOT_TYPE,
+  collectRaidPrepBringKit,
+  expandRaidPrepSummaryItemLines,
+  isRaidPrepSummaryBringType,
+  isRaidPrepSummaryShootType,
+  orderRaidPrepSummaryTypeColumns,
+  raidPrepObjectiveCount,
+  raidPrepSummaryColumnType,
+  raidPrepSummaryHasBringTypes,
+  raidPrepSummaryHasShootTypes,
+  raidPrepTaskIdsForParticipant,
+  type RaidPrepSummaryBringSlot,
+  type RaidPrepSummaryItemGrid,
+  type RaidPrepSummaryItemLine,
+  type RaidPrepSummaryShootSlot,
+} from "./tarkovRaidPrepSummaryTable";
+import {
+  RAID_PREP_LABEL_CLUSTER_GAP,
+  RAID_PREP_LABEL_CLUSTER_PX,
+  clusterRaidPrepOverlayLabels,
+  hydrateRaidPrepCatalogRows,
+  mergeRaidPrepGeometryItems,
+  missingRaidPrepGeometryIds,
+  raidPrepGeometryQueryKey,
+  raidPrepVirtualWindow,
+  type RaidPrepLabelClusterOpts,
+  type RaidPrepOverlayLabel,
+  type RaidPrepOverlayLabelItem,
+  type RaidPrepVirtualWindow,
+} from "./tarkovRaidPrepClustering";
+
+export {
+  mapLayerFloorBands,
+  overlayFloorForPoint,
+  overlayFloorForSpan,
+  overlayVisibleOnFloor,
+  pointsHeightSpan,
+  spansOverlap,
+  zoneHeightSpan,
+  type RaidPrepFloorAt,
+  type RaidPrepFloorBand,
+  type RaidPrepFloorBounds,
+  type RaidPrepFloorExtent,
+  type RaidPrepHeightSpan,
+  type RaidPrepPoint,
+};
+export {
+  collectRaidPrepFailChips,
+  displayRaidPrepTaskName,
+  isGarbledTarkovName,
+  isTarkovHexId,
+  tarkovFailConditionTypeLabel,
+  tarkovReadableName,
+};
+export {
+  RAID_PREP_OBJ_DONE_STORAGE,
+  RAID_PREP_STATE_OBJECTIVE_MAX,
+  clipRaidPrepStateObjectiveDones,
+  importGuestRaidPrepObjectiveDone,
+  mergeGuestRaidPrepObjectiveDone,
+  mergeRaidPrepSkipMaps,
+  objectiveDonesToSkipMap,
+  objectivePairsToSkipMap,
+  parseRaidPrepObjectiveDone,
+  parseRaidPrepObjectiveDoneStore,
+  planRaidPrepObjectiveToggle,
+  raidPrepObjectiveDoneLegacyScopes,
+  raidPrepObjectiveDoneScope,
+  raidPrepSkipMapForViewer,
+  raidPrepSkipMapsEqual,
+  readRaidPrepObjectiveDone,
+  readRaidPrepObjectiveDoneWithLegacy,
+  serializeRaidPrepObjectiveDone,
+  skipMapToObjectiveDones,
+  toggleRaidPrepObjectiveDone,
+  userMarkedObjective,
+  writeRaidPrepObjectiveDone,
+  type RaidPrepCompletedUser,
+  type RaidPrepObjectiveDoneLike,
+  type RaidPrepSkipMap,
+  type StoredObjectiveDone,
+};
+export {
+  RAID_PREP_SUMMARY_BRING_GROUP_LABEL,
+  RAID_PREP_SUMMARY_BRING_TYPES,
+  RAID_PREP_SUMMARY_SHOOT_TYPE,
+  collectRaidPrepBringKit,
+  expandRaidPrepSummaryItemLines,
+  isRaidPrepSummaryBringType,
+  isRaidPrepSummaryShootType,
+  orderRaidPrepSummaryTypeColumns,
+  raidPrepObjectiveCount,
+  raidPrepSummaryColumnType,
+  raidPrepSummaryHasBringTypes,
+  raidPrepSummaryHasShootTypes,
+  raidPrepTaskIdsForParticipant,
+  type RaidPrepSummaryBringSlot,
+  type RaidPrepSummaryItemGrid,
+  type RaidPrepSummaryItemLine,
+  type RaidPrepSummaryShootSlot,
+};
+export {
+  RAID_PREP_LABEL_CLUSTER_GAP,
+  RAID_PREP_LABEL_CLUSTER_PX,
+  clusterRaidPrepOverlayLabels,
+  hydrateRaidPrepCatalogRows,
+  mergeRaidPrepGeometryItems,
+  missingRaidPrepGeometryIds,
+  raidPrepGeometryQueryKey,
+  raidPrepVirtualWindow,
+  type RaidPrepLabelClusterOpts,
+  type RaidPrepOverlayLabel,
+  type RaidPrepOverlayLabelItem,
+  type RaidPrepVirtualWindow,
+};
 
 /** 地图 slug 助手搬到轻模块 tarkovMapSlugs（外壳常驻）；这里保留再导出。 */
 export {
@@ -31,8 +207,6 @@ export {
 } from "@/features/guides/tarkov/model/tarkovMapSlugs";
 
 export const RAID_PREP_MAX_SELECTED = 40;
-/** 与后端 TarkovUserRaidPrepStateIn.objective_dones 上限对齐。 */
-export const RAID_PREP_STATE_OBJECTIVE_MAX = 200;
 
 export const RAID_PREP_LIST_SCOPES = ["all", "picked", "active", "todo", "done"] as const;
 
@@ -67,215 +241,6 @@ export const RAID_PREP_STATUS_SELECT_OPTIONS: readonly {
 /** 原文写明「任意」且候选不少于这么多种时，收成一条，文案用目标描述。 */
 export const RAID_PREP_ANY_OF_MIN = 4;
 
-/** 要带进战局的目标列（跟「所需钥匙」一组，排在找到/上交前面）。 */
-export const RAID_PREP_SUMMARY_BRING_TYPES = ["plantItem", "mark", "useItem"] as const;
-
-export const RAID_PREP_SUMMARY_BRING_GROUP_LABEL = "进局携带";
-
-/** 总结表单独一列：展示击杀目标原文，不跟找到/上交混在一起。 */
-export const RAID_PREP_SUMMARY_SHOOT_TYPE = "shoot";
-
-export function raidPrepSummaryColumnType(type: string): string {
-  const key = (type || "").trim();
-  if (!key) return "item";
-  return canonicalizeObjectiveType(key);
-}
-
-export function isRaidPrepSummaryBringType(type: string): boolean {
-  return (RAID_PREP_SUMMARY_BRING_TYPES as readonly string[]).includes(
-    raidPrepSummaryColumnType(type),
-  );
-}
-
-export function isRaidPrepSummaryShootType(type: string): boolean {
-  return raidPrepSummaryColumnType(type) === RAID_PREP_SUMMARY_SHOOT_TYPE;
-}
-
-/** 钥匙旁：藏匿 / 标记 / 使用在前，找到、上交、击杀等在后。 */
-export function orderRaidPrepSummaryTypeColumns(types: string[] | null | undefined): string[] {
-  const ordered = orderObjectiveTypes(types);
-  const bring = RAID_PREP_SUMMARY_BRING_TYPES.filter((type) => ordered.includes(type));
-  const rest = ordered.filter(
-    (type) => !isRaidPrepSummaryBringType(type) && !isRaidPrepSummaryShootType(type),
-  );
-  return [...bring, ...rest];
-}
-
-/** 参与人在哪些任务上；找不到自己时返回 null（按全部任务算）。 */
-export function raidPrepTaskIdsForParticipant(
-  participantsByTask: ReadonlyMap<string, readonly { userId?: number | null }[]> | null | undefined,
-  userId: number | null | undefined,
-): Set<string> | null {
-  if (userId == null || !Number.isFinite(userId) || userId <= 0) return null;
-  if (!participantsByTask?.size) return null;
-  const ids = new Set<string>();
-  for (const [taskId, people] of participantsByTask) {
-    if ((people || []).some((person) => person.userId === userId)) {
-      ids.add(taskId);
-    }
-  }
-  return ids;
-}
-
-/** 藏匿 / 标记 / 使用：同物品跨任务、跨类型合成一件。 */
-export function collectRaidPrepBringKit(
-  rows: readonly RaidPrepTaskSummary[],
-  taskIds?: ReadonlySet<string> | null,
-): RaidPrepNeededItem[] {
-  const items: RaidPrepNeededItem[] = [];
-  for (const row of rows) {
-    if (taskIds && !taskIds.has(row.taskId)) continue;
-    const byType = row.itemsByType || {};
-    for (const type of RAID_PREP_SUMMARY_BRING_TYPES) {
-      for (const item of byType[type] || []) items.push(item);
-    }
-  }
-  const merged = new Map<string, RaidPrepNeededItem>();
-  const leftover: RaidPrepNeededItem[] = [];
-  for (const item of items) {
-    if (item.anyOf?.length) {
-      leftover.push(item);
-      continue;
-    }
-    const key = [item.id, item.found_in_raid ? "fir" : "stash", item.optional ? "opt" : "req"].join(
-      "|",
-    );
-    const prev = merged.get(key);
-    if (!prev) {
-      merged.set(key, { ...item });
-      continue;
-    }
-    prev.count = raidPrepObjectiveCount(prev) + raidPrepObjectiveCount(item);
-  }
-  return [...merged.values(), ...leftover];
-}
-
-/** 勾选任务里有藏匿、标记或使用时，总结表合成一列。 */
-export function raidPrepSummaryHasBringTypes(
-  rows: readonly RaidPrepTaskSummary[],
-  typeColumns?: readonly string[],
-): boolean {
-  if (typeColumns?.some(isRaidPrepSummaryBringType)) return true;
-  return rows.some((row) => (row.types || []).some((type) => isRaidPrepSummaryBringType(type)));
-}
-
-/** 勾选任务里有击杀目标时，总结表单独出列。 */
-export function raidPrepSummaryHasShootTypes(rows: readonly RaidPrepTaskSummary[]): boolean {
-  return rows.some(
-    (row) =>
-      (row.shootSlots || []).length > 0 ||
-      (row.types || []).some((type) => isRaidPrepSummaryShootType(type)),
-  );
-}
-
-export type RaidPrepSummaryBringSlot = {
-  type: string;
-  item?: RaidPrepNeededItem;
-};
-
-export type RaidPrepSummaryShootSlot = {
-  id: string;
-  text: string;
-  optional: boolean;
-  /** 击杀次数；武器芯片不带这个数，避免被当成要带几把枪。 */
-  count: number;
-  items: RaidPrepNeededItem[];
-};
-
-export function raidPrepObjectiveCount(obj: { count?: number | null }): number {
-  const count = obj.count;
-  if (typeof count === "number" && Number.isFinite(count) && count > 0) {
-    return Math.trunc(count);
-  }
-  return 1;
-}
-
-export type RaidPrepSummaryItemLine = {
-  key: RaidPrepNeededItem | null;
-  bring: RaidPrepSummaryBringSlot | null;
-  shoot: RaidPrepSummaryShootSlot | null;
-  rest: Record<string, RaidPrepNeededItem | null>;
-};
-
-export type RaidPrepSummaryItemGrid = {
-  lines: RaidPrepSummaryItemLine[];
-  spanKey: boolean;
-  spanBring: boolean;
-  spanShoot: boolean;
-  spanRest: Record<string, boolean>;
-};
-
-function taskHasSummaryType(row: RaidPrepTaskSummary, columnType: string): boolean {
-  return (row.types || []).some((type) => raidPrepSummaryColumnType(type) === columnType);
-}
-
-function summaryBringSlots(
-  row: RaidPrepTaskSummary,
-  showBringTypes: boolean,
-): RaidPrepSummaryBringSlot[] {
-  if (!showBringTypes) return [];
-  const out: RaidPrepSummaryBringSlot[] = [];
-  const byType = row.itemsByType || {};
-  for (const type of RAID_PREP_SUMMARY_BRING_TYPES) {
-    const items = byType[type] || [];
-    if (items.length) {
-      for (const item of items) out.push({ type, item });
-      continue;
-    }
-    if (taskHasSummaryType(row, type)) out.push({ type });
-  }
-  return out;
-}
-
-/** 总结表一行一件：钥匙、藏匿/标记/使用、击杀、其它类型各自拆开，按列对齐。 */
-export function expandRaidPrepSummaryItemLines(
-  row: RaidPrepTaskSummary,
-  restTypes: readonly string[],
-  showBringTypes: boolean,
-  showShootTypes = false,
-): RaidPrepSummaryItemGrid {
-  const keys = row.keys || [];
-  const bring = summaryBringSlots(row, showBringTypes);
-  const shoots = showShootTypes ? row.shootSlots || [] : [];
-  const byType = row.itemsByType || {};
-  const restLists = new Map<string, RaidPrepNeededItem[]>();
-  const spanRest: Record<string, boolean> = {};
-  let restMax = 0;
-  for (const type of restTypes) {
-    if (isRaidPrepSummaryShootType(type) || isRaidPrepSummaryBringType(type)) {
-      continue;
-    }
-    const items = byType[type] || [];
-    restLists.set(type, items);
-    spanRest[type] = items.length <= 1;
-    if (items.length > restMax) restMax = items.length;
-  }
-  const count = Math.max(keys.length, bring.length, shoots.length, restMax, 1);
-  const lines: RaidPrepSummaryItemLine[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const rest: Record<string, RaidPrepNeededItem | null> = {};
-    for (const type of restTypes) {
-      if (isRaidPrepSummaryShootType(type) || isRaidPrepSummaryBringType(type)) {
-        continue;
-      }
-      rest[type] = restLists.get(type)?.[i] ?? null;
-    }
-    lines.push({
-      key: keys[i] ?? null,
-      bring: bring[i] ?? null,
-      shoot: shoots[i] ?? null,
-      rest,
-    });
-  }
-  return {
-    lines,
-    spanKey: keys.length <= 1,
-    spanBring: bring.length <= 1,
-    spanShoot: shoots.length <= 1,
-    spanRest,
-  };
-}
-
 export const RAID_PREP_TASK_COLORS = [
   "#e8c36a",
   "#6cb6ff",
@@ -286,42 +251,6 @@ export const RAID_PREP_TASK_COLORS = [
   "#4ab8b8",
   "#f0a3c2",
 ] as const;
-
-export type RaidPrepPoint = {
-  x: number;
-  z: number;
-  y?: number;
-};
-
-export type RaidPrepHeightSpan = {
-  min: number;
-  max: number;
-};
-
-export type RaidPrepFloorAt = {
-  x: number;
-  z: number;
-};
-
-export type RaidPrepFloorBounds = {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-};
-
-export type RaidPrepFloorExtent = {
-  min: number;
-  max: number;
-  bounds?: RaidPrepFloorBounds[];
-};
-
-export type RaidPrepFloorBand = {
-  name: string;
-  min: number;
-  max: number;
-  extents?: RaidPrepFloorExtent[];
-};
 
 export type RaidPrepOverlayStep = {
   id: string;
@@ -354,55 +283,6 @@ export type TarkovRaidPrepOverlay = {
   outline: RaidPrepPoint[];
   points: RaidPrepPoint[];
   height: RaidPrepHeightSpan | null;
-};
-
-export type RaidPrepOverlayLabelItem = {
-  taskId: string;
-  title: string;
-  color: string;
-  traderSlug: string;
-  subtitle: string;
-  keyNames: string[];
-  showNoKey: boolean;
-  count: number;
-  optional: boolean;
-  /** 当前用户已完成、标签上标「帮」。 */
-  done?: boolean;
-  height: RaidPrepHeightSpan | null;
-};
-
-/** 地图上一条任务名：可能叠了多个邻近任务。 */
-export type RaidPrepOverlayLabel = {
-  x: number;
-  z: number;
-  items: RaidPrepOverlayLabelItem[];
-};
-
-/** 同簇点位在此距离（游戏坐标，约等于米）内共用一条名称。 */
-export const RAID_PREP_LABEL_CLUSTER_GAP = 36;
-
-/** 地图标签按屏幕像素聚类：放大后贴着点，缩小时才合并。 */
-export const RAID_PREP_LABEL_CLUSTER_PX = 48;
-
-export type RaidPrepLabelClusterOpts = {
-  gap: number;
-  project?: (point: RaidPrepPoint) => RaidPrepPoint;
-};
-
-type LocationRef = {
-  map_slug?: string | null;
-  map_id?: string | null;
-  map_name?: string | null;
-};
-
-type ZoneLike = LocationRef & {
-  id?: string | null;
-  x?: number | null;
-  y?: number | null;
-  z?: number | null;
-  top?: number | null;
-  bottom?: number | null;
-  outline?: Array<{ x?: number | null; y?: number | null; z?: number | null }> | null;
 };
 
 type PossibleLocationLike = LocationRef & {
@@ -564,83 +444,7 @@ export type RaidPrepTaskSummary = {
   failChips: RaidPrepFailChip[];
 };
 
-/** 任务 id → 已勾掉（本局不用再做）的目标 id。 */
-export type RaidPrepSkipMap = ReadonlyMap<string, ReadonlySet<string>>;
-
-/** 房间/本机「谁做完了哪条目标」。 */
-export type RaidPrepObjectiveDoneLike = {
-  task_id: string;
-  objective_id: string;
-  user_id: number;
-  display_name?: string | null;
-};
-
-export type RaidPrepCompletedUser = {
-  name: string;
-  userId: number;
-};
-
 const EMPTY_SKIP: ReadonlySet<string> = new Set();
-export const RAID_PREP_OBJ_DONE_STORAGE = "zhange.tarkov.raidPrep.objDone.v1";
-
-function isFiniteNumber(value: number | null | undefined): value is number {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-const TARKOV_HEX_ID_RE = /^[a-f0-9]{24}$/i;
-const TARKOV_GARBLED_NAME_RE = /^[?？\uFFFD\s]+$/;
-
-/** BSG 物品/任务主键；当名称解析失败时会原样露出来。 */
-export function isTarkovHexId(value: string): boolean {
-  return TARKOV_HEX_ID_RE.test((value || "").trim());
-}
-
-/** 中文 locale 缺译时上游会给 ???? / ？？？？，不能当名称。 */
-export function isGarbledTarkovName(value: string): boolean {
-  const text = (value || "").trim();
-  return Boolean(text) && TARKOV_GARBLED_NAME_RE.test(text);
-}
-
-/** 可展示的物品/钥匙名；ID、空串、问号占位不当名称。 */
-export function tarkovReadableName(name: string | null | undefined, id?: string | null): string {
-  const text = (name || "").trim();
-  if (!text) return "";
-  const ident = (id || "").trim();
-  if (ident && text === ident) return "";
-  if (ident) {
-    const rest = text.slice(ident.length).trim().toLowerCase();
-    if (
-      text.toLowerCase().startsWith(ident.toLowerCase()) &&
-      (rest === "name" || rest === "shortname")
-    ) {
-      return "";
-    }
-  }
-  if (isTarkovHexId(text)) return "";
-  if (isGarbledTarkovName(text)) return "";
-  return text;
-}
-
-/** 任务卡片 / 地图标签：中文名 → 英文 slug → id，绝不露出 ????。 */
-export function displayRaidPrepTaskName(task: {
-  id: string;
-  name?: string | null;
-  normalized_name?: string | null;
-  faction_name?: string | null;
-  line_hint?: string | null;
-}): string {
-  const name =
-    tarkovReadableName(task.name, task.id) ||
-    tarkovReadableName(task.normalized_name, task.id) ||
-    (task.normalized_name || "").trim() ||
-    task.id;
-  return displayTaskProgressName({
-    id: task.id,
-    name,
-    faction_name: task.faction_name,
-    line_hint: task.line_hint,
-  });
-}
 
 /** 地图悬浮窗 / 标签用的参与者，去空白与重复（有 userId 时按人去重）。 */
 export type RaidPrepMapParticipant = {
@@ -765,6 +569,12 @@ export function raidPrepQuestOverlayVisible(
   return people.some((person) => selectedKeys.has(raidPrepPersonKey(person)));
 }
 
+const CACHED_MAP_OPTIONS = raidPrepMapOptions();
+const MAP_OPTION_BY_ID = new Map(CACHED_MAP_OPTIONS.map((item) => [item.id, item] as const));
+const MAP_OPTION_ORDER = new Map(
+  CACHED_MAP_OPTIONS.map((item, index) => [item.id, index] as const),
+);
+
 export function locationHitsMap(loc: LocationRef, mapSlug: string | Set<string>): boolean {
   const keys = mapSlug instanceof Set ? mapSlug : mapSlugKeys(mapSlug);
   const slug = (loc.map_slug || "").trim().toLowerCase();
@@ -772,7 +582,7 @@ export function locationHitsMap(loc: LocationRef, mapSlug: string | Set<string>)
   const name = (loc.map_name || "").trim().toLowerCase();
   if (!name) return false;
   if (keys.has(name.replace(/[\s_]+/g, "-"))) return true;
-  for (const option of raidPrepMapOptions()) {
+  for (const option of CACHED_MAP_OPTIONS) {
     if (!keys.has(option.id)) continue;
     if (option.label.toLowerCase() === name) return true;
     if (option.english.toLowerCase() === name) return true;
@@ -848,310 +658,6 @@ export function filterRaidPrepRows<
     }
     return true;
   });
-}
-
-function validPoints(
-  rows: Array<{ x?: number | null; y?: number | null; z?: number | null }> | null | undefined,
-): RaidPrepPoint[] {
-  const out: RaidPrepPoint[] = [];
-  for (const row of rows || []) {
-    if (!isFiniteNumber(row.x) || !isFiniteNumber(row.z)) continue;
-    const point: RaidPrepPoint = { x: row.x, z: row.z };
-    if (isFiniteNumber(row.y)) point.y = row.y;
-    out.push(point);
-  }
-  return out;
-}
-
-export function spansOverlap(a: RaidPrepHeightSpan, b: RaidPrepHeightSpan): boolean {
-  return a.min <= b.max && b.min <= a.max;
-}
-
-export function zoneHeightSpan(zone: ZoneLike): RaidPrepHeightSpan | null {
-  if (isFiniteNumber(zone.top) && isFiniteNumber(zone.bottom)) {
-    return {
-      min: Math.min(zone.top, zone.bottom),
-      max: Math.max(zone.top, zone.bottom),
-    };
-  }
-  if (isFiniteNumber(zone.y)) return { min: zone.y, max: zone.y };
-  return null;
-}
-
-export function pointsHeightSpan(points: RaidPrepPoint[]): RaidPrepHeightSpan | null {
-  const ys = points
-    .map((point) => point.y)
-    .filter((value): value is number => isFiniteNumber(value));
-  if (!ys.length) return null;
-  return { min: Math.min(...ys), max: Math.max(...ys) };
-}
-
-function parseFloorExtentHeight(
-  height: number[] | null | undefined,
-): { min: number; max: number } | null {
-  if (!height || height.length < 2) return null;
-  if (!Number.isFinite(height[0]) || !Number.isFinite(height[1])) return null;
-  return {
-    min: Math.min(height[0]!, height[1]!),
-    max: Math.max(height[0]!, height[1]!),
-  };
-}
-
-function parseFloorExtentBounds(raw: unknown): RaidPrepFloorBounds[] | undefined {
-  if (!Array.isArray(raw) || !raw.length) return undefined;
-  const out: RaidPrepFloorBounds[] = [];
-  for (const item of raw) {
-    if (!Array.isArray(item) || item.length < 2) continue;
-    const a = item[0];
-    const b = item[1];
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length < 2 || b.length < 2) {
-      continue;
-    }
-    const x1 = Number(a[0]);
-    const z1 = Number(a[1]);
-    const x2 = Number(b[0]);
-    const z2 = Number(b[1]);
-    if (
-      !Number.isFinite(x1) ||
-      !Number.isFinite(z1) ||
-      !Number.isFinite(x2) ||
-      !Number.isFinite(z2)
-    ) {
-      continue;
-    }
-    out.push({
-      minX: Math.min(x1, x2),
-      maxX: Math.max(x1, x2),
-      minZ: Math.min(z1, z2),
-      maxZ: Math.max(z1, z2),
-    });
-  }
-  return out.length ? out : undefined;
-}
-
-function bandExtents(band: RaidPrepFloorBand): RaidPrepFloorExtent[] {
-  if (band.extents?.length) return band.extents;
-  return [{ min: band.min, max: band.max }];
-}
-
-function pointInFloorBounds(at: RaidPrepFloorAt, bounds: RaidPrepFloorBounds): boolean {
-  return at.x >= bounds.minX && at.x <= bounds.maxX && at.z >= bounds.minZ && at.z <= bounds.maxZ;
-}
-
-function extentMatchesFloor(
-  extent: RaidPrepFloorExtent,
-  span: RaidPrepHeightSpan,
-  at?: RaidPrepFloorAt | null,
-): boolean {
-  if (!spansOverlap(span, { min: extent.min, max: extent.max })) return false;
-  if (!extent.bounds?.length) return true;
-  if (!at || !isFiniteNumber(at.x) || !isFiniteNumber(at.z)) return false;
-  return extent.bounds.some((box) => pointInFloorBounds(at, box));
-}
-
-function bandMatchesFloor(
-  band: RaidPrepFloorBand,
-  span: RaidPrepHeightSpan,
-  at?: RaidPrepFloorAt | null,
-): boolean {
-  return bandExtents(band).some((extent) => extentMatchesFloor(extent, span, at));
-}
-
-function extentBoundsOk(extent: RaidPrepFloorExtent, at?: RaidPrepFloorAt | null): boolean {
-  if (!extent.bounds?.length) return true;
-  if (!at || !isFiniteNumber(at.x) || !isFiniteNumber(at.z)) return false;
-  return extent.bounds.some((box) => pointInFloorBounds(at, box));
-}
-
-function spanOverlapLen(a: RaidPrepHeightSpan, b: RaidPrepHeightSpan): number {
-  return Math.max(0, Math.min(a.max, b.max) - Math.max(a.min, b.min));
-}
-
-function extentContainsSpan(extent: RaidPrepFloorExtent, span: RaidPrepHeightSpan): boolean {
-  return extent.min <= span.min && span.max <= extent.max;
-}
-
-/** 整段高度都落在该层内（触发盒探出一层不算）。 */
-function bandContainsSpan(
-  band: RaidPrepFloorBand,
-  span: RaidPrepHeightSpan,
-  at?: RaidPrepFloorAt | null,
-): boolean {
-  return bandExtents(band).some(
-    (extent) => extentContainsSpan(extent, span) && extentBoundsOk(extent, at),
-  );
-}
-
-/** 破冰者医务室：heightRange 就是默认层，不能再当「楼上」把地面图标全淡掉。 */
-function namedBandDuplicatesGround(band: RaidPrepFloorBand, ground: RaidPrepFloorBand): boolean {
-  if (!band.name) return false;
-  const extents = bandExtents(band);
-  if (!extents.length) return false;
-  if (extents.some((extent) => (extent.bounds?.length ?? 0) > 0)) return false;
-  return extents.every((extent) => extent.min === ground.min && extent.max === ground.max);
-}
-
-function bandOverlapLen(
-  band: RaidPrepFloorBand,
-  span: RaidPrepHeightSpan,
-  at?: RaidPrepFloorAt | null,
-): number | null {
-  let best = 0;
-  let hit = false;
-  for (const extent of bandExtents(band)) {
-    if (!extentBoundsOk(extent, at)) continue;
-    if (!spansOverlap(span, { min: extent.min, max: extent.max })) continue;
-    hit = true;
-    best = Math.max(best, spanOverlapLen(span, extent));
-  }
-  return hit ? best : null;
-}
-
-function bandNearestDist(
-  band: RaidPrepFloorBand,
-  mid: number,
-  at?: RaidPrepFloorAt | null,
-): number | null {
-  let best = Number.POSITIVE_INFINITY;
-  let hit = false;
-  for (const extent of bandExtents(band)) {
-    if (extent.bounds?.length) {
-      if (!at || !isFiniteNumber(at.x) || !isFiniteNumber(at.z)) continue;
-      if (!extent.bounds.some((box) => pointInFloorBounds(at, box))) continue;
-    }
-    const clamped = Math.min(extent.max, Math.max(extent.min, mid));
-    const dist = Math.abs(mid - clamped);
-    if (dist < best) best = dist;
-    hit = true;
-  }
-  return hit ? best : null;
-}
-
-/** 无高度的点只在地面层；有高度则与楼层 extents 相交才显示。带 bounds 的层要落在框内。 */
-export function overlayVisibleOnFloor(
-  span: RaidPrepHeightSpan | null | undefined,
-  floorName: string,
-  bands: readonly RaidPrepFloorBand[],
-  at?: RaidPrepFloorAt | null,
-): boolean {
-  if (!bands.length) return true;
-  if (!floorName) {
-    if (!span) return true;
-    const ground = bands.find((band) => !band.name);
-    if (
-      bands.some(
-        (band) =>
-          band.name &&
-          !(ground && namedBandDuplicatesGround(band, ground)) &&
-          bandContainsSpan(band, span, at),
-      )
-    ) {
-      return false;
-    }
-    if (!ground) return true;
-    return bandMatchesFloor(ground, span, at);
-  }
-  if (!span) return false;
-  const named = bands.find((band) => band.name === floorName);
-  if (!named) return true;
-  return bandMatchesFloor(named, span, at);
-}
-
-/** 点位应对齐的楼层名；空字符串是地面。 */
-export function overlayFloorForSpan(
-  span: RaidPrepHeightSpan | null | undefined,
-  bands: readonly RaidPrepFloorBand[],
-  at?: RaidPrepFloorAt | null,
-): string {
-  if (!bands.length) return "";
-  if (!span) return "";
-  const mid = (span.min + span.max) / 2;
-  const containedNamed = bands.filter((band) => band.name && bandContainsSpan(band, span, at));
-  const pool = containedNamed.length
-    ? containedNamed
-    : bands.filter((band) => bandOverlapLen(band, span, at) != null);
-  if (pool.length) {
-    let best = pool[0]!;
-    let bestOverlap = bandOverlapLen(best, span, at) ?? 0;
-    let bestDist = bandNearestDist(best, mid, at) ?? Number.POSITIVE_INFINITY;
-    for (const band of pool.slice(1)) {
-      const overlap = bandOverlapLen(band, span, at) ?? 0;
-      const dist = bandNearestDist(band, mid, at) ?? Number.POSITIVE_INFINITY;
-      if (overlap < bestOverlap) continue;
-      if (overlap === bestOverlap && dist >= bestDist) continue;
-      best = band;
-      bestOverlap = overlap;
-      bestDist = dist;
-    }
-    return best.name;
-  }
-  let best = "";
-  let bestDist = Number.POSITIVE_INFINITY;
-  for (const band of bands) {
-    const dist = bandNearestDist(band, mid, at);
-    if (dist == null || dist >= bestDist) continue;
-    bestDist = dist;
-    best = band.name;
-  }
-  return best;
-}
-
-export function overlayFloorForPoint(
-  y: number | null | undefined,
-  bands: readonly RaidPrepFloorBand[],
-  at?: RaidPrepFloorAt | null,
-): string {
-  if (!isFiniteNumber(y)) return "";
-  return overlayFloorForSpan({ min: y, max: y }, bands, at);
-}
-
-export function mapLayerFloorBands(
-  layer:
-    | {
-        heightRange?: number[] | null;
-        layers?: Array<{
-          name?: string;
-          extents?: Array<{
-            height?: number[];
-            bounds?: unknown;
-          }> | null;
-        }> | null;
-      }
-    | null
-    | undefined,
-): RaidPrepFloorBand[] {
-  if (!layer) return [];
-  const bands: RaidPrepFloorBand[] = [];
-  const range = layer.heightRange;
-  if (range && range.length >= 2 && Number.isFinite(range[0]) && Number.isFinite(range[1])) {
-    const min = Math.min(range[0]!, range[1]!);
-    const max = Math.max(range[0]!, range[1]!);
-    bands.push({
-      name: "",
-      min,
-      max,
-      extents: [{ min, max }],
-    });
-  }
-  for (const floor of layer.layers || []) {
-    const name = (floor.name || "").trim();
-    if (!name) continue;
-    const extents: RaidPrepFloorExtent[] = [];
-    for (const raw of floor.extents || []) {
-      const height = parseFloorExtentHeight(raw.height);
-      if (!height) continue;
-      const bounds = parseFloorExtentBounds(raw.bounds);
-      extents.push(bounds ? { ...height, bounds } : height);
-    }
-    if (!extents.length) continue;
-    bands.push({
-      name,
-      min: Math.min(...extents.map((item) => item.min)),
-      max: Math.max(...extents.map((item) => item.max)),
-      extents,
-    });
-  }
-  return bands;
 }
 
 export function raidPrepMapsEquivalent(a: string, b: string): boolean {
@@ -1669,7 +1175,7 @@ function raidPrepMapRefLabel(ref: RaidPrepMapRefLite): string {
   if (readable) return readable;
   const canon = ref.slug ? normalizeRaidPrepMapId(ref.slug) : "";
   if (canon) {
-    const opt = raidPrepMapOptions().find((item) => item.id === canon);
+    const opt = MAP_OPTION_BY_ID.get(canon);
     if (opt) return opt.label;
   }
   return (ref.name || ref.slug).trim();
@@ -1687,21 +1193,30 @@ export function collectRaidPrepOtherMapGroups(
   const currentKeys = mapSlugKeys(mapSlug);
   if (!currentKeys.size) return [];
   const byKey = new Map<string, RaidPrepOtherMapGroup>();
-  const ensure = (slug: string, label: string): RaidPrepOtherMapGroup | null => {
+  const seenLineIds = new Map<string, Set<string>>();
+  const seenLineTexts = new Map<string, Set<string>>();
+  const ensure = (
+    slug: string,
+    label: string,
+  ): { key: string; group: RaidPrepOtherMapGroup } | null => {
     const text = (label || "").trim();
     if (!text) return null;
     const key = raidPrepOtherMapGroupKey(slug, text);
     if (!key) return null;
-    const canonKeys = slug ? mapSlugKeys(slug) : new Set<string>();
-    for (const item of currentKeys) {
-      if (canonKeys.has(item)) return null;
+    if (slug) {
+      const canonKeys = mapSlugKeys(slug);
+      for (const item of currentKeys) {
+        if (canonKeys.has(item)) return null;
+      }
     }
     let group = byKey.get(key);
     if (!group) {
       group = { mapSlug: slug, mapLabel: text, lines: [] };
       byKey.set(key, group);
+      seenLineIds.set(key, new Set());
+      seenLineTexts.set(key, new Set());
     }
-    return group;
+    return { key, group };
   };
 
   (task.objectives || []).forEach((obj, index) => {
@@ -1709,12 +1224,15 @@ export function collectRaidPrepOtherMapGroups(
     if (objectiveAppliesToMap(obj, mapSlug)) {
       for (const ref of refs) {
         if (!ref.slug || currentKeys.has(ref.slug.toLowerCase())) continue;
-        if (
-          mapSlugKeys(ref.slug).size &&
-          [...mapSlugKeys(ref.slug)].some((k) => currentKeys.has(k))
-        ) {
-          continue;
+        const refKeys = mapSlugKeys(ref.slug);
+        let hitsCurrent = false;
+        for (const k of refKeys) {
+          if (currentKeys.has(k)) {
+            hitsCurrent = true;
+            break;
+          }
         }
+        if (hitsCurrent) continue;
         ensure(ref.slug, raidPrepMapRefLabel(ref));
       }
       return;
@@ -1730,18 +1248,23 @@ export function collectRaidPrepOtherMapGroups(
     const primary = other[0] || refs[0];
     const label = primary ? raidPrepMapRefLabel(primary) : "其他地图";
     const slug = primary?.slug || "";
-    const group = ensure(slug, label || "其他地图");
+    const ensured = ensure(slug, label || "其他地图");
     const text = raidPrepObjectiveStepText(obj);
     const id = raidPrepObjectiveKey(obj, index);
-    if (group && text && !group.lines.some((line) => line.id === id || line.text === text)) {
-      group.lines.push({ id, text });
+    if (ensured && text) {
+      const ids = seenLineIds.get(ensured.key)!;
+      const texts = seenLineTexts.get(ensured.key)!;
+      if (!ids.has(id) && !texts.has(text)) {
+        ids.add(id);
+        texts.add(text);
+        ensured.group.lines.push({ id, text });
+      }
     }
   });
 
-  const order = new Map(raidPrepMapOptions().map((item, index) => [item.id, index] as const));
   return [...byKey.values()].sort((a, b) => {
-    const ia = order.get(normalizeRaidPrepMapId(a.mapSlug) || a.mapSlug) ?? 999;
-    const ib = order.get(normalizeRaidPrepMapId(b.mapSlug) || b.mapSlug) ?? 999;
+    const ia = MAP_OPTION_ORDER.get(normalizeRaidPrepMapId(a.mapSlug) || a.mapSlug) ?? 999;
+    const ib = MAP_OPTION_ORDER.get(normalizeRaidPrepMapId(b.mapSlug) || b.mapSlug) ?? 999;
     if (ia !== ib) return ia - ib;
     return a.mapLabel.localeCompare(b.mapLabel, "zh");
   });
@@ -1843,119 +1366,6 @@ function collectObjectiveAltMaps(
   return out;
 }
 
-const RAID_PREP_FAIL_CHIP_LABELS: Record<string, string> = {
-  taskStatus: "任务冲突",
-  extract: "撤离失败",
-  useItem: "禁止使用",
-  traderStanding: "商人声望",
-  shoot: "禁止击杀",
-};
-
-const RAID_PREP_FAIL_CHIP_ORDER: readonly string[] = [
-  "taskStatus",
-  "extract",
-  "shoot",
-  "useItem",
-  "traderStanding",
-];
-
-/** 失败芯片标签；与步骤 type 文案分开，避免「击杀/撤离」看起来像目标。 */
-export function tarkovFailConditionTypeLabel(type: string): string {
-  return RAID_PREP_FAIL_CHIP_LABELS[(type || "").trim()] || "";
-}
-
-function failChipRelatedTaskName(ref: RaidPrepNamedRef | null | undefined): string {
-  return tarkovReadableName(ref?.name, ref?.id) || tarkovReadableName(ref?.slug, ref?.id);
-}
-
-function failChipRelatedTask(
-  ref: RaidPrepNamedRef | null | undefined,
-): RaidPrepFailChipTask | null {
-  const name = failChipRelatedTaskName(ref);
-  if (!name) return null;
-  const traderName = traderDisplayName(
-    String(ref?.trader_slug || "").trim(),
-    tarkovReadableName(ref?.trader_name, ref?.trader_id) || String(ref?.trader_name || "").trim(),
-  );
-  return {
-    id: String(ref?.id || name).trim() || name,
-    name,
-    traderSlug: String(ref?.trader_slug || "").trim(),
-    traderName,
-  };
-}
-
-function failChipFallbackText(obj: RaidPrepFailConditionLike): string {
-  const type = (obj.type || "").trim();
-  if (type === "extract") {
-    const statuses: string[] = [];
-    for (const raw of obj.exit_status || []) {
-      const label = tarkovExitStatusLabel(String(raw));
-      if (label && !statuses.includes(label)) statuses.push(label);
-    }
-    if (statuses.length) return `不得以${statuses.join("、")}状态离开战局`;
-  }
-  if (type === "traderStanding") {
-    const trader = traderDisplayName(
-      String(obj.trader?.slug || "").trim(),
-      failChipRelatedTaskName(obj.trader),
-    );
-    if (trader) return `${trader}声望过低则失败`;
-  }
-  if (type === "shoot") return "任务进行期间禁止击杀指定目标";
-  return "";
-}
-
-function failChipBodyText(obj: RaidPrepFailConditionLike): string {
-  const type = (obj.type || "").trim();
-  const locale = tarkovReadableName(obj.description, obj.id);
-  if (type === "extract") return failChipFallbackText(obj) || locale;
-  return locale || failChipFallbackText(obj);
-}
-
-/** 任务悬浮窗底部失败条件芯片；冲突任务合成一条「完成该任务会使…失败」。 */
-export function collectRaidPrepFailChips(
-  conditions: readonly RaidPrepFailConditionLike[] | null | undefined,
-): RaidPrepFailChip[] {
-  const conflictTasks: RaidPrepFailChipTask[] = [];
-  const rest: RaidPrepFailChip[] = [];
-  for (const obj of conditions || []) {
-    const type = (obj.type || "").trim();
-    if (!type || !RAID_PREP_FAIL_CHIP_LABELS[type]) continue;
-    if (type === "taskStatus") {
-      for (const task of obj.tasks || []) {
-        const row = failChipRelatedTask(task);
-        if (!row) continue;
-        if (conflictTasks.some((item) => item.id === row.id || item.name === row.name)) {
-          continue;
-        }
-        conflictTasks.push(row);
-      }
-      continue;
-    }
-    const text = failChipBodyText(obj);
-    if (!text) continue;
-    rest.push({ type, text });
-  }
-  const rank = new Map(RAID_PREP_FAIL_CHIP_ORDER.map((type, index) => [type, index] as const));
-  rest.sort((a, b) => {
-    const ia = rank.get(a.type) ?? RAID_PREP_FAIL_CHIP_ORDER.length;
-    const ib = rank.get(b.type) ?? RAID_PREP_FAIL_CHIP_ORDER.length;
-    if (ia !== ib) return ia - ib;
-    return a.text.localeCompare(b.text, "zh");
-  });
-  const out: RaidPrepFailChip[] = [];
-  if (conflictTasks.length) {
-    out.push({
-      type: "taskStatus",
-      text: `完成该任务会使${conflictTasks.map((row) => row.name).join("、")}失败`,
-      tasks: conflictTasks,
-    });
-  }
-  out.push(...rest);
-  return out;
-}
-
 /** 当前地图上该任务的全部目标（含可选），整任务完成时用来回填个人勾选。 */
 export function raidPrepMapObjectiveIds(task: RaidPrepTaskLike, mapSlug: string): string[] {
   return mapObjectives(task, mapSlug).map(({ obj, index }) => raidPrepObjectiveKey(obj, index));
@@ -1964,32 +1374,6 @@ export function raidPrepMapObjectiveIds(task: RaidPrepTaskLike, mapSlug: string)
 /** 任务全部小步骤（含其他图），整任务完成时写入账号进度账。 */
 export function raidPrepAllObjectiveIds(task: RaidPrepTaskLike): string[] {
   return (task.objectives || []).map((obj, index) => raidPrepObjectiveKey(obj, index));
-}
-
-export function objectivePairsToSkipMap(
-  pairs: Array<{ task_id?: string; objective_id?: string }> | null | undefined,
-): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  for (const row of pairs || []) {
-    addObjectiveDoneToSkipMap(out, {
-      task_id: String(row.task_id || ""),
-      objective_id: String(row.objective_id || ""),
-      user_id: 0,
-    });
-  }
-  return out;
-}
-
-function addObjectiveDoneToSkipMap(out: Map<string, Set<string>>, row: RaidPrepObjectiveDoneLike) {
-  const taskId = String(row.task_id || "").trim();
-  const objId = String(row.objective_id || "").trim();
-  if (!taskId || !objId) return;
-  let bucket = out.get(taskId);
-  if (!bucket) {
-    bucket = new Set();
-    out.set(taskId, bucket);
-  }
-  bucket.add(objId);
 }
 
 /**
@@ -2004,6 +1388,7 @@ export function collectRaidPrepPartyKeySkipMap(
   fallback?: RaidPrepSkipMap,
 ): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
+  const doneIndex = indexObjectiveDones(objectiveDones);
   for (const task of tasks) {
     const people = (participantsByTask?.get(task.id) || [])
       .map((person) => person.userId)
@@ -2013,27 +1398,20 @@ export function collectRaidPrepPartyKeySkipMap(
       if (fb?.size) out.set(task.id, new Set(fb));
       continue;
     }
+    const taskId = String(task.id || "").trim();
     const skip = new Set<string>();
     for (const { obj, index } of mapObjectives(task, mapSlug)) {
       const objId = raidPrepObjectiveKey(obj, index);
-      if (people.every((userId) => userMarkedObjective(objectiveDones, task.id, objId, userId))) {
+      const trimmedObj = String(objId || "").trim();
+      if (
+        taskId &&
+        trimmedObj &&
+        people.every((userId) => doneIndex.has(objectiveDoneKey(userId, taskId, trimmedObj)))
+      ) {
         skip.add(objId);
       }
     }
     if (skip.size) out.set(task.id, skip);
-  }
-  return out;
-}
-
-export function objectiveDonesToSkipMap(
-  dones: readonly RaidPrepObjectiveDoneLike[] | null | undefined,
-  userId: number | null | undefined,
-): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  if (userId == null) return out;
-  for (const row of dones || []) {
-    if (row.user_id !== userId) continue;
-    addObjectiveDoneToSkipMap(out, row);
   }
   return out;
 }
@@ -2050,56 +1428,24 @@ export function roomObjectiveMarksForCompletedTasks(
   const slug = (mapSlug || "").trim();
   if (!slug || !completedIds.length) return out;
   const byId = new Map(tasks.map((task) => [task.id, task]));
+  const doneIndex = userId != null ? indexObjectiveDones(dones) : null;
   for (const taskId of completedIds) {
     const task = byId.get(taskId);
     if (!task) continue;
+    const tid = String(taskId || "").trim();
     for (const objectiveId of raidPrepMapObjectiveIds(task, slug)) {
-      if (userMarkedObjective(dones, taskId, objectiveId, userId)) continue;
+      const oid = String(objectiveId || "").trim();
+      if (
+        doneIndex &&
+        userId != null &&
+        tid &&
+        oid &&
+        doneIndex.has(objectiveDoneKey(userId, tid, oid))
+      ) {
+        continue;
+      }
       out.push({ taskId, objectiveId });
     }
-  }
-  return out;
-}
-
-export function skipMapToObjectiveDones(
-  skipped: RaidPrepSkipMap | undefined,
-  user: { userId: number; name: string },
-): RaidPrepObjectiveDoneLike[] {
-  const out: RaidPrepObjectiveDoneLike[] = [];
-  if (!skipped) return out;
-  for (const [taskId, ids] of skipped) {
-    for (const objectiveId of ids) {
-      out.push({
-        task_id: taskId,
-        objective_id: objectiveId,
-        user_id: user.userId,
-        display_name: user.name,
-      });
-    }
-  }
-  return out;
-}
-
-/** 单人准备落盘：只留本图目录内的步骤，并裁到接口上限。 */
-export function clipRaidPrepStateObjectiveDones(
-  rows: Array<{ task_id?: string; objective_id?: string }>,
-  catalogIds?: ReadonlySet<string> | readonly string[],
-): Array<{ task_id: string; objective_id: string }> {
-  const allow =
-    catalogIds == null ? null : catalogIds instanceof Set ? catalogIds : new Set(catalogIds);
-  const out: Array<{ task_id: string; objective_id: string }> = [];
-  const seen = new Set<string>();
-  for (const row of rows) {
-    const taskId = String(row.task_id || "").trim();
-    const objectiveId = String(row.objective_id || "").trim();
-    if (!taskId || !objectiveId) continue;
-    if (taskId.length > 64 || objectiveId.length > 64) continue;
-    if (allow && !allow.has(taskId)) continue;
-    const key = `${taskId}\t${objectiveId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ task_id: taskId, objective_id: objectiveId });
-    if (out.length >= RAID_PREP_STATE_OBJECTIVE_MAX) break;
   }
   return out;
 }
@@ -2111,7 +1457,7 @@ export function collectRaidPrepCompletedUsers(
 ): Map<string, RaidPrepCompletedUser[]> {
   const byUserTask = new Map<string, Set<string>>();
   const nameByUser = new Map<number, string>();
-  const orderByTask = new Map<string, number[]>();
+  const orderByTask = new Map<string, Set<number>>();
   for (const row of dones || []) {
     const taskId = String(row.task_id || "").trim();
     const objId = String(row.objective_id || "").trim();
@@ -2128,10 +1474,10 @@ export function collectRaidPrepCompletedUsers(
     }
     let order = orderByTask.get(taskId);
     if (!order) {
-      order = [];
+      order = new Set();
       orderByTask.set(taskId, order);
     }
-    if (!order.includes(row.user_id)) order.push(row.user_id);
+    order.add(row.user_id);
   }
 
   const out = new Map<string, RaidPrepCompletedUser[]>();
@@ -2152,270 +1498,6 @@ export function collectRaidPrepCompletedUsers(
     if (people.length) out.set(task.id, people);
   }
   return out;
-}
-
-export function userMarkedObjective(
-  dones: readonly RaidPrepObjectiveDoneLike[] | null | undefined,
-  taskId: string,
-  objectiveId: string,
-  userId: number | null | undefined,
-): boolean {
-  if (userId == null) return false;
-  const tid = String(taskId || "").trim();
-  const oid = String(objectiveId || "").trim();
-  if (!tid || !oid) return false;
-  return (dones || []).some(
-    (row) =>
-      row.user_id === userId &&
-      String(row.task_id || "").trim() === tid &&
-      String(row.objective_id || "").trim() === oid,
-  );
-}
-
-export function toggleRaidPrepObjectiveDone(
-  current: RaidPrepSkipMap,
-  taskId: string,
-  objectiveId: string,
-): Map<string, Set<string>> {
-  const next = new Map<string, Set<string>>();
-  for (const [id, ids] of current) next.set(id, new Set(ids));
-  const bucket = new Set(next.get(taskId) || []);
-  if (bucket.has(objectiveId)) bucket.delete(objectiveId);
-  else bucket.add(objectiveId);
-  if (bucket.size) next.set(taskId, bucket);
-  else next.delete(taskId);
-  return next;
-}
-
-export type StoredObjectiveDone = Record<string, Record<string, string[]>>;
-
-export function parseRaidPrepObjectiveDoneStore(
-  raw: string | null | undefined,
-): StoredObjectiveDone {
-  try {
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    return parsed as StoredObjectiveDone;
-  } catch {
-    return {};
-  }
-}
-
-function readObjectiveDoneStore(): StoredObjectiveDone {
-  try {
-    return parseRaidPrepObjectiveDoneStore(localStorage.getItem(RAID_PREP_OBJ_DONE_STORAGE));
-  } catch {
-    return {};
-  }
-}
-
-function writeObjectiveDoneStore(data: StoredObjectiveDone) {
-  try {
-    localStorage.setItem(RAID_PREP_OBJ_DONE_STORAGE, JSON.stringify(data));
-  } catch {
-    /* ignore quota / private mode */
-  }
-}
-
-export function parseRaidPrepObjectiveDone(
-  raw: Record<string, string[]> | null | undefined,
-): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  for (const [taskId, ids] of Object.entries(raw || {})) {
-    if (!taskId || !Array.isArray(ids)) continue;
-    const bucket = new Set<string>();
-    for (const id of ids) {
-      const key = String(id || "").trim();
-      if (key) bucket.add(key);
-    }
-    if (bucket.size) out.set(taskId, bucket);
-  }
-  return out;
-}
-
-export function serializeRaidPrepObjectiveDone(skipped: RaidPrepSkipMap): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  for (const [taskId, ids] of skipped) {
-    if (!ids.size) continue;
-    out[taskId] = [...ids];
-  }
-  return out;
-}
-
-export function mergeRaidPrepSkipMaps(
-  ...maps: Array<RaidPrepSkipMap | null | undefined>
-): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
-  for (const skipped of maps) {
-    if (!skipped) continue;
-    for (const [taskId, ids] of skipped) {
-      const key = String(taskId || "").trim();
-      if (!key || !ids?.size) continue;
-      const bucket = new Set(out.get(key) || []);
-      for (const id of ids) {
-        const objectiveId = String(id || "").trim();
-        if (objectiveId) bucket.add(objectiveId);
-      }
-      if (bucket.size) out.set(key, bucket);
-    }
-  }
-  return out;
-}
-
-/** 本图勾选 ∪ 账号进度账（含其他地图已划步骤），用于展示删除线。 */
-export function raidPrepSkipMapForViewer(
-  local: RaidPrepSkipMap | null | undefined,
-  accountPairs: Array<{ task_id?: string; objective_id?: string }> | null | undefined,
-): Map<string, Set<string>> {
-  return mergeRaidPrepSkipMaps(local, objectivePairsToSkipMap(accountPairs));
-}
-
-/** 勾选以展示态为准，避免账号已勾、本图 skip 没有时误加成勾选。 */
-export function planRaidPrepObjectiveToggle(input: {
-  localHas: boolean;
-  viewHas: boolean;
-  taskDone?: boolean;
-}): { nextChecked: boolean; toggleLocal: boolean; reopenTask: boolean } {
-  const viewHas = input.viewHas || Boolean(input.taskDone);
-  const nextChecked = !viewHas;
-  return {
-    nextChecked,
-    toggleLocal: input.localHas !== nextChecked,
-    reopenTask: Boolean(input.taskDone) && !nextChecked,
-  };
-}
-
-export function raidPrepSkipMapsEqual(
-  left: RaidPrepSkipMap | null | undefined,
-  right: RaidPrepSkipMap | null | undefined,
-): boolean {
-  const a = serializeRaidPrepObjectiveDone(left || new Map());
-  const b = serializeRaidPrepObjectiveDone(right || new Map());
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  for (const key of keys) {
-    const leftIds = [...(a[key] || [])].sort().join("\0");
-    const rightIds = [...(b[key] || [])].sort().join("\0");
-    if (leftIds !== rightIds) return false;
-  }
-  return true;
-}
-
-export function readRaidPrepObjectiveDone(scope: string): Map<string, Set<string>> {
-  const key = (scope || "").trim();
-  if (!key) return new Map();
-  return parseRaidPrepObjectiveDone(readObjectiveDoneStore()[key]);
-}
-
-export function readRaidPrepObjectiveDoneWithLegacy(
-  scope: string,
-  legacyScopes: readonly string[] = [],
-): Map<string, Set<string>> {
-  return mergeRaidPrepSkipMaps(
-    readRaidPrepObjectiveDone(scope),
-    ...legacyScopes.map((item) => readRaidPrepObjectiveDone(item)),
-  );
-}
-
-export function writeRaidPrepObjectiveDone(scope: string, skipped: RaidPrepSkipMap) {
-  const key = (scope || "").trim();
-  if (!key) return;
-  const all = readObjectiveDoneStore();
-  const serialized = serializeRaidPrepObjectiveDone(skipped);
-  if (Object.keys(serialized).length) all[key] = serialized;
-  else delete all[key];
-  writeObjectiveDoneStore(all);
-}
-
-/** 个人步骤进度：账号 + 模式 + 地图。 */
-export function raidPrepObjectiveDoneScope(
-  mapId: string,
-  gameMode = "pvp",
-  userId?: number | null,
-): string {
-  const map = (mapId || "").trim();
-  if (!map) return "";
-  const mode = (gameMode || "pvp").trim() || "pvp";
-  const user = userId != null && Number.isFinite(userId) ? String(userId) : "guest";
-  return `user:${user}:${mode}:${map}`;
-}
-
-export function raidPrepObjectiveDoneLegacyScopes(mapId: string, roomId?: string | null): string[] {
-  const out: string[] = [];
-  const map = (mapId || "").trim();
-  if (map) out.push(`solo:${map}`);
-  const room = (roomId || "").trim();
-  if (room) out.push(`room:${room}`);
-  return out;
-}
-
-const GUEST_OBJ_DONE_SCOPE_PREFIX = "user:guest:";
-
-/**
- * 访客暂存的步骤勾选并进该账号：guest 作用域改记到账号名下，旧版不分账号的 solo / room 作用域原样并回；
- * 别的账号名下的作用域不导入。
- */
-export function mergeGuestRaidPrepObjectiveDone(
-  current: StoredObjectiveDone,
-  guest: StoredObjectiveDone,
-  userId: number,
-): StoredObjectiveDone {
-  const out: StoredObjectiveDone = { ...current };
-  for (const [scope, rows] of Object.entries(guest)) {
-    let target = scope;
-    if (scope.startsWith(GUEST_OBJ_DONE_SCOPE_PREFIX)) {
-      target = `user:${userId}:${scope.slice(GUEST_OBJ_DONE_SCOPE_PREFIX.length)}`;
-    } else if (scope.startsWith("user:")) {
-      continue;
-    }
-    const merged = serializeRaidPrepObjectiveDone(
-      mergeRaidPrepSkipMaps(
-        parseRaidPrepObjectiveDone(out[target]),
-        parseRaidPrepObjectiveDone(rows),
-      ),
-    );
-    if (Object.keys(merged).length) out[target] = merged;
-  }
-  return out;
-}
-
-export function importGuestRaidPrepObjectiveDone(
-  raw: string | null | undefined,
-  userId: number,
-): void {
-  const guest = parseRaidPrepObjectiveDoneStore(raw);
-  if (!Object.keys(guest).length) return;
-  writeObjectiveDoneStore(mergeGuestRaidPrepObjectiveDone(readObjectiveDoneStore(), guest, userId));
-}
-
-export function useRaidPrepObjectiveDone(scope: string, legacyScopes: readonly string[] = []) {
-  const legacyKey = legacyScopes.filter(Boolean).join("\0");
-  const [done, setDone] = useState(() => readRaidPrepObjectiveDoneWithLegacy(scope, legacyScopes));
-  useEffect(() => {
-    const next = readRaidPrepObjectiveDoneWithLegacy(scope, legacyKey ? legacyKey.split("\0") : []);
-    setDone(next);
-    if (scope) writeRaidPrepObjectiveDone(scope, next);
-  }, [legacyKey, scope]);
-  const toggle = useCallback(
-    (taskId: string, objectiveId: string) => {
-      setDone((current) => {
-        const next = toggleRaidPrepObjectiveDone(current, taskId, objectiveId);
-        writeRaidPrepObjectiveDone(scope, next);
-        return next;
-      });
-    },
-    [scope],
-  );
-  const replace = useCallback(
-    (next: RaidPrepSkipMap) => {
-      const copy = new Map<string, Set<string>>();
-      for (const [taskId, ids] of next) copy.set(taskId, new Set(ids));
-      writeRaidPrepObjectiveDone(scope, copy);
-      setDone(copy);
-    },
-    [scope],
-  );
-  return [done, toggle, replace] as const;
 }
 
 function namedRefItem(
@@ -2738,7 +1820,7 @@ export function collectRaidPrepTaskObjectives(
 function raidPrepMapOptionLabel(mapSlug: string): string {
   const canon = normalizeRaidPrepMapId(mapSlug) || (mapSlug || "").trim();
   if (!canon) return "";
-  const opt = raidPrepMapOptions().find((item) => item.id === canon);
+  const opt = MAP_OPTION_BY_ID.get(canon);
   return (opt?.label || canon).trim();
 }
 
@@ -2890,7 +1972,9 @@ export function buildRaidPrepSummary(
       ),
       itemsByType: groupRaidPrepItemsByType(items),
       keys,
-      hasMapKeys: collectRaidPrepTaskKeys(task, mapSlug).length > 0,
+      hasMapKeys:
+        keys.length > 0 ||
+        (keySkipped.size > 0 && collectRaidPrepTaskKeys(task, mapSlug).length > 0),
       shootSlots: collectRaidPrepTaskShootSlots(task, mapSlug, skipped),
       types: collectRaidPrepTaskTypes(task, mapSlug, skipped),
       objectiveLines: collectRaidPrepTaskObjectiveLines(task, mapSlug),
@@ -3000,101 +2084,46 @@ function raidPrepViewerSkippedObjective(
   return Boolean(id && skippedByTask?.get(taskId)?.has(id));
 }
 
+type OverlaySelectionIndex = {
+  doneIndex: ReadonlySet<string>;
+  skippedByTask?: RaidPrepSkipMap;
+  selfId?: number;
+};
+
 /** 勾选的人是否已做完该步骤：自己看 skip，别人看房间/准备里的 objective_dones。 */
 function raidPrepSelectedPersonFinishedObjective(
   person: RaidPrepMapParticipant,
   taskId: string,
   objectiveId: string,
-  opts: {
-    objectiveDones?: readonly RaidPrepObjectiveDoneLike[] | null;
-    skippedByTask?: RaidPrepSkipMap;
-    selfUserId?: number | null;
-  },
+  index: OverlaySelectionIndex,
 ): boolean {
   const objId = String(objectiveId || "").trim();
   if (!objId) return false;
   if (person.userId != null) {
-    if (userMarkedObjective(opts.objectiveDones, taskId, objId, person.userId)) {
+    const tid = String(taskId || "").trim();
+    if (tid && index.doneIndex.has(objectiveDoneKey(person.userId, tid, objId))) {
       return true;
     }
-    const selfId = raidPrepSelfUserId(opts.selfUserId);
-    if (selfId != null && person.userId === selfId) {
-      return raidPrepViewerSkippedObjective(opts.skippedByTask, taskId, objId);
+    if (index.selfId != null && person.userId === index.selfId) {
+      return raidPrepViewerSkippedObjective(index.skippedByTask, taskId, objId);
     }
     return false;
   }
-  return raidPrepViewerSkippedObjective(opts.skippedByTask, taskId, objId);
+  return raidPrepViewerSkippedObjective(index.skippedByTask, taskId, objId);
 }
 
 function raidPrepOverlayViewerFinished(
   row: Pick<TarkovRaidPrepOverlay, "taskId" | "objectiveId">,
-  opts: {
-    objectiveDones?: readonly RaidPrepObjectiveDoneLike[] | null;
-    skippedByTask?: RaidPrepSkipMap;
-    selfUserId?: number | null;
-  },
+  index: OverlaySelectionIndex,
 ): boolean {
   const objId = (row.objectiveId || "").trim();
   if (!objId) return false;
-  if (raidPrepViewerSkippedObjective(opts.skippedByTask, row.taskId, objId)) {
+  if (raidPrepViewerSkippedObjective(index.skippedByTask, row.taskId, objId)) {
     return true;
   }
-  const selfId = raidPrepSelfUserId(opts.selfUserId);
-  return selfId != null && userMarkedObjective(opts.objectiveDones, row.taskId, objId, selfId);
-}
-
-function raidPrepSelectedStillNeeded(
-  people: readonly RaidPrepMapParticipant[],
-  selectedKeys: ReadonlySet<string>,
-  row: Pick<TarkovRaidPrepOverlay, "taskId" | "objectiveId">,
-  opts: {
-    objectiveDones?: readonly RaidPrepObjectiveDoneLike[] | null;
-    skippedByTask?: RaidPrepSkipMap;
-    selfUserId?: number | null;
-  },
-): RaidPrepMapParticipant[] {
-  return people.filter(
-    (person) =>
-      selectedKeys.has(raidPrepPersonKey(person)) &&
-      !raidPrepSelectedPersonFinishedObjective(person, row.taskId, row.objectiveId, opts),
-  );
-}
-
-function raidPrepQuestOverlayNeededBySelection(
-  row: TarkovRaidPrepOverlay,
-  people: readonly RaidPrepMapParticipant[],
-  selectedKeys: ReadonlySet<string>,
-  opts: {
-    objectiveDones?: readonly RaidPrepObjectiveDoneLike[] | null;
-    skippedByTask?: RaidPrepSkipMap;
-    selfUserId?: number | null;
-  },
-): boolean {
-  if (!raidPrepQuestOverlayVisible(people, selectedKeys)) return false;
-  const objId = (row.objectiveId || "").trim();
-  if (!objId) return true;
-  const selected = people.filter((person) => selectedKeys.has(raidPrepPersonKey(person)));
-  if (!selected.length) {
-    return !raidPrepViewerSkippedObjective(opts.skippedByTask, row.taskId, objId);
-  }
-  return raidPrepSelectedStillNeeded(people, selectedKeys, row, opts).length > 0;
-}
-
-function annotateRaidPrepQuestOverlay(
-  row: TarkovRaidPrepOverlay,
-  people: readonly RaidPrepMapParticipant[],
-  selectedKeys: ReadonlySet<string>,
-  opts: {
-    objectiveDones?: readonly RaidPrepObjectiveDoneLike[] | null;
-    skippedByTask?: RaidPrepSkipMap;
-    selfUserId?: number | null;
-  },
-): TarkovRaidPrepOverlay {
-  return {
-    ...row,
-    done: raidPrepOverlayViewerFinished(row, opts),
-    neededBy: raidPrepSelectedStillNeeded(people, selectedKeys, row, opts),
-  };
+  if (index.selfId == null) return false;
+  const tid = String(row.taskId || "").trim();
+  return Boolean(tid && index.doneIndex.has(objectiveDoneKey(index.selfId, tid, objId)));
 }
 
 /** 当前用户已勾掉的步骤：自己的地图上不再展示。 */
@@ -3129,19 +2158,48 @@ export function filterRaidPrepOverlaysForSelection(
   if (selectedKeys == null) {
     return filterRaidPrepOverlaysForViewer(overlays, opts.skippedByTask);
   }
-  return overlays
-    .filter((row) => {
-      const people = raidPrepParticipants(opts.participantsByTask?.get(row.taskId));
-      return raidPrepQuestOverlayNeededBySelection(row, people, selectedKeys, opts);
-    })
-    .map((row) =>
-      annotateRaidPrepQuestOverlay(
-        row,
-        raidPrepParticipants(opts.participantsByTask?.get(row.taskId)),
-        selectedKeys,
-        opts,
-      ),
+  if (!selectedKeys.size) return [];
+  const index: OverlaySelectionIndex = {
+    doneIndex: indexObjectiveDones(opts.objectiveDones),
+    skippedByTask: opts.skippedByTask,
+    selfId: raidPrepSelfUserId(opts.selfUserId),
+  };
+  const peopleCache = new Map<string, RaidPrepMapParticipant[]>();
+  const getPeople = (taskId: string): RaidPrepMapParticipant[] => {
+    let people = peopleCache.get(taskId);
+    if (!people) {
+      people = raidPrepParticipants(opts.participantsByTask?.get(taskId));
+      peopleCache.set(taskId, people);
+    }
+    return people;
+  };
+  const out: TarkovRaidPrepOverlay[] = [];
+  for (const row of overlays) {
+    const people = getPeople(row.taskId);
+    if (!raidPrepQuestOverlayVisible(people, selectedKeys)) continue;
+    const objId = (row.objectiveId || "").trim();
+    const selected: RaidPrepMapParticipant[] = [];
+    for (const person of people) {
+      if (selectedKeys.has(raidPrepPersonKey(person))) selected.push(person);
+    }
+    const neededBy = selected.filter(
+      (person) =>
+        !raidPrepSelectedPersonFinishedObjective(person, row.taskId, row.objectiveId, index),
     );
+    if (objId) {
+      if (!selected.length) {
+        if (raidPrepViewerSkippedObjective(index.skippedByTask, row.taskId, objId)) continue;
+      } else if (!neededBy.length) {
+        continue;
+      }
+    }
+    out.push({
+      ...row,
+      done: raidPrepOverlayViewerFinished(row, index),
+      neededBy,
+    });
+  }
+  return out;
 }
 
 /** 地图任务点：按本图几何生成；缺钥匙不藏点。个人勾选由 filterRaidPrepOverlaysForViewer 处理。 */
@@ -3238,60 +2296,6 @@ export function buildRaidPrepOverlays(
   return distinguishTaskOverlays(overlays);
 }
 
-/** 同一目标里上游常把同一触发区写两遍；按米级坐标去重。 */
-function raidPrepPointKey(point: RaidPrepPoint): string {
-  const y = isFiniteNumber(point.y) ? `:${Math.round(point.y)}` : "";
-  return `${Math.round(point.x)}:${Math.round(point.z)}${y}`;
-}
-
-function uniqueRaidPrepPoints(points: RaidPrepPoint[]): RaidPrepPoint[] {
-  const seen = new Set<string>();
-  const out: RaidPrepPoint[] = [];
-  for (const point of points) {
-    const key = raidPrepPointKey(point);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(point);
-  }
-  return out;
-}
-
-function zoneDedupeKey(zone: ZoneLike): string | null {
-  const point = zoneAnchorPoint(zone);
-  if (point) return raidPrepPointKey(point);
-  const id = String(zone.id || "").trim();
-  return id ? `id:${id}` : null;
-}
-
-function centroidOf(points: RaidPrepPoint[]): RaidPrepPoint {
-  let x = 0;
-  let z = 0;
-  for (const point of points) {
-    x += point.x;
-    z += point.z;
-  }
-  const n = points.length || 1;
-  return { x: x / n, z: z / n };
-}
-
-function zoneAnchorPoint(zone: ZoneLike): RaidPrepPoint | null {
-  const outline = validPoints(zone.outline);
-  const center = isFiniteNumber(zone.x) && isFiniteNumber(zone.z) ? { x: zone.x, z: zone.z } : null;
-  const polygon = outline.length >= 3 ? outline : [];
-  let point: RaidPrepPoint | null = null;
-  if (polygon.length) {
-    point = center ?? centroidOf(outline);
-  } else if (center) {
-    point = center;
-  } else if (outline.length) {
-    point = outline[0]!;
-  }
-  if (!point) return null;
-  const span = zoneHeightSpan(zone);
-  if (span) point = { ...point, y: (span.min + span.max) / 2 };
-  return point;
-}
-
 export type RaidPrepLocateTarget = RaidPrepPoint & { objectiveId: string };
 
 /** 任务在当前地图的定位点：非 optional 在前，可选在后。 */
@@ -3359,270 +2363,4 @@ export function raidPrepTaskCanLocate(
   if (!steps.length) return true;
   const have = skipped || EMPTY_SKIP;
   return steps.some((step) => !have.has(step.id));
-}
-
-function overlayLabelSeeds(row: TarkovRaidPrepOverlay): RaidPrepPoint[] {
-  if (row.outline.length >= 3) {
-    return row.points.length ? [centroidOf(row.points)] : [centroidOf(row.outline)];
-  }
-  return row.points;
-}
-
-type OverlayLabelSeed = RaidPrepPoint & {
-  taskId: string;
-  title: string;
-  color: string;
-  traderSlug: string;
-  subtitle: string;
-  keyNames: string[];
-  showNoKey: boolean;
-  optional: boolean;
-  done?: boolean;
-  height: RaidPrepHeightSpan | null;
-};
-
-function collectOverlayLabelSeeds(overlays: TarkovRaidPrepOverlay[]): OverlayLabelSeed[] {
-  const seeds: OverlayLabelSeed[] = [];
-  for (const row of overlays) {
-    const title = tarkovReadableName(row.title);
-    if (!title) continue;
-    for (const point of overlayLabelSeeds(row)) {
-      seeds.push({
-        x: point.x,
-        z: point.z,
-        taskId: row.taskId,
-        title,
-        color: row.color,
-        traderSlug: (row.traderSlug || "").trim(),
-        subtitle: row.subtitle || "",
-        keyNames: row.keyNames || [],
-        showNoKey: Boolean(row.showNoKey),
-        optional: row.optional,
-        done: Boolean(row.done),
-        height: row.height,
-      });
-    }
-  }
-  return seeds;
-}
-
-function clusterSeedRoots(
-  seeds: OverlayLabelSeed[],
-  gap: number,
-  project: (point: RaidPrepPoint) => RaidPrepPoint,
-): number[] {
-  const parent = seeds.map((_, index) => index);
-  const find = (index: number): number => {
-    let cur = index;
-    while (parent[cur] !== cur) {
-      parent[cur] = parent[parent[cur]!]!;
-      cur = parent[cur]!;
-    }
-    return cur;
-  };
-  const pts = seeds.map(project);
-  const gap2 = gap * gap;
-  const cell = Math.max(gap, 1);
-  const buckets = new Map<string, number[]>();
-  for (let i = 0; i < pts.length; i += 1) {
-    const point = pts[i]!;
-    const key = `${Math.floor(point.x / cell)}:${Math.floor(point.z / cell)}`;
-    const list = buckets.get(key);
-    if (list) list.push(i);
-    else buckets.set(key, [i]);
-  }
-  for (let i = 0; i < pts.length; i += 1) {
-    const a = pts[i]!;
-    const gx = Math.floor(a.x / cell);
-    const gz = Math.floor(a.z / cell);
-    for (let ox = -1; ox <= 1; ox += 1) {
-      for (let oz = -1; oz <= 1; oz += 1) {
-        const list = buckets.get(`${gx + ox}:${gz + oz}`);
-        if (!list) continue;
-        for (const j of list) {
-          if (j <= i) continue;
-          const b = pts[j]!;
-          const dx = a.x - b.x;
-          const dz = a.z - b.z;
-          if (dx * dx + dz * dz > gap2) continue;
-          const ra = find(i);
-          const rb = find(j);
-          if (ra !== rb) parent[rb] = ra;
-        }
-      }
-    }
-  }
-  return seeds.map((_, index) => find(index));
-}
-
-function nearestSeed(
-  group: OverlayLabelSeed[],
-  project: (point: RaidPrepPoint) => RaidPrepPoint,
-): OverlayLabelSeed {
-  if (group.length === 1) return group[0]!;
-  const pts = group.map(project);
-  let cx = 0;
-  let cz = 0;
-  for (const point of pts) {
-    cx += point.x;
-    cz += point.z;
-  }
-  const n = pts.length;
-  cx /= n;
-  cz /= n;
-  let best = 0;
-  let bestD = Infinity;
-  for (let i = 0; i < pts.length; i += 1) {
-    const dx = pts[i]!.x - cx;
-    const dz = pts[i]!.z - cz;
-    const dist = dx * dx + dz * dz;
-    if (dist < bestD) {
-      bestD = dist;
-      best = i;
-    }
-  }
-  return group[best]!;
-}
-
-function resolveLabelClusterOpts(gapOrOpts?: number | RaidPrepLabelClusterOpts): {
-  gap: number;
-  project: (point: RaidPrepPoint) => RaidPrepPoint;
-} {
-  if (gapOrOpts == null || typeof gapOrOpts === "number") {
-    return {
-      gap: gapOrOpts ?? RAID_PREP_LABEL_CLUSTER_GAP,
-      project: (point) => point,
-    };
-  }
-  return {
-    gap: gapOrOpts.gap,
-    project: gapOrOpts.project ?? ((point) => point),
-  };
-}
-
-/**
- * 勾选任务的地图名称：邻近同名点合并成一条，不同任务叠在同一簇则纵向并列。
- * `project` 把世界坐标投到聚类空间（屏幕像素），标签仍锚在真实点位上。
- */
-export function clusterRaidPrepOverlayLabels(
-  overlays: TarkovRaidPrepOverlay[],
-  gapOrOpts: number | RaidPrepLabelClusterOpts = RAID_PREP_LABEL_CLUSTER_GAP,
-): RaidPrepOverlayLabel[] {
-  const { gap, project } = resolveLabelClusterOpts(gapOrOpts);
-  const seeds = collectOverlayLabelSeeds(overlays);
-  if (!seeds.length) return [];
-  const roots = clusterSeedRoots(seeds, gap, project);
-  const groups = new Map<number, OverlayLabelSeed[]>();
-  for (let i = 0; i < seeds.length; i += 1) {
-    const root = roots[i]!;
-    const list = groups.get(root);
-    if (list) list.push(seeds[i]!);
-    else groups.set(root, [seeds[i]!]);
-  }
-  const labels: RaidPrepOverlayLabel[] = [];
-  for (const group of groups.values()) {
-    const anchor = nearestSeed(group, project);
-    const byTask = new Map<string, RaidPrepOverlayLabelItem>();
-    for (const seed of group) {
-      const bucket = `${seed.taskId}\0${seed.optional ? "1" : "0"}\0${seed.title}`;
-      const item = byTask.get(bucket);
-      if (item) {
-        item.count += 1;
-        item.done = item.done && seed.done ? true : undefined;
-        continue;
-      }
-      byTask.set(bucket, {
-        taskId: seed.taskId,
-        title: seed.title,
-        color: seed.color,
-        traderSlug: seed.traderSlug,
-        subtitle: seed.subtitle,
-        keyNames: seed.keyNames,
-        showNoKey: seed.showNoKey,
-        count: 1,
-        optional: seed.optional,
-        ...(seed.done ? { done: true } : {}),
-        height: seed.height,
-      });
-    }
-    const items = [...byTask.values()].sort((a, b) => b.count - a.count);
-    labels.push({ x: anchor.x, z: anchor.z, items });
-  }
-  labels.sort((a, b) => a.z - b.z || a.x - b.x);
-  return labels;
-}
-
-export type RaidPrepVirtualWindow = {
-  start: number;
-  end: number;
-  padTop: number;
-  padBottom: number;
-};
-
-/** 侧栏未选列表窗口：按估算行高切一段，overscan 避免白边。 */
-export function raidPrepVirtualWindow(opts: {
-  scrollTop: number;
-  viewportHeight: number;
-  count: number;
-  rowHeight: number;
-  overscan?: number;
-}): RaidPrepVirtualWindow {
-  const count = Math.max(0, Math.trunc(opts.count));
-  const rowHeight = Math.max(1, opts.rowHeight);
-  if (!count) return { start: 0, end: 0, padTop: 0, padBottom: 0 };
-  const overscan = Math.max(0, Math.trunc(opts.overscan ?? 8));
-  const scrollTop = Math.max(0, opts.scrollTop);
-  const viewport = Math.max(0, opts.viewportHeight);
-  const start = Math.max(0, Math.floor(scrollTop / rowHeight) - overscan);
-  const visible = Math.ceil(viewport / rowHeight) + overscan * 2;
-  const end = Math.min(count, start + visible);
-  return {
-    start,
-    end,
-    padTop: start * rowHeight,
-    padBottom: Math.max(0, (count - end) * rowHeight),
-  };
-}
-
-export function missingRaidPrepGeometryIds(
-  cached: Readonly<Record<string, { id?: string }>> | null | undefined,
-  ids: readonly string[],
-): string[] {
-  const have = cached || {};
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of ids) {
-    const id = (raw || "").trim();
-    if (!id || seen.has(id) || have[id]) continue;
-    seen.add(id);
-    out.push(id);
-  }
-  return out;
-}
-
-export function mergeRaidPrepGeometryItems<T extends { id?: string }>(
-  cached: Readonly<Record<string, T>> | null | undefined,
-  items: readonly T[],
-): Record<string, T> {
-  const next: Record<string, T> = { ...(cached || {}) };
-  for (const item of items) {
-    const id = (item.id || "").trim();
-    if (id) next[id] = item;
-  }
-  return next;
-}
-
-export function raidPrepGeometryQueryKey(gameMode: string, mapId: string) {
-  return ["guides-tarkov-raid-prep-geometry", gameMode, mapId] as const;
-}
-
-export function hydrateRaidPrepCatalogRows<T extends { id?: string }>(
-  catalog: readonly T[],
-  byId: Readonly<Record<string, T>>,
-): T[] {
-  if (!catalog.length) return [];
-  return catalog.map((row) => {
-    const id = (row.id || "").trim();
-    return (id && byId[id]) || row;
-  });
 }

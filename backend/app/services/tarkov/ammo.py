@@ -209,13 +209,15 @@ def parse_graphql_ammo(payload: dict[str, Any]) -> list[dict[str, Any]]:
     if not isinstance(rows_raw, list):
         raise TarkovAmmoError("tarkov.dev ammo 响应无效")
     rows: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     for raw in rows_raw:
         if not isinstance(raw, dict):
             continue
         item = raw.get("item") if isinstance(raw.get("item"), dict) else {}
         item_id = str(item.get("id") or "").strip()
-        if not item_id:
+        if not item_id or item_id in seen_ids:
             continue
+        seen_ids.add(item_id)
         rows.append(
             _ammo_row(
                 item_id=item_id,
@@ -260,6 +262,7 @@ def parse_json_api_ammo(
 
     locale = locale or {}
     rows: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     for raw in items_iter:
         if not isinstance(raw, dict):
             continue
@@ -267,8 +270,9 @@ def parse_json_api_ammo(
         if props.get("propertiesType") != "ItemPropertiesAmmo":
             continue
         item_id = str(raw.get("id") or "").strip()
-        if not item_id:
+        if not item_id or item_id in seen_ids:
             continue
+        seen_ids.add(item_id)
         # 上游 categories 仅有 ammo/stackable-item/item，无手枪/步枪等细分；
         # 可用分类字段是 properties.ammoType。
         rows.append(

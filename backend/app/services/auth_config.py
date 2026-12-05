@@ -224,7 +224,15 @@ def enforce_single_admin_if_needed(
     cfg = load_auth_config(db)
     if not cfg.get("enforce_single_admin"):
         return
-    admins = db.query(User).filter(User.role == UserRole.admin).order_by(User.id.asc()).all()
+    # 生产 SessionLocal(autoflush=False) 下，先 flush 待提交的角色变更，再加行锁查询活跃管理员
+    db.flush()
+    admins = (
+        db.query(User)
+        .filter(User.role == UserRole.admin, User.anonymized_at.is_(None))
+        .order_by(User.id.asc())
+        .with_for_update()
+        .all()
+    )
     if len(admins) <= 1:
         return
     keeper_id = keep_user_id

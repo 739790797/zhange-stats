@@ -9,7 +9,7 @@ import {
   TARKOV_BOSS_HUB_SECTION_LABELS,
   TARKOV_BOSS_HUB_SECTIONS,
 } from "@/features/guides/tarkov/model/tarkovBossKinds";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { buildBossPortraitIndex } from "@/features/guides/tarkov/model/tarkovBossHeatmap";
 import catalogStyles from "./TarkovItemCatalogPanel.module.css";
 import styles from "./TarkovBossPanel.module.css";

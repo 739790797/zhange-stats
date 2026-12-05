@@ -355,7 +355,10 @@ class KujiequCheckinAdapter(CheckinAdapterBase):
         if community is None:
             return False
         _ = (bind, checkin_date)
-        return bool(community.status == "already")
+        return bool(
+            community.status == "already"
+            and all(is_success_status(r.status) for r in results if r.game_code != "kujiequ")
+        )
 
 
 kujiequ_adapter = KujiequCheckinAdapter()
@@ -422,17 +425,32 @@ def get_kujiequ_attendance_calendar_for_member(
     if bind is None:
         raise KujiequApiError("尚未绑定库街区")
 
-    working = _session_for_bind(db, bind).creds
+    working: Any = None
     game_name = GAME_NAMES.get(game_id, f"游戏{game_id}")
-    try:
-        roles = list_roles_for_game(working, game_id)
-    except KujiequApiError as exc:
-        raise KujiequApiError(friendly_error_message(exc.message)) from exc
+    target_uid = str(role_uid or "").strip()
+
+    def _ensure_creds() -> Any:
+        nonlocal working
+        if working is None:
+            working = _session_for_bind(db, bind).creds
+        return working
+
+    roles: list[GameRole] | None = None
+    if not force:
+        from app.services.box_role_cache import kujiequ_attendance_roles_from_raws
+
+        cached_roles = kujiequ_attendance_roles_from_raws(db, member.id, game_code, game_id)
+        if cached_roles and (not target_uid or any(r.role_id == target_uid for r in cached_roles)):
+            roles = cached_roles
+    if roles is None:
+        try:
+            roles = list_roles_for_game(_ensure_creds(), game_id)
+        except KujiequApiError as exc:
+            raise KujiequApiError(friendly_error_message(exc.message)) from exc
 
     if not roles:
         raise KujiequApiError(f"未找到{game_name}绑定角色")
 
-    target_uid = str(role_uid or "").strip()
     role = next((r for r in roles if r.role_id == target_uid), None) if target_uid else roles[0]
     if role is None:
         raise KujiequApiError("角色不在当前库街区绑定列表中")
@@ -463,7 +481,16 @@ def get_kujiequ_attendance_calendar_for_member(
         # 交还连接再打上游
         db.commit()
         try:
-            bundle = fetch_game_attendance_bundle(working, role)
+            creds = _ensure_creds()
+            if not str(role.server_id or "").strip() or not str(role.user_id or "").strip():
+                live_roles = list_roles_for_game(creds, game_id)
+                if live_roles:
+                    roles = live_roles
+                    refreshed = next((r for r in roles if r.role_id == role.role_id), None)
+                    if refreshed is None:
+                        raise KujiequApiError("角色不在当前库街区绑定列表中")
+                    role = refreshed
+            bundle = fetch_game_attendance_bundle(creds, role)
             raw_json = json.dumps(bundle, ensure_ascii=False)
             note_raw_payload(
                 "kujiequ_attendance_raw",

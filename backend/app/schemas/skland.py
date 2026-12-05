@@ -1,7 +1,7 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from app.schemas.checkin import CheckinAwardItem, CheckinResultItem
 
@@ -405,9 +405,12 @@ class InnTopicsOut(BaseModel):
 
 class InnQueryIn(BaseModel):
     level: int = Field(ge=1, le=4)
-    expansions: list[str] = Field(default_factory=list, max_length=16)
+    expansions: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=16)
     topic_id: str | None = Field(default=None, max_length=64)
-    topic_stars: dict[str, int] = Field(default_factory=dict)
+    topic_stars: dict[
+        Annotated[str, Field(min_length=1, max_length=64)],
+        Annotated[StrictInt, Field(ge=0, le=5)],
+    ] = Field(default_factory=dict, max_length=64)
     jsspsi_bonus_tier: int = Field(default=1, ge=1, le=3)
 
 

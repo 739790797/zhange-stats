@@ -6,7 +6,7 @@ import {
 } from "@ant-design/icons";
 import { Button, Empty, Progress, Skeleton, Typography, theme } from "antd";
 import type { CSSProperties } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import type { UserCheckinTask } from "@/features/daily/api/types";
 import { TodayCheckinAwards } from "@/features/daily/components/CheckinAwardsLine";
 import { CheckinStatusTag } from "@/features/daily/components/CheckinStatusTag";
@@ -98,6 +98,7 @@ function RoleRow({ task, platform }: { task: UserCheckinTask; platform: string }
 }
 
 function CredPlatformRow({ group }: { group: DailyPlatformGroup<UserCheckinTask> }) {
+  const navigate = useNavigate();
   const href = checkinPlatformHref(group.platform);
   return (
     <div className={styles.credRow}>
@@ -114,17 +115,16 @@ function CredPlatformRow({ group }: { group: DailyPlatformGroup<UserCheckinTask>
         </Typography.Text>
       </div>
       {href ? (
-        <Link to={href}>
-          <Button type="primary" size="small">
-            重新绑定
-          </Button>
-        </Link>
+        <Button type="primary" size="small" onClick={() => navigate(href)}>
+          重新绑定
+        </Button>
       ) : null}
     </div>
   );
 }
 
 function PlatformSection({ group }: { group: DailyPlatformGroup<UserCheckinTask> }) {
+  const navigate = useNavigate();
   const { token } = theme.useToken();
   const href = checkinPlatformHref(group.platform);
   const allSigned = group.total > 0 && group.signed === group.total;
@@ -147,11 +147,9 @@ function PlatformSection({ group }: { group: DailyPlatformGroup<UserCheckinTask>
           {allSigned ? <CheckCircleFilled style={{ color: token.colorSuccess }} /> : null}
         </span>
         {href ? (
-          <Link to={href}>
-            <Button type="link" size="small">
-              {actionLabel}
-            </Button>
-          </Link>
+          <Button type="link" size="small" onClick={() => navigate(href)}>
+            {actionLabel}
+          </Button>
         ) : null}
       </div>
       <div className={styles.colHead} aria-hidden>
@@ -184,6 +182,7 @@ export function MyDailyBoard({
   refreshing?: boolean;
   onRefresh?: () => void;
 }) {
+  const navigate = useNavigate();
   const { token } = theme.useToken();
   const percent = summary.total > 0 ? Math.round((summary.signed / summary.total) * 100) : 0;
   const complete =
@@ -208,9 +207,9 @@ export function MyDailyBoard({
   if (summary.total === 0) {
     return (
       <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已加入本站的角色">
-        <Link to="/profile">
-          <Button type="primary">去个人中心选择角色</Button>
-        </Link>
+        <Button type="primary" onClick={() => navigate("/profile")}>
+          去个人中心选择角色
+        </Button>
       </Empty>
     );
   }

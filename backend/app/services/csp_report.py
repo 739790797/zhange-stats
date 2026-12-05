@@ -37,7 +37,10 @@ def summarize_blocked_uri(value: str) -> str:
         return text[:32]
     scheme = text.split(":", 1)[0].lower()
     if scheme in _URL_SCHEMES:
-        netloc = urlsplit(text).netloc.rsplit("@", 1)[-1]
+        try:
+            netloc = urlsplit(text).netloc.rsplit("@", 1)[-1]
+        except ValueError:
+            return scheme[:32] or "-"
         return f"{scheme}://{netloc}"[:128]
     return scheme[:32] or "-"
 

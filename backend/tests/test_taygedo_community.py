@@ -594,7 +594,7 @@ def taygedo_db(monkeypatch):
     monkeypatch.setattr(crypto_secret, "get_settings", lambda: holder)
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     db.add(Member(id=1, nickname="m1"))
     bind = TaygedoBind(
         member_id=1,
@@ -704,3 +704,70 @@ def test_forced_checkin_signs_every_target_without_probing(taygedo_db) -> None:
     game_probe.assert_not_called()
     assert [c.kwargs["game_code"] for c in signer.call_args_list] == [GAME_APP, GAME_NTE]
     assert len(out["results"]) == 2
+
+
+def test_query_game_today_returns_unknown_on_empty_state_and_raises_on_auth() -> None:
+    from app.services.checkin.common import STATUS_UNKNOWN
+    from app.services.taygedo.attendance import query_game_today
+
+    role = TaygedoRole(game_code=GAME_NTE, game_name=GAME_NTE_NAME, role_id="r1", role_name="主角")
+    with patch("app.services.taygedo.attendance._http", return_value=(500, {"code": 500, "msg": "服务繁忙"})):
+        res = query_game_today(_creds(), role)
+    assert res.status == STATUS_UNKNOWN
+
+    with patch("app.services.taygedo.attendance._http", return_value=(401, {"code": 401, "msg": "登录过期"})):
+        with pytest.raises(TaygedoApiError):
+            query_game_today(_creds(), role)
+
+
+def test_app_and_game_signin_propagate_auth_failure() -> None:
+    from app.services.taygedo.attendance import app_signin, game_signin
+
+    role = TaygedoRole(game_code=GAME_NTE, game_name=GAME_NTE_NAME, role_id="r1", role_name="主角")
+    with patch("app.services.taygedo.attendance._http", return_value=(401, {"code": 401, "msg": "token过期"})):
+        with pytest.raises(TaygedoApiError):
+            app_signin(_creds())
+        with pytest.raises(TaygedoApiError):
+            game_signin(_creds(), role)
+
+
+def test_adapter_renews_rotated_session_under_lock_after_midflight_auth_error(taygedo_db) -> None:
+    from app.services.checkin.common import CheckinResult
+    from app.services.taygedo.checkin import _load_creds, run_checkin_for_bind
+
+    db, bind = taygedo_db
+    rotated = TaygedoCredentials(
+        uid="u100",
+        device_id="dev",
+        access_token="fresh-access",
+        refresh_token="fresh-refresh",
+    )
+    seen_tokens: list[str] = []
+
+    def fake_checkin(creds, *, game_code, role):
+        seen_tokens.append(creds.access_token)
+        if creds.access_token == "atok":
+            raise TaygedoApiError("登录已过期", code=401)
+        return CheckinResult(
+            game_code=game_code,
+            game_name=GAME_APP_NAME,
+            role_uid=creds.uid,
+            role_name="社区账号",
+            channel_name="社区",
+            status="ok",
+            message="签到成功",
+        )
+
+    with (
+        patch("app.services.taygedo.attendance.ensure_session", side_effect=lambda c: c),
+        patch("app.services.taygedo.attendance.list_all_game_roles", return_value=[]),
+        patch("app.services.taygedo.checkin.recover_session_tokens", return_value=rotated) as recover,
+        patch("app.services.taygedo.checkin.checkin_target", side_effect=fake_checkin),
+    ):
+        out = run_checkin_for_bind(db, bind, force=True)
+
+    recover.assert_called_once()
+    assert seen_tokens == ["atok", "fresh-access"]
+    assert out["ok"] is True
+    db.expire_all()
+    assert _load_creds(bind).refresh_token == "fresh-refresh"

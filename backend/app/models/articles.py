@@ -34,6 +34,7 @@ article_category_links = Table(
         Integer,
         ForeignKey("article_categories.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     ),
 )
 
@@ -51,6 +52,7 @@ article_tag_links = Table(
         Integer,
         ForeignKey("article_tags.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     ),
 )
 
@@ -206,7 +208,6 @@ class ArticleVersion(Base):
         Integer,
         ForeignKey("articles.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     version_no: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -219,6 +220,7 @@ class ArticleVersion(Base):
         Integer,
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_naive, nullable=False)
 

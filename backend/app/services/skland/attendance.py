@@ -230,24 +230,41 @@ def _resp_has_award_signal(resp: dict[str, Any]) -> bool:
     return isinstance(records, list) and bool(records)
 
 
-def _arknights_game_ids(role: SklandRole) -> list[str]:
-    """方舟 attendance 只用角色自身 channelMasterId，禁止回退到官服 1。
+def looks_like_skland_auth_error(message: str | None) -> bool:
+    text = (message or "").strip()
+    if not text:
+        return False
+    low = text.lower()
+    return (
+        any(k in text for k in ("未登录", "登录", "凭证", "cred", "token", "授权", "过期", "失效"))
+        or "unauthorized" in low
+    )
 
-    回退到 1 会把官服 records/奖励串到 B 服角色上。
-    B 服缺 channelMasterId 时不得猜测 gameId。
+
+def _arknights_game_ids(role: SklandRole) -> list[str]:
+    """方舟 attendance 只用角色自身 channelMasterId，禁止猜测未知渠道回退到官服 1。
+
+    回退到 1 会把官服 records/奖励串到 B 服或未知渠道角色上。
+    仅当渠道已明确标注官服时才允许回退 "1"。
     """
     mid = str(role.channel_master_id or "").strip()
     if mid:
         return [mid]
     if _is_arknights_bilibili(role):
         return []
-    return ["1"]
+    name = (role.channel_name or "").strip()
+    if name and ("官服" in name or "官方" in name):
+        return ["1"]
+    return []
 
 
 def fetch_arknights_attendance(session: SklandSession, role: SklandRole) -> dict[str, Any]:
     """GET 方舟签到（含 calendar + records）。"""
+    game_ids = _arknights_game_ids(role)
+    if not game_ids:
+        raise SklandApiError("缺少方舟渠道标识（channelMasterId），无法获取签到日历")
     last_resp: dict[str, Any] | None = None
-    for game_id in _arknights_game_ids(role):
+    for game_id in game_ids:
         resp = _attendance_get(
             session,
             ARKNIGHTS_ATTENDANCE_URL,
@@ -256,13 +273,20 @@ def fetch_arknights_attendance(session: SklandSession, role: SklandRole) -> dict
         last_resp = resp
         if resp.get("code") != 0:
             continue
-        data = resp.get("data") if isinstance(resp.get("data"), dict) else {}
+        data = resp.get("data")
         if not isinstance(data, dict):
             continue
         if data.get("calendar") is not None or data.get("records"):
             return resp
     if last_resp is None:
         raise SklandApiError("获取签到日历失败")
+    if last_resp.get("code") != 0:
+        raise SklandApiError(
+            str(last_resp.get("message") or "获取签到日历失败"),
+            code=last_resp.get("code"),
+        )
+    if not isinstance(last_resp.get("data"), dict):
+        raise SklandApiError("获取签到日历失败：上游响应格式异常")
     return last_resp
 
 
@@ -377,12 +401,28 @@ def query_role_today(session: SklandSession, role: SklandRole) -> CheckinResult:
     saw_empty_bili_records = False
     try:
         if role.game_code == GAME_ARKNIGHTS:
-            for game_id in _arknights_game_ids(role):
+            game_ids = _arknights_game_ids(role)
+            if not game_ids:
+                return CheckinResult(
+                    game_code=role.game_code,
+                    game_name=role.game_name,
+                    role_uid=role.uid,
+                    role_name=role.role_name,
+                    channel_name=role.channel_name,
+                    status=STATUS_ERROR,
+                    message="缺少方舟渠道标识（channelMasterId），请重新绑定森空岛",
+                )
+            for game_id in game_ids:
                 resp = _attendance_get(
                     session,
                     ARKNIGHTS_ATTENDANCE_URL,
                     {"uid": role.uid, "gameId": game_id},
                 )
+                if resp.get("code") != 0:
+                    raise SklandApiError(
+                        str(resp.get("message") or "查询签到状态失败"),
+                        code=resp.get("code"),
+                    )
                 if _has_claim_today(resp, day=day):
                     signed = True
                 text, items = awards_from_claim_records(resp, day=day)
@@ -393,25 +433,41 @@ def query_role_today(session: SklandSession, role: SklandRole) -> CheckinResult:
                 if signed:
                     break
                 # B 服常见：code=0 但 records=[]，不能据此判「未签」
-                if _is_arknights_bilibili(role) and resp.get("code") == 0 and not _resp_has_award_signal(resp):
+                if _is_arknights_bilibili(role) and not _resp_has_award_signal(resp):
                     saw_empty_bili_records = True
         elif role.game_code == GAME_ENDFIELD:
-            if role.role_id and role.server_id:
-                resp = _attendance_get(
-                    session,
-                    ENDFIELD_ATTENDANCE_RECORD_URL,
-                    {
-                        "uid": role.uid,
-                        "gameId": "3",
-                        "roleId": str(role.role_id),
-                        "serverId": str(role.server_id),
-                    },
+            if not role.role_id or not role.server_id:
+                return CheckinResult(
+                    game_code=role.game_code,
+                    game_name=role.game_name,
+                    role_uid=role.uid,
+                    role_name=role.role_name,
+                    channel_name=role.channel_name,
+                    status=STATUS_ERROR,
+                    message="缺少终末地角色参数，请重新绑定森空岛",
                 )
-                signed = _has_claim_today(resp, day=day)
-                awards_text, awards_items = awards_from_claim_records(resp, day=day)
-                if awards_text:
-                    signed = True
+            resp = _attendance_get(
+                session,
+                ENDFIELD_ATTENDANCE_RECORD_URL,
+                {
+                    "uid": role.uid,
+                    "gameId": "3",
+                    "roleId": str(role.role_id),
+                    "serverId": str(role.server_id),
+                },
+            )
+            if resp.get("code") != 0:
+                raise SklandApiError(
+                    str(resp.get("message") or "查询签到状态失败"),
+                    code=resp.get("code"),
+                )
+            signed = _has_claim_today(resp, day=day)
+            awards_text, awards_items = awards_from_claim_records(resp, day=day)
+            if awards_text:
+                signed = True
     except SklandApiError as exc:
+        if looks_like_skland_auth_error(exc.message):
+            raise
         return CheckinResult(
             game_code=role.game_code,
             game_name=role.game_name,

@@ -8,6 +8,9 @@ from app.api.auth.helpers import (
     _consume_register_challenge,
     _require_email_delivery,
     _upsert_register_challenge,
+    find_user_by_exact_email,
+    normalize_auth_email,
+    user_login_lock_key,
 )
 from app.api.auth.schemas import (
     ResetPasswordRequest,
@@ -17,7 +20,6 @@ from app.api.auth.schemas import (
 from app.core.database import get_db
 from app.core.rate_limit import auth_limiter, clear_login_failures, client_ip
 from app.core.security import bump_token_version, hash_password, verify_login_password
-from app.models.user import User
 from app.services.auth_config import get_min_password_length
 from app.services.email import NOTICE_NO_ACCOUNT_RESET
 from app.services.password_policy import (
@@ -38,16 +40,17 @@ def send_reset_password_code(
     db: Session = Depends(get_db),
 ) -> ResetPasswordResponse:
     ip = client_ip(request)
-    email = str(body.email).strip().lower()
+    email = normalize_auth_email(body.email)
     auth_limiter.hit(f"reset-code:ip:{ip}", limit=10, window_sec=600)
     auth_limiter.hit(f"reset-code:email:{email}", limit=5, window_sec=600)
 
     _require_email_delivery(db)
-    user = db.query(User).filter(User.email == email, User.email_verified.is_(True)).first()
-    # 没有可找回账号的邮箱收「无此账号」提醒，响应与真账号一样
+    user = find_user_by_exact_email(db, email, verified_only=True)
+    # 命中账号时只向库内规范 user.email 发码；未精确命中则只发「无此账号」提醒，响应与真账号一样
+    target_email = normalize_auth_email(user.email) if user and user.email else email
     _, delivery = _upsert_register_challenge(
         db,
-        email,
+        target_email,
         purpose=PURPOSE_RESET,
         notice=None if user else NOTICE_NO_ACCOUNT_RESET,
     )
@@ -64,7 +67,7 @@ def reset_password(
     db: Session = Depends(get_db),
 ) -> ResetPasswordResponse:
     ip = client_ip(request)
-    email = str(body.email).strip().lower()
+    email = normalize_auth_email(body.email)
     code = body.code.strip()
     auth_limiter.hit(f"reset-password:ip:{ip}", limit=10, window_sec=600)
     auth_limiter.hit(f"reset-password:email:{email}", limit=10, window_sec=600)
@@ -77,7 +80,7 @@ def reset_password(
 
     # 先验码再查账号：没有验证码的人分不出邮箱是否已注册。之后的报错不提交，码留着可再试
     _consume_register_challenge(db, email, code, purpose=PURPOSE_RESET)
-    user = db.query(User).filter(User.email == email, User.email_verified.is_(True)).first()
+    user = find_user_by_exact_email(db, email, verified_only=True)
     if not user:
         raise HTTPException(status_code=400, detail="重置失败，请检查邮箱与验证码")
     try:
@@ -92,6 +95,7 @@ def reset_password(
     bump_token_version(user)
     db.commit()
     # 证明了邮箱归属：连同账号维度的失败计数一起清掉
+    clear_login_failures(user_login_lock_key(user), ip, account_wide=True)
     clear_login_failures(email, ip, account_wide=True)
     clear_login_failures(user.username, ip, account_wide=True)
     return ResetPasswordResponse(message="密码已重置，请使用新密码登录", email=email)

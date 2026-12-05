@@ -1,5 +1,6 @@
 /** 对齐 tarkov.dev 地图门锁 / 危险区 / 开关 / 固定武器 / BTR / 战利品容器。 */
 
+import { escapeHtml } from "@/shared/lib/escapeHtml";
 import { inventoryThumbUrl } from "./tarkovItemImages";
 import { itemHrefFromTypes } from "./tarkovItemTypes";
 import { lockTypeLabel } from "./tarkovKeyPacks";
@@ -378,14 +379,6 @@ export function tarkovLockKeyStatusLines(
   ];
 }
 
-function escapeLockTipHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 export function tarkovLockTypeLine(lockType: string | null | undefined): string {
   const type = lockTypeLabel(lockType || undefined);
   return type ? `锁的类型：${type}` : "";
@@ -393,7 +386,7 @@ export function tarkovLockTypeLine(lockType: string | null | undefined): string 
 
 function lockTypeChipHtml(label: string, classes: TarkovLockTooltipClasses): string {
   const chipClass = classes.chip || "";
-  const text = `<span class="${classes.chipLabel || ""}">${escapeLockTipHtml(label)}</span>`;
+  const text = `<span class="${classes.chipLabel || ""}">${escapeHtml(label)}</span>`;
   return `<span class="${chipClass}">${text}</span>`;
 }
 
@@ -417,17 +410,17 @@ export function tarkovLockTooltipHtml(
   const name = tarkovLockLabel(row);
   const thumb = tarkovLockThumbUrl(row);
   const img = thumb
-    ? `<img class="${classes.icon}" src="${escapeLockTipHtml(thumb)}" alt="" width="32" height="32"/>`
+    ? `<img class="${classes.icon}" src="${escapeHtml(thumb)}" alt="" width="32" height="32"/>`
     : "";
   const statusClass = classes.status || "";
   const status = tarkovLockKeyStatusLines(row.key_id, ctx)
     .map((line) => {
       const cls = statusClass ? ` class="${statusClass}"` : "";
-      return `<div${cls}>${escapeLockTipHtml(line)}</div>`;
+      return `<div${cls}>${escapeHtml(line)}</div>`;
     })
     .join("");
   const chips = tarkovLockTypeChipsHtml(row, classes);
-  return `<div class="${classes.tip}">${chips}${img}<div class="${classes.text}"><strong>${escapeLockTipHtml(name)}</strong>${status}</div></div>`;
+  return `<div class="${classes.tip}">${chips}${img}<div class="${classes.text}"><strong>${escapeHtml(name)}</strong>${status}</div></div>`;
 }
 
 export function tarkovHazardIconUrl(kind: string): string {
@@ -450,7 +443,9 @@ export function tarkovBtrIconUrl(): string {
 
 export function tarkovContainerIconUrl(normalizedName: string): string {
   const key = normalizedName.trim();
-  const file = CONTAINER_ICON_FILES[key] || "container_crate";
+  const file = Object.prototype.hasOwnProperty.call(CONTAINER_ICON_FILES, key)
+    ? CONTAINER_ICON_FILES[key]
+    : "container_crate";
   return `/tarkov/map-icons/${file}.png`;
 }
 
@@ -501,7 +496,9 @@ export function mapLayerMarkerFloorBands(
     .toLowerCase();
   if (!STREETS_MAP_KEYS.has(key)) return bands;
   return bands.map((band) => {
-    const height = STREETS_MARKER_STORY_HEIGHT[band.name];
+    const height = Object.prototype.hasOwnProperty.call(STREETS_MARKER_STORY_HEIGHT, band.name)
+      ? STREETS_MARKER_STORY_HEIGHT[band.name]
+      : undefined;
     if (!height) return band;
     return {
       ...band,
@@ -574,7 +571,15 @@ export function parseKindFlags(raw: unknown): TarkovMapKindFlags {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: TarkovMapKindFlags = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!key || typeof value !== "boolean") continue;
+    if (
+      !key ||
+      key === "__proto__" ||
+      key === "constructor" ||
+      key === "prototype" ||
+      typeof value !== "boolean"
+    ) {
+      continue;
+    }
     out[key] = value;
   }
   return out;

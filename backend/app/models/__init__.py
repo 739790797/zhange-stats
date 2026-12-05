@@ -44,12 +44,6 @@ from app.models.kujiequ import (
     KujiequWwBoxRaw,
 )
 from app.models.mihoyo import MihoyoAttendanceRaw, MihoyoBind, MihoyoCheckinLog
-from app.models.minecraft import (
-    MinecraftPerfSample,
-    MinecraftPerfRollup,
-    MinecraftPresenceSegment,
-    MinecraftServerProfile,
-)
 from app.models.tarkov import (
     TarkovAmmo,
     TarkovBartersRaw,
@@ -181,10 +175,6 @@ __all__ = [
     "TarkovRaidRoomObjectiveDone",
     "TarkovRaidRoomMark",
     "TarkovMapPlace",
-    "MinecraftServerProfile",
-    "MinecraftPerfSample",
-    "MinecraftPerfRollup",
-    "MinecraftPresenceSegment",
     "Article",
     "ArticleAuthor",
     "ArticleCategory",

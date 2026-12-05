@@ -9,8 +9,9 @@ import { Alert, Spin } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovBossDetail, fetchTarkovBosses } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
-import { useTarkovDocumentTitle } from "@/features/guides/tarkov/model/tarkovDocumentTitle";
+import { safeHttpUrl } from "@/shared/lib/safeHttpUrl";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
+import { useTarkovDocumentTitle } from "@/features/guides/tarkov/hooks/useTarkovDocumentTitle";
 import {
   showBossKindBadge,
   TARKOV_BOSS_KIND_LABELS,
@@ -77,6 +78,7 @@ export function TarkovBossPanel({ slug }: Props) {
 
   const spawnGroups = resolveBossSpawnGroups(detail);
   const comboNumbers = spawnGroupComboNumbers(spawnGroups);
+  const wikiHref = safeHttpUrl(detail.wiki_link);
 
   return (
     <div className={styles.stack}>
@@ -88,8 +90,8 @@ export function TarkovBossPanel({ slug }: Props) {
                 <span className={styles.badge}>{TARKOV_BOSS_KIND_LABELS.boss}</span>
               ) : null}
               <h2 className={styles.name}>{detail.name}</h2>
-              {detail.wiki_link ? (
-                <a className={styles.wiki} href={detail.wiki_link} target="_blank" rel="noreferrer">
+              {wikiHref ? (
+                <a className={styles.wiki} href={wikiHref} target="_blank" rel="noreferrer">
                   Wiki
                 </a>
               ) : null}

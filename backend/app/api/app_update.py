@@ -132,9 +132,13 @@ async def do_app_update(
     allowed, reason = app_updator.update_allowed()
     if not allowed:
         raise HTTPException(status_code=403, detail=reason)
+    try:
+        proxy = app_updator.validate_proxy_url(body.proxy)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     result = await app_updator.enqueue_update(
         version=body.version,
-        proxy=body.proxy,
+        proxy=proxy,
         reboot=body.reboot,
     )
     if not result.ok:

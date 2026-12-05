@@ -25,6 +25,8 @@ export function eliteIconSrc(phase: number) {
 }
 
 export function professionIconSrc(profession: string) {
-  const file = PROFESSION_CLASS_FILE[profession] || "class_caster.png";
+  const file = Object.prototype.hasOwnProperty.call(PROFESSION_CLASS_FILE, profession)
+    ? PROFESSION_CLASS_FILE[profession]
+    : "class_caster.png";
   return `/arknights/${file}`;
 }

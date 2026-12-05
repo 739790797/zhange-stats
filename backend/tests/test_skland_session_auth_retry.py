@@ -62,7 +62,7 @@ def db_bind():
 
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(bind=engine)
-    db = sessionmaker(bind=engine)()
+    db = sessionmaker(bind=engine, autoflush=False)()
     db.add(Member(id=9, nickname="m9"))
     bind = SklandBind(member_id=9, token_enc="enc", auto_checkin=True)
     db.add(bind)

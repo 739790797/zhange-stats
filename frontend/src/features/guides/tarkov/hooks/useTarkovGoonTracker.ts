@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovGoons } from "@/features/guides/tarkov/api/guidesApi";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
   TarkovGoonTrackerLiveContext,
   goonsQueryKey,

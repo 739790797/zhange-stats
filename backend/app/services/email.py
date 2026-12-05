@@ -182,7 +182,7 @@ def _deliver(
             masked_to,
             dev_text,
         )
-        print(f"[战鸽数据] 邮箱{what} {to_email}: {dev_text}", flush=True)
+        print(f"[战鸽数据] 邮箱{what} {masked_to}: {dev_text}", flush=True)
         return {"sent": False, "mode": "log"}
     if mode != "smtp":
         _log_undeliverable(cfg, mode, category)
@@ -195,17 +195,16 @@ def _deliver(
     encryption = str(cfg.get("encryption") or "SSL").upper()
 
     display_name = (cfg.get("display_name") or "").strip()
-    from_header = formataddr((display_name, mail_from)) if display_name else mail_from
-
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = from_header
-    msg["To"] = to_email
-    msg.set_content(body)
-
     user = (cfg.get("smtp_user") or "").strip() or mail_from
 
     try:
+        from_header = formataddr((display_name, mail_from)) if display_name else mail_from
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = from_header
+        msg["To"] = to_email
+        msg.set_content(body)
+
         if encryption == "SSL":
             context = ssl.create_default_context()
             with smtplib.SMTP_SSL(host, port, context=context, timeout=20) as server:

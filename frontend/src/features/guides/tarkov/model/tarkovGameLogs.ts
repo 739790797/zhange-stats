@@ -4,6 +4,7 @@ import {
   tarkovMapHref,
 } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import { logTextGrownFrom } from "@/features/guides/tarkov/model/tarkovLogTextCache";
+import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
 import { parseTarkovScreenshotTime } from "@/features/guides/tarkov/model/tarkovScreenshotPos";
 
 /** 日志 Location / nameId / 场景包名 → 本站地图 id。 */
@@ -344,7 +345,7 @@ export function isScreenshotFileName(name: string): boolean {
   return /\.(png|jpe?g|bmp|webp)$/i.test(name || "");
 }
 
-const TARKOV_SCREENSHOT_STAMP_RE = /^\d{4}-\d{2}-\d{2}/;
+const TARKOV_SCREENSHOT_STAMP_RE = /^\d{4}-\d{2}-\d{2}\[\d{1,2}-\d{2}\]/;
 
 /** 塔科夫页面可见时，检查本机截图和日志的间隔。 */
 export const TARKOV_SCREENSHOT_POLL_MS = 2000;
@@ -369,8 +370,9 @@ const DEFAULT_SCREENSHOT_PRUNE_PREF: TarkovScreenshotPrunePref = {
 };
 
 export function clampScreenshotPruneKeep(value: unknown): number {
-  const n = Math.floor(Number(value));
-  if (!Number.isFinite(n)) return TARKOV_SCREENSHOT_PRUNE_KEEP_DEFAULT;
+  const raw = toFiniteNumber(value);
+  if (raw == null) return TARKOV_SCREENSHOT_PRUNE_KEEP_DEFAULT;
+  const n = Math.floor(raw);
   return Math.min(TARKOV_SCREENSHOT_PRUNE_KEEP_MAX, Math.max(TARKOV_SCREENSHOT_PRUNE_KEEP_MIN, n));
 }
 
@@ -446,7 +448,13 @@ export type TarkovScreenshotStamp = {
 };
 
 export function isTarkovGameScreenshotName(name: string): boolean {
-  return isScreenshotFileName(name) && TARKOV_SCREENSHOT_STAMP_RE.test(name || "");
+  return (
+    isScreenshotFileName(name) &&
+    !name.includes("/") &&
+    !name.includes("\\") &&
+    !name.includes("..") &&
+    parseTarkovScreenshotTime(name) !== null
+  );
 }
 
 /** 只有名字时 lastModified 记 0，比较退回文件名。 */
@@ -455,7 +463,7 @@ export type TarkovScreenshotListing = string | { name: string; lastModified?: nu
 function listingStamp(row: TarkovScreenshotListing): TarkovScreenshotStamp {
   return typeof row === "string"
     ? { name: row, lastModified: 0 }
-    : { name: row.name, lastModified: Number(row.lastModified) || 0 };
+    : { name: row.name, lastModified: toFiniteNumber(row.lastModified) ?? 0 };
 }
 
 /**
@@ -520,14 +528,11 @@ export function screenshotNamesToPrune(
   const dated = rows.map(listingStamp).filter((row) => isTarkovGameScreenshotName(row.name));
   const cap = clampScreenshotPruneKeep(keepMax);
   if (dated.length <= cap) return [];
-  const newestFirst = dated
-    .sort(compareScreenshotAge)
-    .reverse()
-    .map((row) => row.name);
-  const keep = new Set(newestFirst.slice(0, cap));
+  const oldestFirst = dated.sort(compareScreenshotAge).map((row) => row.name);
+  const keep = new Set(oldestFirst.slice(-cap));
   if (keepLatest) keep.add(keepLatest);
   const out: string[] = [];
-  for (const name of newestFirst) {
+  for (const name of oldestFirst) {
     if (out.length >= Math.max(0, batch)) break;
     if (keep.has(name)) continue;
     out.push(name);
@@ -1012,41 +1017,47 @@ type LogSessionIdentity = {
   version: string;
 };
 
-function logSessionIdentityTimeline(events: readonly TarkovLogEvent[]): LogSessionIdentity[] {
-  const timeline: LogSessionIdentity[] = [];
+type LogSessionIdentityTimeline = {
+  rows: LogSessionIdentity[];
+  monotonic: boolean;
+};
+
+function logSessionIdentityTimeline(events: readonly TarkovLogEvent[]): LogSessionIdentityTimeline {
+  const rows: LogSessionIdentity[] = [];
   let sessionMode = "";
   let profileId = "";
   let accountId = "";
   let version = "";
+  let prevAt = "";
+  let monotonic = true;
+  const pushRow = (at: string) => {
+    if (rows.length && at < prevAt) monotonic = false;
+    prevAt = at;
+    rows.push({
+      at,
+      sessionMode,
+      profileId,
+      accountId,
+      version,
+    });
+  };
   for (const event of events) {
     if (event.kind === "session_mode") {
       sessionMode = (event.sessionMode || "").trim();
       profileId = "";
       accountId = "";
       if (event.version) version = event.version;
-      timeline.push({
-        at: event.at || "",
-        sessionMode,
-        profileId,
-        accountId,
-        version,
-      });
+      pushRow(event.at || "");
       continue;
     }
     if (event.kind === "profile") {
       profileId = (event.profileId || "").trim();
       accountId = (event.accountId || "").trim();
       if (event.version) version = event.version;
-      timeline.push({
-        at: event.at || "",
-        sessionMode,
-        profileId,
-        accountId,
-        version,
-      });
+      pushRow(event.at || "");
     }
   }
-  return timeline;
+  return { rows, monotonic };
 }
 
 export function identitiesFromEvents(
@@ -1054,7 +1065,7 @@ export function identitiesFromEvents(
   folder = "",
 ): TarkovLogIdentity[] {
   const out: TarkovLogIdentity[] = [];
-  for (const row of logSessionIdentityTimeline(events)) {
+  for (const row of logSessionIdentityTimeline(events).rows) {
     if (!row.profileId) continue;
     const kind = classifyLogSessionMode(row.sessionMode);
     if (!kind || kind === "unknown") continue;
@@ -1078,12 +1089,29 @@ export function identitiesFromParsed(
 }
 
 function identityAt(
-  timeline: readonly LogSessionIdentity[],
+  timeline: LogSessionIdentityTimeline,
   at: string,
 ): LogSessionIdentity | undefined {
+  const { rows, monotonic } = timeline;
+  if (!rows.length) return undefined;
   const clock = at || "";
+  if (monotonic) {
+    let lo = 0;
+    let hi = rows.length - 1;
+    let idx = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((rows[mid]!.at || "") <= clock) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return idx >= 0 ? rows[idx] : undefined;
+  }
   let found: LogSessionIdentity | undefined;
-  for (const row of timeline) {
+  for (const row of rows) {
     if ((row.at || "") <= clock) found = row;
   }
   return found;
@@ -1094,7 +1122,7 @@ function stampQuestsWithSession(
   events: readonly TarkovLogEvent[],
 ): TarkovLogQuestEvent[] {
   const timeline = logSessionIdentityTimeline(events);
-  if (!timeline.length) return [...quests];
+  if (!timeline.rows.length) return [...quests];
   return quests.map((quest) => {
     const ident = identityAt(timeline, quest.at || "");
     if (!ident) return quest;
@@ -1116,10 +1144,12 @@ function lastSessionModeFromEvents(events: readonly TarkovLogEvent[]): string {
   return sessionMode;
 }
 
+const NEXT_LOG_LINE_RE = /\n\d{4}-\d{2}-\d{2} /g;
+
 function nextLogLineIndex(text: string, from: number): number {
-  const rest = text.slice(from);
-  const match = rest.search(/\n\d{4}-\d{2}-\d{2} /);
-  return match < 0 ? text.length : from + match;
+  NEXT_LOG_LINE_RE.lastIndex = Math.max(0, from);
+  const match = NEXT_LOG_LINE_RE.exec(text);
+  return match ? match.index : text.length;
 }
 
 function parseUserMatchOver(text: string, lineStart: number, at: string): TarkovLogEvent | null {
@@ -1325,8 +1355,8 @@ type TarkovLogPart = { name: string; text: string };
 
 type LogPartMemo = {
   name: string;
-  /** 已扫过的前缀（已换成 \n），续扫前先确认新文本以它开头。 */
-  prefix: string;
+  /** 已扫过的前缀在原始 text 中的结束下标（落于某条带时间戳行的行首，避免整份文本再留副本）。 */
+  safeEnd: number;
   state: LogScanState;
   text: string;
   parsed: TarkovLogParseResult;
@@ -1349,30 +1379,38 @@ function parseLogPart(part: TarkovLogPart, memo?: TarkovLogBundleMemo): TarkovLo
     // 下面会往 hit.state 里追加；旧对象的记录随即作废，免得它日后拿已经扫远了的状态续扫。
     memo.delete(grownFrom);
   }
-  const source = (part.text || "").replace(/\r\n/g, "\n");
-  const safeEnd = safeLogParseEnd(source);
+  const rawText = part.text || "";
+  const safeEnd = safeLogParseEnd(rawText);
+  const hitText = hit?.text || "";
   const resumeFrom =
-    hit && hit.name === part.name && safeEnd >= hit.prefix.length && source.startsWith(hit.prefix)
+    hit &&
+    hit.name === part.name &&
+    safeEnd >= hit.safeEnd &&
+    (hit.safeEnd === 0 ||
+      (rawText.length >= hit.safeEnd && rawText.startsWith(hitText.slice(0, hit.safeEnd))))
       ? hit
       : null;
   const state = resumeFrom ? resumeFrom.state : emptyScanState();
-  scanLogLines(state, source.slice(resumeFrom ? resumeFrom.prefix.length : 0, safeEnd), outputOnly);
+  const resumeStart = resumeFrom ? resumeFrom.safeEnd : 0;
+  if (safeEnd > resumeStart) {
+    scanLogLines(state, rawText.slice(resumeStart, safeEnd).replace(/\r\n/g, "\n"), outputOnly);
+  }
   let parsed: TarkovLogParseResult;
-  if (safeEnd < source.length) {
+  if (safeEnd < rawText.length) {
     const tail: LogScanState = {
       ...state,
       events: [...state.events],
       quests: [...state.quests],
       drops: [...state.drops],
     };
-    scanLogLines(tail, source.slice(safeEnd), outputOnly);
+    scanLogLines(tail, rawText.slice(safeEnd).replace(/\r\n/g, "\n"), outputOnly);
     parsed = finishScan(tail, outputOnly);
   } else {
     parsed = finishScan(state, outputOnly);
   }
   memo?.set(part, {
     name: part.name,
-    prefix: source.slice(0, safeEnd),
+    safeEnd,
     state,
     text: part.text,
     parsed,
@@ -1490,13 +1528,20 @@ export function raidLogEndedKey(row: {
   return `${folder}|${started}|${mapId}`;
 }
 
+const EMPTY_IDENTITY_TIMELINE: LogSessionIdentityTimeline = { rows: [], monotonic: true };
+
 export function toRaidLogImportRows(
   sessions: Array<{ folder: string; parsed: TarkovLogParseResult }>,
 ): TarkovRaidLogImportRow[] {
-  const parsedByFolder = new Map(sessions.map((session) => [session.folder, session.parsed]));
+  const parsedByFolder = new Map<string, TarkovLogParseResult>();
+  const timelineByFolder = new Map<string, LogSessionIdentityTimeline>();
+  for (const session of sessions) {
+    parsedByFolder.set(session.folder, session.parsed);
+    timelineByFolder.set(session.folder, logSessionIdentityTimeline(session.parsed.events || []));
+  }
   return historyRaidsFromSessions(sessions).map((raid) => {
     const parsed = parsedByFolder.get(raid.folder);
-    const timeline = parsed ? logSessionIdentityTimeline(parsed.events || []) : [];
+    const timeline = timelineByFolder.get(raid.folder) ?? EMPTY_IDENTITY_TIMELINE;
     const ident = identityAt(timeline, raid.startedAt || raid.endedAt || "");
     return {
       folder: raid.folder,

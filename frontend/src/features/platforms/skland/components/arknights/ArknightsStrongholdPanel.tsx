@@ -8,7 +8,9 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 import {
+  Suspense,
   forwardRef,
+  lazy,
   useEffect,
   useId,
   useLayoutEffect,
@@ -34,6 +36,7 @@ import {
   type StrongholdHistory,
   type StrongholdHistoryResult,
   type StrongholdMatch,
+  type StrongholdMember,
   type StrongholdMode,
   type StrongholdOwn,
   type StrongholdRecordDetail,
@@ -43,9 +46,6 @@ import type { SklandStatus } from "@/features/platforms/skland/api/types";
 import { apiError, apiStatus } from "@/shared/api/apiError";
 import { formatBeijing, nowBeijing, parseBeijing } from "@/shared/lib/time";
 import { BattleScope, ResultMark, VersionBadge } from "./StrongholdBattleUI";
-import { StrongholdChangelog } from "./StrongholdChangelog";
-import { DiaryMember, StrongholdDiaryMetrics } from "./StrongholdDiaryMetrics";
-import { StrongholdReportBoard } from "./StrongholdReportBoard";
 import {
   dateRangeVersionLabel,
   dateShortcuts,
@@ -58,12 +58,27 @@ import {
   modeLabels,
   preferredRoleName,
   roleLabel,
+  roleNamesLabel,
   withOwnRoleNames,
 } from "./strongholdLabels";
 import { filterVersionLabel, versionLabel } from "./strongholdVersion";
 import arkStyles from "./Arknights.module.css";
 import styles from "./ArknightsStronghold.module.css";
 import reportStyles from "./StrongholdReport.module.css";
+
+const StrongholdChangelog = lazy(() =>
+  import("./StrongholdChangelog").then((m) => ({ default: m.StrongholdChangelog })),
+);
+const StrongholdDiaryMetrics = lazy(() =>
+  import("./StrongholdDiaryMetrics").then((m) => ({ default: m.StrongholdDiaryMetrics })),
+);
+const StrongholdReportBoard = lazy(() =>
+  import("./StrongholdReportBoard").then((m) => ({ default: m.StrongholdReportBoard })),
+);
+
+function DiaryMember({ member }: { member: StrongholdMember }) {
+  return <span className={styles.member}>{roleNamesLabel(member.role_names)}</span>;
+}
 
 const diaryPageSize = 12;
 const historyPageSize = 10;
@@ -773,7 +788,9 @@ function Diary({
   const timeFormat = data.start_date === data.end_date ? "HH:mm:ss" : "YYYY-MM-DD HH:mm:ss";
   return (
     <>
-      <StrongholdDiaryMetrics data={data} />
+      <Suspense fallback={<Loading />}>
+        <StrongholdDiaryMetrics data={data} />
+      </Suspense>
       <section className={styles.feed} aria-label="日报对局列表" aria-busy={loadingFeed}>
         <header className={styles.bandHeader}>
           <h3>对局记录</h3>
@@ -887,11 +904,13 @@ function Report({
         <Failed error={request.error} retry={() => void request.refetch()} />
       ) : match ? (
         <div ref={board}>
-          <StrongholdReportBoard
-            key={`${match.id}:${shownBattle ?? ""}`}
-            match={ownRoles ? withOwnRoleNames(match, ownRoles, names) : match}
-            requestedView={shownBattle}
-          />
+          <Suspense fallback={<Loading />}>
+            <StrongholdReportBoard
+              key={`${match.id}:${shownBattle ?? ""}`}
+              match={ownRoles ? withOwnRoleNames(match, ownRoles, names) : match}
+              requestedView={shownBattle}
+            />
+          </Suspense>
         </div>
       ) : pending ? (
         <Loading />
@@ -1212,7 +1231,9 @@ export function ArknightsStrongholdPanel({ title, ...controls }: ControlProps & 
         </div>
       </header>
       {changelogView ? (
-        <StrongholdChangelog />
+        <Suspense fallback={<Loading />}>
+          <StrongholdChangelog />
+        </Suspense>
       ) : historyView ? (
         <div className={styles.historyWorkbench}>
           <HistoryList

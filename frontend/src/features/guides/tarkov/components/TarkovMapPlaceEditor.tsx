@@ -17,7 +17,7 @@ import {
   type TarkovMapPlaceEdit,
   type TarkovMapPlaceEditMode,
 } from "@/features/guides/tarkov/model/tarkovMapPlaceLabels";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import styles from "./TarkovMapPlaceEditor.module.css";
 

@@ -2,7 +2,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiError } from "@/shared/api/apiError";
 import { Alert, Button } from "antd";
 import { useMemo } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { fetchExiliumStatus } from "@/features/platforms/exilium/api/exiliumApi";
 import { fetchKujiequStatus } from "@/features/platforms/kujiequ/api/kujiequApi";
 import { fetchMihoyoStatus } from "@/features/platforms/mihoyo/api/mihoyoApi";
@@ -17,6 +17,7 @@ import {
   summarizeDailyTasks,
   type DailyLivePlatformStatus,
 } from "@/features/daily/model/myDaily";
+import { CHECKIN_PLATFORM_LABELS } from "@/features/daily/model/checkinDisplay";
 import { nowBeijing } from "@/shared/lib/time";
 
 const DAILY_STATUS_FETCHERS: Record<
@@ -49,16 +50,18 @@ const DAILY_STATUS_FETCHERS: Record<
 };
 
 export default function MyDailyPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const tasksQuery = useQuery({
     queryKey: ["my-daily-tasks"],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const pageSize = 100;
-      const first = await fetchMyDailyTasks({ page: 1, page_size: pageSize });
+      const first = await fetchMyDailyTasks({ page: 1, page_size: pageSize }, { signal });
       const items = [...(first.items || [])];
       const totalPages = Math.max(1, Math.ceil((first.total || 0) / pageSize));
       for (let p = 2; p <= totalPages; p += 1) {
-        const next = await fetchMyDailyTasks({ page: p, page_size: pageSize });
+        if (signal?.aborted) break;
+        const next = await fetchMyDailyTasks({ page: p, page_size: pageSize }, { signal });
         items.push(...(next.items || []));
       }
       return { ...first, items, page: 1, page_size: items.length };
@@ -112,17 +115,16 @@ export default function MyDailyPage() {
   const summary = useMemo(() => summarizeDailyTasks(overlaid), [overlaid]);
   const todayLabel = nowBeijing().format("M月D日 dddd");
   const statusFetching = statusQueries.some((query) => query.isFetching);
+  const failedStatusPlatforms = statusPlatforms
+    .map((platform, index) => ({ platform, query: statusQueries[index] }))
+    .filter(({ query }) => Boolean(query?.isError));
 
   return (
     <div>
       <PageHeader
         title="我的日常"
         subtitle={todayLabel}
-        extra={
-          <Link to="/profile">
-            <Button>管理角色</Button>
-          </Link>
-        }
+        extra={<Button onClick={() => navigate("/profile")}>管理角色</Button>}
       />
 
       {tasksQuery.isError ? (
@@ -132,6 +134,31 @@ export default function MyDailyPage() {
           style={{ marginBottom: 16 }}
           message="加载日常任务失败"
           description={apiError(tasksQuery.error, "请稍后重试")}
+        />
+      ) : null}
+
+      {failedStatusPlatforms.length > 0 ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message={`以下平台实时签到状态回源失败：${failedStatusPlatforms
+            .map(({ platform }) => CHECKIN_PLATFORM_LABELS[platform] || platform)
+            .join("、")}`}
+          description="当前列表可能仅展示本地记录，请点击重试重新拉取实时状态。"
+          action={
+            <Button
+              size="small"
+              loading={statusFetching}
+              onClick={() => {
+                for (const { query } of failedStatusPlatforms) {
+                  void query?.refetch();
+                }
+              }}
+            >
+              重试
+            </Button>
+          }
         />
       ) : null}
 

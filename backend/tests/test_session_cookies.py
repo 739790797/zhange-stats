@@ -87,20 +87,28 @@ def _set_cookie_headers(response: Response) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("env", "scheme", "headers", "setup_response", "expected"),
+    ("env", "trust_xff", "scheme", "headers", "setup_response", "expected"),
     [
-        ("development", "http", {}, False, False),
-        ("development", "http", {"x-forwarded-proto": "https"}, False, True),
-        ("development", "https", {}, False, True),
-        ("production", "http", {}, False, True),
-        ("production", "http", {"x-forwarded-proto": "https, http"}, True, True),
+        ("development", "false", "http", {}, False, False),
+        # 未开启 TRUST_X_FORWARDED_FOR 时忽略客户端可伪造的 X-Forwarded-Proto
+        ("development", "false", "http", {"x-forwarded-proto": "https"}, False, False),
+        ("development", "true", "http", {"x-forwarded-proto": "https"}, False, True),
+        # 多段 X-Forwarded-Proto 取最右（受信反代追加段）
+        ("development", "true", "http", {"x-forwarded-proto": "https, http"}, False, False),
+        ("development", "true", "http", {"x-forwarded-proto": "http, https"}, False, True),
+        ("development", "false", "https", {}, False, True),
+        ("production", "false", "http", {}, False, True),
+        ("production", "false", "http", {"x-forwarded-proto": "https"}, True, False),
+        ("production", "true", "http", {"x-forwarded-proto": "http, https"}, True, True),
+        ("production", "true", "http", {"x-forwarded-proto": "https, http"}, True, False),
         # 生产首装常是 http 直连：向导建管理员这次不加 Secure，否则装完即掉线
-        ("production", "http", {}, True, False),
-        ("production", "https", {}, True, True),
+        ("production", "false", "http", {}, True, False),
+        ("production", "false", "https", {}, True, True),
     ],
 )
-def test_cookie_secure_rules(monkeypatch, env, scheme, headers, setup_response, expected) -> None:
+def test_cookie_secure_rules(monkeypatch, env, trust_xff, scheme, headers, setup_response, expected) -> None:
     monkeypatch.setenv("APP_ENV", env)
+    monkeypatch.setenv("TRUST_X_FORWARDED_FOR", trust_xff)
     get_settings.cache_clear()
     req = _request(scheme, headers)
     assert cookie_secure(req, setup_response=setup_response) is expected

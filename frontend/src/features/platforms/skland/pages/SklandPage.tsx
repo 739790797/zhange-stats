@@ -19,6 +19,7 @@ import {
   type PlatformFeatureTabItem,
 } from "@/features/platforms/shared/components/PlatformFeatureTabsPage";
 import { SklandBindPanel } from "@/features/platforms/skland/components/skland/SklandBindPanel";
+import { SKLAND_APP_LOGOUT_HINT } from "@/features/platforms/skland/model/sklandCredentialCopy";
 import { useRoleMembershipPicker } from "@/features/profile/hooks/useRoleMembershipPicker";
 import { isFeatureOn } from "@/features/platforms/shared/model/platformFeatures";
 import { LOCAL_QUERY_STALE_MS } from "@/shared/lib/queryCache";
@@ -146,9 +147,12 @@ export default function SklandPage() {
     <PlatformFeatureTabsPage
       title="森空岛"
       bindName="森空岛"
+      bindHint={SKLAND_APP_LOGOUT_HINT}
       statusEnabled={!catalogActiveOrLoading && (!gachaRequested || featuresReady)}
       statusQueryKey={gachaActive ? arknightsGachaRolesQueryKey : ["skland-status"]}
-      fetchStatus={gachaActive ? fetchArknightsGachaRoles : fetchSklandStatus}
+      fetchStatus={
+        gachaActive ? () => fetchArknightsGachaRoles() : () => fetchSklandStatus(true, true)
+      }
       bindPanel={
         <SklandBindPanel
           title="绑定森空岛账号"

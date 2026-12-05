@@ -60,15 +60,25 @@ def clear_image_cache() -> None:
 
 
 def accept_generated_image_url(url: str) -> str | None:
-    """只接受 image-gen 同源 URL；相对路径补成该站。"""
+    """只接受 image-gen 同源 HTTPS URL；相对路径补成该站。"""
     text = (url or "").strip()
     if not text:
         return None
     if text.startswith("/") and not text.startswith("//"):
         return IMAGE_GEN_ORIGIN + text
-    parsed = urlparse(text)
+    try:
+        parsed = urlparse(text)
+        port = parsed.port
+    except ValueError:
+        return None
     host = (parsed.hostname or "").lower()
-    if parsed.scheme in ("http", "https") and host == _IMAGE_GEN_HOST:
+    if (
+        parsed.scheme == "https"
+        and host == _IMAGE_GEN_HOST
+        and port in (None, 443)
+        and not parsed.username
+        and not parsed.password
+    ):
         return text
     return None
 
@@ -213,6 +223,37 @@ def _active_backend() -> ImageGenBackend:
     return patchright_backend()
 
 
+_SAFE_STATUS_PREFIXES = (
+    "出图",
+    "等待出图",
+    "没有捕获",
+    "预览出图",
+    "改装预览图",
+)
+
+
+def sanitize_status_message(raw: str | None) -> str | None:
+    """脱敏对外展示的出图状态文案，避免把 Playwright/Chrome 本地路径或栈信息暴露给普通用户。"""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    lower = text.lower()
+    if (
+        "/" in text
+        or "\\" in text
+        or "playwright" in lower
+        or "patchright" in lower
+        or "chromium" in lower
+        or "executable" in lower
+        or "traceback" in lower
+        or "file " in lower
+    ):
+        return "改装预览图暂时不可用"
+    if any(text.startswith(prefix) for prefix in _SAFE_STATUS_PREFIXES):
+        return text[:160]
+    return "改装预览图暂时不可用"
+
+
 def image_status() -> dict[str, Any]:
     settings = get_settings()
     if not settings.TARKOV_WORKBENCH_IMAGE_GEN:
@@ -225,7 +266,7 @@ def image_status() -> dict[str, Any]:
     return {
         "enabled": True,
         "busy": backend.busy,
-        "message": backend.last_error,
+        "message": sanitize_status_message(backend.last_error),
     }
 
 

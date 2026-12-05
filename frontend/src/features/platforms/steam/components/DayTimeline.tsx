@@ -201,33 +201,6 @@ export function DayTimeline({
         </Space>
 
         <div
-          ref={trackMeasureRef}
-          style={{
-            display: "flex",
-            marginBottom: 8,
-            marginLeft: marksOffset,
-            position: "relative",
-            height: 20,
-          }}
-        >
-          {marks.map((m) => (
-            <div
-              key={m.at}
-              style={{
-                position: "absolute",
-                left: `${(m.at / spanSeconds) * 100}%`,
-                transform: "translateX(-50%)",
-                fontSize: 11,
-                color: "#8c8c8c",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {m.label}
-            </div>
-          ))}
-        </div>
-
-        <div
           style={{
             border: "1px solid #f0f0f0",
             borderRadius: 8,
@@ -237,6 +210,33 @@ export function DayTimeline({
           }}
         >
           <div style={{ minWidth: isWeek ? Math.max(720, dayCount * 120) : undefined }}>
+            <div style={{ padding: "0 8px", marginBottom: 8 }}>
+              <div
+                ref={trackMeasureRef}
+                style={{
+                  display: "flex",
+                  marginLeft: marksOffset,
+                  position: "relative",
+                  height: 20,
+                }}
+              >
+                {marks.map((m) => (
+                  <div
+                    key={m.at}
+                    style={{
+                      position: "absolute",
+                      left: `${(m.at / spanSeconds) * 100}%`,
+                      transform: "translateX(-50%)",
+                      fontSize: 11,
+                      color: "#8c8c8c",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {m.label}
+                  </div>
+                ))}
+              </div>
+            </div>
             {rows.map((row) => (
               <div
                 key={row.member_id}

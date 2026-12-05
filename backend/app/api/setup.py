@@ -44,6 +44,7 @@ logger = logging.getLogger("zhange.setup")
 router = APIRouter(prefix="/setup", tags=["setup"])
 
 _CRED_IN_URL = re.compile(r"(://)[^@/\s]+@")
+_CRED_IN_QUERY = re.compile(r"([?&](?:password|passwd)=)[^&\s'\"]+", re.I)
 _TOKEN_LOG_KEY = "setup.token_file"
 # 失败会撤回 database.json：并发的另一次提交不能夹在保存与撤回之间
 _database_choice_lock = threading.Lock()
@@ -121,6 +122,7 @@ def _redact_db_error(exc: BaseException, url: str) -> str:
     if password:
         text = text.replace(str(password), "***")
     text = _CRED_IN_URL.sub(r"\1***@", text)
+    text = _CRED_IN_QUERY.sub(r"\1***", text)
     return f"{exc.__class__.__name__}: {text[:300]}"
 
 

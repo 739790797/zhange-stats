@@ -38,7 +38,7 @@ export const AMMO_TYPE_LABELS: Record<string, string> = {
 export function formatAmmoTypeLabel(ammoType: string): string {
   const key = (ammoType || "").trim();
   if (!key) return "未标注";
-  return AMMO_TYPE_LABELS[key] || key;
+  return Object.prototype.hasOwnProperty.call(AMMO_TYPE_LABELS, key) ? AMMO_TYPE_LABELS[key] : key;
 }
 
 function normKey(caliber: string): string {
@@ -165,7 +165,7 @@ export function formatCaliberLabel(caliber: string): string {
   const raw = (caliber || "").trim();
   if (!raw) return "—";
   const key = caliberLookupKey(raw);
-  if (PRETTY_LABEL[key]) return PRETTY_LABEL[key];
+  if (Object.prototype.hasOwnProperty.call(PRETTY_LABEL, key)) return PRETTY_LABEL[key];
   // 已是后端解码后的展示名，直接显示；未收录 Caliber* 仅剥前缀
   if (/^caliber/i.test(raw)) return key || raw;
   return raw;
@@ -173,7 +173,14 @@ export function formatCaliberLabel(caliber: string): string {
 
 export function classifyCaliber(caliber: string): AmmoCategoryId {
   const key = caliberLookupKey(caliber);
-  const hit = CATEGORY_BY_KEY[key] || CATEGORY_BY_KEY[normKey(caliber)];
+  const rawKey = normKey(caliber);
+  const hit =
+    (Object.prototype.hasOwnProperty.call(CATEGORY_BY_KEY, key)
+      ? CATEGORY_BY_KEY[key]
+      : undefined) ||
+    (Object.prototype.hasOwnProperty.call(CATEGORY_BY_KEY, rawKey)
+      ? CATEGORY_BY_KEY[rawKey]
+      : undefined);
   if (hit) return hit;
   // 未收录口径不猜测大类
   return "other";

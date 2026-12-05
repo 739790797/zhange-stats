@@ -43,6 +43,7 @@ from app.services.taygedo.attendance import (
     exchange_shop_goods,
     friendly_error_message,
     get_user_coin_state,
+    is_auth_failure,
     list_shop_goods,
     query_targets_today,
     query_today_all as taygedo_query_today_all,
@@ -418,23 +419,31 @@ class TaygedoCheckinAdapter(CheckinAdapterBase):
             try:
                 result = checkin_target(working, game_code=game_code, role=role)
             except TaygedoApiError as exc:
-                if "登录" in (exc.message or "") or exc.code in (401, 402):
-                    try:
-                        working = recover_session_tokens(working)
-                        result = checkin_target(working, game_code=game_code, role=role)
-                    except TaygedoApiError as exc2:
-                        result = _taygedo_error_result(game_code, role, role_uid, exc2.message or "")
-                    else:
-                        results.append(result)
-                        continue
-                else:
-                    result = _taygedo_error_result(game_code, role, role_uid, exc.message or "")
+                if is_auth_failure(code=exc.code, message=exc.message):
+                    raise
+                result = _taygedo_error_result(game_code, role, role_uid, exc.message or "")
             except Exception as exc:  # noqa: BLE001
                 logger.exception("taygedo checkin unexpected error")
                 result = _taygedo_error_result(game_code, role, role_uid, str(exc))
             results.append(result)
 
         return CheckinRunOutcome(session=session.with_creds(working), results=results)
+
+    def renew_session_after_auth_error(self, db: Session, bind: TaygedoBind, exc: Exception) -> bool:
+        code = getattr(exc, "code", None)
+        message = getattr(exc, "message", None) or str(exc)
+        if not is_auth_failure(code=code, message=message):
+            return False
+        # 轮换型 refresh_token 必须在成员级凭证锁内重读库中最新票据并换票落库
+        refresh_creds_locked(
+            db,
+            bind,
+            platform=PLATFORM_TAYGEDO,
+            load=_load_creds,
+            refresh=recover_session_tokens,
+            extra=_creds_columns,
+        )
+        return True
 
     def after_checkin(self, db: Session, bind: TaygedoBind, results: list[CheckinResult]) -> None:
         cal_uids = [r.role_uid for r in results if r.game_code in _CALENDAR_GAMES and is_success_status(r.status)]
@@ -544,17 +553,32 @@ def get_taygedo_attendance_calendar_for_member(
     if bind is None:
         raise TaygedoApiError("尚未绑定塔吉多")
 
-    try:
-        working = _session_for_bind(db, bind).creds
-        game_name = "异环" if game_code == GAME_NTE else "幻塔"
-        roles = list_game_roles(working, game_code, game_name)
-    except TaygedoApiError as exc:
-        raise TaygedoApiError(friendly_error_message(exc.message)) from exc
+    working: Any = None
+    game_name = "异环" if game_code == GAME_NTE else "幻塔"
+    target_uid = str(role_uid or "").strip()
+
+    def _ensure_creds() -> Any:
+        nonlocal working
+        if working is None:
+            working = _session_for_bind(db, bind).creds
+        return working
+
+    roles: list[TaygedoRole] | None = None
+    if not force:
+        from app.services.box_role_cache import taygedo_attendance_roles_from_raws
+
+        cached_roles = taygedo_attendance_roles_from_raws(db, member.id, game_code, game_name)
+        if cached_roles and (not target_uid or any(r.role_id == target_uid for r in cached_roles)):
+            roles = cached_roles
+    if roles is None:
+        try:
+            roles = list_game_roles(_ensure_creds(), game_code, game_name)
+        except TaygedoApiError as exc:
+            raise TaygedoApiError(friendly_error_message(exc.message)) from exc
 
     if not roles:
         raise TaygedoApiError(f"未找到{game_name}绑定角色")
 
-    target_uid = str(role_uid or "").strip()
     role = next((r for r in roles if r.role_id == target_uid), None) if target_uid else roles[0]
     if role is None:
         raise TaygedoApiError("角色不在当前塔吉多绑定列表中")
@@ -585,7 +609,7 @@ def get_taygedo_attendance_calendar_for_member(
         # 交还连接再打上游
         db.commit()
         try:
-            bundle = fetch_game_attendance_bundle(working, game_code, role_id=role.role_id)
+            bundle = fetch_game_attendance_bundle(_ensure_creds(), game_code, role_id=role.role_id)
             raw_json = json.dumps(bundle, ensure_ascii=False)
             note_raw_payload(
                 "taygedo_attendance_raw",

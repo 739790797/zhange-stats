@@ -86,7 +86,7 @@ def test_connects_with_timeouts_and_caches(fake_redis, redis_url) -> None:
     assert client.kwargs["socket_connect_timeout"] == 2
     assert client.kwargs["socket_timeout"] == 2
     assert client.kwargs["health_check_interval"] == 30
-    assert client.kwargs["retry_on_timeout"] is True
+    assert client.kwargs["retry_on_timeout"] is False
     assert client.kwargs["decode_responses"] is True
     assert redis_client.get_redis() is client
     assert len(fake_redis.created) == 1
@@ -146,3 +146,22 @@ def test_busy_connect_falls_back_instead_of_blocking(fake_redis, redis_url, monk
         redis_client._lock.release()
     assert fake_redis.created == []
     assert redis_client.get_redis() is fake_redis.created[0]
+
+
+def test_runtime_error_trips_circuit_breaker_and_backs_off(fake_redis, redis_url, clock) -> None:
+    first = redis_client.get_redis()
+    assert first is fake_redis.created[0]
+
+    redis_client.mark_redis_unavailable(first, TimeoutError("redis://:hunter2@10.0.0.9:6379 timeout"))
+    assert first.closed is True
+    assert redis_client.get_redis() is None
+    assert len(fake_redis.created) == 1
+
+    clock["t"] += redis_client.RETRY_AFTER_SEC - 1
+    assert redis_client.get_redis() is None
+    assert len(fake_redis.created) == 1
+
+    clock["t"] += 2
+    second = redis_client.get_redis()
+    assert second is fake_redis.created[1]
+    assert second is not first

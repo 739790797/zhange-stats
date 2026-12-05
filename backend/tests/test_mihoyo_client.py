@@ -292,7 +292,7 @@ def test_bbs_sign_url_has_no_signininfo():
     from app.services.mihoyo_bbs import setting as bbs_setting
 
     assert bbs_setting.bbs_sign_url.endswith("/apihub/app/api/signIn")
-    assert not hasattr(bbs_setting, "bbs_sign_info_url")
+    assert "bbs_sign_info_url" not in vars(bbs_setting)
 
 
 def test_mall_urls_follow_mystool():

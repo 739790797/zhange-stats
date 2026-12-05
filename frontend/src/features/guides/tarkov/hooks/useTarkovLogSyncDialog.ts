@@ -4,7 +4,7 @@ import { formatLogSyncActionLabel } from "@/features/guides/tarkov/model/tarkovL
 import type { TarkovLogSessionStub } from "@/features/guides/tarkov/model/tarkovGameLogs";
 import type { TarkovLogSyncRange } from "@/features/guides/tarkov/model/tarkovLogSyncRange";
 import { useTarkovLogSync } from "@/features/guides/tarkov/hooks/useTarkovLiveWatch";
-import { confirmTarkovQuestReset } from "@/features/guides/tarkov/model/tarkovQuestResetConfirm";
+import { confirmTarkovQuestReset } from "@/features/guides/tarkov/components/tarkovQuestResetConfirm";
 
 const DEFAULT_TITLE =
   "本机解析日志，只把任务状态回填到账号，不会上传原文。默认从本赛季当前角色第一次出现读到现在。";

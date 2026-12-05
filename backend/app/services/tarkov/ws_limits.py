@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import WebSocket, WebSocketDisconnect
 
 CLOSE_TOO_LARGE = 1009
+CLOSE_INVALID_DATA = 1007
 SEND_TIMEOUT_SEC = 5.0
 
 
@@ -18,8 +19,12 @@ class FrameTooLarge(Exception):
     """入站帧超过上限；调用方以 1009 关闭。"""
 
 
+class InvalidFrame(Exception):
+    """入站帧不是合法 UTF-8 或 JSON；调用方以 1007 关闭。"""
+
+
 async def receive_json_bounded(ws: WebSocket, *, max_chars: int) -> Any:
-    """读一帧 JSON；超过 max_chars 不解析直接拒绝。"""
+    """读一帧 JSON；超过 max_chars 不解析直接拒绝，非法 UTF-8/JSON 抛 InvalidFrame。"""
     message = await ws.receive()
     if message["type"] == "websocket.disconnect":
         raise WebSocketDisconnect(message.get("code", 1000), message.get("reason"))
@@ -28,10 +33,16 @@ async def receive_json_bounded(ws: WebSocket, *, max_chars: int) -> Any:
         data = message.get("bytes") or b""
         if len(data) > max_chars:
             raise FrameTooLarge
-        text = data.decode("utf-8")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise InvalidFrame("invalid utf-8 frame") from exc
     elif len(text) > max_chars:
         raise FrameTooLarge
-    return json.loads(text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise InvalidFrame("invalid json frame") from exc
 
 
 async def send_json_timeout(ws: WebSocket, payload: Any, *, timeout: float = SEND_TIMEOUT_SEC) -> bool:

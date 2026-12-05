@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Card, Spin } from "antd";
+import { Alert, Button, Card, Spin } from "antd";
 import { Suspense, useEffect, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
+import { apiError } from "@/shared/api/apiError";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { MotionIn } from "@/shared/ui/PageMotion";
 import { PanelFallback } from "@/shared/ui/PanelFallback";
@@ -12,7 +13,6 @@ import {
   resolvePlatformFeaturePageTitle,
   resolvePlatformFeatureTabKey,
 } from "@/features/platforms/shared/model/platformFeatures";
-import { SKLAND_APP_LOGOUT_HINT } from "@/features/platforms/skland/model/sklandCredentialCopy";
 
 export type PlatformFeatureTabItem = {
   key: string;
@@ -30,6 +30,8 @@ export type PlatformFeatureTabsPageProps = {
   bindName: string;
   /** 未绑定 Alert 主文案；默认「尚未绑定{bindName}」 */
   unboundMessage?: string;
+  /** 绑定/凭证失效提示附加说明（如森空岛 App 勿退出登录提示） */
+  bindHint?: string;
   statusQueryKey: unknown[];
   /** 页级 status：与签到模板共用 key 时须 force 回源 */
   fetchStatus: () => Promise<ExchangeBindStatus>;
@@ -53,6 +55,7 @@ export function PlatformFeatureTabsPage({
   title,
   bindName,
   unboundMessage,
+  bindHint,
   statusQueryKey,
   fetchStatus,
   statusEnabled = true,
@@ -72,7 +75,7 @@ export function PlatformFeatureTabsPage({
 
   const statusQuery = useQuery({
     queryKey: statusQueryKey,
-    queryFn: fetchStatus,
+    queryFn: () => fetchStatus(),
     enabled: statusEnabled,
     retry: false,
     staleTime: 30_000,
@@ -87,9 +90,35 @@ export function PlatformFeatureTabsPage({
     setSearchParams(next, { replace: true });
   }, [featuresReady, requestedTab, searchParams, setSearchParams, tabItems]);
 
+  const statusError = statusEnabled && statusQuery.isError && !statusQuery.data;
   const bound = Boolean(statusQuery.data?.bound);
   const tokenBroken = isBindTokenBroken(statusQuery.data);
-  const needsBind = (!bound || tokenBroken) && !isInitialQueryPending(statusQuery);
+  const needsBind =
+    statusEnabled && !statusError && (!bound || tokenBroken) && !isInitialQueryPending(statusQuery);
+
+  const statusErrorFallback = (
+    <MotionIn>
+      <div
+        style={{
+          maxWidth: 560,
+          margin: "0 auto",
+          padding: "8px 0 48px",
+        }}
+      >
+        <Alert
+          type="error"
+          showIcon
+          message={`加载${bindName}状态失败`}
+          description={apiError(statusQuery.error, "请稍后重试")}
+          action={
+            <Button size="small" onClick={() => void statusQuery.refetch()}>
+              重试
+            </Button>
+          }
+        />
+      </div>
+    </MotionIn>
+  );
 
   const bindFallback = (
     <MotionIn>
@@ -109,15 +138,10 @@ export function PlatformFeatureTabsPage({
           }
           description={
             tokenBroken
-              ? [
-                  bindTokenErrorMessage(statusQuery.data) || "请重新绑定后再试。",
-                  bindName === "森空岛" ? SKLAND_APP_LOGOUT_HINT : "",
-                ]
+              ? [bindTokenErrorMessage(statusQuery.data) || "请重新绑定后再试。", bindHint || ""]
                   .filter(Boolean)
                   .join(" ")
-              : bindName === "森空岛"
-                ? SKLAND_APP_LOGOUT_HINT
-                : undefined
+              : bindHint || undefined
           }
         />
         <Card>{bindPanel}</Card>
@@ -130,8 +154,14 @@ export function PlatformFeatureTabsPage({
       <>
         <Suspense key={activeItem.key} fallback={<PanelFallback />}>
           {activeItem.renderPage({
-            bound: bound && !tokenBroken,
-            bindFallback: needsBind ? bindFallback : <PanelFallback />,
+            bound: !statusError && bound && !tokenBroken,
+            bindFallback: statusError ? (
+              statusErrorFallback
+            ) : needsBind ? (
+              bindFallback
+            ) : (
+              <PanelFallback />
+            ),
           })}
         </Suspense>
         {rolePickerModal}
@@ -143,7 +173,9 @@ export function PlatformFeatureTabsPage({
     <div>
       {!activeItem?.renderPage ? <PageHeader title={pageTitle} /> : null}
 
-      {needsBind ? (
+      {statusError ? (
+        statusErrorFallback
+      ) : needsBind ? (
         bindFallback
       ) : !featuresReady ? (
         <div style={{ textAlign: "center", padding: 48 }}>

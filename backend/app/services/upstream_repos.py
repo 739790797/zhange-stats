@@ -71,10 +71,66 @@ REPOS: tuple[UpstreamRepo, ...] = (
     UpstreamRepo(REPO_TARKOV_SVG, "https://github.com/the-hideout/tarkov-dev-svg-maps.git"),
 )
 
+
+class _RWLock:
+    """In-process reader-writer lock allowing concurrent readers and exclusive writers.
+
+    Nested read acquisitions on the same thread bypass waiting writers to avoid self-deadlock.
+    """
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition(threading.Lock())
+        self._readers = 0
+        self._writers_waiting = 0
+        self._writer_active = False
+        self._local = threading.local()
+
+    @contextmanager
+    def read_lock(self) -> Iterator[None]:
+        depth = getattr(self._local, "read_depth", 0)
+        if depth > 0:
+            self._local.read_depth = depth + 1
+            try:
+                yield
+            finally:
+                self._local.read_depth = depth
+            return
+        with self._cond:
+            while self._writer_active or self._writers_waiting > 0:
+                self._cond.wait()
+            self._readers += 1
+        self._local.read_depth = 1
+        try:
+            yield
+        finally:
+            self._local.read_depth = 0
+            with self._cond:
+                self._readers -= 1
+                if self._readers == 0:
+                    self._cond.notify_all()
+
+    @contextmanager
+    def write_lock(self) -> Iterator[None]:
+        with self._cond:
+            self._writers_waiting += 1
+            try:
+                while self._writer_active or self._readers > 0:
+                    self._cond.wait()
+                self._writer_active = True
+            finally:
+                self._writers_waiting -= 1
+        try:
+            yield
+        finally:
+            with self._cond:
+                self._writer_active = False
+                self._cond.notify_all()
+
+
 _BY_ID = {item.repo_id: item for item in REPOS}
-# Serialize syncs per repository. Readers only wait while the local checkout is updated.
+# Serialize syncs per repository. Readers share concurrency and only wait while checkout mutates the tree.
 _REPO_SYNC_LOCKS = {item.repo_id: threading.Lock() for item in REPOS}
-_REPO_LOCKS = {item.repo_id: threading.RLock() for item in REPOS}
+_REPO_LOCKS = {item.repo_id: _RWLock() for item in REPOS}
 
 
 class RepoError(Exception):
@@ -104,7 +160,25 @@ class RepoPathError(RepoError):
 
 
 def _is_link(path: Path) -> bool:
-    return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if callable(is_junction):
+        try:
+            if is_junction():
+                return True
+        except OSError:
+            pass
+    if os.name == "nt":
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        if reparse_flag:
+            try:
+                attrs = getattr(os.lstat(path), "st_file_attributes", 0)
+                if attrs & reparse_flag:
+                    return True
+            except OSError:
+                pass
+    return False
 
 
 @dataclass(frozen=True)
@@ -166,34 +240,51 @@ def _resolve_repo_file_unlocked(spec: UpstreamRepo, relative: str) -> Path:
 
 def resolve_repo_file(repo_id: str, relative: str) -> Path:
     spec = get_repo(repo_id)
-    with _REPO_LOCKS[spec.repo_id]:
+    with _REPO_LOCKS[spec.repo_id].read_lock():
         return _resolve_repo_file_unlocked(spec, relative)
 
 
 def read_repo_bytes(repo_id: str, relative: str) -> bytes:
     spec = get_repo(repo_id)
-    with _REPO_LOCKS[spec.repo_id]:
+    with _REPO_LOCKS[spec.repo_id].read_lock():
         return _resolve_repo_file_unlocked(spec, relative).read_bytes()
 
 
 @contextmanager
 def repo_read_lock(repo_id: str) -> Iterator[None]:
-    """Keep multiple local resource reads on the same checked-out commit."""
-    with _REPO_LOCKS[get_repo(repo_id).repo_id]:
-        if repo_id not in _ARKNIGHTS_REPOS:
-            yield
-            return
-        root = repo_dir(repo_id).parent
+    """Keep multiple local resource reads on the same checked-out commit (shared across readers)."""
+    spec = get_repo(repo_id)
+    with _REPO_LOCKS[spec.repo_id].read_lock():
+        root = repo_dir(spec.repo_id).parent
         if not root.is_dir():
             yield
             return
         # The admin starts syncs in a child process, so the thread lock alone
         # cannot protect requests against a concurrent checkout and rollback.
-        path = root / f".{repo_id}.lock"
+        path = root / f".{spec.repo_id}.lock"
         if _is_link(path):
             raise RepoPathError("仓库锁不能是符号链接")
         try:
-            with local_file_lock(path, wait_seconds=_CHECKOUT_LOCK_WAIT_SECONDS):
+            with local_file_lock(path, wait_seconds=_CHECKOUT_LOCK_WAIT_SECONDS, shared=True):
+                yield
+        except JobExecutionBusy as exc:
+            raise RepoError("本地仓库正在检出，请稍后重试") from exc
+
+
+@contextmanager
+def _repo_write_lock(repo_id: str) -> Iterator[None]:
+    """Exclusive lock for mutating the checked-out worktree (git reset / rollback)."""
+    spec = get_repo(repo_id)
+    with _REPO_LOCKS[spec.repo_id].write_lock():
+        root = repo_dir(spec.repo_id).parent
+        if not root.is_dir():
+            yield
+            return
+        path = root / f".{spec.repo_id}.lock"
+        if _is_link(path):
+            raise RepoPathError("仓库锁不能是符号链接")
+        try:
+            with local_file_lock(path, wait_seconds=_CHECKOUT_LOCK_WAIT_SECONDS, shared=False):
                 yield
         except JobExecutionBusy as exc:
             raise RepoError("本地仓库正在检出，请稍后重试") from exc
@@ -201,14 +292,29 @@ def repo_read_lock(repo_id: str) -> Iterator[None]:
 
 def read_repo_text(repo_id: str, relative: str) -> str:
     spec = get_repo(repo_id)
-    with _REPO_LOCKS[spec.repo_id]:
+    with _REPO_LOCKS[spec.repo_id].read_lock():
         return _resolve_repo_file_unlocked(spec, relative).read_text(encoding="utf-8")
+
+
+_GIT_SAFE_CONFIG: tuple[tuple[str, str], ...] = (
+    ("core.symlinks", "false"),
+    ("core.fsmonitor", "false"),
+    ("protocol.file.allow", "never"),
+)
 
 
 def _git_env() -> dict[str, str]:
     env = os.environ.copy()
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GCM_INTERACTIVE"] = "Never"
+    try:
+        base = max(0, int(env.get("GIT_CONFIG_COUNT") or "0"))
+    except ValueError:
+        base = 0
+    for idx, (key, value) in enumerate(_GIT_SAFE_CONFIG):
+        env[f"GIT_CONFIG_KEY_{base + idx}"] = key
+        env[f"GIT_CONFIG_VALUE_{base + idx}"] = value
+    env["GIT_CONFIG_COUNT"] = str(base + len(_GIT_SAFE_CONFIG))
     return env
 
 
@@ -452,7 +558,7 @@ def _update(dest: Path, spec: UpstreamRepo, run, recover, old_commit: str) -> st
         )
     )
     revision = f"origin/{spec.branch}"
-    with repo_read_lock(spec.repo_id):
+    with _repo_write_lock(spec.repo_id):
         dest = repo_dir(spec.repo_id)
         index_lock = dest / ".git" / "index.lock"
         index_was_locked = os.path.lexists(index_lock)
@@ -588,7 +694,7 @@ def ensure_repo(repo_id: str, *, run=None) -> Path:
     """仅读取已同步仓库；缺仓时由统一同步任务处理。"""
     _ = run  # 保留旧调用签名；请求路径不执行 Git。
     spec = get_repo(repo_id)
-    with _REPO_LOCKS[spec.repo_id]:
+    with _REPO_LOCKS[spec.repo_id].read_lock():
         dest = repo_dir(spec.repo_id)
         if (dest / ".git").is_dir():
             return dest

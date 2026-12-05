@@ -1,6 +1,6 @@
 import { Component, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from "react";
 import { ConfigProvider, Modal, Popover, Tooltip } from "antd";
-import { useTarkovMapOverlayContainer } from "@/features/guides/tarkov/model/tarkovMapFullscreen";
+import { useTarkovMapOverlayContainer } from "@/features/guides/tarkov/components/mapViewer/tarkovMapFullscreenContext";
 import { Link } from "react-router-dom";
 import {
   itemDetailHref,

@@ -32,7 +32,6 @@ frontend/src/
 │   │   └── taygedo/
 │   └── guides/
 │       ├── shared/              # 攻略域内导航与共享页面部件
-│       ├── minecraft/
 │       └── tarkov/
 └── shared/
     ├── api/                     # HTTP transport、错误基础设施与生成契约

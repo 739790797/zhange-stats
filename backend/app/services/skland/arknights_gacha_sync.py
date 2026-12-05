@@ -69,7 +69,8 @@ class GachaProgress:
         )
 
     def record_page(self, pulls: list[OfficialGachaPull], has_more: bool) -> None:
-        assert self.remaining
+        if not self.remaining:
+            raise RuntimeError("gacha sync progress has no remaining categories")
         category = self.remaining[0]
         if pulls and self.head is None:
             self.head = pulls[0].key
@@ -215,8 +216,15 @@ def sync_gacha_role(
             if finished:
                 return "ok", 0
 
+        if not progress.remaining:
+            _, state = _lock_current_state(db, target, progress.generation)
+            _save_progress(state, progress, interval_minutes)
+            db.commit()
+            return "ok", inserted
+
         for _ in range(page_budget):
-            assert progress.remaining
+            if not progress.remaining:
+                break
             category = progress.remaining[0]
             page = client.page(upstream, category, progress.cursor)
             profile, state = _lock_current_state(db, target, progress.generation)
@@ -266,7 +274,13 @@ def _run_tick(db: Session, targets: list[GachaTarget], interval_minutes: int) ->
     for target in targets:
         if time.monotonic() >= deadline:
             break
-        status, added = sync_gacha_role(db, client, target, interval_minutes)
+        try:
+            status, added = sync_gacha_role(db, client, target, interval_minutes)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception("official gacha sync unexpected error user_id=%s", target.user_id)
+            stats["failed"] += 1
+            continue
         stats[status if status in ("ok", "partial", "skipped") else "failed"] += 1
         stats["added"] += added
         if status == "limited":

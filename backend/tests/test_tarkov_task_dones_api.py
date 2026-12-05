@@ -24,7 +24,7 @@ BASE = "/api/guides/tarkov/task-dones"
 def ctx(monkeypatch):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(bind=engine)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False)
 
     def _db():
         db = SessionLocal()
@@ -142,3 +142,53 @@ def test_contended_boundary_is_a_409_not_a_500(ctx, monkeypatch) -> None:
     monkeypatch.setattr(dones, "clear_progress", _other)
     with pytest.raises(OperationalError):
         client.post(f"{BASE}/clear", params={"game_mode": "pvp"})
+
+
+def test_task_dones_write_endpoints_are_rate_limited(ctx, monkeypatch) -> None:
+    client, _ = ctx
+    hits: list[tuple[str, int, int]] = []
+    from app.api.guides import tarkov as tarkov_api_mod
+
+    def spy_hit(user, kind: str, *, limit: int, window_sec: int) -> None:
+        hits.append((kind, limit, window_sec))
+
+    monkeypatch.setattr(tarkov_api_mod, "_hit_owns_write", spy_hit)
+    pvp = {"game_mode": "pvp"}
+    assert client.put(BASE, params=pvp, json={"task_ids": ["t1"], "replace": False}).status_code == 200
+    assert client.put(f"{BASE}/profile", params=pvp, json={"profile_id": "p1"}).status_code == 200
+    assert client.put(f"{BASE}/t2", params=pvp).status_code == 200
+    assert client.delete(f"{BASE}/t2", params=pvp).status_code == 200
+    assert client.put(f"{BASE}/t1/objectives/o1", params=pvp).status_code == 200
+    assert client.delete(f"{BASE}/t1/objectives/o1", params=pvp).status_code == 200
+    assert client.post(f"{BASE}/clear", params=pvp).status_code == 200
+    epoch = _epoch(client)
+    assert (
+        client.post(
+            f"{BASE}/reset",
+            params=pvp,
+            json={
+                "reset_at": "2026-01-01 00:00:00",
+                "profile_id": "p1",
+                "reason": "clear",
+                "expect_epoch": epoch,
+                "task_ids": [],
+                "started_ids": [],
+                "failed_ids": [],
+                "objective_dones": [],
+            },
+        ).status_code
+        == 200
+    )
+    epoch = _epoch(client)
+    assert client.post(f"{BASE}/reset/release", params={**pvp, "expect_epoch": epoch}).status_code == 200
+    assert [kind for kind, _lim, _win in hits] == [
+        "task-dones-write",
+        "task-dones-profile",
+        "task-dones-item",
+        "task-dones-item",
+        "task-dones-obj",
+        "task-dones-obj",
+        "task-dones-clear",
+        "task-dones-reset",
+        "task-dones-reset",
+    ]

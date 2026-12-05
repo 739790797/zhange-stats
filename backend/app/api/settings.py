@@ -1,3 +1,4 @@
+import re
 import urllib.parse
 from typing import Any
 
@@ -27,8 +28,6 @@ from app.services.email_config import (
     save_email_config,
 )
 from app.services.integrations_config import (
-    get_minecraft_rcon_credentials,
-    get_pelican_credentials,
     get_qq_credentials,
     get_steam_api_key,
     load_integrations,
@@ -108,23 +107,6 @@ class IntegrationsOut(BaseModel):
     github_token_set: bool = False
     github_token_hint: str = ""
     github_configured: bool = False
-    pelican_base_url: str = ""
-    pelican_client_token: str = ""
-    pelican_client_token_set: bool = False
-    pelican_client_token_hint: str = ""
-    pelican_application_token: str = ""
-    pelican_application_token_set: bool = False
-    pelican_application_token_hint: str = ""
-    pelican_server_uuid: str = ""
-    pelican_configured: bool = False
-    minecraft_rcon_host: str = ""
-    minecraft_rcon_port: int = 25575
-    minecraft_rcon_password: str = ""
-    minecraft_rcon_password_set: bool = False
-    minecraft_rcon_configured: bool = False
-    minecraft_public_host: str = ""
-    minecraft_public_port: int = 25565
-    minecraft_public_configured: bool = False
 
 
 class IntegrationsUpdate(BaseModel):
@@ -137,18 +119,6 @@ class IntegrationsUpdate(BaseModel):
     clear_qq_app_key: bool = False
     github_token: str | None = None
     clear_github_token: bool = False
-    pelican_base_url: str | None = None
-    pelican_client_token: str | None = None
-    pelican_application_token: str | None = None
-    pelican_server_uuid: str | None = None
-    clear_pelican_client_token: bool = False
-    clear_pelican_application_token: bool = False
-    minecraft_rcon_host: str | None = None
-    minecraft_rcon_port: int | None = Field(default=None, ge=0, le=65535)
-    minecraft_rcon_password: str | None = None
-    clear_minecraft_rcon_password: bool = False
-    minecraft_public_host: str | None = None
-    minecraft_public_port: int | None = Field(default=None, ge=0, le=65535)
 
 
 class AuthAdminBrief(BaseModel):
@@ -213,19 +183,28 @@ def update_email_settings(
     _: User = Depends(require_admin),
 ) -> dict:
     current = load_email_config(db)
+    new_host = body.smtp_host.strip()
+    new_port = int(body.smtp_port or 465)
+    endpoint_changed = new_host.lower() != str(current.get("smtp_host") or "").strip().lower() or new_port != int(
+        current.get("smtp_port") or 465
+    )
     if body.enabled:
         if not body.smtp_user.strip():
             raise HTTPException(status_code=400, detail="请填写用户名")
-        if not body.smtp_host.strip():
+        if not new_host:
             raise HTTPException(status_code=400, detail="请填写 SMTP 服务器地址")
         if not body.smtp_port:
             raise HTTPException(status_code=400, detail="请填写端口号")
+        reusable_pwd = "" if endpoint_changed else (current.get("smtp_password") or "")
         has_pwd = not body.clear_smtp_password and bool(
-            (body.smtp_password and body.smtp_password.strip()) or current.get("smtp_password")
+            (body.smtp_password and body.smtp_password.strip()) or reusable_pwd
         )
         if not has_pwd:
-            raise HTTPException(status_code=400, detail="请填写密码")
-        refused = plaintext_auth_error(body.smtp_host, body.encryption)
+            raise HTTPException(
+                status_code=400,
+                detail="修改 SMTP 服务器地址或端口时请重新填写密码" if endpoint_changed else "请填写密码",
+            )
+        refused = plaintext_auth_error(new_host, body.encryption)
         if refused:
             raise HTTPException(status_code=400, detail=refused)
 
@@ -261,7 +240,6 @@ class IntegrationsStatusOut(BaseModel):
 
     steam_configured: bool
     qq_configured: bool
-    pelican_configured: bool = False
 
 
 @router.get("/integrations/status", response_model=IntegrationsStatusOut)
@@ -271,11 +249,9 @@ def get_integrations_status(
 ) -> IntegrationsStatusOut:
     steam = bool(get_steam_api_key(db))
     qq_id, qq_key = get_qq_credentials(db)
-    pelican_url, pelican_token, pelican_uuid = get_pelican_credentials(db)
     return IntegrationsStatusOut(
         steam_configured=steam,
         qq_configured=bool(qq_id and qq_key),
-        pelican_configured=bool(pelican_url and pelican_token and pelican_uuid),
     )
 
 
@@ -303,107 +279,6 @@ def update_integrations(
     register_scheduler_jobs(scheduler, db, run_steam_once=False)
     invalidate_check_cache()
     return _integrations_out(db, request)
-
-
-class PelicanTestRequest(BaseModel):
-    base_url: str = ""
-    token: str | None = Field(default=None, max_length=512)
-    server_uuid: str = ""
-
-
-class PelicanTestResponse(BaseModel):
-    ok: bool
-    message: str
-    server_name: str | None = None
-    power_state: str | None = None
-
-
-@router.post("/integrations/pelican-test", response_model=PelicanTestResponse)
-def test_pelican_connection(
-    body: PelicanTestRequest,
-    db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
-) -> PelicanTestResponse:
-    from app.services.minecraft.pelican import (
-        PelicanError,
-        get_resources,
-        get_server,
-        normalize_pelican_base_url,
-        pelican_configured,
-        power_state_from_resources,
-    )
-
-    saved_url, saved_token, saved_uuid = get_pelican_credentials(db)
-    base = normalize_pelican_base_url(body.base_url) or saved_url
-    token = (body.token or "").strip()
-    # 已存 token 只发往已存面板：换地址必须重填，否则只写密钥能被测试接口带去任意主机
-    if not token and base == saved_url:
-        token = saved_token
-    server_uuid = (body.server_uuid or "").strip() or saved_uuid
-    if not pelican_configured(base, token, server_uuid):
-        return PelicanTestResponse(ok=False, message="请填写 Panel 地址、Client Token 与 Server UUID")
-    try:
-        server = get_server(base, token, server_uuid)
-        attrs = server.get("attributes") if isinstance(server.get("attributes"), dict) else {}
-        name = str(attrs.get("name") or "") or None
-        state = None
-        try:
-            res = get_resources(base, token, server_uuid)
-            state = power_state_from_resources(res)
-        except PelicanError:
-            state = None
-        return PelicanTestResponse(
-            ok=True,
-            message="已连接到 Pelican 上的这台服",
-            server_name=name,
-            power_state=state,
-        )
-    except PelicanError as exc:
-        return PelicanTestResponse(ok=False, message=exc.message)
-
-
-class MinecraftRconTestRequest(BaseModel):
-    host: str = ""
-    port: int = Field(default=0, ge=0, le=65535)
-    password: str | None = Field(default=None, max_length=256)
-
-
-class MinecraftRconTestResponse(BaseModel):
-    ok: bool
-    message: str
-
-
-@router.post("/integrations/minecraft-rcon-test", response_model=MinecraftRconTestResponse)
-def test_minecraft_rcon_connection(
-    body: MinecraftRconTestRequest,
-    db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
-) -> MinecraftRconTestResponse:
-    from app.services.minecraft.rcon import MinecraftRconError, query_list
-
-    saved_host, saved_port, saved_password = get_minecraft_rcon_credentials(db)
-    host = (body.host or "").strip() or saved_host
-    port = int(body.port or 0)
-    if port < 1 or port > 65535:
-        port = saved_port
-    if port < 1 or port > 65535:
-        port = 25575
-    password = (body.password or "").strip()
-    if not password and host == saved_host:
-        password = saved_password
-    if not host or not password:
-        return MinecraftRconTestResponse(ok=False, message="请填写 RCON 地址和密码")
-    try:
-        names = query_list(host, port, password)
-    except MinecraftRconError as exc:
-        return MinecraftRconTestResponse(ok=False, message=exc.message)
-    except OSError as exc:
-        return MinecraftRconTestResponse(ok=False, message=str(exc) or "无法连接 RCON")
-    count = len(names)
-    return MinecraftRconTestResponse(
-        ok=True,
-        message=f"已连通 RCON，当前 {count} 人在线" if count else "已连通 RCON",
-    )
 
 
 @router.get("/auth", response_model=AuthSettingsOut)
@@ -655,7 +530,7 @@ def _mask_redis_url(url: str) -> str:
 
 
 def _merge_redis_url(submitted: str, stored: str) -> str:
-    """表单回传脱敏地址时补回已存账号口令与查询串；换了主机或端口则原样保存，已存口令不跟去别的服务器。"""
+    """表单回传脱敏地址时补回已存账号口令与查询串；换了协议、主机或端口则原样保存，已存口令不跟去别的服务器或降级明文。"""
     text = (submitted or "").strip()
     new = _redis_target(text)
     old = _redis_target(stored)
@@ -663,12 +538,18 @@ def _merge_redis_url(submitted: str, stored: str) -> str:
         return text
     new_parts, new_host, new_port = new
     old_parts, old_host, old_port = old
-    if (new_host, new_port) != (old_host, old_port):
+    if (new_parts.scheme.lower(), new_host.lower(), new_port) != (
+        old_parts.scheme.lower(),
+        old_host.lower(),
+        old_port,
+    ):
         return text
     if new_parts.username or new_parts.password or new_parts.query:
         return text
     userinfo = old_parts.netloc.rpartition("@")[0]
-    netloc = f"{userinfo}@{new_parts.netloc}" if userinfo else new_parts.netloc
+    host_literal = f"[{new_host}]" if ":" in new_host else new_host
+    hostport = f"{host_literal}:{new_parts.port}" if new_parts.port is not None else host_literal
+    netloc = f"{userinfo}@{hostport}" if userinfo else hostport
     return urllib.parse.urlunsplit((new_parts.scheme, netloc, new_parts.path, old_parts.query, ""))
 
 
@@ -733,13 +614,18 @@ def _mask_db_url(url: str) -> str:
 
 
 def _merge_db_url(submitted: str, stored: str) -> str:
-    """表单回传脱敏连接串时补回已存口令与查询串；换了主机、端口或账号就原样保存，已存口令不跟去别处。"""
+    """表单回传脱敏连接串时补回已存口令与查询串；换了驱动、主机、端口或账号就原样保存，已存口令不跟去别处。"""
     text = (submitted or "").strip()
     new = _parse_db_url(text)
     old = _parse_db_url(stored)
     if new is None or old is None:
         return text
-    if new.password or new.query or _db_target(new) != _db_target(old):
+    if (
+        new.password
+        or new.query
+        or new.drivername.lower() != old.drivername.lower()
+        or _db_target(new) != _db_target(old)
+    ):
         return text
     merged = new.set(query=old.query)
     if old.password:
@@ -875,6 +761,15 @@ def update_runtime_env(
             )
         # 表单整页提交时锁定项原样带回，跳过即可
         payload = {k: v for k, v in payload.items() if k not in locked}
+    if "cors_origin_regex" in payload:
+        pattern = str(payload["cors_origin_regex"] or "").strip()
+        if len(pattern) > 2000:
+            raise HTTPException(status_code=400, detail="CORS 正则表达式过长（上限 2000 字符）")
+        if pattern:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise HTTPException(status_code=400, detail=f"CORS 正则表达式无效：{exc}") from exc
     if str(payload.get("app_env") or "").strip().lower() in _PRODUCTION_ENV_NAMES:
         from app.services.security_bootstrap import production_preflight_problems
 

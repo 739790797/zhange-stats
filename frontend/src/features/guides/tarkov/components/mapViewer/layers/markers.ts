@@ -16,7 +16,7 @@ import {
   type TarkovMapSwitch,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { type TarkovCanvasMarker } from "@/features/guides/tarkov/model/tarkovMapCanvasMarkers";
-import { pos } from "@/features/guides/tarkov/model/tarkovMapCrs";
+import { pos } from "@/features/guides/tarkov/components/mapViewer/tarkovMapCrs";
 import {
   tarkovBossMapLabel,
   tarkovMapLabel,
@@ -27,7 +27,7 @@ import { itemHrefFromTypes } from "@/features/guides/tarkov/model/tarkovItemType
 import {
   addMarkerOutline,
   bindMarkerOutlineHover,
-} from "@/features/guides/tarkov/model/tarkovMapMarkerOutlineLayers";
+} from "@/features/guides/tarkov/components/mapViewer/tarkovMapMarkerOutlineLayers";
 import { hazardOutlineColor } from "@/features/guides/tarkov/model/tarkovMapMarkerOutlines";
 import {
   isExtractKindVisible,

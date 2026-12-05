@@ -70,7 +70,7 @@ export function PersonalInfoSection({
 }: PersonalInfoSectionProps) {
   const setUser = useAuthStore((s) => s.setUser);
   const authUser = useAuthStore((s) => s.user);
-  const username = data?.username || authUser?.username || "";
+  const username = data?.username || (showAccountActions ? authUser?.username : "") || "";
   const showUsername = Boolean(username) && !isAutoUsername(username);
 
   const [pwdOpen, setPwdOpen] = useState(false);

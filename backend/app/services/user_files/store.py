@@ -182,6 +182,8 @@ def _insert_row(
     if commit:
         db.commit()
         db.refresh(row)
+    else:
+        db.flush()
     return row
 
 
@@ -309,7 +311,7 @@ def replace_bytes(
     rel = _rel_under_namespace(rel_path, ns)
     dest = _resolve_in_upload(rel, root=root)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(f"{dest.name}.tmp")
+    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.tmp")
     try:
         tmp.write_bytes(raw)
         tmp.replace(dest)
@@ -330,6 +332,8 @@ def replace_bytes(
             if commit:
                 db.commit()
                 db.refresh(found)
+            else:
+                db.flush()
             row = found
         else:
             row = _insert_row(
@@ -377,4 +381,13 @@ def mark_deleted(
         db.commit()
         if row is not None:
             db.refresh(row)
+    elif row is not None:
+        db.flush()
     return row
+
+
+def unlink_rel_path(rel_path: str, *, root: Path | None = None) -> None:
+    """只删盘上文件，不改库（用于事务提交后的后置清理）。"""
+    rel = normalize_rel_path(rel_path)
+    dest = _resolve_in_upload(rel, root=root)
+    dest.unlink(missing_ok=True)

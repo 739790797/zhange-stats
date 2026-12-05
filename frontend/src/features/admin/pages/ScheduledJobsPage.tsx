@@ -218,23 +218,30 @@ export default function ScheduledJobsPage() {
 
   const tasksQuery = useQuery({
     queryKey: ["user-checkin-tasks", platform || "", memberId ?? null],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const pageSize = 100;
-      const first = await fetchUserCheckinTasks({
-        platform: platform || null,
-        member_id: memberId ?? null,
-        page: 1,
-        page_size: pageSize,
-      });
+      const first = await fetchUserCheckinTasks(
+        {
+          platform: platform || null,
+          member_id: memberId ?? null,
+          page: 1,
+          page_size: pageSize,
+        },
+        { signal },
+      );
       const items = [...(first.items || [])];
       const totalPages = Math.max(1, Math.ceil((first.total || 0) / pageSize));
       for (let p = 2; p <= totalPages; p += 1) {
-        const next = await fetchUserCheckinTasks({
-          platform: platform || null,
-          member_id: memberId ?? null,
-          page: p,
-          page_size: pageSize,
-        });
+        if (signal?.aborted) break;
+        const next = await fetchUserCheckinTasks(
+          {
+            platform: platform || null,
+            member_id: memberId ?? null,
+            page: p,
+            page_size: pageSize,
+          },
+          { signal },
+        );
         items.push(...(next.items || []));
       }
       return { ...first, items, page: 1, page_size: items.length };
@@ -413,7 +420,7 @@ export default function ScheduledJobsPage() {
     actionsCol,
   ];
 
-  const firstExchange = exchangeDialog?.exchanges?.[0];
+  const exchanges = exchangeDialog?.exchanges ?? [];
 
   return (
     <div>
@@ -535,51 +542,67 @@ export default function ScheduledJobsPage() {
                 message={exchangeDialog.summary}
               />
             ) : null}
-            {firstExchange ? (
-              <>
-                <div>
-                  <Space
-                    style={{
-                      width: "100%",
-                      justifyContent: "space-between",
-                      marginBottom: 8,
-                    }}
-                  >
-                    <Typography.Text strong>请求</Typography.Text>
-                    {firstExchange.upstream_request ? (
-                      <Typography.Text
-                        copyable={{ text: firstExchange.upstream_request }}
-                        type="secondary"
-                        style={{ fontSize: 12 }}
-                      >
-                        复制
-                      </Typography.Text>
-                    ) : null}
-                  </Space>
-                  <pre style={preStyle}>{firstExchange.upstream_request || "（无请求原文）"}</pre>
-                </div>
-                <div>
-                  <Space
-                    style={{
-                      width: "100%",
-                      justifyContent: "space-between",
-                      marginBottom: 8,
-                    }}
-                  >
-                    <Typography.Text strong>响应</Typography.Text>
-                    {firstExchange.upstream_response ? (
-                      <Typography.Text
-                        copyable={{ text: firstExchange.upstream_response }}
-                        type="secondary"
-                        style={{ fontSize: 12 }}
-                      >
-                        复制
-                      </Typography.Text>
-                    ) : null}
-                  </Space>
-                  <pre style={preStyle}>{firstExchange.upstream_response || "（无响应原文）"}</pre>
-                </div>
-              </>
+            {exchanges.length > 0 ? (
+              exchanges.map((ex, idx) => (
+                <Space
+                  key={`${ex.game_code || ""}:${ex.role_uid || ""}:${idx}`}
+                  direction="vertical"
+                  size={12}
+                  style={{
+                    width: "100%",
+                    paddingTop: idx > 0 ? 12 : 0,
+                    borderTop: idx > 0 ? "1px solid rgba(0,0,0,0.06)" : undefined,
+                  }}
+                >
+                  {exchanges.length > 1 ? (
+                    <Typography.Text type="secondary" strong>
+                      {`#${idx + 1}${ex.game_code ? ` · ${ex.game_code}` : ""}${ex.role_uid ? ` (${ex.role_uid})` : ""}${ex.status ? ` [${ex.status}]` : ""}`}
+                    </Typography.Text>
+                  ) : null}
+                  <div>
+                    <Space
+                      style={{
+                        width: "100%",
+                        justifyContent: "space-between",
+                        marginBottom: 8,
+                      }}
+                    >
+                      <Typography.Text strong>请求</Typography.Text>
+                      {ex.upstream_request ? (
+                        <Typography.Text
+                          copyable={{ text: ex.upstream_request }}
+                          type="secondary"
+                          style={{ fontSize: 12 }}
+                        >
+                          复制
+                        </Typography.Text>
+                      ) : null}
+                    </Space>
+                    <pre style={preStyle}>{ex.upstream_request || "（无请求原文）"}</pre>
+                  </div>
+                  <div>
+                    <Space
+                      style={{
+                        width: "100%",
+                        justifyContent: "space-between",
+                        marginBottom: 8,
+                      }}
+                    >
+                      <Typography.Text strong>响应</Typography.Text>
+                      {ex.upstream_response ? (
+                        <Typography.Text
+                          copyable={{ text: ex.upstream_response }}
+                          type="secondary"
+                          style={{ fontSize: 12 }}
+                        >
+                          复制
+                        </Typography.Text>
+                      ) : null}
+                    </Space>
+                    <pre style={preStyle}>{ex.upstream_response || "（无响应原文）"}</pre>
+                  </div>
+                </Space>
+              ))
             ) : (
               <Alert
                 type="warning"

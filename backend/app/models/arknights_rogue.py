@@ -24,9 +24,7 @@ class ArknightsRogueRaw(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    member_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id", ondelete="CASCADE"), nullable=False)
     uid: Mapped[str] = mapped_column(String(64), nullable=False)
     topic_id: Mapped[str] = mapped_column(String(32), nullable=False)
     raw_json: Mapped[str] = mapped_column(LongText, nullable=False)

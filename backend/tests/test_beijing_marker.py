@@ -25,7 +25,7 @@ _STARTED = datetime(2026, 7, 31, 16, 0)
 
 
 def _marker(engine) -> str | None:
-    with Session(engine) as db:
+    with Session(engine, autoflush=False) as db:
         row = db.get(SystemConfig, "time_storage")
         return row.value if row is not None else None
 
@@ -63,7 +63,7 @@ def test_fresh_sqlite_is_marked_beijing(sqlite_app_db) -> None:
 
 def test_unmarked_sqlite_is_never_shifted(sqlite_app_db) -> None:
     Base.metadata.create_all(sqlite_app_db)
-    with Session(sqlite_app_db) as db:
+    with Session(sqlite_app_db, autoflush=False) as db:
         db.add(JobRun(job_key="probe", started_at=_STARTED, status="ok"))
         db.commit()
         btm.ensure_beijing_time_storage(db, sqlite_app_db)
@@ -119,7 +119,7 @@ def _setup_beijing_era(engine) -> None:
 
 def _setup_already_marked(engine) -> None:
     _setup_utc_era(engine)
-    with Session(engine) as db:
+    with Session(engine, autoflush=False) as db:
         db.add(SystemConfig(key="time_storage", value="beijing_v1"))
         db.commit()
 
@@ -216,7 +216,7 @@ def test_hook_leaves_other_runs_unmarked(config_engine, steps) -> None:
 
 
 def test_hook_keeps_an_existing_marker(config_engine) -> None:
-    with Session(config_engine) as db:
+    with Session(config_engine, autoflush=False) as db:
         db.add(SystemConfig(key="time_storage", value="beijing_v1"))
         db.commit()
     with config_engine.begin() as conn:
@@ -245,7 +245,7 @@ def test_server_shift_decision(
     shifts: list[object] = []
     monkeypatch.setattr(btm, "current_revision", lambda _engine: revision)
     monkeypatch.setattr(btm, "_shift_to_beijing", lambda db, eng: shifts.append(eng))
-    with Session(config_engine) as db:
+    with Session(config_engine, autoflush=False) as db:
         if marker is not None:
             db.add(SystemConfig(key="time_storage", value=marker))
             db.commit()
@@ -261,7 +261,7 @@ def test_failed_shift_leaves_the_marker_pending(config_engine, monkeypatch: pyte
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(btm, "_shift_to_beijing", _boom)
-    with Session(config_engine) as db:
+    with Session(config_engine, autoflush=False) as db:
         db.add(SystemConfig(key="time_storage", value="utc_pending"))
         db.commit()
         with pytest.raises(RuntimeError):

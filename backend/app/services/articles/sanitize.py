@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import html as html_lib
+import math
 import re
+from html.parser import HTMLParser
 from urllib.parse import urlparse
 
 import nh3
 
 from app.services.articles.errors import ArticleError
+
+MAX_COVER_URL_LENGTH = 512
+_ALLOWED_LOCAL_COVER_PREFIXES = ("/uploads/", "/api/uploads/")
 
 _HTML_TAGS = {
     "p",
@@ -56,7 +62,6 @@ _HTML_ATTRS = {
 _HTML_URL_SCHEMES = {"http", "https", "mailto"}
 _P_BLOCK = re.compile(r"<p\b[^>]*>(.*?)</p>", re.IGNORECASE | re.DOTALL)
 _A_TAG = re.compile(r"<a\b[^>]*>.*?</a>", re.IGNORECASE | re.DOTALL)
-_CLASS_ATTR = re.compile(r"\sclass=([\"'])([^\"']*)\1", re.IGNORECASE)
 _ALLOWED_CLASS = re.compile(
     r"^(article-align-(?:left|center|right)|article-indent-[1-4]|"
     r"article-color-(?:red|orange|gold|green|blue|purple|gray)|"
@@ -132,7 +137,15 @@ def parse_css_color(value: str | None) -> tuple[int, int, int] | None:
         return (int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16))
     rgb = _RGB.match(text)
     if rgb:
-        alpha = 1.0 if rgb.group(7) is None else float(rgb.group(7))
+        if rgb.group(7) is None:
+            alpha = 1.0
+        else:
+            try:
+                alpha = float(rgb.group(7))
+            except ValueError:
+                return None
+            if not math.isfinite(alpha):
+                return None
         if alpha <= 0:
             return None
         return (
@@ -273,15 +286,62 @@ def promote_palette_styles(html: str) -> str:
     return _FONT_CLOSE.sub("</span>", promoted)
 
 
-def filter_article_classes(html: str) -> str:
-    def repl(match: re.Match[str]) -> str:
-        quote = match.group(1)
-        kept = [token for token in match.group(2).split() if _ALLOWED_CLASS.match(token)]
-        if not kept:
-            return ""
-        return f" class={quote}{' '.join(kept)}{quote}"
+class _ClassFilterHTMLParser(HTMLParser):
+    """基于 HTML 解析器过滤元素上的 class 属性，保留文本节点（含 <pre><code> 示例）原样不动。"""
 
-    return _CLASS_ATTR.sub(repl, html or "")
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.parts: list[str] = []
+
+    def _format_attrs(self, attrs: list[tuple[str, str | None]]) -> str:
+        rendered: list[str] = []
+        for name, value in attrs:
+            if name.lower() == "class":
+                if value is None:
+                    continue
+                kept = [token for token in value.split() if _ALLOWED_CLASS.match(token)]
+                if kept:
+                    rendered.append(f'class="{html_lib.escape(" ".join(kept), quote=True)}"')
+                continue
+            if value is None:
+                rendered.append(name)
+            else:
+                rendered.append(f'{name}="{html_lib.escape(value, quote=True)}"')
+        return f" {' '.join(rendered)}" if rendered else ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.parts.append(f"<{tag}{self._format_attrs(attrs)}>")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.parts.append(f"<{tag}{self._format_attrs(attrs)} />")
+
+    def handle_endtag(self, tag: str) -> None:
+        self.parts.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(data)
+
+    def handle_entityref(self, name: str) -> None:
+        self.parts.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        self.parts.append(f"&#{name};")
+
+    def handle_comment(self, data: str) -> None:
+        self.parts.append(f"<!--{data}-->")
+
+    def handle_decl(self, decl: str) -> None:
+        self.parts.append(f"<!{decl}>")
+
+    def handle_pi(self, data: str) -> None:
+        self.parts.append(f"<?{data}>")
+
+
+def filter_article_classes(html: str) -> str:
+    parser = _ClassFilterHTMLParser()
+    parser.feed(html or "")
+    parser.close()
+    return "".join(parser.parts)
 
 
 def sanitize_html(body: str) -> str:
@@ -325,11 +385,21 @@ def normalize_cover_url(value: str | None) -> str | None:
     text = (value or "").strip()
     if not text:
         return None
-    if text.startswith("/") and not text.startswith("//"):
-        if "\\" in text or ".." in text or ":" in text.split("?", 1)[0]:
+    if len(text) > MAX_COVER_URL_LENGTH:
+        raise ArticleError(400, "封面链接过长")
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in text):
+        raise ArticleError(400, "封面链接无效")
+    if text.startswith("/"):
+        if text.startswith("//") or "\\" in text or ".." in text or ":" in text.split("?", 1)[0]:
+            raise ArticleError(400, "封面链接无效")
+        if not any(text.startswith(prefix) for prefix in _ALLOWED_LOCAL_COVER_PREFIXES):
             raise ArticleError(400, "封面链接无效")
         return text
-    parsed = urlparse(text)
-    if parsed.scheme in ("http", "https") and parsed.netloc:
+    try:
+        parsed = urlparse(text)
+        _ = parsed.port
+    except ValueError as exc:
+        raise ArticleError(400, "封面链接无效") from exc
+    if parsed.scheme.lower() in ("http", "https") and parsed.hostname:
         return text
     raise ArticleError(400, "封面链接无效")

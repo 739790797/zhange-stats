@@ -4,7 +4,7 @@ import type { TarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMo
 import {
   notifyTarkovTaskProgress,
   sameIdLists,
-} from "@/features/guides/tarkov/model/tarkovLiveWatch";
+} from "@/features/guides/tarkov/model/tarkovTaskProgressEvents";
 import { TARKOV_MAPS } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import { compareBeijingClock, laterBeijingClock, nowBeijingStamp } from "@/shared/lib/time";
 import {
@@ -21,6 +21,7 @@ import {
   normalizeRaidPrepMapId,
   raidPrepMapOptions,
 } from "@/features/guides/tarkov/model/tarkovMapSlugs";
+import { onTarkovProgressOwnerReset } from "@/features/guides/tarkov/model/tarkovProgressOwner";
 
 export const TARKOV_TASK_DONES_STORAGE_KEY = "zhange.guides.tarkov.taskDones.v1";
 export const ANY_TASK_MAP = "any";
@@ -1297,9 +1298,16 @@ export function followStoredQuestEpoch(mode: TarkovGameMode): boolean {
   return true;
 }
 
+/** 登出或切换账号时清空本标签页内存 epoch，防止把上一位用户的 epoch 带进新账号写入。 */
+export function clearTabQuestEpochs(): void {
+  tabQuestEpochs.clear();
+}
+
+onTarkovProgressOwnerReset(clearTabQuestEpochs);
+
 /** 测试用：模拟换标签页。 */
 export function resetTabQuestEpochsForTests(): void {
-  tabQuestEpochs.clear();
+  clearTabQuestEpochs();
 }
 
 /**
@@ -1657,8 +1665,8 @@ export function planAccountTaskHydrate(input: {
     objectives,
     upload:
       !sameIdLists(cleaned.done, server.task_ids) ||
-      !sameIdLists(cleaned.started, server.started_ids) ||
-      !sameIdLists(cleaned.failed, server.failed_ids) ||
+      !sameIdLists(started, server.started_ids) ||
+      !sameIdLists(failed, server.failed_ids) ||
       !sameObjectiveLists(objectives, server.objective_dones),
   };
 }

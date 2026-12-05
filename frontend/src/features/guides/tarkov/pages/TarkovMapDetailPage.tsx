@@ -11,7 +11,7 @@ import {
   tarkovMapHref,
   tarkovMapsMaintainHref,
 } from "@/features/guides/tarkov/model/tarkovHomeNav";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import styles from "@/features/guides/tarkov/components/TarkovItemsPageShell.module.css";
 
 export default function TarkovMapDetailPage() {

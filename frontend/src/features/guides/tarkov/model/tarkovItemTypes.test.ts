@@ -211,4 +211,8 @@ describe("TARKOV_ITEM_LEAVES", () => {
       expect(cats.length + types.length).toBeGreaterThan(0);
     }
   });
+
+  it("encodes dynamic fallback slugs in item listing hrefs", () => {
+    expect(itemListingHref("foo/bar?x=1")).toBe("/guides/tarkov/items/foo%2Fbar%3Fx%3D1");
+  });
 });

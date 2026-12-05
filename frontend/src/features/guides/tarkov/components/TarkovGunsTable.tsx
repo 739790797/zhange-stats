@@ -65,6 +65,8 @@ export function TarkovGunsTable({
   const [caliberFilter, setCaliberFilter] = useState<string[] | null>(null);
   const [classFilter, setClassFilter] = useState<string[] | null>(null);
   const [nameKeyword, setNameKeyword] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
 
   const caliberFilters = useMemo(() => {
     const set = new Set(data.map((r) => r.caliber).filter(Boolean));
@@ -128,16 +130,29 @@ export function TarkovGunsTable({
     sortOrder,
   ]);
 
-  const caliberRowSpan = useMemo(() => buildCaliberRowSpan(rows), [rows]);
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pageRows = useMemo(
+    () => rows.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [rows, currentPage, pageSize],
+  );
+  const caliberRowSpan = useMemo(() => buildCaliberRowSpan(pageRows), [pageRows]);
   const caliberGroupStartIds = useMemo(() => {
     const ids = new Set<string>();
-    for (let i = 1; i < rows.length; i += 1) {
-      if (rows[i].caliber !== rows[i - 1].caliber) ids.add(rows[i].id);
+    for (let i = 1; i < pageRows.length; i += 1) {
+      if (pageRows[i].caliber !== pageRows[i - 1].caliber) ids.add(pageRows[i].id);
     }
     return ids;
-  }, [rows]);
+  }, [pageRows]);
 
-  const onTableChange: TableProps<TarkovGunItem>["onChange"] = (_pagination, filters, sorter) => {
+  const onTableChange: TableProps<TarkovGunItem>["onChange"] = (pagination, filters, sorter) => {
+    const nextSize = pagination.pageSize || pageSize;
+    if (nextSize !== pageSize) {
+      setPageSize(nextSize);
+      setPage(1);
+    } else if (pagination.current) {
+      setPage(pagination.current);
+    }
     const calibers = filters?.caliber;
     const classes = filters?.weapon_class;
     setCaliberFilter(Array.isArray(calibers) && calibers.length ? calibers.map(String) : null);
@@ -357,7 +372,8 @@ export function TarkovGunsTable({
       columns={visibleColumns}
       dataSource={rows}
       pagination={{
-        pageSize: 50,
+        current: currentPage,
+        pageSize,
         showSizeChanger: true,
         pageSizeOptions: ["20", "50", "100"],
       }}

@@ -111,8 +111,12 @@ export default function SetupPage() {
       await refreshStatus();
     } catch (e: unknown) {
       if (apiStatus(e) === 409) {
-        message.info("数据库已配置，继续创建管理员");
-        await refreshStatus().catch(() => undefined);
+        const latest = await refreshStatus().catch(() => null);
+        if (latest && !latest.needs_database) {
+          message.info("数据库已配置，继续创建管理员");
+        } else {
+          showSetupError(e, "配置数据库失败");
+        }
       } else {
         showSetupError(e, "配置数据库失败");
       }

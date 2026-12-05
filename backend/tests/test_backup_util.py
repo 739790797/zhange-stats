@@ -410,3 +410,97 @@ def test_find_tool_falls_back_to_portable_mariadb(tmp_path: Path, monkeypatch: p
     assert bu.find_tool(tmp_path, bu.DUMP_TOOLS) == str(tool)
     with pytest.raises(bu.BackupError):
         bu.find_tool(tmp_path, ("definitely-not-a-tool",))
+
+
+def test_restore_db_prefers_host_config_over_archive_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CR-003: 演练/跨机恢复默认使用目标机 config/database.json，不会被归档里的远端库地址劫持。"""
+    host_url = "mysql+pymysql://drill:pw@127.0.0.1:3306/drill_db"
+    prod_url = "mysql+pymysql://prod:pw@prod-db.internal:3306/prod_db"
+    root = _install(tmp_path / "host", db={"engine": "mysql", "url": host_url})
+    work = tmp_path / "unpacked"
+    (work / "config").mkdir(parents=True)
+    (work / "config" / "database.json").write_text(
+        json.dumps({"engine": "mysql", "url": prod_url}),
+        encoding="utf-8",
+    )
+    target, source = bu._resolve_restore_db(root, work)
+    assert source == "host"
+    assert target == bu.DbTarget("mysql", url=host_url)
+
+
+def test_restore_refuses_remote_archive_mysql_unless_explicitly_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CR-003: 空主机恢复若归档指向远端 MySQL，未显式确认时必须拒绝，避免误写生产库。"""
+    prod_url = "mysql+pymysql://prod:pw@prod-db.internal:3306/prod_db"
+    root = _install(tmp_path / "fresh")
+    work = tmp_path / "unpacked"
+    (work / "config").mkdir(parents=True)
+    (work / "config" / "database.json").write_text(
+        json.dumps({"engine": "mysql", "url": prod_url}),
+        encoding="utf-8",
+    )
+    (work / "zhange.sql").write_text("SELECT 1;\n", encoding="utf-8")
+
+    monkeypatch.delenv("ZHANGE_RESTORE_ALLOW_REMOTE_ARCHIVE_DB", raising=False)
+    assert bu.main(["load-db", "--root", str(root), "--dir", str(work)]) == 1
+
+    # 本地归档库（127.0.0.1）在新机恢复时仍可解析通过
+    local_url = "mysql+pymysql://local:pw@127.0.0.1:3306/local_db"
+    (work / "config" / "database.json").write_text(
+        json.dumps({"engine": "mysql", "url": local_url}),
+        encoding="utf-8",
+    )
+    target, source = bu._resolve_restore_db(root, work)
+    assert source == "archive"
+    assert bu._mysql_is_local(bu.parse_mysql_url(target.url)) is True
+
+
+def test_restore_sqlite_from_data_runtime_to_custom_and_renamed_targets(tmp_path: Path) -> None:
+    """归档内 SQLite 在 data/runtime/ 下时，恢复到外部路径或 data/runtime 内改名路径都必须落地。"""
+    src_root = _install(tmp_path / "src", db={"engine": "sqlite", "path": "data/runtime/zhange.sqlite"})
+    _wal_db(src_root / "data" / "runtime" / "zhange.sqlite").close()
+    archive = tmp_path / "default-sqlite.tar.gz"
+    assert bu.main(["backup", "--root", str(src_root), "--out", str(archive), "--work", str(tmp_path / "w0")]) == 0
+    assert _manifest(archive)["sqlite"] == {"arcname": "data/runtime/zhange.sqlite"}
+
+    # 1) 目标主机配置在 DATA_TREES 外部（db/drill.sqlite）：load-db 直接落地
+    ext_root = _install(tmp_path / "ext", db={"engine": "sqlite", "path": "db/drill.sqlite"})
+    ext_work = tmp_path / "restore-ext"
+    assert bu.main(["unpack", "--archive", str(archive), "--dest", str(ext_work)]) == 0
+    assert bu.main(["load-db", "--root", str(ext_root), "--dir", str(ext_work)]) == 0
+    ext_conn = sqlite3.connect(str(ext_root / "db" / "drill.sqlite"))
+    try:
+        assert ext_conn.execute("SELECT COUNT(*) FROM users").fetchone() == (3,)
+    finally:
+        ext_conn.close()
+
+    # 2) 目标主机配置在 data/runtime/ 下的不同文件名（data/runtime/drill.sqlite）：load-db 暂存到 work 供 swap_path 原子替换
+    ren_root = _install(tmp_path / "ren", db={"engine": "sqlite", "path": "data/runtime/drill.sqlite"})
+    ren_work = tmp_path / "restore-ren"
+    assert bu.main(["unpack", "--archive", str(archive), "--dest", str(ren_work)]) == 0
+    assert bu.main(["load-db", "--root", str(ren_root), "--dir", str(ren_work)]) == 0
+    staged = ren_work / "data" / "runtime" / "drill.sqlite"
+    assert staged.is_file()
+    assert not (ren_work / "data" / "runtime" / "zhange.sqlite").exists()
+    ren_conn = sqlite3.connect(str(staged))
+    try:
+        assert ren_conn.execute("SELECT COUNT(*) FROM users").fetchone() == (3,)
+    finally:
+        ren_conn.close()
+
+
+def test_load_db_refuses_sqlite_archive_when_target_is_mysql(tmp_path: Path) -> None:
+    """归档含 SQLite 库但目标主机是 MySQL 时必须显式失败，不能静默跳过。"""
+    src_root = _install(tmp_path / "src", db={"engine": "sqlite", "path": "data/runtime/zhange.sqlite"})
+    _wal_db(src_root / "data" / "runtime" / "zhange.sqlite").close()
+    archive = tmp_path / "sqlite.tar.gz"
+    assert bu.main(["backup", "--root", str(src_root), "--out", str(archive), "--work", str(tmp_path / "w0")]) == 0
+
+    mysql_root = _install(
+        tmp_path / "mysql",
+        db={"engine": "mysql", "url": "mysql+pymysql://zhange:pw@127.0.0.1:3306/zhange_stats"},
+    )
+    work = tmp_path / "restore-mysql"
+    assert bu.main(["unpack", "--archive", str(archive), "--dest", str(work)]) == 0
+    assert bu.main(["load-db", "--root", str(mysql_root), "--dir", str(work)]) == 1

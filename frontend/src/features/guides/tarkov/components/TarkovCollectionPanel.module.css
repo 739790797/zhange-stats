@@ -206,7 +206,7 @@
 }
 
 .cellBg {
-  background: #161710;
+  background: var(--hb-bg, #161710);
   border: 1px solid #1c1c16;
 }
 

@@ -88,6 +88,7 @@ def test_skland_arknights_roles_from_rogue_raws_use_checkin_logs(db) -> None:
     assert roles[0].uid == "289253581"
     assert roles[0].role_name == "白衣#5820"
     assert roles[0].channel_name == "B服"
+    assert roles[0].channel_master_id == "2"
 
 
 def test_skland_arknights_roles_from_attendance_keep_names(db) -> None:
@@ -97,6 +98,7 @@ def test_skland_arknights_roles_from_attendance_keep_names(db) -> None:
     assert roles is not None
     assert roles[0].role_name == "白衣#5820"
     assert roles[0].channel_name == "官服"
+    assert roles[0].channel_master_id == "1"
 
 
 def test_skland_arknights_roles_none_without_raws(db) -> None:

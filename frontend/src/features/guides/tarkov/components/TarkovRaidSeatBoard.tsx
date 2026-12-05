@@ -7,7 +7,7 @@ import {
   type TarkovRaidRoomLobbyItem,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
-import { useTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { tarkovRaidRoomHref } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import { logMapLabel } from "@/features/guides/tarkov/model/tarkovGameLogs";
 import { raidRoomIsFull } from "@/features/guides/tarkov/model/tarkovRaidRooms";

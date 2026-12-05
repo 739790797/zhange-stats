@@ -75,7 +75,7 @@ def test_sqlite_sync_migration_preserves_existing_imports(tmp_path, monkeypatch)
         tables = [table for table in Base.metadata.sorted_tables if table.name not in _SYNC_TABLES]
         Base.metadata.create_all(engine, tables=tables)
         command.stamp(cfg, _REVISION)
-        with Session(engine) as db:
+        with Session(engine, autoflush=False) as db:
             user = User(username="player", display_name="Player", password_hash="stub")
             db.add(user)
             db.flush()
