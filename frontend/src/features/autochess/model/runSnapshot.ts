@@ -1,0 +1,243 @@
+import type {
+  AutochessActiveRunOut,
+  AutochessCombatContext,
+  AutochessMatchOut,
+  AutochessSaveStateIn,
+} from "../api/autochessApi";
+import { buildPveOpponentForRound } from "../data/pveWaves";
+import type { CombatSimulationInput } from "../engine/combat";
+import { resolveVersionAnswerUid } from "../engine/powerRating";
+import { mixSeed } from "../engine/rng";
+import {
+  getActiveItemIds,
+  combatContext,
+  getFreeMarketEffectsForRun,
+  normalizeRunState,
+  RUN_STATE_VERSION,
+} from "../engine/runManager";
+import type {
+  CombatContext,
+  OpponentSnapshotPayload,
+  RunState,
+  StatModifier,
+} from "../engine/types";
+
+/** Only combat inputs leave the player's private save. Keep repeated passives and equipment tokens. */
+export function teamSnapshot(run: RunState) {
+  const items = getActiveItemIds(run);
+  const context = combatContext(run);
+  context.versionAnswerUid = resolveVersionAnswerUid({
+    board: run.board,
+    activeItemIds: items,
+    context,
+  });
+  return {
+    board: run.board.map(
+      ({ uid, unitId, star, col, row, equipmentIds, constellation = 0, growthStacks = 0 }) => ({
+        uid,
+        unitId,
+        star,
+        col,
+        row,
+        equipmentIds,
+        constellation,
+        growthStacks,
+      }),
+    ),
+    items,
+    combat_context: context,
+  };
+}
+
+export function readCombatContext(raw?: AutochessCombatContext | null): CombatContext | undefined {
+  if (!raw) return undefined;
+  const values = (mod: AutochessCombatContext["freeMarketMod"]): StatModifier =>
+    Object.fromEntries(Object.entries(mod).filter(([, value]) => typeof value === "number"));
+  return {
+    freeMarketMod: values(raw.freeMarketMod),
+    extraBuffs: (raw.extraBuffs ?? []).map(values),
+    versionAnswerUid: raw.versionAnswerUid ?? null,
+  };
+}
+
+export function offlineLock(run: RunState) {
+  const seed = mixSeed(run.seed, run.round, "offline");
+  return { seed, opponent: buildPveOpponentForRound(run.round, seed) };
+}
+
+export function lockFromResponse(res: AutochessMatchOut): NonNullable<RunState["roundLock"]> {
+  const { seed, round_num: roundNum } = res;
+  if (res.source === "pve") return { seed, opponent: buildPveOpponentForRound(roundNum, seed) };
+  if (!res.board?.length) throw new Error("对手阵容暂不可用");
+  return {
+    seed,
+    opponent: {
+      source: "pvp",
+      roundNum,
+      snapshotId: res.snapshot_id,
+      opponentName: res.opponent_name || "神秘群友",
+      opponentAvatarUrl: res.opponent_avatar_url,
+      powerRating: res.power_rating,
+      board: res.board.map((u) => ({
+        ...u,
+        star: u.star as 1 | 2 | 3,
+        equipmentIds: u.equipmentIds ?? [],
+      })),
+      itemIds: res.items ?? [],
+      combatContext: readCombatContext(res.combat_context),
+    },
+  };
+}
+
+export function battleInput(
+  run: RunState,
+  opponent: OpponentSnapshotPayload,
+  seed: number,
+): CombatSimulationInput {
+  const market = getFreeMarketEffectsForRun(run);
+  const enemy = opponent.combatContext;
+  return {
+    seed,
+    allyBoard: run.board,
+    enemyBoard: opponent.board,
+    allyItemIds: getActiveItemIds(run),
+    enemyItemIds: opponent.itemIds,
+    allyExtraBuffs: run.nextBattleBuffs,
+    enemyExtraBuffs: enemy?.extraBuffs,
+    allyFreeMarketMod: market.modifier,
+    enemyFreeMarketMod: enemy?.freeMarketMod,
+    allyFreeMarketBadges: market.summaryBadges,
+    allyMihoyoVersionAnswerUid: run.mihoyoVersionAnswerUid,
+    enemyMihoyoVersionAnswerUid: enemy?.versionAnswerUid,
+  };
+}
+
+export function nextRevision() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+export function saveBody(
+  run: RunState,
+  base: string | null = null,
+  revision = nextRevision(),
+): AutochessSaveStateIn {
+  return {
+    expected_revision: base,
+    revision,
+    round_reached: run.round,
+    hp_remaining: run.hp,
+    cleared: run.cleared,
+    is_endless: run.isEndless,
+    round_results: run.pendingResults,
+    state: { ...run, pendingResults: [] },
+  };
+}
+
+export const legacyKey = "zhange.autochess.active_run.v1";
+export function backupKey(owner: number) {
+  return `zhange.autochess.active_run.v4:${owner}`;
+}
+
+export function restoreState(value: unknown): RunState | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as RunState;
+  if (
+    raw.version > RUN_STATE_VERSION ||
+    !Number.isInteger(raw.round) ||
+    raw.round < 1 ||
+    !Number.isFinite(raw.hp) ||
+    !Number.isFinite(raw.gold) ||
+    !Array.isArray(raw.board) ||
+    !Array.isArray(raw.bench) ||
+    (raw.phase === "reward" && !raw.pendingReward) ||
+    (raw.roundLock != null &&
+      (!Number.isInteger(raw.roundLock.seed) ||
+        !Array.isArray(raw.roundLock.opponent?.board) ||
+        !Array.isArray(raw.roundLock.opponent?.itemIds))) ||
+    !["active", "cleared_choice", "finished"].includes(raw.status) ||
+    !["prep", "battle", "reward", "endless_choice", "game_over"].includes(raw.phase)
+  )
+    return null;
+  try {
+    const state = normalizeRunState(raw);
+    if (state.phase === "battle" && !state.roundLock) state.phase = "prep";
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+/** Local only. A pending PUT may have committed before its response was lost. */
+export interface SaveProgress {
+  base: string | null;
+  pending?: string;
+  dirty: boolean;
+}
+
+interface BackupRecord {
+  run: RunState;
+  progress?: SaveProgress;
+}
+
+export function readBackupRecord(owner: number, confirmedRunId?: string): BackupRecord | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(backupKey(owner)) ?? "null");
+    if (raw && typeof raw === "object") {
+      const { _sync, ...state } = raw;
+      const run = restoreState(state);
+      if (run && (!confirmedRunId || run.runId === confirmedRunId)) return { run, progress: _sync };
+    }
+    if (!confirmedRunId) return null;
+    const old = restoreState(JSON.parse(localStorage.getItem(legacyKey) ?? "null"));
+    if (old?.runId !== confirmedRunId) return null;
+    localStorage.setItem(backupKey(owner), JSON.stringify(old));
+    localStorage.removeItem(legacyKey);
+    return { run: old };
+  } catch {
+    return null;
+  }
+}
+
+export function readBackup(owner: number, confirmedRunId?: string) {
+  return readBackupRecord(owner, confirmedRunId)?.run ?? null;
+}
+
+export function writeBackup(owner: number, run: RunState | null, progress?: SaveProgress): boolean {
+  try {
+    if (run) localStorage.setItem(backupKey(owner), JSON.stringify({ ...run, _sync: progress }));
+    else localStorage.removeItem(backupKey(owner));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearRunBackup(owner: number, runId: string | null) {
+  if (readBackup(owner)?.runId === runId) writeBackup(owner, null);
+}
+
+/** Never replay an edit over a different run or over a newer commit from another tab. */
+export function resumeRun(
+  active: AutochessActiveRunOut | null | undefined,
+  backup: BackupRecord | null,
+): BackupRecord | null {
+  const local = backup?.run;
+  if (!active) {
+    return local && (!local.runId || local.phase === "game_over") ? backup : null;
+  }
+  const base = active.revision ?? null;
+  const sync = backup?.progress;
+  const remote = restoreState(active.active_state);
+  if (
+    local?.runId === active.run_id &&
+    ((sync?.dirty && (sync.base === base || sync.pending === base)) ||
+      (!sync && !base && (local.phase === "game_over" || !remote)))
+  ) {
+    return { run: local, progress: { base, dirty: true } };
+  }
+  return remote
+    ? { run: { ...remote, runId: active.run_id }, progress: { base, dirty: false } }
+    : null;
+}

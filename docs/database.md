@@ -38,6 +38,8 @@ tarkov_user_key_owns · tarkov_user_collection_owns · tarkov_user_collection_la
 users ── * user_files（用户附件登记；酒馆 `articles/`、头像 `avatars/`）
 users ── * articles ── * article_comments
 users ── * article_authors（酒馆作者白名单）
+users ── * autochess_runs / autochess_snapshots（战鸽自走棋对局存档、排行榜与异步 PVP 镜像池）
+autochess_runs ── * autochess_rounds（每局每回合的固定关卡）
 articles * ── * article_categories / article_tags（链接表 article_category_links / article_tag_links）
 articles ── * article_versions
 ```
@@ -54,6 +56,9 @@ articles ── * article_versions
 | `article_versions` | 只记**已发布**正文快照；草稿保存不写版本。唯一 `(article_id, version_no)`；恢复某一版会写回正文，若当前仍是已发布再追加一条。`article_id` ON DELETE CASCADE，`created_by_user_id` ON DELETE SET NULL |
 | `article_category_links` / `article_tag_links` | 文章与分类/标签多对多 |
 | `article_comments` | 酒馆评论（一层回复 `parent_id`）；`user_id` 可空（游客评用 `guest_name`）；ON DELETE CASCADE 随文章 |
+| `autochess_runs` | 战鸽自走棋单局主表（`sqlite_autoincrement=True`）：`run_id` 唯一幂等键、`user_id` FK `users.id` ON DELETE CASCADE、`status`（`active` / `finished` / `abandoned`）、`round_reached`、`hp_remaining`、`cleared`、`is_endless`、`score`（服务端权威核算）、`final_board_json` / `final_items_json` / `final_context_json`（结算快照供抄作业）、`revision`（可空的 32 位十六进制存档版本，随写入原子更新）、`active_state_json`（进行中自动续玩存档，结算或注销时清空）。索引 `(user_id, status)`、`(status, score, finished_at)` |
+| `autochess_snapshots` | 战鸽自走棋异步 PVP 镜像池（`sqlite_autoincrement=True`）：记录各回合合法备战快照（`run_id`、`user_id` FK `users.id` ON DELETE CASCADE、`round_num`、`power_rating`、`board_json`、`items_json`、`combat_context_json`、`defender_wins`、`defender_losses`）。索引 `(round_num, power_rating)`、`user_id`、`run_id` |
+| `autochess_rounds` | 复合主键 `(run_id, round_num)`，`run_id` 引用 `autochess_runs.run_id`（ON DELETE CASCADE）。`seed` 和 `opponent_json` 固定开战对手（空值表示本地按种子生成 PVE），`published` 记录我方是否已入池，`winner` 记录该回合已计入的守门结果。无自增 ID。 |
 | `members` | 档案、站内头像/昵称、Steam 绑定（含 `steam_persona_name` / `steam_avatar_url`）、QQ 互联（`qq_openid` 等）；`user_id` ON DELETE CASCADE |
 | `play_sessions` | 游戏中会话（热力）；索引含 `(member_id, started_at)` / `(member_id, ended_at)` / `(source, started_at)` / `last_seen_at`（复合最左前缀覆盖 member_id，无单列 member_id）；`member_id` ON DELETE CASCADE |
 | `presence_segments` | 离线/在线/游戏中（日时间轴）；索引含 `(member_id, started_at)` / `(member_id, ended_at)`；`member_id` ON DELETE CASCADE |
@@ -171,3 +176,6 @@ MySQL/MariaDB 每个进程一个连接池：`DB_POOL_SIZE`（默认 15）+ `DB_M
 - **生产支持矩阵**：官方生产数据库仅支持 **MariaDB 11.4+ / 11.8 LTS**（CI 在 `mariadb:11.8` 上执行空库双遍迁移、`alembic check` 与全量卫戍协议迁移用例）；不支持 MySQL 8.0。SQLite 仅作开发/轻部署，经 `create_all + stamp head` 初始化后沿用同一套新迁移。
 - `20261204_0137`：彻底移除已下线的 Minecraft 模块，幂等删除 `minecraft_server_profiles`、`minecraft_perf_samples`、`minecraft_perf_rollups`、`minecraft_presence_segments` 四张表。
 - `20261204_0138`：为 8 个缺少前导索引的外键列补齐索引（加速 `ON DELETE CASCADE / SET NULL`），并移除 13 个已被现有唯一约束最左前缀严格覆盖的冗余二级索引。
+- `20261208_0139`：新增战鸽自走棋表 `autochess_runs` 与 `autochess_snapshots`（含 `sqlite_autoincrement=True`、外键索引与排行榜/匹配复合索引）。
+- `20261214_0140`：新增 `autochess_rounds` 及镜像、终局两列可空战斗上下文，既有存档和排名无需重建或回填。
+- `20261214_0141`：`autochess_runs` 新增可空 `revision`。旧档保持 NULL，首次带版本写入后，保存、开战及结算均校验上次确认版本；与表示镜像入池的 `autochess_rounds.published` 无关。

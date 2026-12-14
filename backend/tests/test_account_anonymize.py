@@ -8,6 +8,7 @@ from app.core.database import Base
 from app.core.security import hash_password, verify_password
 from app.core.timeutil import now_naive
 from app.models.articles import Article, ArticleAuthor
+from app.models.autochess import AutochessRun, AutochessSnapshot
 from app.models.arknights_gacha import (
     ArknightsGachaOfficialPull,
     ArknightsGachaProfile,
@@ -280,3 +281,48 @@ def test_anonymize_defers_avatar_unlink_and_invalidates_skland_on_commit(monkeyp
     db.commit()
     assert unlinked == [mid]
     assert invalidated == [mid]
+
+
+def test_anonymize_abandons_active_autochess_run_and_keeps_finished_history() -> None:
+    db = _session()
+    user = _user(db, "chess_player", email="chess@example.com")
+    active = AutochessRun(
+        run_id="ac_active",
+        user_id=user.id,
+        status="active",
+        round_reached=7,
+        hp_remaining=70,
+        active_state_json={"round": 7},
+    )
+    finished = AutochessRun(
+        run_id="ac_finished",
+        user_id=user.id,
+        status="finished",
+        round_reached=20,
+        hp_remaining=42,
+        cleared=True,
+        score=3210,
+        final_board_json=[{"uid": "u1", "unitId": "dandan", "star": 2, "col": 5, "row": 3, "equipmentIds": []}],
+        final_items_json=["pigeon_fund"],
+    )
+    snap = AutochessSnapshot(
+        run_id="ac_finished",
+        user_id=user.id,
+        round_num=8,
+        power_rating=900,
+        board_json=[],
+        items_json=[],
+    )
+    db.add_all([active, finished, snap])
+    db.commit()
+
+    anonymize_user_account(db, user, actor_id=user.id)
+    db.commit()
+
+    db.refresh(active)
+    db.refresh(finished)
+    assert active.status == "abandoned"
+    assert active.active_state_json is None
+    assert finished.status == "finished"
+    assert finished.score == 3210
+    assert db.query(AutochessSnapshot).filter(AutochessSnapshot.run_id == "ac_finished").count() == 1

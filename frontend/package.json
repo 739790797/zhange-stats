@@ -11,6 +11,7 @@
     "tokens:check": "node design-system/scripts/generate-tokens.mjs --check",
     "lint": "oxlint --deny-warnings",
     "test": "vitest run",
+    "balance:autochess": "node scripts/autochess/balance.mjs",
     "preview": "vite preview",
     "export:openapi": "node scripts/export-openapi.mjs",
     "gen:api": "openapi-typescript ./src/shared/api/generated/openapi.json -o ./src/shared/api/generated/schema.d.ts"

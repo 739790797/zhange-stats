@@ -2847,6 +2847,1008 @@
         "title": "AuthSettingsUpdate",
         "type": "object"
       },
+      "AutochessActiveRunOut": {
+        "properties": {
+          "active_state": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active State"
+          },
+          "cleared": {
+            "title": "Cleared",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "hp_remaining": {
+            "title": "Hp Remaining",
+            "type": "integer"
+          },
+          "is_endless": {
+            "title": "Is Endless",
+            "type": "boolean"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "round_reached": {
+            "title": "Round Reached",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "round_reached",
+          "hp_remaining",
+          "cleared",
+          "is_endless",
+          "score",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AutochessActiveRunOut",
+        "type": "object"
+      },
+      "AutochessActiveRunResponse": {
+        "properties": {
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutochessActiveRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "AutochessActiveRunResponse",
+        "type": "object"
+      },
+      "AutochessBoardUnitIn": {
+        "properties": {
+          "col": {
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Col",
+            "type": "integer"
+          },
+          "constellation": {
+            "default": 0,
+            "maximum": 6.0,
+            "minimum": 0.0,
+            "title": "Constellation",
+            "type": "integer"
+          },
+          "equipmentIds": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12,
+            "title": "Equipmentids",
+            "type": "array"
+          },
+          "growthStacks": {
+            "default": 0,
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Growthstacks",
+            "type": "integer"
+          },
+          "row": {
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Row",
+            "type": "integer"
+          },
+          "star": {
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Star",
+            "type": "integer"
+          },
+          "uid": {
+            "maxLength": 64,
+            "title": "Uid",
+            "type": "string"
+          },
+          "unitId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Unitid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid",
+          "unitId",
+          "star",
+          "col",
+          "row"
+        ],
+        "title": "AutochessBoardUnitIn",
+        "type": "object"
+      },
+      "AutochessCombatContext": {
+        "properties": {
+          "extraBuffs": {
+            "items": {
+              "$ref": "#/components/schemas/AutochessModifier"
+            },
+            "title": "Extrabuffs",
+            "type": "array"
+          },
+          "freeMarketMod": {
+            "$ref": "#/components/schemas/AutochessModifier"
+          },
+          "versionAnswerUid": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionansweruid"
+          }
+        },
+        "required": [
+          "freeMarketMod"
+        ],
+        "title": "AutochessCombatContext",
+        "type": "object"
+      },
+      "AutochessFinishRunIn": {
+        "properties": {
+          "cleared": {
+            "default": false,
+            "title": "Cleared",
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "final_board": {
+            "items": {
+              "$ref": "#/components/schemas/AutochessBoardUnitIn"
+            },
+            "maxItems": 25,
+            "title": "Final Board",
+            "type": "array"
+          },
+          "final_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutochessCombatContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "final_items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Final Items",
+            "type": "array"
+          },
+          "hp_remaining": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Hp Remaining",
+            "type": "integer"
+          },
+          "is_endless": {
+            "default": false,
+            "title": "Is Endless",
+            "type": "boolean"
+          },
+          "last_battle_winner": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ally",
+                  "enemy",
+                  "draw"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Battle Winner"
+          },
+          "last_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Snapshot Id"
+          },
+          "round_reached": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Round Reached",
+            "type": "integer"
+          },
+          "round_results": {
+            "items": {
+              "$ref": "#/components/schemas/AutochessRoundResult"
+            },
+            "maxItems": 200,
+            "title": "Round Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "round_reached",
+          "hp_remaining"
+        ],
+        "title": "AutochessFinishRunIn",
+        "type": "object"
+      },
+      "AutochessLeaderboardEntryOut": {
+        "properties": {
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "cleared": {
+            "title": "Cleared",
+            "type": "boolean"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "hp_remaining": {
+            "title": "Hp Remaining",
+            "type": "integer"
+          },
+          "is_endless": {
+            "title": "Is Endless",
+            "type": "boolean"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "round_reached": {
+            "title": "Round Reached",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "integer"
+          },
+          "unit_count": {
+            "title": "Unit Count",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "run_id",
+          "user_id",
+          "display_name",
+          "score",
+          "round_reached",
+          "hp_remaining",
+          "cleared",
+          "is_endless",
+          "unit_count"
+        ],
+        "title": "AutochessLeaderboardEntryOut",
+        "type": "object"
+      },
+      "AutochessLeaderboardOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AutochessLeaderboardEntryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "AutochessLeaderboardOut",
+        "type": "object"
+      },
+      "AutochessMatchIn": {
+        "properties": {
+          "action": {
+            "default": "start",
+            "enum": [
+              "lock",
+              "start"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "battle_save": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutochessSaveStateIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "board": {
+            "items": {
+              "$ref": "#/components/schemas/AutochessBoardUnitIn"
+            },
+            "maxItems": 25,
+            "title": "Board",
+            "type": "array"
+          },
+          "combat_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutochessCombatContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "last_battle_winner": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ally",
+                  "enemy",
+                  "draw"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Battle Winner"
+          },
+          "last_snapshot_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Snapshot Id"
+          },
+          "power_rating": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Power Rating",
+            "type": "integer"
+          },
+          "round_num": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Round Num",
+            "type": "integer"
+          },
+          "run_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "round_num",
+          "power_rating"
+        ],
+        "title": "AutochessMatchIn",
+        "type": "object"
+      },
+      "AutochessMatchOut": {
+        "properties": {
+          "board": {
+            "items": {
+              "$ref": "#/components/schemas/AutochessBoardUnitIn"
+            },
+            "title": "Board",
+            "type": "array"
+          },
+          "combat_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutochessCombatContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "opponent_avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opponent Avatar Url"
+          },
+          "opponent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opponent Name"
+          },
+          "power_rating": {
+            "title": "Power Rating",
+            "type": "integer"
+          },
+          "round_num": {
+            "title": "Round Num",
+            "type": "integer"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
+          },
+          "source": {
+            "enum": [
+              "pvp",
+              "pve"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "seed",
+          "round_num",
+          "power_rating"
+        ],
+        "title": "AutochessMatchOut",
+        "type": "object"
+      },
+      "AutochessModifier": {
+        "description": "战斗加成白名单；不接收股票、账户或自定义棋子数据。",
+        "properties": {
+          "ad": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ad"
+          },
+          "ap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ap"
+          },
+          "armor": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Armor"
+          },
+          "armorPenPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Armorpenpct"
+          },
+          "attackSpeedPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attackspeedpct"
+          },
+          "damageDealtPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Damagedealtpct"
+          },
+          "magicPenPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Magicpenpct"
+          },
+          "maxHp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxhp"
+          },
+          "mr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mr"
+          }
+        },
+        "title": "AutochessModifier",
+        "type": "object"
+      },
+      "AutochessRoundResult": {
+        "properties": {
+          "round_num": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Round Num",
+            "type": "integer"
+          },
+          "winner": {
+            "enum": [
+              "ally",
+              "enemy",
+              "draw"
+            ],
+            "title": "Winner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "round_num",
+          "winner"
+        ],
+        "title": "AutochessRoundResult",
+        "type": "object"
+      },
+      "AutochessRunDetailOut": {
+        "properties": {
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "cleared": {
+            "title": "Cleared",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "final_board": {
+            "items": {
+              "$ref": "#/components/schemas/AutochessBoardUnitIn"
+            },
+            "title": "Final Board",
+            "type": "array"
+          },
+          "final_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutochessCombatContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "final_items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Final Items",
+            "type": "array"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "hp_remaining": {
+            "title": "Hp Remaining",
+            "type": "integer"
+          },
+          "is_endless": {
+            "title": "Is Endless",
+            "type": "boolean"
+          },
+          "round_reached": {
+            "title": "Round Reached",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "user_id",
+          "display_name",
+          "status",
+          "score",
+          "round_reached",
+          "hp_remaining",
+          "cleared",
+          "is_endless",
+          "created_at"
+        ],
+        "title": "AutochessRunDetailOut",
+        "type": "object"
+      },
+      "AutochessRunSummaryOut": {
+        "properties": {
+          "cleared": {
+            "title": "Cleared",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "hp_remaining": {
+            "title": "Hp Remaining",
+            "type": "integer"
+          },
+          "is_endless": {
+            "title": "Is Endless",
+            "type": "boolean"
+          },
+          "round_reached": {
+            "title": "Round Reached",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "round_reached",
+          "hp_remaining",
+          "cleared",
+          "is_endless",
+          "score",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AutochessRunSummaryOut",
+        "type": "object"
+      },
+      "AutochessSaveStateIn": {
+        "properties": {
+          "cleared": {
+            "default": false,
+            "title": "Cleared",
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "hp_remaining": {
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Hp Remaining",
+            "type": "integer"
+          },
+          "is_endless": {
+            "default": false,
+            "title": "Is Endless",
+            "type": "boolean"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "round_reached": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Round Reached",
+            "type": "integer"
+          },
+          "round_results": {
+            "items": {
+              "$ref": "#/components/schemas/AutochessRoundResult"
+            },
+            "maxItems": 200,
+            "title": "Round Results",
+            "type": "array"
+          },
+          "state": {
+            "additionalProperties": true,
+            "title": "State",
+            "type": "object"
+          }
+        },
+        "required": [
+          "round_reached",
+          "hp_remaining",
+          "state"
+        ],
+        "title": "AutochessSaveStateIn",
+        "type": "object"
+      },
+      "AutochessStartRunIn": {
+        "properties": {
+          "abandon_previous": {
+            "default": true,
+            "title": "Abandon Previous",
+            "type": "boolean"
+          },
+          "initial_state": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Initial State"
+          },
+          "resume_if_active": {
+            "default": false,
+            "title": "Resume If Active",
+            "type": "boolean"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "title": "AutochessStartRunIn",
+        "type": "object"
+      },
       "BindEmailRequest": {
         "properties": {
           "code": {
@@ -29271,6 +30273,335 @@
         "summary": "Verify Email",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/autochess/leaderboard": {
+      "get": {
+        "operationId": "get_leaderboard_api_autochess_leaderboard_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutochessLeaderboardOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Leaderboard",
+        "tags": [
+          "autochess"
+        ]
+      }
+    },
+    "/api/autochess/match": {
+      "post": {
+        "operationId": "match_opponent_api_autochess_match_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutochessMatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutochessMatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Match Opponent",
+        "tags": [
+          "autochess"
+        ]
+      }
+    },
+    "/api/autochess/runs": {
+      "post": {
+        "operationId": "start_run_api_autochess_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutochessStartRunIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutochessActiveRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Run",
+        "tags": [
+          "autochess"
+        ]
+      }
+    },
+    "/api/autochess/runs/active": {
+      "get": {
+        "operationId": "get_active_run_api_autochess_runs_active_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutochessActiveRunResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Active Run",
+        "tags": [
+          "autochess"
+        ]
+      }
+    },
+    "/api/autochess/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_detail_api_autochess_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutochessRunDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Run Detail",
+        "tags": [
+          "autochess"
+        ]
+      }
+    },
+    "/api/autochess/runs/{run_id}/finish": {
+      "post": {
+        "operationId": "finish_run_api_autochess_runs__run_id__finish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutochessFinishRunIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutochessRunSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Finish Run",
+        "tags": [
+          "autochess"
+        ]
+      }
+    },
+    "/api/autochess/runs/{run_id}/state": {
+      "put": {
+        "operationId": "save_run_state_api_autochess_runs__run_id__state_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutochessSaveStateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutochessRunSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Run State",
+        "tags": [
+          "autochess"
         ]
       }
     },

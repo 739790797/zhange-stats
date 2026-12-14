@@ -15,6 +15,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from app.api import (
     articles,
     auth,
+    autochess,
     exilium,
     guides,
     jobs,
@@ -75,6 +76,7 @@ from app.models import tarkov as _tarkov  # noqa: F401
 from app.models import taygedo as _taygedo  # noqa: F401
 from app.models import user as _user  # noqa: F401
 from app.models import articles as _articles  # noqa: F401
+from app.models import autochess as _autochess  # noqa: F401
 from app.models import user_files as _user_files  # noqa: F401
 from app.models import rum as _rum  # noqa: F401
 
@@ -364,6 +366,7 @@ api.include_router(exilium.router)
 api.include_router(kujiequ.router)
 api.include_router(mihoyo.router)
 api.include_router(guides.router)
+api.include_router(autochess.router)
 api.include_router(articles.router)
 api.include_router(client_errors_api.router)
 api.include_router(rum_api.router)

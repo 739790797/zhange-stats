@@ -86,6 +86,7 @@ from app.models.articles import (
     ArticleTag,
     ArticleVersion,
 )
+from app.models.autochess import AutochessRound, AutochessRun, AutochessSnapshot
 from app.models.rum import RumSample
 from app.models.user import User
 from app.models.user_files import UserFile
@@ -181,6 +182,9 @@ __all__ = [
     "ArticleTag",
     "ArticleComment",
     "ArticleVersion",
+    "AutochessRound",
+    "AutochessRun",
+    "AutochessSnapshot",
     "UserFile",
     "RumSample",
 ]

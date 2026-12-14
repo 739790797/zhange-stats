@@ -32,6 +32,7 @@ KEEP_DAYS = 14
 # 与侧栏业务对齐：游戏 / 平台 / 社区 / 我的 / 管理
 RUM_BIZ_LABELS: dict[str, str] = {
     "tarkov": "逃离塔科夫",
+    "autochess": "战鸽自走棋",
     "steam": "Steam",
     "skland": "森空岛",
     "taygedo": "塔吉多",
@@ -47,6 +48,7 @@ RUM_BIZ_LABELS: dict[str, str] = {
 
 _API_BIZ_PREFIXES: tuple[tuple[str, str], ...] = (
     ("guides/tarkov", "tarkov"),
+    ("autochess", "autochess"),
     ("profile/steam", "steam"),
     ("profile/daily-tasks", "daily"),
     ("profile/daily-task-logs", "daily"),

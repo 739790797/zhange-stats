@@ -20,6 +20,7 @@ frontend/src/
 │   ├── admin/                   # 管理页面、系统设置与运维
 │   ├── daily/                   # 签到聚合与每日任务
 │   ├── articles/                 # 酒馆文章与编辑
+│   ├── autochess/               # 战鸽自走棋
 │   ├── legal/                   # 服务条款与隐私政策
 │   ├── site/                    # 站点公开设置与备案信息
 │   ├── platforms/

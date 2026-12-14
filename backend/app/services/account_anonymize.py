@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.security import bump_token_version, hash_password
 from app.core.timeutil import now_naive
 from app.models.articles import Article, ArticleAuthor
+from app.models.autochess import AutochessRun
 from app.models.arknights_gacha import (
     ArknightsGachaOfficialPull,
     ArknightsGachaProfile,
@@ -164,6 +165,15 @@ def anonymize_user_account(
     )
     db.query(TarkovRaidRoom).filter(TarkovRaidRoom.host_user_id == user.id).update(
         {TarkovRaidRoom.host_display_name: ANONYMIZED_DISPLAY_NAME},
+        synchronize_session=False,
+    )
+    # 战鸽自走棋：清理未完成的个人续玩存档并标记放弃；已结算排行榜记录与镜像池行靠 users.id 保留，随账号展示为「已注销用户」
+    db.query(AutochessRun).filter(AutochessRun.user_id == user.id, AutochessRun.status == "active").update(
+        {
+            AutochessRun.status: "abandoned",
+            AutochessRun.active_state_json: None,
+            AutochessRun.updated_at: now_naive(),
+        },
         synchronize_session=False,
     )
     target_user_id = user.id

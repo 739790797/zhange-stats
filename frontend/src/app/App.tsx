@@ -31,6 +31,7 @@ import {
   TAVERN_WRITE_PATH,
   tavernEditPath,
 } from "@/features/articles/model/tavernNav";
+import { AUTOCHESS_FEATURE_ID, AUTOCHESS_PATH } from "@/features/autochess/model/autochessNav";
 import { antdThemeWithMotion } from "@/app/theme/antdApp";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import {
@@ -154,6 +155,7 @@ const TavernArticlePage = lazyWithReload(
 );
 const TavernAdminPage = lazyWithReload(() => import("@/features/articles/pages/TavernAdminPage"));
 const TavernEditPage = lazyWithReload(() => import("@/features/articles/pages/TavernEditPage"));
+const AutochessPage = lazyWithReload(() => import("@/features/autochess/pages/AutochessPage"));
 
 function AdminPage({ children }: { children: ReactNode }) {
   return <AdminRoute>{children}</AdminRoute>;
@@ -521,6 +523,14 @@ export default function App() {
                   />
                   <Route path="/members" element={<HomeRedirect />} />
                   <Route path="/daily" element={<MyDailyPage />} />
+                  <Route
+                    path={AUTOCHESS_PATH}
+                    element={
+                      <PlatformRoute featureId={AUTOCHESS_FEATURE_ID}>
+                        <AutochessPage />
+                      </PlatformRoute>
+                    }
+                  />
                   <Route path="/profile" element={<ProfileSettingsPage />} />
                   <Route
                     path="/members/:id/profile"

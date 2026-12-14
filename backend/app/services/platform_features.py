@@ -296,6 +296,11 @@ FEATURE_TREE: list[dict[str, Any]] = [
                     },
                 ],
             },
+            {
+                "id": "guides.autochess",
+                "name": "战鸽自走棋",
+                "kind": "game",
+            },
         ],
     },
 ]
@@ -343,6 +348,7 @@ PLATFORM_SHORT_NAMES: dict[str, str] = {
     "zhange": "战鸽数据",
     "tavern": "战鸽酒馆",
     "guides": "游戏",
+    "autochess": "战鸽自走棋",
     "endfield_repo": "终末地外部仓库",
     "arknights_repo": "明日方舟外部仓库",
     "tarkov_overlay_repo": "塔科夫 overlay 仓库",

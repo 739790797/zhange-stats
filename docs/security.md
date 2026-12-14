@@ -57,6 +57,16 @@
 - 本地无 SMTP 时需设 `ALLOW_EMAIL_CODE_LOG=true` 才能用日志收验证码；`APP_ENV=production` 时启动会硬拒绝该开关，在「运行环境」切到生产时也会先被拦下
 - 勿提交 `config/`、`data/`、`var/`、`uploads/`。站点设置权威源是安装根 `config/*.json`（目录 700 / 文件 600）。模板在 `scripts/config.example/`；`install` / `run` / `restart` / `update` 与启动按文件 `_version` 补缺失键，不覆盖已有值（含密钥），也不会用模板新建 `database.json`。存量根 `.env` 只作一次性迁入，迁完可删。绑定凭证继续 Fernet 加密入库。`SECRET_KEY` 仍自动写 `data/runtime/.secret_key`
 
+## 战鸽自走棋
+
+登录专属页 `/autochess`（前端挂在 `PrivateRoute` + `PlatformRoute featureId="guides.autochess"` 下；总开关默认开启，可在管理端「任务配置」关闭）。
+
+- **访问控制**：`/api/autochess/*` 全部路由强制依赖 `Depends(get_current_user)` 与 `Depends(require_feature("guides.autochess"))`，复用站内 Cookie + CSRF / Bearer 会话；未登录一律 401，关闭总开关一律 403。
+- **权威计分**：`POST /api/autochess/runs/{run_id}/finish` 由服务端按回合上限、血量上限与通关条件（`round_reached >= 20` 才计通关分）权威核算最终积分落库并幂等返回，不信任客户端上报总分。站内采用朋友互信，接受客户端上报的回合、血量、战果与构筑，不在服务端复算战斗。
+- **存档与镜像**：个人续玩档和开战检查点只对本人提供；浏览器备份按用户 ID 隔离，无归属旧档仅在本人进行中的 `run_id` 匹配时迁移。带版本的对局在行锁内检查写入基线；版本只用于防止并发覆盖，不能代替账号归属检查。镜像与排行榜只投影棋子、装备、道具和有效战斗加成，不包含持仓明细、现金或完整存档。人物美术使用本地原创像素资源，不使用玩家头像作棋子；站内玩家名片仍沿用原有资料。
+- **限流**（`platform_limiter`；生产靠 `REDIS_URL`，窗口 10 分钟）：开局 / 结算各 40/IP、30/账号；异步匹配 180/IP、120/账号；备战存档 300/IP、240/账号。
+- **账号注销**：注销时放弃该账号进行中的 `autochess_runs` 并清空 `active_state_json`；已结算排行榜记录与镜像池行通过 `users.id` 保留，展示为「已注销用户」。
+
 ## 战鸽酒馆
 
 公开页 `/tavern`、`/tavern/:slug`（未登录可看列表、正文、评论；页面走工作台 `AppLayout` 侧栏/顶栏）。写文章须酒馆作者或管理员；发表评论须登录。

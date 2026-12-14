@@ -52,13 +52,13 @@ export function featureIconName(featureId: string): PlatformIconName | null {
   return FEATURE_ICON_BY_ID[root] ?? null;
 }
 
-/** 任务配置树：战鸽数据用本站标，其余走平台/游戏图 */
+/** 任务配置树：战鸽数据与战鸽自走棋用本站标，其余走平台/游戏图 */
 export function featureTreeIcon(
   featureId: string,
   kind: string,
 ): "brand" | PlatformIconName | null {
   if (kind !== "platform" && kind !== "game") return null;
-  if (featureId === "zhange") return "brand";
+  if (featureId === "zhange" || featureId === "guides.autochess") return "brand";
   return featureIconName(featureId);
 }
 

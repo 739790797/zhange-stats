@@ -703,6 +703,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/autochess/leaderboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Leaderboard */
+        get: operations["get_leaderboard_api_autochess_leaderboard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/autochess/match": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Match Opponent */
+        post: operations["match_opponent_api_autochess_match_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/autochess/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Run */
+        post: operations["start_run_api_autochess_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/autochess/runs/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Active Run */
+        get: operations["get_active_run_api_autochess_runs_active_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/autochess/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Detail */
+        get: operations["get_run_detail_api_autochess_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/autochess/runs/{run_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish Run */
+        post: operations["finish_run_api_autochess_runs__run_id__finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/autochess/runs/{run_id}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Run State */
+        put: operations["save_run_state_api_autochess_runs__run_id__state_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/client-errors": {
         parameters: {
             query?: never;
@@ -6003,6 +6122,334 @@ export interface components {
             min_password_length?: number | null;
             /** Reject Weak Admin Password */
             reject_weak_admin_password?: boolean | null;
+        };
+        /** AutochessActiveRunOut */
+        AutochessActiveRunOut: {
+            /** Active State */
+            active_state?: {
+                [key: string]: unknown;
+            } | null;
+            /** Cleared */
+            cleared: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Hp Remaining */
+            hp_remaining: number;
+            /** Is Endless */
+            is_endless: boolean;
+            /** Revision */
+            revision?: string | null;
+            /** Round Reached */
+            round_reached: number;
+            /** Run Id */
+            run_id: string;
+            /** Score */
+            score: number;
+            /** Status */
+            status: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** AutochessActiveRunResponse */
+        AutochessActiveRunResponse: {
+            run?: components["schemas"]["AutochessActiveRunOut"] | null;
+        };
+        /** AutochessBoardUnitIn */
+        AutochessBoardUnitIn: {
+            /** Col */
+            col: number;
+            /**
+             * Constellation
+             * @default 0
+             */
+            constellation: number;
+            /** Equipmentids */
+            equipmentIds?: string[];
+            /**
+             * Growthstacks
+             * @default 0
+             */
+            growthStacks: number;
+            /** Row */
+            row: number;
+            /** Star */
+            star: number;
+            /** Uid */
+            uid: string;
+            /** Unitid */
+            unitId: string;
+        };
+        /** AutochessCombatContext */
+        AutochessCombatContext: {
+            /** Extrabuffs */
+            extraBuffs?: components["schemas"]["AutochessModifier"][];
+            freeMarketMod: components["schemas"]["AutochessModifier"];
+            /** Versionansweruid */
+            versionAnswerUid?: string | null;
+        };
+        /** AutochessFinishRunIn */
+        AutochessFinishRunIn: {
+            /**
+             * Cleared
+             * @default false
+             */
+            cleared: boolean;
+            /** Expected Revision */
+            expected_revision?: string | null;
+            /** Final Board */
+            final_board?: components["schemas"]["AutochessBoardUnitIn"][];
+            final_context?: components["schemas"]["AutochessCombatContext"] | null;
+            /** Final Items */
+            final_items?: string[];
+            /** Hp Remaining */
+            hp_remaining: number;
+            /**
+             * Is Endless
+             * @default false
+             */
+            is_endless: boolean;
+            /** Last Battle Winner */
+            last_battle_winner?: ("ally" | "enemy" | "draw") | null;
+            /** Last Snapshot Id */
+            last_snapshot_id?: number | null;
+            /** Round Reached */
+            round_reached: number;
+            /** Round Results */
+            round_results?: components["schemas"]["AutochessRoundResult"][];
+        };
+        /** AutochessLeaderboardEntryOut */
+        AutochessLeaderboardEntryOut: {
+            /** Avatar Url */
+            avatar_url?: string | null;
+            /** Cleared */
+            cleared: boolean;
+            /** Display Name */
+            display_name: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Hp Remaining */
+            hp_remaining: number;
+            /** Is Endless */
+            is_endless: boolean;
+            /** Rank */
+            rank: number;
+            /** Round Reached */
+            round_reached: number;
+            /** Run Id */
+            run_id: string;
+            /** Score */
+            score: number;
+            /** Unit Count */
+            unit_count: number;
+            /** User Id */
+            user_id: number;
+        };
+        /** AutochessLeaderboardOut */
+        AutochessLeaderboardOut: {
+            /** Items */
+            items?: components["schemas"]["AutochessLeaderboardEntryOut"][];
+        };
+        /** AutochessMatchIn */
+        AutochessMatchIn: {
+            /**
+             * Action
+             * @default start
+             * @enum {string}
+             */
+            action: "lock" | "start";
+            battle_save?: components["schemas"]["AutochessSaveStateIn"] | null;
+            /** Board */
+            board?: components["schemas"]["AutochessBoardUnitIn"][];
+            combat_context?: components["schemas"]["AutochessCombatContext"] | null;
+            /** Items */
+            items?: string[];
+            /** Last Battle Winner */
+            last_battle_winner?: ("ally" | "enemy" | "draw") | null;
+            /** Last Snapshot Id */
+            last_snapshot_id?: number | null;
+            /** Power Rating */
+            power_rating: number;
+            /** Round Num */
+            round_num: number;
+            /** Run Id */
+            run_id: string;
+        };
+        /** AutochessMatchOut */
+        AutochessMatchOut: {
+            /** Board */
+            board?: components["schemas"]["AutochessBoardUnitIn"][];
+            combat_context?: components["schemas"]["AutochessCombatContext"] | null;
+            /** Items */
+            items?: string[];
+            /** Opponent Avatar Url */
+            opponent_avatar_url?: string | null;
+            /** Opponent Name */
+            opponent_name?: string | null;
+            /** Power Rating */
+            power_rating: number;
+            /** Round Num */
+            round_num: number;
+            /** Seed */
+            seed: number;
+            /** Snapshot Id */
+            snapshot_id?: number | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "pvp" | "pve";
+        };
+        /**
+         * AutochessModifier
+         * @description 战斗加成白名单；不接收股票、账户或自定义棋子数据。
+         */
+        AutochessModifier: {
+            /** Ad */
+            ad?: number | null;
+            /** Ap */
+            ap?: number | null;
+            /** Armor */
+            armor?: number | null;
+            /** Armorpenpct */
+            armorPenPct?: number | null;
+            /** Attackspeedpct */
+            attackSpeedPct?: number | null;
+            /** Damagedealtpct */
+            damageDealtPct?: number | null;
+            /** Magicpenpct */
+            magicPenPct?: number | null;
+            /** Maxhp */
+            maxHp?: number | null;
+            /** Mr */
+            mr?: number | null;
+        };
+        /** AutochessRoundResult */
+        AutochessRoundResult: {
+            /** Round Num */
+            round_num: number;
+            /**
+             * Winner
+             * @enum {string}
+             */
+            winner: "ally" | "enemy" | "draw";
+        };
+        /** AutochessRunDetailOut */
+        AutochessRunDetailOut: {
+            /** Avatar Url */
+            avatar_url?: string | null;
+            /** Cleared */
+            cleared: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Display Name */
+            display_name: string;
+            /** Final Board */
+            final_board?: components["schemas"]["AutochessBoardUnitIn"][];
+            final_context?: components["schemas"]["AutochessCombatContext"] | null;
+            /** Final Items */
+            final_items?: string[];
+            /** Finished At */
+            finished_at?: string | null;
+            /** Hp Remaining */
+            hp_remaining: number;
+            /** Is Endless */
+            is_endless: boolean;
+            /** Round Reached */
+            round_reached: number;
+            /** Run Id */
+            run_id: string;
+            /** Score */
+            score: number;
+            /** Status */
+            status: string;
+            /** User Id */
+            user_id: number;
+        };
+        /** AutochessRunSummaryOut */
+        AutochessRunSummaryOut: {
+            /** Cleared */
+            cleared: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Hp Remaining */
+            hp_remaining: number;
+            /** Is Endless */
+            is_endless: boolean;
+            /** Round Reached */
+            round_reached: number;
+            /** Run Id */
+            run_id: string;
+            /** Score */
+            score: number;
+            /** Status */
+            status: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** AutochessSaveStateIn */
+        AutochessSaveStateIn: {
+            /**
+             * Cleared
+             * @default false
+             */
+            cleared: boolean;
+            /** Expected Revision */
+            expected_revision?: string | null;
+            /** Hp Remaining */
+            hp_remaining: number;
+            /**
+             * Is Endless
+             * @default false
+             */
+            is_endless: boolean;
+            /** Revision */
+            revision?: string | null;
+            /** Round Reached */
+            round_reached: number;
+            /** Round Results */
+            round_results?: components["schemas"]["AutochessRoundResult"][];
+            /** State */
+            state: {
+                [key: string]: unknown;
+            };
+        };
+        /** AutochessStartRunIn */
+        AutochessStartRunIn: {
+            /**
+             * Abandon Previous
+             * @default true
+             */
+            abandon_previous: boolean;
+            /** Initial State */
+            initial_state?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Resume If Active
+             * @default false
+             */
+            resume_if_active: boolean;
+            /** Run Id */
+            run_id?: string | null;
         };
         /** BindEmailRequest */
         BindEmailRequest: {
@@ -17836,6 +18283,224 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_leaderboard_api_autochess_leaderboard_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutochessLeaderboardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    match_opponent_api_autochess_match_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutochessMatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutochessMatchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_run_api_autochess_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutochessStartRunIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutochessActiveRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_active_run_api_autochess_runs_active_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutochessActiveRunResponse"];
+                };
+            };
+        };
+    };
+    get_run_detail_api_autochess_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutochessRunDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_run_api_autochess_runs__run_id__finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutochessFinishRunIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutochessRunSummaryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_run_state_api_autochess_runs__run_id__state_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutochessSaveStateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutochessRunSummaryOut"];
                 };
             };
             /** @description Validation Error */

@@ -1,4 +1,6 @@
+import { BridgeNavigation } from "@/features/autochess/model/bridgeNavigation";
 import {
+  AppstoreOutlined,
   AuditOutlined,
   CalendarOutlined,
   CloudServerOutlined,
@@ -76,6 +78,12 @@ import {
   TAVERN_FEATURE_ID,
   TAVERN_PATH,
 } from "@/features/articles/model/tavernNav";
+import {
+  AUTOCHESS_FEATURE_ID,
+  AUTOCHESS_PATH,
+  AUTOCHESS_TITLE,
+  isAutochessPath,
+} from "@/features/autochess/model/autochessNav";
 import { useAuthStore } from "@/features/auth/model/authStore";
 
 const { Header, Sider, Content } = Layout;
@@ -93,6 +101,7 @@ const leafKeys = [
   "/exilium",
   "/daily",
   "/profile",
+  AUTOCHESS_PATH,
   TAVERN_PATH,
   TAVERN_ADMIN_PATH,
 ];
@@ -265,6 +274,7 @@ export function AppLayout() {
     }
     if (location.pathname.startsWith("/profile")) return "/profile";
     if (location.pathname.startsWith("/daily")) return "/daily";
+    if (isAutochessPath(location.pathname)) return AUTOCHESS_PATH;
     if (location.pathname.startsWith("/guides/")) {
       const hit = GUIDE_LEAF_KEYS.filter(
         (key) => location.pathname === key || location.pathname.startsWith(`${key}/`),
@@ -367,6 +377,22 @@ export function AppLayout() {
     return GUIDE_NAV.map(mapNode).filter((x): x is NonNullable<typeof x> => x != null);
   }, [features, loggedIn]);
 
+  const gameItems = useMemo<NonNullable<MenuProps["items"]>>(
+    () => [
+      ...guideItems,
+      ...(loggedIn && isFeatureOn(features, AUTOCHESS_FEATURE_ID)
+        ? [
+            {
+              key: AUTOCHESS_PATH,
+              icon: <AppstoreOutlined />,
+              label: <Link to={AUTOCHESS_PATH}>{AUTOCHESS_TITLE}</Link>,
+            },
+          ]
+        : []),
+    ],
+    [features, guideItems, loggedIn],
+  );
+
   const communityItems = [
     ...(!loggedIn || isFeatureOn(features, TAVERN_FEATURE_ID)
       ? [
@@ -411,7 +437,7 @@ export function AppLayout() {
     ...(platformItems.length
       ? [{ type: "group" as const, label: "平台", children: platformItems }]
       : []),
-    ...(guideItems.length ? [{ type: "group" as const, label: "游戏", children: guideItems }] : []),
+    ...(gameItems.length ? [{ type: "group" as const, label: "游戏", children: gameItems }] : []),
     ...(isAdmin
       ? [
           {
@@ -437,6 +463,14 @@ export function AppLayout() {
     featuresQuery.isSuccess &&
     selected === platformFeatureMenuKey("/skland", "arknights") &&
     isFeatureOn(features, "skland.arknights");
+  // An overlay drawer must not change the user's persisted site navigation preference.
+  const isBridge =
+    loggedIn &&
+    featuresQuery.isSuccess &&
+    isAutochessPath(location.pathname) &&
+    isFeatureOn(features, AUTOCHESS_FEATURE_ID);
+  const overlayMenu = isMobile || isBridge;
+  const canvasLayout = isFullBleedGuide || isBridge;
   const contentShell = isArknightsPage ? "flush" : adminContentShell(location.pathname);
   const homeHref = TAVERN_PATH;
   const pageGutter = contentShell === "flush" ? 0 : isMobile ? 12 : 24;
@@ -488,7 +522,7 @@ export function AppLayout() {
             </Typography.Text>
           </Link>
           {versionEl}
-          {isMobile ? null : (
+          {overlayMenu ? null : (
             <Tooltip title="收起侧栏">
               <Button
                 type="text"
@@ -622,13 +656,14 @@ export function AppLayout() {
           跳到正文
         </a>
       )}
-      {isMobile ? (
+      {overlayMenu ? (
         <Drawer
           placement="left"
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
-          width={220}
-          closable={false}
+          width={isBridge ? 250 : 220}
+          title={isBridge ? "主站导航" : undefined}
+          closable={isBridge}
           styles={{
             body: { padding: 0, background: BRAND_NAVY, height: "100%" },
           }}
@@ -660,7 +695,7 @@ export function AppLayout() {
           background: isTarkovGuide ? TARKOV_DARK_BG : undefined,
         }}
       >
-        {isMobile ? (
+        {isMobile && !isBridge ? (
           <Header
             style={{
               background: BRAND_NAVY,
@@ -702,13 +737,13 @@ export function AppLayout() {
           role={isFullBleedGuide ? undefined : "main"}
           tabIndex={isFullBleedGuide ? undefined : -1}
           className={[
-            isFullBleedGuide ? "app-main-canvas" : "app-main-scroll",
-            !isMobile && siderCollapsed ? "app-main--sider-collapsed" : "",
+            canvasLayout ? "app-main-canvas" : "app-main-scroll",
+            !overlayMenu && siderCollapsed ? "app-main--sider-collapsed" : "",
           ]
             .filter(Boolean)
             .join(" ")}
           style={
-            isFullBleedGuide
+            canvasLayout
               ? { flex: 1, minHeight: 0, margin: 0, overflow: "hidden" }
               : {
                   flex: 1,
@@ -721,10 +756,18 @@ export function AppLayout() {
                 }
           }
         >
-          {isFullBleedGuide ? (
+          {canvasLayout ? (
             <Suspense fallback={<RouteFallback />}>
               <RouteErrorBoundary resetKey={location.pathname}>
-                <Outlet />
+                {isBridge ? (
+                  <BridgeNavigation.Provider
+                    value={{ openSiteMenu: () => setDrawerOpen(true), homeHref }}
+                  >
+                    <Outlet />
+                  </BridgeNavigation.Provider>
+                ) : (
+                  <Outlet />
+                )}
               </RouteErrorBoundary>
             </Suspense>
           ) : (
@@ -762,10 +805,10 @@ export function AppLayout() {
               </Suspense>
             </div>
           )}
-          {isFullBleedGuide ? null : <IcpBeianFooter />}
+          {canvasLayout ? null : <IcpBeianFooter />}
         </Content>
       </Layout>
-      {isMobile || !siderCollapsed ? null : (
+      {overlayMenu || !siderCollapsed ? null : (
         <div className="app-sider-edge-slot">
           <Tooltip title="展开侧栏" placement="right">
             <Button

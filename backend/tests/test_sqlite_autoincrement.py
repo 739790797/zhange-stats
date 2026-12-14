@@ -14,6 +14,7 @@ from app.core.migrate import _BACKEND_ROOT
 from app.core.timeutil import now_naive
 from app.models.arknights_stronghold import StrongholdRole
 from app.models.articles import Article
+from app.models.autochess import AutochessRun, AutochessSnapshot
 from app.models.member import Member
 from app.models.user import User
 
@@ -26,6 +27,10 @@ _FACTORIES = {
     "articles": lambda n: Article(slug=f"a{n}", title=f"A{n}"),
     "arknights_stronghold_roles": lambda n: StrongholdRole(
         member_id=1, channel_id="1", uid=str(n), role_name=f"r{n}", synced_at=now_naive()
+    ),
+    "autochess_runs": lambda n: AutochessRun(run_id=f"run_{n}", user_id=1, status="active"),
+    "autochess_snapshots": lambda n: AutochessSnapshot(
+        run_id=f"run_{n}", user_id=1, round_num=1, power_rating=100, board_json=[], items_json=[]
     ),
 }
 
@@ -54,6 +59,9 @@ def test_deleted_highest_id_is_not_handed_out_again(tmp_path: Path, table: str) 
         with Session(engine, autoflush=False) as db:
             if table == "arknights_stronghold_roles":
                 db.add(Member(id=1, nickname="owner"))
+                db.flush()
+            elif table in {"autochess_runs", "autochess_snapshots"}:
+                db.add(User(id=1, username="owner", display_name="Owner", password_hash="x"))
                 db.flush()
             kept, deleted = make(1), make(2)
             db.add_all([kept, deleted])

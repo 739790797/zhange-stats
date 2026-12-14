@@ -118,3 +118,16 @@ def test_arknights_repo_feature_controls_merged_task_and_drops_old_flag() -> Non
     assert pf.is_feature_enabled_from_flags(flags, "skland.arknights.repo_sync") is False
     assert pf.is_feature_enabled_from_flags(flags, "skland.arknights.assets_repo_sync") is True
     assert read_json("jobs")["features"] == {"skland.arknights.repo_sync": False}
+
+
+def test_guides_autochess_feature_enabled_by_default_and_cascades() -> None:
+    flags = pf.default_features()
+    assert flags["guides.autochess"] is True
+    assert pf.is_feature_enabled_from_flags(flags, "guides.autochess") is True
+
+    flags["guides.autochess"] = False
+    assert pf.is_feature_enabled_from_flags(flags, "guides.autochess") is False
+
+    flags["guides.autochess"] = True
+    flags["guides"] = False
+    assert pf.is_feature_enabled_from_flags(flags, "guides.autochess") is False

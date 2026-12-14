@@ -1,0 +1,974 @@
+.codexShell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.codexHeader {
+  position: sticky;
+  top: calc(0px - var(--pad));
+  z-index: 5;
+  box-shadow: 0 6px 18px #07112080;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: #0c1a2efc;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.codexNavGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.codexNavBtn {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.75);
+  color: #cbd5e1;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.codexNavBtn:hover {
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #f8fafc;
+}
+
+.codexNavBtn:focus-visible,
+.filterPill:focus-visible,
+.unitCard:focus-visible,
+.clickableChipBtn:focus-visible,
+.workbenchCompBtn:focus-visible,
+.workbenchResultCard:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+.codexNavBtnActive {
+  box-shadow: inset 0 -2px var(--ice);
+  background: rgba(14, 165, 233, 0.24);
+  border-color: #38bdf8;
+  color: #f8fafc;
+  box-shadow: 0 0 12px rgba(14, 165, 233, 0.24);
+}
+
+.codexNavCount {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.7);
+  color: #94a3b8;
+}
+
+.codexNavBtnActive .codexNavCount {
+  background: rgba(56, 189, 248, 0.28);
+  color: #e0f2fe;
+}
+
+.codexOverviewStats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.filterPanel {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.filterRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.filterGroup {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.filterLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.filterPill {
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.65);
+  color: #cbd5e1;
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.filterPill:hover {
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #f8fafc;
+}
+
+.filterPillActive {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: #38bdf8;
+  color: #f8fafc;
+  font-weight: 600;
+}
+
+.resultCountText {
+  font-size: 12px;
+  color: #94a3b8;
+  margin-left: auto;
+}
+
+/* ==================== Units Section ==================== */
+.unitsWorkspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(394px, 29vw, 540px);
+  gap: 12px;
+  align-items: start;
+}
+
+.unitsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
+  gap: 8px;
+}
+
+.unitCard {
+  text-align: left;
+  width: 100%;
+  background:
+    linear-gradient(102deg, #1c314e91, #102039f9 42%),
+    url("../../assets/ui/orbit.webp") 40% 15% / cover;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-top-width: 3px;
+  border-radius: 4px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  color: #e2e8f0;
+  transition:
+    transform 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.unitCard:hover {
+  transform: translateY(-1px);
+  border-color: rgba(56, 189, 248, 0.75);
+}
+
+.unitCardSelected {
+  background-image:
+    linear-gradient(120deg, #1b577675, #142f4af5 55%), url("../../assets/ui/orbit.webp") !important;
+  background-size: cover !important;
+  background: rgba(15, 23, 42, 0.96);
+  border-color: #38bdf8 !important;
+  box-shadow:
+    0 0 0 1px rgba(56, 189, 248, 0.65),
+    0 8px 20px rgba(2, 6, 23, 0.45);
+}
+
+.unitCardTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.unitCardTitleBox {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.unitCardNameRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.unitCardName {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.unitCardCost {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.85);
+  flex-shrink: 0;
+}
+
+.unitCardSubRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.unitCardTraits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.miniTraitBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #0c1a2efc;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+.unitCardSkillLine {
+  font-size: 12px;
+  color: #93c5fd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sticky Unit Inspector */
+.unitInspector {
+  position: sticky;
+  top: 74px;
+  background: linear-gradient(140deg, #19324e, #0e1d32 44%);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100dvh - var(--header) - 124px);
+  overflow-y: auto;
+}
+
+.inspectorHero {
+  background:
+    linear-gradient(to right, #09172e60, #101d34e6 57%),
+    url("../../assets/ui/orbit.webp") center 40% / cover;
+  border-radius: 4px;
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.inspectorHeroSprite {
+  width: 126px;
+  height: 126px;
+  border-radius: 4px;
+  background: linear-gradient(0deg, #1c4668c2, #1e293b40);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.inspectorHeroMeta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inspectorName {
+  font-size: 21px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.inspectorControls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.controlLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.statGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.statName {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.inspectorBlock {
+  background: rgba(30, 41, 59, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.inspectorBlockTitle {
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.inspectorBodyText {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5e1;
+}
+
+.clickableChipBtn {
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: #0c1a2efc;
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.clickableChipBtn:hover {
+  border-color: #38bdf8;
+  background: rgba(30, 41, 59, 0.95);
+}
+
+/* ==================== Traits Section ==================== */
+.traitsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
+  gap: 12px;
+}
+
+.traitDossierCard {
+  background: linear-gradient(118deg, #162941f7, #0d1b2ff7);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-left-width: 4px;
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cardHighlighted {
+  border-color: #38bdf8 !important;
+  box-shadow:
+    0 0 0 1px rgba(56, 189, 248, 0.65),
+    0 0 20px rgba(56, 189, 248, 0.2);
+}
+
+.traitDossierHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.traitDossierIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.traitDossierName {
+  font-size: 16px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.traitDesc {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.tierLadder {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tierLadderRow {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: rgba(30, 41, 59, 0.66);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  font-size: 12px;
+}
+
+.tierCountBadge {
+  text-align: center;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+.memberStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.subsectionMiniLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: #94a3b8;
+  margin-bottom: 4px;
+}
+
+.noteBanner {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #bae6fd;
+  background: rgba(14, 165, 233, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+
+/* ==================== Equipment & Workbench ==================== */
+.workbenchCard {
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.workbenchHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.workbenchTitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.workbenchCompRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.workbenchCompBtn {
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(30, 41, 59, 0.82);
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.workbenchCompBtn:hover {
+  border-color: #38bdf8;
+}
+
+.workbenchCompBtnActive {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.18);
+  color: #fef08a;
+  font-weight: 700;
+}
+
+.workbenchResultGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+}
+
+.workbenchResultCard {
+  text-align: left;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(30, 41, 59, 0.72);
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+
+.workbenchResultCard:hover {
+  border-color: #38bdf8;
+}
+
+.workbenchFormulaRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.workbenchResultNameRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.equipGrid,
+.itemsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(314px, 1fr));
+  gap: 10px;
+}
+
+.equipCard,
+.itemCard {
+  background: linear-gradient(118deg, #162941f7, #0d1b2ff7);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-top-width: 3px;
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.equipHeader {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.equipTitleMeta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.equipName {
+  font-size: 14px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.statChipWrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.effectPill {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fef08a;
+  align-self: flex-start;
+}
+
+.recipeBadgeRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+/* ==================== Mechanics Section ==================== */
+.mechanicsWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mechCard {
+  background: linear-gradient(118deg, #162941f7, #0d1b2ff7);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mechTitle {
+  font-size: 17px;
+  font-weight: 700;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mechGrid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mechSubBox {
+  background: rgba(30, 41, 59, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 6px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mechSubTitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+.mechList {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.boardSchematic {
+  display: grid;
+  grid-template-columns: 5fr 2fr 5fr;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  background: rgba(9, 14, 26, 0.8);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  text-align: center;
+  font-size: 12px;
+}
+
+.schematicAlly {
+  padding: 8px 6px;
+  border-radius: 4px;
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+}
+
+.schematicNeutral {
+  padding: 8px 4px;
+  border-radius: 4px;
+  background: rgba(250, 204, 21, 0.1);
+  border: 1px dashed rgba(250, 204, 21, 0.45);
+  color: #fef08a;
+}
+
+.schematicEnemy {
+  padding: 8px 6px;
+  border-radius: 4px;
+  background: rgba(244, 63, 94, 0.14);
+  border: 1px solid rgba(244, 63, 94, 0.4);
+  color: #fecdd3;
+}
+
+.dataTableWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.dataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dataTable th,
+.dataTable td {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.dataTable th {
+  color: #94a3b8;
+  font-weight: 600;
+  background: rgba(30, 41, 59, 0.55);
+}
+
+.dataTable td {
+  color: #e2e8f0;
+}
+
+.formulaBlock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(9, 14, 26, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #e0f2fe;
+}
+
+.pveNodeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.pveNodeCard {
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 6px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .codexNavBtn,
+  .filterPill,
+  .unitCard,
+  .clickableChipBtn,
+  .workbenchCompBtn,
+  .workbenchResultCard {
+    transition: none;
+  }
+}
+
+.codexShell {
+  scroll-margin-top: 84px;
+}
+.unitInspector > *,
+.traitDossierCard,
+.itemCard,
+.equipCard {
+  flex-shrink: 0;
+  scroll-margin-top: 86px;
+}
+.unitCardName,
+.equipName,
+.traitDossierName {
+  font-size: 16px;
+  line-height: 1.4;
+}
+.unitCardTraits {
+  min-height: 24px;
+  align-items: center;
+}
+.unitCardSkillLine {
+  font-size: 13px;
+  color: #a6dff7;
+}
+.unitCard .miniTraitBadge,
+.clickableChipBtn {
+  background: #203651;
+  border-radius: 3px;
+  gap: 6px;
+  color: #dbe9fa;
+}
+.statGrid > span {
+  background: #162b45;
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 3px;
+  min-width: 0;
+}
+.statGrid > span strong {
+  font-size: 14px;
+}
+.traitDesc,
+.inspectorBodyText,
+.mechList,
+.tierLadderRow,
+.mechSubBox,
+.formulaBlock {
+  font-size: 14px;
+  line-height: 1.65;
+  color: #c6d5e8;
+}
+.mechTitle,
+.traitDossierName {
+  letter-spacing: 0.025em;
+  color: #f4f9ff;
+}
+.mechTitle {
+  font-size: 19px;
+}
+.mechSubTitle {
+  font-size: 15px;
+  color: #8fddfc;
+}
+.tierLadderRow {
+  padding: 7px;
+  background: linear-gradient(90deg, #2646646b, transparent);
+  border-left: 2px solid #46708b;
+}
+.workbenchCard {
+  background:
+    linear-gradient(120deg, #173557ed, #0c1b31ef 80%),
+    url("../../assets/ui/orbit.webp") center/cover;
+}
+.workbenchTitle {
+  font-size: 18px;
+}
+.workbenchResultNameRow {
+  font-size: 14px;
+}
+.workbenchCompBtn {
+  font-size: 14px;
+}
+.workbenchCompBtnActive {
+  background: #215372;
+}
+.equipHeader {
+  min-height: 68px;
+}
+.equipCard,
+.itemCard {
+  padding: 14px 16px;
+}
+.equipTitleMeta {
+  gap: 6px;
+}
+.effectPill {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.glossary {
+  background: #102339ed;
+  border-left: 3px solid var(--ice);
+  padding: 14px 18px;
+}
+.glossary summary {
+  cursor: pointer;
+  color: #9de8ff;
+  font-size: 15px;
+  font-weight: 600;
+}
+.glossary > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+  gap: 10px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+.glossary span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #b9cee1;
+}
+.glossary b {
+  color: #edf4ff;
+}

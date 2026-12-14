@@ -1,0 +1,362 @@
+/** Seeded offline operators: only use the same public run transitions as the UI. */
+import * as run from "@/features/autochess/engine/runManager";
+import { computeBoardTraitCounts, simulateBattleToEnd } from "@/features/autochess/engine/combat";
+import { DeterministicRng, mixSeed } from "@/features/autochess/engine/rng";
+import { battleInput } from "@/features/autochess/model/runSnapshot";
+import {
+  getRoundNodeKind,
+  isPveRound,
+  calculateScoreBreakdown,
+} from "@/features/autochess/data/economy";
+import {
+  MAIN_FACTION_IDS,
+  TRAIT_DEFINITIONS,
+  getActiveTraitTier,
+} from "@/features/autochess/data/traits";
+import { UNIT_MAP } from "@/features/autochess/data/units";
+import { getEquipmentDef } from "@/features/autochess/data/equipment";
+import { getRogueItemDef } from "@/features/autochess/data/items";
+import { buildPveOpponentForRound } from "@/features/autochess/data/pveWaves";
+
+export const strategies = [...MAIN_FACTION_IDS, "flex"];
+const preferred = (id, f) => UNIT_MAP[id].factions.includes(f);
+const slotOrder = [3, 2, 4, 1, 5];
+const frontCols = [5, 4, 3, 2, 1];
+const midCols = [3, 4, 2, 5, 1];
+const backCols = [1, 2, 3, 4, 5];
+export function layout(ids, star = 2) {
+  const used = new Set();
+  const pickCell = (cols) => {
+    for (const c of cols) {
+      for (const r of slotOrder) {
+        const key = `${c}:${r}`;
+        if (!used.has(key)) {
+          used.add(key);
+          return { col: c, row: r };
+        }
+      }
+    }
+    return { col: 3, row: 3 };
+  };
+  return ids.map((id, i) => {
+    const role = UNIT_MAP[id].role;
+    const cols =
+      role === "tank" || role === "warrior" ? frontCols : role === "assassin" ? midCols : backCols;
+    const { col, row } = pickCell(cols);
+    return {
+      unitId: id,
+      uid: `u${i}`,
+      star,
+      col,
+      row,
+      equipmentIds: [],
+    };
+  });
+}
+function unitScore(u, f) {
+  return (
+    UNIT_MAP[u.unitId].cost +
+    3.5 * (u.star - 1) +
+    (preferred(u.unitId, f) ? 4 : 0) +
+    0.45 * u.equipmentIds.length +
+    (u.constellation ?? 0)
+  );
+}
+function form(s, f) {
+  const ranked = [...s.board, ...s.bench].sort((a, b) => unitScore(b, f) - unitScore(a, f));
+  const unique = ranked.filter((u, i) => ranked.findIndex((x) => x.unitId === u.unitId) === i);
+  const team = [...unique, ...ranked.filter((u) => !unique.includes(u))].slice(
+    0,
+    run.getEffectiveMaxPopulation(s),
+  );
+  const seats = layout(team.map((u) => u.unitId));
+  for (const [i, u] of team.entries()) {
+    const { col, row } = seats[i];
+    const current = s.board.find((b) => b.uid === u.uid);
+    if (current && (current.col !== col || current.row !== row))
+      s = run.moveBoardUnit(s, u.uid, col, row).state;
+    if (!current) {
+      if (s.board.length >= team.length) {
+        const old = s.board.find((x) => !team.some((t) => t.uid === x.uid));
+        if (!old) continue;
+        s = run.placeBenchUnitOnBoard(s, u.uid, old.col, old.row).state;
+        s = run.moveBoardUnit(s, u.uid, col, row).state;
+      } else {
+        const occupying = s.board.find((x) => x.col === col && x.row === row);
+        if (occupying) {
+          const vacant = Array.from({ length: 25 }, (_, k) => [
+            1 + (k % 5),
+            1 + Math.floor(k / 5),
+          ]).find(([x, y]) => !s.board.some((b) => b.col === x && b.row === y));
+          if (vacant) s = run.moveBoardUnit(s, occupying.uid, ...vacant).state;
+        }
+        s = run.placeBenchUnitOnBoard(s, u.uid, col, row).state;
+      }
+    }
+  }
+  return s;
+}
+function equip(s, f) {
+  for (const [idx, id] of [...s.equipmentBag.entries()].reverse()) {
+    const eq = getEquipmentDef(id);
+    if (!eq) continue;
+    const priority = (u) => {
+      const role = UNIT_MAP[u.unitId].role;
+      let n = unitScore(u, f);
+      if (["belt", "cloak", "vest"].includes(id) && role === "tank") n += 6;
+      if (["bow", "sword"].includes(id) && ["marksman", "warrior"].includes(role)) n += 6;
+      if (id === "rod" && ["mage", "support"].includes(role)) n += 6;
+      if (eq.grantsFaction && preferred(u.unitId, eq.grantsFaction)) n -= 10;
+      return n;
+    };
+    for (const u of [...s.board].sort((a, b) => priority(b) - priority(a))) {
+      const res = run.equipItemToUnit(s, idx, u.uid);
+      if (!res.error) {
+        s = res.state;
+        break;
+      }
+    }
+  }
+  return s;
+}
+function itemValue(id, f) {
+  if (!id) return 0;
+  if (id === "red_envelope" || id === "quick_cash_bag") return 20;
+  if (id === "golden_pigeon_statue") return 16;
+  if (id === `soul_${f}` || id === `recruit_order_${f}`) return 12;
+  if (
+    (f === "mihoyo" && id === "mihoyo_emblem_pack") ||
+    (f === "gongan" && id === "gongan_secret_warrant") ||
+    (f === "free_market" && id === "free_market_ipo_crate")
+  )
+    return 12;
+  if (id === "steel_nerve_shield" || id === "iron_discipline") return 11;
+  if (
+    [
+      "pigeon_fund",
+      "coupon_vip",
+      "extra_seat_pass",
+      "crit_dice",
+      "boot_camp_manual",
+      "xp_scroll",
+      "voice_channel_hype",
+      "rookie_training_camp",
+      "keyboard_warrior_aura",
+      "emergency_medkit",
+      "late_night_ramen",
+      "supply_crate",
+      "armor_shred_directive",
+    ].includes(id)
+  )
+    return 8;
+  return getRogueItemDef(id)?.trigger === "passive" ? 4 : 2;
+}
+function consume(s, f) {
+  for (const it of s.items) {
+    if (it.consumed) continue;
+    const effect = getRogueItemDef(it.itemId)?.consumableEffect;
+    if (
+      !effect ||
+      (effect.kind === "heal_player" && s.hp > s.rules.maxHp - 12) ||
+      (effect.kind === "targeted_recruit" && s.bench.length >= 8)
+    )
+      continue;
+    s = run.activateConsumableItem(s, it.uid).state;
+    if (s.pendingRecruit) {
+      const pick = [...s.pendingRecruit.optionUnitIds].sort(
+        (a, b) =>
+          Number(preferred(b, f)) - Number(preferred(a, f)) || UNIT_MAP[b].cost - UNIT_MAP[a].cost,
+      )[0];
+      s = run.chooseTargetedRecruit(s, pick).state;
+    }
+  }
+  return s;
+}
+function prepare(state, f, style, stats) {
+  let s = state;
+  const reserve =
+    s.hp < 35 || s.round >= 18
+      ? 0
+      : style === "save"
+        ? Math.min(50, s.round * 4)
+        : style === "roll"
+          ? 0
+          : Math.min(24, Math.max(0, (s.round - 2) * 2));
+  const levelGoal = Math.min(
+    9,
+    3 + Math.floor(s.round / (style === "level" ? 1.7 : style === "roll" ? 4 : 2.6)),
+  );
+  const maxRolls = s.freeRefreshesLeft + (style === "roll" ? 4 : s.round >= 14 ? 2 : 1);
+  for (let k = 0; k <= Math.min(10, maxRolls); k++) {
+    if (k > 0) {
+      if (!s.freeRefreshesLeft && s.gold < reserve + 6) break;
+      const rolled = run.refreshShop(s);
+      if (rolled.error) break;
+      s = rolled.state;
+      stats.rolls++;
+    }
+    for (const offer of s.shop.items) {
+      if (["quick_cash_bag", "red_envelope"].includes(offer.itemId))
+        s = run.buyShopItem(s, offer.slot).state;
+    }
+    s = consume(s, f);
+    const copies = (id) => [...s.board, ...s.bench].filter((x) => x.unitId === id).length;
+    const priority = (o) => o.cost + (preferred(o.unitId, f) ? 5 : 0) + copies(o.unitId) * 3;
+    for (const offer of s.shop.units
+      .filter((o) => o.unitId)
+      .sort((a, b) => priority(b) - priority(a))) {
+      const id = offer.unitId;
+      const full = s.board.length + s.bench.length >= run.getEffectiveMaxPopulation(s);
+      if (full && !preferred(id, f) && !copies(id) && offer.cost < (f === "flex" ? 3 : 4)) continue;
+      if (full && s.gold - offer.cost < reserve && copies(id) < 2) continue;
+      if (s.bench.length >= 8) {
+        const drop = [...s.bench].sort((a, b) => unitScore(a, f) - unitScore(b, f))[0];
+        if (unitScore(drop, f) < priority(offer) && drop.unitId !== id)
+          s = run.sellUnit(s, drop.uid).state;
+      }
+      s = run.buyShopUnit(s, offer.slot).state;
+    }
+    s = form(s, f);
+    if (k === 0)
+      for (let j = 0; j < 4 && s.level < levelGoal && s.gold >= reserve + 4; j++)
+        s = run.buyXp(s).state;
+    const goods = [...s.shop.items]
+      .filter((o) => !o.purchased && o.itemId)
+      .sort((a, b) => itemValue(b.itemId, f) - itemValue(a.itemId, f));
+    for (const o of goods.slice(0, style === "items" ? 2 : 1)) {
+      if (itemValue(o.itemId, f) >= (style === "items" ? 2 : 8) && s.gold >= reserve + o.cost)
+        s = run.buyShopItem(s, o.slot).state;
+    }
+    s = consume(s, f);
+    if (k === 0 && s.gold >= reserve + 5) s = run.buyShopEquipment(s, 0).state;
+  }
+  s = form(s, f);
+  if (f === "free_market" && s.gold >= 5 && run.getFreeMarketTier(s) >= 2) {
+    const leverage = run.getFreeMarketTier(s) >= 4 ? 3 : 1;
+    s = run.openFreeMarketPosition(
+      s,
+      ["stock_hp", "stock_ad", "stock_as", "stock_resist"][s.round % 4],
+      "long",
+      leverage,
+      5,
+    ).state;
+  }
+  if (f === "mihoyo") {
+    const pool = s.round % 2 ? "unit" : "weapon";
+    const tenCost = pool === "unit" ? run.MIHOYO_UNIT_TEN_COST : run.MIHOYO_WEAPON_TEN_COST;
+    s = run.pullMihoyoGacha(s, pool, s.gold >= tenCost + 6 ? 10 : 1).state;
+    for (let i = s.mihoyoShardBag.length - 1; i >= 0; i--) {
+      const target = s.board.find((b) => b.unitId === s.mihoyoShardBag[i]);
+      if (target) s = run.applyMihoyoShard(s, i, target.uid).state;
+    }
+  }
+  return equip(s, f);
+}
+
+export function simulateRun(seed, f, pool, style = "normal", collect = false, observe = null) {
+  let s = run.createNewRun(seed);
+  const stats = {
+    seed,
+    f,
+    style,
+    rolls: 0,
+    formed: null,
+    thirdStar: null,
+    rounds: [],
+    mirrors: [],
+  };
+  for (let attempt = 0; attempt < 60 && s.round <= 40 && s.hp > 0; attempt++) {
+    const n = s.round,
+      battleSeed = mixSeed(seed, n, "battle");
+    const eligible = !isPveRound(getRoundNodeKind(n));
+    let opponent;
+    if (pool && eligible && pool[n]?.length) {
+      const targetPower = s.entryPower;
+      const sorted = [...pool[n]].sort(
+        (a, b) =>
+          Math.abs(a.powerRating - targetPower) - Math.abs(b.powerRating - targetPower) ||
+          b.snapshotId - a.snapshotId,
+      );
+      const tightTol = Math.max(80, Math.round(targetPower * 0.12));
+      const wideTol = Math.max(160, Math.round(targetPower * 0.25));
+      const tight = sorted
+        .filter((c) => Math.abs(c.powerRating - targetPower) <= tightTol)
+        .slice(0, 8);
+      const wide = tight.length
+        ? tight
+        : sorted.filter((c) => Math.abs(c.powerRating - targetPower) <= wideTol).slice(0, 6);
+      const candidates = wide.length ? wide : sorted.slice(0, 3);
+      const scale = Math.max(100, targetPower * 0.12);
+      const weights = candidates.map((c) => {
+        const d = Math.abs(c.powerRating - targetPower) / scale;
+        return 1 / (1 + d * d);
+      });
+      const pickRng = new DeterministicRng(mixSeed(seed, n, "opponent"));
+      opponent = candidates[pickRng.weightedIndex(weights)];
+    } else opponent = buildPveOpponentForRound(n, battleSeed);
+    s = prepare(s, f, style, stats);
+    if (!s.board.length || s.pendingRecruit || s.phase !== "prep")
+      throw Error(`Invalid operator state: ${seed} R${n}`);
+    const ids = run.getActiveItemIds(s),
+      counts = computeBoardTraitCounts(s.board, ids);
+    const ctx = run.combatContext(s);
+    const power = run.computeTeamPowerRating(s.board, ids, ctx);
+    if (collect && eligible)
+      stats.mirrors.push({
+        source: "pvp",
+        opponentName: f,
+        roundNum: n,
+        powerRating: power,
+        board: s.board,
+        itemIds: ids,
+        combatContext: ctx,
+      });
+    const input = battleInput(s, opponent, battleSeed);
+    const result = simulateBattleToEnd(input);
+    observe?.(s, input, result);
+    const tiers = TRAIT_DEFINITIONS.map((t) => getActiveTraitTier(t.id, counts[t.id]));
+    if (
+      stats.formed === null &&
+      (f === "flex" ? MAIN_FACTION_IDS.some((k) => counts[k] >= 4) : counts[f] >= 4)
+    )
+      stats.formed = n;
+    if (!stats.thirdStar && s.board.some((u) => u.star === 3)) stats.thirdStar = n;
+    const { state: next, summary } = run.resolveRoundAfterBattle(s, result, opponent);
+    stats.rounds.push({
+      n,
+      w: result.winner,
+      mirror: opponent.source === "pvp",
+      hp: next.hp,
+      gold: next.gold,
+      level: s.level,
+      power,
+      secs: result.durationSec,
+      interest: summary.interestGold,
+      income: summary.totalGoldGained,
+      streak: summary.streakGold,
+      tiers,
+      units: s.board.map((u) => u.unitId),
+      stars: s.board.map((u) => u.star),
+      retry: summary.retryingR20,
+    });
+    s = next;
+    if (s.pendingReward) {
+      const best = [...s.pendingReward.optionItemIds].sort(
+        (a, b) => itemValue(b, f) - itemValue(a, f),
+      )[0];
+      s = run.chooseMilestoneReward(s, best).state;
+      if (s.phase === "endless_choice") s = run.enterEndlessMode(s);
+    }
+    if (n === 40) break;
+  }
+  const last = stats.rounds.at(-1);
+  return {
+    ...stats,
+    cleared: s.cleared,
+    round: last.n,
+    hp: s.hp,
+    capped: stats.rounds.length === 60 && s.hp > 0,
+    score: calculateScoreBreakdown({ cleared: s.cleared, roundReached: last.n, hpRemaining: s.hp })
+      .total,
+  };
+}
