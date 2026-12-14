@@ -16979,6 +16979,15 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description 上传排队，等待后重试当前文件 */
+            429: {
+                headers: {
+                    /** @description 建议等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     get_authors_api_articles_authors_get: {

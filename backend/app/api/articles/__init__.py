@@ -53,6 +53,18 @@ def _hit_article_write_limit(request: Request, user: User) -> None:
     platform_limiter.hit(f"articles-write:uid:{user.id}", limit=20, window_sec=600)
 
 
+def _hit_asset_limit(request: Request, user: User) -> None:
+    # 上传和正文写入分开计数；配图多不影响后续保存文章。
+    window_sec = 120
+    try:
+        platform_limiter.hit(f"articles-assets:ip:{client_ip(request)}", limit=200, window_sec=window_sec)
+        platform_limiter.hit(f"articles-assets:uid:{user.id}", limit=100, window_sec=window_sec)
+    except HTTPException as exc:
+        if exc.status_code == 429:
+            exc.headers = {"Retry-After": str(window_sec), **(exc.headers or {})}
+        raise
+
+
 def require_tavern_writer(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -263,14 +275,23 @@ def recognize_math(
         _raise(exc)
 
 
-@router.post("/assets", response_model=ArticleAssetOut)
+@router.post(
+    "/assets",
+    response_model=ArticleAssetOut,
+    responses={
+        429: {
+            "description": "上传排队，等待后重试当前文件",
+            "headers": {"Retry-After": {"description": "建议等待秒数", "schema": {"type": "integer"}}},
+        }
+    },
+)
 def upload_asset(
     request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(require_tavern_writer),
 ) -> ArticleAssetOut:
-    _hit_article_write_limit(request, user)
+    _hit_asset_limit(request, user)
     stored = save_article_asset(file, db=db, owner_user_id=user.id)
     return ArticleAssetOut(url=stored.url, serial=stored.serial)
 

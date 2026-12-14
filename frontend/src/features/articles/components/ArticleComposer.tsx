@@ -279,6 +279,7 @@ export function ArticleComposer({
     uploading.current = true;
     try {
       const rows = await uploadRef.current(files);
+      if (current.isDestroyed) return;
       for (const row of rows) {
         if (row.kind === "image") {
           current.chain().focus().insertArticleImage({ src: row.url }).run();

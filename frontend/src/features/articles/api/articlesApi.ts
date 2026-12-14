@@ -87,11 +87,12 @@ export async function deleteArticle(articleId: number) {
   await client.delete(`/articles/id/${articleId}`);
 }
 
-export async function uploadArticleAsset(file: File) {
+export async function uploadArticleAsset(file: File, signal?: AbortSignal) {
   const form = new FormData();
   form.append("file", file);
   const { data } = await client.post<ArticleAssetOut>("/articles/assets", form, {
     timeout: 30000,
+    signal,
   });
   return data;
 }

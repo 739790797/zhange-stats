@@ -9,9 +9,9 @@ import {
   fetchArticleCapabilities,
   fetchArticleCategories,
   patchArticle,
-  uploadArticleAsset,
   type ArticleDetail,
 } from "@/features/articles/api/articlesApi";
+import { useArticleUploads } from "@/features/articles/hooks/useArticleUploads";
 import { ArticleComposer } from "@/features/articles/components/ArticleComposer";
 import { ArticleImportModal } from "@/features/articles/components/ArticleImportModal";
 import "@/features/articles/components/articleRichtext.css";
@@ -77,7 +77,8 @@ export default function TavernEditPage() {
   const summary = Form.useWatch("summary", form) || "";
   const categoryIds = Form.useWatch("category_ids", form);
   const tagIds = Form.useWatch("tag_ids", form);
-  const [uploading, setUploading] = useState(false);
+  const uploads = useArticleUploads();
+  const uploading = !!uploads.progress;
   const [importOpen, setImportOpen] = useState(false);
   const [reviewImport, setReviewImport] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -110,12 +111,13 @@ export default function TavernEditPage() {
       accepted.push(file);
     }
     if (!accepted.length) return [];
-    setUploading(true);
+    const batch = uploads.begin();
+    if (!batch) return [];
+    const rows: ArticleUploadedAsset[] = [];
     try {
-      const rows: ArticleUploadedAsset[] = [];
       for (const file of accepted) {
         const kind = classifyArticleUpload(file) || "file";
-        const res = await uploadArticleAsset(file);
+        const res = await batch.upload(file, rows.length + 1, accepted.length);
         rows.push({
           url: res.url,
           name: articleAttachmentLabel(file.name),
@@ -124,10 +126,10 @@ export default function TavernEditPage() {
       }
       return rows;
     } catch (e) {
-      message.error(apiError(e, "上传失败"));
-      return [];
+      if (!batch.signal.aborted) message.error(apiError(e, "上传失败"));
+      return rows;
     } finally {
-      setUploading(false);
+      batch.finish();
     }
   };
 
@@ -510,7 +512,16 @@ export default function TavernEditPage() {
           </div>
         </header>
         <div className={styles.belowBar}>
-          {saveHint ? <p className={styles.saveHint}>{saveHint}</p> : null}
+          {uploading ? (
+            <div role="status" className={styles.uploadProgress}>
+              {uploads.progress}
+              <Button type="link" size="small" onClick={uploads.cancel}>
+                停止上传
+              </Button>
+            </div>
+          ) : saveHint ? (
+            <p className={styles.saveHint}>{saveHint}</p>
+          ) : null}
           <div className={styles.formatbar} ref={setToolbarHost} />
         </div>
       </div>

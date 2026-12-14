@@ -28362,6 +28362,17 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "上传排队，等待后重试当前文件",
+            "headers": {
+              "Retry-After": {
+                "description": "建议等待秒数",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [

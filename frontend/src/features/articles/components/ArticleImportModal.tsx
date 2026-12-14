@@ -2,7 +2,7 @@ import { FileTextOutlined, InboxOutlined, PictureOutlined } from "@ant-design/ic
 import { Alert, Button, Modal, Radio, Space, Typography, Upload } from "antd";
 import { useRef, useState } from "react";
 import { apiError } from "@/shared/api/apiError";
-import { uploadArticleAsset } from "../api/articlesApi";
+import { useArticleUploads } from "../hooks/useArticleUploads";
 import {
   ARTICLE_IMPORT_ACCEPT,
   prepareArticleImport,
@@ -27,6 +27,8 @@ export function ArticleImportModal({
   const [mode, setMode] = useState<"append" | "replace">("append");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [stopped, setStopped] = useState(false);
+  const uploads = useArticleUploads();
   const picker = useRef<HTMLInputElement>(null);
   const missing =
     preview?.localNames.filter((name) => !localFiles.some((f) => f.name === name)) ?? [];
@@ -35,6 +37,7 @@ export function ArticleImportModal({
     setFileName(file.name);
     setPreview(undefined);
     setLocalFiles([]);
+    setStopped(false);
     setBusy("正在读取文档…");
     setError("");
     try {
@@ -48,21 +51,23 @@ export function ArticleImportModal({
 
   const apply = async () => {
     if (!preview || busy) return;
+    const batch = uploads.begin();
+    if (!batch) return;
     setError("");
     setBusy("正在导入…");
+    setStopped(false);
     try {
       const html = await preview.complete(
         localFiles,
-        async (file, index, total) => {
-          setBusy(`正在上传图片 ${index}/${total}`);
-          return (await uploadArticleAsset(file)).url;
-        },
+        async (file, index, total) => (await batch.upload(file, index, total)).url,
         mode === "append" ? body : "",
       );
-      onApply(preview.title, html);
+      if (!batch.signal.aborted) onApply(preview.title, html);
     } catch (e) {
-      setError(apiError(e, "导入失败，请重试"));
+      if (!batch.signal.aborted) setError(apiError(e, "导入失败，请重试"));
     } finally {
+      if (batch.signal.aborted) setStopped(true);
+      batch.finish();
       setBusy("");
     }
   };
@@ -71,18 +76,18 @@ export function ArticleImportModal({
     <Modal
       open
       title="导入文章"
-      okText={busy || "确认导入"}
-      cancelText="取消"
+      okText={busy || (stopped ? "继续导入" : "确认导入")}
+      cancelText={uploads.progress ? "停止上传" : "取消"}
       confirmLoading={!!busy}
       okButtonProps={{
         disabled: !preview || missing.length > 0,
         danger: !!body && mode === "replace",
       }}
-      cancelButtonProps={{ disabled: !!busy }}
+      cancelButtonProps={{ disabled: !!busy && !uploads.progress }}
       closable={!busy}
       maskClosable={!busy}
       keyboard={!busy}
-      onCancel={onCancel}
+      onCancel={uploads.progress ? uploads.cancel : onCancel}
       onOk={apply}
     >
       <Space direction="vertical" size="middle" className={styles.importContent}>
@@ -161,6 +166,12 @@ export function ArticleImportModal({
           原文档仅在本地解析。确认后上传内嵌和本地配图（每张不超过 20MB），网络图片保留原链接。
           {published && "当前文章已发布，导入后需手动保存才会更新公开页。"}
         </Typography.Text>
+        {uploads.progress && <Typography.Text role="status">{uploads.progress}</Typography.Text>}
+        {stopped && (
+          <Typography.Text type="secondary">
+            已停止上传。继续导入时会跳过已上传的图片。
+          </Typography.Text>
+        )}
         {error && <Alert showIcon type="error" message={error} />}
       </Space>
     </Modal>
