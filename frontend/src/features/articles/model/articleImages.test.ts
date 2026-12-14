@@ -78,10 +78,12 @@ describe("articleImages", () => {
     expect(rejectArticleImageFile(new File(["x"], "a.txt", { type: "text/plain" }))).toBe(
       "请选择图片文件",
     );
-    const huge = new File([new Uint8Array(5 * 1024 * 1024 + 1)], "a.png", {
+    const huge = new File([new Uint8Array(20 * 1024 * 1024 + 1)], "a.png", {
       type: "image/png",
     });
-    expect(rejectArticleImageFile(huge)).toBe("图片不能超过 5MB");
+    expect(rejectArticleImageFile(huge)).toBe("图片不能超过 20MB");
+    expect(rejectArticleUploadFile(new File([huge.slice(1)], "a.png"))).toBeNull();
+    expect(rejectArticleUploadFile(new File([huge], "a.pdf"))).toBe("附件不能超过 10MB");
     expect(rejectArticleImageFile(new File(["x"], "a.png", { type: "image/png" }))).toBeNull();
   });
 });

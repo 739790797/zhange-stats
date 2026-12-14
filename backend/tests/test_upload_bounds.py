@@ -76,13 +76,14 @@ def test_article_asset_reads_at_most_attachment_cap_plus_one() -> None:
     assert raw.max_read == article_store.MAX_ATTACHMENT_BYTES + 1
 
 
-def test_article_image_reads_at_most_image_cap_plus_one() -> None:
+@pytest.mark.parametrize("save", [article_store.save_article_image, article_store.save_article_asset])
+def test_article_image_reads_at_most_image_cap_plus_one(save) -> None:
     upload, raw = _upload(
         b"\x89PNG\r\n\x1a\n" + b"0" * (article_store.MAX_UPLOAD_BYTES + 4096),
         filename="big.png",
         content_type="image/png",
     )
     with pytest.raises(HTTPException) as exc:
-        article_store.save_article_image(upload, db=None, owner_user_id=None)
-    assert exc.value.detail == "图片不能超过 5MB"
+        save(upload, db=None, owner_user_id=None)
+    assert exc.value.detail == "图片不能超过 20MB"
     assert raw.max_read == article_store.MAX_UPLOAD_BYTES + 1

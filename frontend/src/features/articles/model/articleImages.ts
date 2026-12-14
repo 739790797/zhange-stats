@@ -6,7 +6,7 @@ export type ArticleUploadedAsset = {
   kind: ArticleUploadKind;
 };
 
-const MAX_EMBED_BYTES = 5 * 1024 * 1024;
+export const MAX_EMBED_BYTES = 20 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 const ATTACHMENT_EXTS = new Set([
   ".pdf",
@@ -147,7 +147,7 @@ export function imageFilesFromClipboard(data: DataTransfer | null): File[] {
 
 export function rejectArticleImageFile(file: File): string | null {
   if (!isArticleImageFile(file)) return "请选择图片文件";
-  if (file.size > MAX_EMBED_BYTES) return "图片不能超过 5MB";
+  if (file.size > MAX_EMBED_BYTES) return "图片不能超过 20MB";
   return null;
 }
 

@@ -504,7 +504,11 @@ export function ArticleToolbar({
           </Tool>
         </span>
       </Popover>
-      <Tool title="图片" disabled={locked} onClick={() => fileRef.current?.click()}>
+      <Tool
+        title="图片（每张不超过 20MB）"
+        disabled={locked}
+        onClick={() => fileRef.current?.click()}
+      >
         <PictureOutlined />
       </Tool>
       <Tool title="附件" disabled={locked} onClick={() => attachRef.current?.click()}>

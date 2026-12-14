@@ -189,8 +189,8 @@ location /assets/ {
 }
 
 location / {
-    # 应用默认请求体上限 8MB，最大的是酒馆附件 10MB；nginx 默认 1m 会把头像、配图、公式截图挡在外面
-    client_max_body_size 16m;
+    # 应用默认请求体上限 8MB；酒馆单张配图可达 20MB，需另留 multipart 表单余量
+    client_max_body_size 24m;
     proxy_pass http://127.0.0.1:8000;
     proxy_http_version 1.1;
     proxy_set_header Host $host;

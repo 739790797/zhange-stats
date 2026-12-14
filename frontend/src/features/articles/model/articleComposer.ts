@@ -30,14 +30,15 @@ export function composerImageHtml(url: string, alt = ""): string {
   return `<figure><img src="${escapeAttr(url)}" alt="${escapeAttr(alt)}"></figure>`;
 }
 
-export function markdownToArticleHtml(markdown: string): string {
+/** 仅文件导入在消毒前保留 Markdown 中的原生 <img> 等 HTML。 */
+export function markdownToArticleHtml(markdown: string, keepRawHtml = false): string {
   const text = markdown || "";
   if (!text.trim()) return "";
   const file = unified()
     .use(remarkParse)
     .use(remarkGfm)
-    .use(remarkRehype)
-    .use(rehypeStringify)
+    .use(remarkRehype, { allowDangerousHtml: keepRawHtml })
+    .use(rehypeStringify, { allowDangerousHtml: keepRawHtml })
     .processSync(text);
   return String(file);
 }

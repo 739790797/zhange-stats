@@ -47,6 +47,16 @@
   gap: 8px;
 }
 
+.importContent {
+  width: 100%;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.importContent :global(.ant-upload-drag) {
+  padding-inline: 12px;
+}
+
 .belowBar {
   position: relative;
 }

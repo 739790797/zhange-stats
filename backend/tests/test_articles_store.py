@@ -29,6 +29,14 @@ def test_sniff_article_image_ext_png() -> None:
     assert sniff_article_image_ext(_png()) == ".png"
 
 
+def test_article_image_allows_exactly_20_mib() -> None:
+    image = _png().ljust(20 * 1024 * 1024, b"\0")
+    assert sniff_article_image_ext(image) == ".png"
+    with pytest.raises(HTTPException) as exc:
+        sniff_article_image_ext(image + b"\0")
+    assert exc.value.detail == "图片不能超过 20MB"
+
+
 def test_sniff_article_image_ext_rejects_empty_and_garbage() -> None:
     with pytest.raises(HTTPException) as empty:
         sniff_article_image_ext(b"")

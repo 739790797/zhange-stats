@@ -94,7 +94,7 @@ def test_every_upload_route_has_explicit_body_limit() -> None:
     assert len(uploads) >= 4
     missing = [p for p in uploads if limiter.rule_for(p) is None]
     assert missing == []
-    assert limiter.limit_for("/api/articles/assets") > 10 * 1024 * 1024
+    assert limiter.limit_for("/api/articles/assets") > 20 * 1024 * 1024
     assert limiter.limit_for("/api/members/3/avatar") < limiter.default_max
 
 
@@ -173,11 +173,11 @@ def _raw_post(path: str, content_length: int) -> list[dict]:
 
 
 def test_upload_rule_applies_through_the_app(setup_done) -> None:
-    rejected = _raw_post("/api/articles/assets", 20 * 1024 * 1024)
+    rejected = _raw_post("/api/articles/assets", 21 * 1024 * 1024 + 1)
     assert rejected[0]["status"] == 413
     assert rejected[-1]["n"] == 0
 
-    passed = _raw_post("/api/articles/assets", 9 * 1024 * 1024)
+    passed = _raw_post("/api/articles/assets", 20 * 1024 * 1024 + 1024)
     assert passed[0]["status"] != 413
 
     default_capped = _raw_post("/api/members/3/avatar", 7 * 1024 * 1024)

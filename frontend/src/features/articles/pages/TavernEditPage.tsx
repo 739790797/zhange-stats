@@ -1,4 +1,4 @@
-import { SettingOutlined } from "@ant-design/icons";
+import { ImportOutlined, SettingOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Form, Input, Modal, Result, Select, Spin, Tooltip, message } from "antd";
 import { useEffect, useRef, useState } from "react";
@@ -13,6 +13,7 @@ import {
   type ArticleDetail,
 } from "@/features/articles/api/articlesApi";
 import { ArticleComposer } from "@/features/articles/components/ArticleComposer";
+import { ArticleImportModal } from "@/features/articles/components/ArticleImportModal";
 import "@/features/articles/components/articleRichtext.css";
 import styles from "@/features/articles/components/TavernEdit.module.css";
 import { apiError } from "@/shared/api/apiError";
@@ -77,6 +78,8 @@ export default function TavernEditPage() {
   const categoryIds = Form.useWatch("category_ids", form);
   const tagIds = Form.useWatch("tag_ids", form);
   const [uploading, setUploading] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [reviewImport, setReviewImport] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [saveHint, setSaveHint] = useState("");
   const [toolbarHost, setToolbarHost] = useState<HTMLDivElement | null>(null);
@@ -92,7 +95,7 @@ export default function TavernEditPage() {
     articleStatus: undefined as string | undefined,
     articleId: null as number | null,
     savePending: false,
-    uploading: false,
+    paused: false,
     mutate: ((_payload: SavePayload) => undefined) as (payload: SavePayload) => void,
   });
 
@@ -186,6 +189,7 @@ export default function TavernEditPage() {
           : `已保存 ${nowBeijing().format("HH:mm")}`,
       );
       if (!values.silent) {
+        setReviewImport(false);
         message.success(values.publishAction && saved.status === "published" ? "已发布" : "已保存");
       }
       queryClient.setQueryData(["article-editor", saved.id], saved);
@@ -211,6 +215,8 @@ export default function TavernEditPage() {
 
   useEffect(() => {
     bypassLeaveGuard.current = false;
+    setReviewImport(false);
+    setImportOpen(false);
     if (id != null) {
       persistedId.current = id;
       return;
@@ -300,13 +306,14 @@ export default function TavernEditPage() {
 
   const savePending = saveMut.isPending;
   const silentSaving = savePending && Boolean(saveMut.variables?.silent);
+  const paused = uploading || importOpen || reviewImport;
   autosaveCtx.current = {
     canWrite,
     isNew,
     articleStatus: initial?.status ?? persistedStatus.current,
     articleId: initial?.id ?? null,
     savePending,
-    uploading,
+    paused,
     mutate: saveMut.mutate,
   };
 
@@ -316,7 +323,7 @@ export default function TavernEditPage() {
     if (!ctx.isNew && (ctx.articleId == null || hydratedId.current !== ctx.articleId)) {
       return;
     }
-    if (ctx.savePending || ctx.uploading) return;
+    if (ctx.savePending || ctx.paused) return;
     const snap = articleDraftSnapshot({
       title,
       slug,
@@ -330,7 +337,7 @@ export default function TavernEditPage() {
     if (!articleDraftIsDirty(snap, savedSnap.current)) return;
     const timer = window.setTimeout(() => {
       const latest = autosaveCtx.current;
-      if (latest.savePending || latest.uploading || !latest.canWrite) {
+      if (latest.savePending || latest.paused || !latest.canWrite) {
         return;
       }
       const values = form.getFieldsValue(true);
@@ -363,12 +370,12 @@ export default function TavernEditPage() {
     canWrite,
     isNew,
     savePending,
-    uploading,
+    paused,
     form,
   ]);
 
   const persist = async (action: "save" | "publish") => {
-    if (savePending) return;
+    if (savePending || importOpen) return;
     const targetStatus = manualSaveWriteStatus(action, initial?.status ?? persistedStatus.current);
     if (targetStatus === "published") {
       try {
@@ -471,6 +478,13 @@ export default function TavernEditPage() {
           </Link>
           <span className={styles.crumbNow}>{isNew ? "写文章" : "编辑"}</span>
           <div className={styles.topbarActions}>
+            <Button
+              icon={<ImportOutlined />}
+              disabled={!canWrite || savePending || uploading}
+              onClick={() => setImportOpen(true)}
+            >
+              导入
+            </Button>
             <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
               设置
             </Button>
@@ -521,7 +535,7 @@ export default function TavernEditPage() {
           <ArticleComposer
             key={isNew ? "new" : String(id)}
             format={bodyFormat === "markdown" ? "markdown" : "html"}
-            disabled={uploading}
+            disabled={uploading || importOpen}
             uploadFiles={uploadImages}
             toolbarHost={toolbarHost}
             onSave={() => {
@@ -530,6 +544,26 @@ export default function TavernEditPage() {
           />
         </Form.Item>
       </div>
+
+      {importOpen && (
+        <ArticleImportModal
+          body={body}
+          published={persistedStatus.current === "published"}
+          onCancel={() => setImportOpen(false)}
+          onApply={(suggestedTitle, html) => {
+            form.setFieldsValue({
+              title: title.trim() ? title : suggestedTitle,
+              body: html,
+              body_format: "html",
+            });
+            // 已发布文章的常规自动保存会直接更新公开页，先留给作者核对。
+            const published = persistedStatus.current === "published";
+            setReviewImport(published);
+            setSaveHint(published ? "已导入，手动保存后更新公开页" : "已导入，等待自动保存");
+            setImportOpen(false);
+          }}
+        />
+      )}
 
       <Modal
         title="设置"

@@ -18,7 +18,7 @@ ALLOWED_CONTENT_TYPES = {
     "image/webp",
     "image/gif",
 }
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 ALLOWED_ATTACHMENT_EXTS = {
@@ -74,7 +74,7 @@ def sniff_article_image_ext(raw: bytes) -> str:
     if not raw:
         raise HTTPException(status_code=400, detail="文件为空")
     if len(raw) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=400, detail="图片不能超过 5MB")
+        raise HTTPException(status_code=400, detail="图片不能超过 20MB")
     try:
         img = open_bounded_image(raw)
     except ImageTooLarge as exc:
@@ -287,8 +287,11 @@ def save_article_asset(
     db: Session,
     owner_user_id: int | None,
 ) -> StoredUserFile:
+    # 两类文件共用入口，按魔数决定读取上限，不信任文件名或 Content-Type。
+    is_image = looks_like_article_image(file.file.read(12))
+    file.file.seek(0)
     return save_article_bytes(
-        read_upload_bounded(file, max(MAX_UPLOAD_BYTES, MAX_ATTACHMENT_BYTES)),
+        read_upload_bounded(file, MAX_UPLOAD_BYTES if is_image else MAX_ATTACHMENT_BYTES),
         file.filename or "",
         db=db,
         owner_user_id=owner_user_id,
