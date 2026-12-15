@@ -260,3 +260,173 @@ def test_revision_change_is_logged_once(sqlite_app_db, caplog: pytest.LogCapture
 
     changes = [r.getMessage() for r in caplog.records if "schema revision" in r.getMessage()]
     assert changes == [f"database schema revision (none) -> {head}"]
+
+
+def test_run_migrations_acquires_lock_and_double_checks_head(
+    sqlite_app_db,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from app.core import migrate as migmod
+
+    calls: list[str] = []
+    real_upgrade = migmod.command.upgrade
+    real_stamp = migmod.command.stamp
+    barrier = threading.Barrier(2)
+
+    def _tracked_upgrade(cfg, rev):
+        calls.append("upgrade")
+        return real_upgrade(cfg, rev)
+
+    def _tracked_stamp(cfg, rev):
+        calls.append("stamp")
+        return real_stamp(cfg, rev)
+
+    monkeypatch.setattr(migmod.command, "upgrade", _tracked_upgrade)
+    monkeypatch.setattr(migmod.command, "stamp", _tracked_stamp)
+
+    def _worker() -> None:
+        barrier.wait()
+        run_migrations()
+
+    threads = [threading.Thread(target=_worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+        assert not t.is_alive()
+
+    assert calls == ["stamp"]
+
+
+def test_mysql_migration_lock_acquires_and_releases_even_on_error() -> None:
+    from types import SimpleNamespace
+    from app.core import migrate as migmod
+
+    executed: list[tuple[str, dict[str, object] | None]] = []
+    options: list[dict[str, object]] = []
+
+    class FakeConn:
+        def execution_options(self, **kwargs):
+            options.append(kwargs)
+            return self
+
+        def execute(self, stmt, params=None):
+            executed.append((str(stmt), params))
+            return SimpleNamespace(scalar=lambda: 1)
+
+        def close(self):
+            executed.append(("CLOSE", None))
+
+    fake_engine = SimpleNamespace(
+        dialect=SimpleNamespace(name="mariadb"),
+        url=SimpleNamespace(database="zhange_prod"),
+        connect=lambda: FakeConn(),
+    )
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with migmod._acquire_migration_lock(fake_engine, timeout_seconds=15):
+            raise RuntimeError("boom")
+
+    assert options == [{"isolation_level": "AUTOCOMMIT"}]
+    assert executed[0][0].startswith("SELECT GET_LOCK")
+    assert executed[0][1] == {"name": "zhange_migrate:zhange_prod", "timeout": 15}
+    assert executed[1][0].startswith("SELECT RELEASE_LOCK")
+    assert executed[1][1] == {"name": "zhange_migrate:zhange_prod"}
+    assert executed[2] == ("CLOSE", None)
+
+
+def test_mysql_migration_lock_raises_when_get_lock_times_out() -> None:
+    from types import SimpleNamespace
+    from app.core import migrate as migmod
+
+    closed: list[bool] = []
+
+    class FakeConn:
+        def execute(self, stmt, params=None):
+            return SimpleNamespace(scalar=lambda: 0)
+
+        def close(self):
+            closed.append(True)
+
+    fake_engine = SimpleNamespace(
+        dialect=SimpleNamespace(name="mysql"),
+        url=SimpleNamespace(database="a" * 80),
+        connect=lambda: FakeConn(),
+    )
+
+    assert len(migmod._mysql_migration_lock_name(fake_engine)) <= 64
+    with pytest.raises(migmod.MigrationLockError):
+        with migmod._acquire_migration_lock(fake_engine, timeout_seconds=5):
+            pass
+    assert closed == [True]
+
+
+def test_ensure_schema_current_and_cli_migrate(
+    sqlite_app_db,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.cli import __main__ as cli
+    from app.core.migrate import PendingMigrationsError, ensure_schema_current
+
+    monkeypatch.setattr(cli, "_configure_logging", lambda **_kwargs: None)
+    with pytest.raises(PendingMigrationsError):
+        ensure_schema_current(sqlite_app_db)
+    assert cli.main(["migrate", "--check"]) == 1
+
+    assert cli.main(["migrate"]) == 0
+    current, head = ensure_schema_current(sqlite_app_db)
+    assert current is not None and current == head
+    assert cli.main(["migrate", "--check"]) == 0
+
+    with sqlite_app_db.begin() as conn:
+        conn.exec_driver_sql("UPDATE alembic_version SET version_num = 'outdated_rev'")
+    with pytest.raises(PendingMigrationsError):
+        ensure_schema_current(sqlite_app_db)
+    assert cli.main(["migrate", "--check"]) == 1
+
+
+def test_lifespan_respects_run_migrations_on_startup_flag(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    from app import main as mainmod
+    from app.core.migrate import PendingMigrationsError
+
+    calls: list[str] = []
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("RUN_MIGRATIONS_ON_STARTUP", "false")
+    monkeypatch.setattr(mainmod, "ensure_config_dir", lambda: None)
+    monkeypatch.setattr("app.services.config_import.import_legacy_dotenv", lambda: None)
+    monkeypatch.setattr(mainmod, "migrate_runtime_layout", lambda *_a, **_k: None)
+    monkeypatch.setattr(mainmod, "pin_library_cache_env", lambda: None)
+    monkeypatch.setattr("app.core.config_sync.sync_site_config", lambda: [])
+    monkeypatch.setattr(mainmod, "database_is_configured", lambda: True)
+    monkeypatch.setattr(mainmod, "run_migrations", lambda: calls.append("run_migrations"))
+    monkeypatch.setattr(mainmod, "ensure_schema_current", lambda: calls.append("ensure_schema_current") or ("h", "h"))
+    monkeypatch.setattr(mainmod, "hydrate_legacy_runtime", lambda **_k: None)
+    monkeypatch.setattr(mainmod, "_cleanup_legacy_after_hydrate", lambda *_a, **_k: None)
+    monkeypatch.setattr(mainmod, "run_post_database_startup", lambda *_a, **_k: None)
+    monkeypatch.setattr(mainmod, "start_background_services", lambda: None)
+    monkeypatch.setattr(mainmod, "_shutdown_background", lambda: None)
+    monkeypatch.setattr("app.services.tarkov.goon_tracker_hub.hub.bind_loop", lambda _loop: None)
+
+    async def _run() -> None:
+        async with mainmod.lifespan(mainmod.app):
+            pass
+
+    try:
+        asyncio.run(_run())
+        assert calls == ["ensure_schema_current"]
+
+        def _raise_pending():
+            raise PendingMigrationsError("schema outdated")
+
+        monkeypatch.setattr(mainmod, "ensure_schema_current", _raise_pending)
+        with pytest.raises(PendingMigrationsError, match="schema outdated"):
+            asyncio.run(_run())
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()

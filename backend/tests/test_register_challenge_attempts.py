@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.api.auth.helpers import (
@@ -48,11 +48,9 @@ def _expire_minutes(monkeypatch, minutes: int) -> None:
 
 
 def _row(db) -> RegisterChallenge | None:
-    return (
-        db.query(RegisterChallenge)
-        .filter(RegisterChallenge.email == EMAIL, RegisterChallenge.purpose == PURPOSE_RESET)
-        .first()
-    )
+    return db.scalars(
+        select(RegisterChallenge).where(RegisterChallenge.email == EMAIL, RegisterChallenge.purpose == PURPOSE_RESET)
+    ).first()
 
 
 def _wrong(code: str) -> str:
@@ -111,22 +109,17 @@ def test_replay_fails_closed_when_row_already_deleted(db, monkeypatch) -> None:
 
     # 模拟并发窗口：先读到同一行后，条件 DELETE 命中 0 行也必须拒绝
     code2, _ = _upsert_register_challenge(db, EMAIL, purpose=PURPOSE_RESET)
-    orig_query = db.query
+    orig_execute = db.execute
 
-    class _ZeroDeleteQuery:
-        def __init__(self, inner) -> None:
-            self._inner = inner
+    class _ZeroRowcountResult:
+        rowcount = 0
 
-        def filter(self, *args, **kwargs):
-            return _ZeroDeleteQuery(self._inner.filter(*args, **kwargs))
+    def _zero_delete_execute(statement, *args, **kwargs):
+        if getattr(statement, "is_delete", False):
+            return _ZeroRowcountResult()
+        return orig_execute(statement, *args, **kwargs)
 
-        def all(self):
-            return self._inner.all()
-
-        def delete(self, **_kwargs):
-            return 0
-
-    monkeypatch.setattr(db, "query", lambda *a, **k: _ZeroDeleteQuery(orig_query(*a, **k)))
+    monkeypatch.setattr(db, "execute", _zero_delete_execute)
     with pytest.raises(HTTPException) as exc2:
         _consume_register_challenge(db, EMAIL, code2, purpose=PURPOSE_RESET)
     assert exc2.value.status_code == 400

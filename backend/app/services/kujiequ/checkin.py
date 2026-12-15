@@ -6,6 +6,7 @@ import json
 import logging
 from typing import Any
 
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.crypto_secret import decrypt_secret, encrypt_secret
@@ -68,7 +69,7 @@ _CALENDAR_GAMES = frozenset({f"game_{GAME_PGR}", f"game_{GAME_WW}"})
 
 
 def get_bind_for_member(db: Session, member_id: int) -> KujiequBind | None:
-    return db.query(KujiequBind).filter(KujiequBind.member_id == member_id).one_or_none()
+    return db.scalars(select(KujiequBind).where(KujiequBind.member_id == member_id)).one_or_none()
 
 
 def _load_creds(bind: KujiequBind) -> KujiequCredentials:
@@ -372,12 +373,12 @@ def invalidate_kujiequ_attendance_raws(
     role_uids: list[str] | None = None,
 ) -> None:
     """签到成功后丢弃日历 raw，下次打开页回源。"""
-    q = db.query(KujiequAttendanceRaw).filter(KujiequAttendanceRaw.member_id == member_id)
+    stmt = delete(KujiequAttendanceRaw).where(KujiequAttendanceRaw.member_id == member_id)
     if game_code:
-        q = q.filter(KujiequAttendanceRaw.game_code == game_code)
+        stmt = stmt.where(KujiequAttendanceRaw.game_code == game_code)
     if role_uids:
-        q = q.filter(KujiequAttendanceRaw.role_uid.in_(role_uids))
-    q.delete(synchronize_session=False)
+        stmt = stmt.where(KujiequAttendanceRaw.role_uid.in_(role_uids))
+    db.execute(stmt.execution_options(synchronize_session=False))
 
 
 def _kujiequ_today_log_hint(db: Session, *, member_id: int, game_code: str, role_uid: str) -> bool:
@@ -385,16 +386,14 @@ def _kujiequ_today_log_hint(db: Session, *, member_id: int, game_code: str, role
     from app.services.checkin.common import is_success_status as _ok
 
     day = beijing_today()
-    row = (
-        db.query(KujiequCheckinLog)
-        .filter(
+    row = db.scalars(
+        select(KujiequCheckinLog).where(
             KujiequCheckinLog.member_id == member_id,
             KujiequCheckinLog.checkin_date == day,
             KujiequCheckinLog.game_code == game_code,
             KujiequCheckinLog.role_uid == role_uid,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     return bool(row and _ok(row.status))
 
 
@@ -455,15 +454,13 @@ def get_kujiequ_attendance_calendar_for_member(
     if role is None:
         raise KujiequApiError("角色不在当前库街区绑定列表中")
 
-    row = (
-        db.query(KujiequAttendanceRaw)
-        .filter(
+    row = db.scalars(
+        select(KujiequAttendanceRaw).where(
             KujiequAttendanceRaw.member_id == member.id,
             KujiequAttendanceRaw.game_code == game_code,
             KujiequAttendanceRaw.role_uid == role.role_id,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
 
     def _same_beijing_month(synced_at: datetime | None) -> bool:
         if synced_at is None:

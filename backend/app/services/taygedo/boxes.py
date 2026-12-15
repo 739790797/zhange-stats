@@ -8,6 +8,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.biz_logging import clear_log_until_change, log_until_change
@@ -294,14 +295,12 @@ def get_exastris_box_for_member(
     if not role.role_id:
         raise TaygedoApiError("异环角色缺少 roleId，请重新绑定塔吉多")
 
-    row = (
-        db.query(ExastrisBoxRaw)
-        .filter(
+    row = db.scalars(
+        select(ExastrisBoxRaw).where(
             ExastrisBoxRaw.member_id == member.id,
             ExastrisBoxRaw.role_id == str(role.role_id),
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     stale = False
     if force or row is None:
         log_key = f"taygedo-exastris-box:{member.id}:{role.role_id}"

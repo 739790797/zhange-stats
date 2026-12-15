@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import verify_password
@@ -109,7 +110,7 @@ def invalidate_weak_password_cache(password_hash: str | None = None) -> None:
 
 def list_admins_with_weak_password(db: Session) -> list[User]:
     weak: list[User] = []
-    admins = db.query(User).filter(User.role == UserRole.admin).all()
+    admins = db.scalars(select(User).where(User.role == UserRole.admin)).all()
     for user in admins:
         if not user.password_hash:
             weak.append(user)

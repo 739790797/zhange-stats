@@ -3,22 +3,37 @@
 from __future__ import annotations
 
 import enum
+import hashlib
 import logging
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect
+from alembic.script import ScriptDirectory
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 
 from app.core.beijing_time_migrate import current_revision, record_time_storage_origin
-from app.core.database import Base, get_engine
+from app.core.database import Base, _sqlite_is_file, get_engine
 
 logger = logging.getLogger("zhange.migrate")
+_PROCESS_MIGRATION_LOCK = threading.RLock()
+_DEFAULT_MIGRATION_LOCK_TIMEOUT_SEC = 60
 
 
 class UnversionedSchemaError(RuntimeError):
     """The server database holds app tables but no alembic_version; startup will not touch it."""
+
+
+class MigrationLockError(RuntimeError):
+    """Timed out or failed while acquiring the cross-process database migration lock."""
+
+
+class PendingMigrationsError(RuntimeError):
+    """The database schema revision does not match the current codebase Alembic head."""
 
 
 _PRE_ALEMBIC_HELP = (
@@ -122,14 +137,112 @@ def _refuse_unversioned(tables: set[str]) -> None:
         )
 
 
+def _head_revision(cfg: Config) -> str | None:
+    return ScriptDirectory.from_config(cfg).get_current_head()
+
+
+def _sqlite_migration_lock_path(engine: Engine) -> Path:
+    db_file = (engine.url.database or "").strip()
+    path = Path(db_file).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    return path.with_name(f"{path.name}.migrate.lock")
+
+
+def _mysql_migration_lock_name(engine: Engine) -> str:
+    db_name = (engine.url.database or "default").strip() or "default"
+    candidate = f"zhange_migrate:{db_name}"
+    if len(candidate) <= 64:
+        return candidate
+    digest = hashlib.sha256(db_name.encode("utf-8")).hexdigest()[:24]
+    return f"zhange_migrate:{digest}"
+
+
+@contextmanager
+def _acquire_mysql_migration_lock(engine: Engine, *, timeout_seconds: int) -> Iterator[None]:
+    lock_name = _mysql_migration_lock_name(engine)
+    conn = engine.connect()
+    acquired = False
+    try:
+        # GET_LOCK/RELEASE_LOCK 走 AUTOCOMMIT 管理连接，避免在长耗时 DDL 期间挂起隐式只读事务。
+        if hasattr(conn, "execution_options"):
+            conn = conn.execution_options(isolation_level="AUTOCOMMIT")
+        result = conn.execute(
+            text("SELECT GET_LOCK(:name, :timeout)"),
+            {"name": lock_name, "timeout": max(0, int(timeout_seconds))},
+        ).scalar()
+        if result != 1:
+            raise MigrationLockError(
+                f"等待数据库迁移锁 {lock_name!r} 超时或失败（GET_LOCK={result!r}），可能另有实例正在执行迁移。"
+            )
+        acquired = True
+        yield
+    finally:
+        if acquired:
+            try:
+                conn.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": lock_name})
+            except Exception:  # noqa: BLE001
+                logger.warning("Failed to release database migration lock %s", lock_name, exc_info=True)
+        conn.close()
+
+
+@contextmanager
+def _acquire_migration_lock(engine: Engine, *, timeout_seconds: int) -> Iterator[None]:
+    if engine.dialect.name == "sqlite":
+        if not _sqlite_is_file(str(engine.url)):
+            yield
+            return
+        from app.services.job_execution_lock import JobExecutionBusy, local_file_lock
+
+        lock_path = _sqlite_migration_lock_path(engine)
+        try:
+            with local_file_lock(lock_path, wait_seconds=float(max(0, timeout_seconds))):
+                yield
+        except JobExecutionBusy as exc:
+            raise MigrationLockError(f"等待 SQLite 迁移锁超时：{lock_path}") from exc
+        return
+
+    if engine.dialect.name in ("mysql", "mariadb"):
+        with _acquire_mysql_migration_lock(engine, timeout_seconds=timeout_seconds):
+            yield
+        return
+
+    yield
+
+
+def ensure_schema_current(engine: Engine | None = None) -> tuple[str | None, str | None]:
+    """Verify the database has alembic_version matching current head without mutating schema."""
+    target_engine = engine if engine is not None else get_engine()
+    cfg = _alembic_config()
+    head = _head_revision(cfg)
+    tables = set(inspect(target_engine).get_table_names())
+    if "alembic_version" not in tables:
+        _refuse_unversioned(tables)
+        raise PendingMigrationsError(
+            f"数据库尚未初始化 Alembic 版本（期望={head or '(none)'}），请先执行 python -m app.cli migrate。"
+        )
+    current = current_revision(target_engine)
+    if current != head:
+        raise PendingMigrationsError(
+            f"数据库结构版本与当前代码不一致（当前={current or '(none)'}，期望={head or '(none)'}），"
+            "请先执行 python -m app.cli migrate。"
+        )
+    return current, head
+
+
 def _run_sqlite_schema(engine: Engine) -> None:
     import app.models  # noqa: F401
 
+    cfg = _alembic_config()
     inspector = inspect(engine)
     tables = set(inspector.get_table_names())
-    cfg = _alembic_config()
     if "alembic_version" in tables:
-        command.upgrade(cfg, "head")
+        head = _head_revision(cfg)
+        current = current_revision(engine)
+        if head is not None and current == head:
+            logger.info("SQLite schema already at head (%s); skipping upgrade", head)
+        else:
+            command.upgrade(cfg, "head")
     else:
         Base.metadata.create_all(bind=engine)
         command.stamp(cfg, "head")
@@ -138,10 +251,18 @@ def _run_sqlite_schema(engine: Engine) -> None:
 
 
 def _run_server_schema(engine: Engine) -> None:
+    cfg = _alembic_config()
     tables = set(inspect(engine).get_table_names())
     if "alembic_version" not in tables:
         _refuse_unversioned(tables)
-    cfg = _alembic_config()
+    else:
+        head = _head_revision(cfg)
+        current = current_revision(engine)
+        if head is not None and current == head:
+            logger.info("Database schema already at head (%s); skipping upgrade", head)
+            record_time_storage_origin(engine, utc_era=False)
+            logger.info("Database migrations are up to date")
+            return
 
     try:
         command.upgrade(cfg, "head")
@@ -166,14 +287,16 @@ def _run_server_schema(engine: Engine) -> None:
     logger.info("Database migrations are up to date")
 
 
-def run_migrations() -> None:
-    """Apply pending migrations; a new SQLite file is built with create_all and stamped."""
+def run_migrations(*, lock_timeout_seconds: int = _DEFAULT_MIGRATION_LOCK_TIMEOUT_SEC) -> None:
+    """Apply pending migrations under a cross-process/DB lock; a new SQLite file uses create_all + stamp."""
     engine = get_engine()
-    before = current_revision(engine)
-    if engine.dialect.name == "sqlite":
-        _run_sqlite_schema(engine)
-    else:
-        _run_server_schema(engine)
-    after = current_revision(engine)
-    if after != before:
-        logger.info("database schema revision %s -> %s", before or "(none)", after)
+    with _PROCESS_MIGRATION_LOCK:
+        with _acquire_migration_lock(engine, timeout_seconds=lock_timeout_seconds):
+            before = current_revision(engine)
+            if engine.dialect.name == "sqlite":
+                _run_sqlite_schema(engine)
+            else:
+                _run_server_schema(engine)
+            after = current_revision(engine)
+            if after != before:
+                logger.info("database schema revision %s -> %s", before or "(none)", after)

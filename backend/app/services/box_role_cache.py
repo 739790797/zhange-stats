@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.models.arknights_rogue import ArknightsRogueRaw
@@ -29,17 +29,16 @@ def _arknights_labels_from_checkin_logs(db: Session, member_id: int) -> dict[str
     log = SklandCheckinLog
     mine = (log.member_id == member_id, log.game_code == GAME_ARKNIGHTS)
     latest = (
-        db.query(log.role_uid, func.max(log.checkin_date).label("day")).filter(*mine).group_by(log.role_uid).subquery()
+        select(log.role_uid, func.max(log.checkin_date).label("day")).where(*mine).group_by(log.role_uid).subquery()
     )
-    rows = (
-        db.query(log.role_uid, log.role_name, log.channel_name)
+    rows = db.execute(
+        select(log.role_uid, log.role_name, log.channel_name)
         .join(
             latest,
             and_(log.role_uid == latest.c.role_uid, log.checkin_date == latest.c.day),
         )
-        .filter(*mine)
-        .all()
-    )
+        .where(*mine)
+    ).all()
     out: dict[str, tuple[str, str]] = {}
     for uid, role_name, channel_name in rows:
         uid = str(uid or "").strip()
@@ -49,23 +48,21 @@ def _arknights_labels_from_checkin_logs(db: Session, member_id: int) -> dict[str
 
 
 def skland_arknights_roles_from_raws(db: Session, member_id: int) -> list[SklandRole] | None:
-    attendance_rows = (
-        db.query(
+    attendance_rows = db.execute(
+        select(
             SklandAttendanceRaw.uid,
             SklandAttendanceRaw.role_name,
             SklandAttendanceRaw.channel_name,
         )
-        .filter(SklandAttendanceRaw.member_id == member_id)
+        .where(SklandAttendanceRaw.member_id == member_id)
         .order_by(SklandAttendanceRaw.uid)
-        .all()
-    )
-    rogue_uids = [
-        uid
-        for (uid,) in db.query(ArknightsRogueRaw.uid)
-        .filter(ArknightsRogueRaw.member_id == member_id)
+    ).all()
+    rogue_uids = db.scalars(
+        select(ArknightsRogueRaw.uid)
+        .where(ArknightsRogueRaw.member_id == member_id)
         .distinct()
         .order_by(ArknightsRogueRaw.uid)
-    ]
+    ).all()
     seen: dict[str, tuple[str, str]] = {}
     for uid, role_name, channel_name in [
         *attendance_rows,
@@ -108,12 +105,11 @@ def skland_arknights_roles_from_raws(db: Session, member_id: int) -> list[Skland
 
 
 def skland_endfield_roles_from_raws(db: Session, member_id: int) -> list[SklandRole] | None:
-    rows = (
-        db.query(EndfieldBoxRaw.role_id, EndfieldBoxRaw.uid, EndfieldBoxRaw.server_id)
-        .filter(EndfieldBoxRaw.member_id == member_id)
+    rows = db.execute(
+        select(EndfieldBoxRaw.role_id, EndfieldBoxRaw.uid, EndfieldBoxRaw.server_id)
+        .where(EndfieldBoxRaw.member_id == member_id)
         .order_by(EndfieldBoxRaw.role_id)
-        .all()
-    )
+    ).all()
     if not rows:
         return None
     meta = GAME_META[GAME_ENDFIELD]
@@ -132,46 +128,40 @@ def skland_endfield_roles_from_raws(db: Session, member_id: int) -> list[SklandR
 
 
 def taygedo_nte_roles_from_raws(db: Session, member_id: int) -> list[TaygedoRole] | None:
-    rows = (
-        db.query(ExastrisBoxRaw.role_id)
-        .filter(ExastrisBoxRaw.member_id == member_id)
-        .order_by(ExastrisBoxRaw.role_id)
-        .all()
-    )
-    if not rows:
+    role_ids = db.scalars(
+        select(ExastrisBoxRaw.role_id).where(ExastrisBoxRaw.member_id == member_id).order_by(ExastrisBoxRaw.role_id)
+    ).all()
+    if not role_ids:
         return None
     return [
         TaygedoRole(
             game_code=GAME_NTE,
             game_name=GAME_NTE_NAME,
-            role_id=row.role_id,
-            role_name=row.role_id,
+            role_id=role_id,
+            role_name=role_id,
         )
-        for row in rows
+        for role_id in role_ids
     ]
 
 
 def kujiequ_ww_roles_from_raws(db: Session, member_id: int) -> list[GameRole] | None:
-    rows = (
-        db.query(KujiequWwBoxRaw.role_id)
-        .filter(KujiequWwBoxRaw.member_id == member_id)
-        .order_by(KujiequWwBoxRaw.role_id)
-        .all()
-    )
-    if not rows:
+    role_ids = db.scalars(
+        select(KujiequWwBoxRaw.role_id).where(KujiequWwBoxRaw.member_id == member_id).order_by(KujiequWwBoxRaw.role_id)
+    ).all()
+    if not role_ids:
         return None
     game_name = GAME_NAMES[GAME_WW]
     return [
         GameRole(
             game_id=GAME_WW,
             game_name=game_name,
-            role_id=row.role_id,
-            role_name=row.role_id,
+            role_id=role_id,
+            role_name=role_id,
             server_id="",
             server_name="",
             user_id="",
         )
-        for row in rows
+        for role_id in role_ids
     ]
 
 
@@ -180,19 +170,18 @@ def mihoyo_attendance_roles_from_raws(
     member_id: int,
     game_code: str,
 ) -> list[MihoyoGameRole] | None:
-    rows = (
-        db.query(
+    rows = db.execute(
+        select(
             MihoyoAttendanceRaw.role_uid,
             MihoyoAttendanceRaw.role_name,
             MihoyoAttendanceRaw.game_name,
         )
-        .filter(
+        .where(
             MihoyoAttendanceRaw.member_id == member_id,
             MihoyoAttendanceRaw.game_code == game_code,
         )
         .order_by(MihoyoAttendanceRaw.role_uid)
-        .all()
-    )
+    ).all()
     if not rows:
         return None
     return [
@@ -215,19 +204,18 @@ def kujiequ_attendance_roles_from_raws(
     game_code: str,
     game_id: int,
 ) -> list[GameRole] | None:
-    rows = (
-        db.query(
+    rows = db.execute(
+        select(
             KujiequAttendanceRaw.role_uid,
             KujiequAttendanceRaw.role_name,
             KujiequAttendanceRaw.game_name,
         )
-        .filter(
+        .where(
             KujiequAttendanceRaw.member_id == member_id,
             KujiequAttendanceRaw.game_code == game_code,
         )
         .order_by(KujiequAttendanceRaw.role_uid)
-        .all()
-    )
+    ).all()
     if not rows:
         return None
     fallback_game = GAME_NAMES.get(game_id, f"游戏{game_id}")
@@ -251,19 +239,18 @@ def taygedo_attendance_roles_from_raws(
     game_code: str,
     game_name: str,
 ) -> list[TaygedoRole] | None:
-    rows = (
-        db.query(
+    rows = db.execute(
+        select(
             TaygedoAttendanceRaw.role_uid,
             TaygedoAttendanceRaw.role_name,
             TaygedoAttendanceRaw.game_name,
         )
-        .filter(
+        .where(
             TaygedoAttendanceRaw.member_id == member_id,
             TaygedoAttendanceRaw.game_code == game_code,
         )
         .order_by(TaygedoAttendanceRaw.role_uid)
-        .all()
-    )
+    ).all()
     if not rows:
         return None
     return [

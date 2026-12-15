@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Iterable
 
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -95,7 +96,7 @@ def is_known_app(db: Session, app_id: str) -> bool:
     if db.get(SteamApp, app_id) is not None:
         return True
     for column in (PlaySession.steam_app_id, PresenceSegment.steam_app_id):
-        if db.query(column).filter(column == app_id).limit(1).first() is not None:
+        if db.scalar(select(column).where(column == app_id).limit(1)) is not None:
             return True
     return False
 
@@ -259,14 +260,24 @@ def _persist_store_row(
 
         display = row.name
         if display and has_cjk(display):
-            db.query(PlaySession).filter(
-                PlaySession.steam_app_id == app_id,
-                PlaySession.game_name != display,
-            ).update({PlaySession.game_name: display}, synchronize_session=False)
-            db.query(PresenceSegment).filter(
-                PresenceSegment.steam_app_id == app_id,
-                PresenceSegment.game_name != display,
-            ).update({PresenceSegment.game_name: display}, synchronize_session=False)
+            db.execute(
+                update(PlaySession)
+                .where(
+                    PlaySession.steam_app_id == app_id,
+                    PlaySession.game_name != display,
+                )
+                .values({PlaySession.game_name: display})
+                .execution_options(synchronize_session=False)
+            )
+            db.execute(
+                update(PresenceSegment)
+                .where(
+                    PresenceSegment.steam_app_id == app_id,
+                    PresenceSegment.game_name != display,
+                )
+                .values({PresenceSegment.game_name: display})
+                .execution_options(synchronize_session=False)
+            )
         db.commit()
         clear_log_until_change("steam-app-cache")
     except SQLAlchemyError as exc:
@@ -293,7 +304,7 @@ def resolve_app_names(
     if not ids:
         return {}
 
-    rows = db.query(SteamApp).filter(SteamApp.app_id.in_(ids)).all()
+    rows = db.scalars(select(SteamApp).where(SteamApp.app_id.in_(ids))).all()
     by_id = {r.app_id: r for r in rows}
     now = now_naive()
     result: dict[str, str] = {}
@@ -338,7 +349,7 @@ def resolve_app_icons(
     if not ids:
         return {}
 
-    rows = db.query(SteamApp).filter(SteamApp.app_id.in_(ids)).all()
+    rows = db.scalars(select(SteamApp).where(SteamApp.app_id.in_(ids))).all()
     result: dict[str, str] = {}
     for row in rows:
         icon = (row.icon_url or "").strip()
@@ -379,19 +390,18 @@ def _candidate_steam_ids_for_icons(db: Session, app_id: str) -> list[str]:
     """玩过该游戏的成员（多半拥有它）；没人玩过就不拿别人的库碰运气。"""
     from app.models.member import Member
 
-    rows = (
-        db.query(Member.steam_id)
+    rows = db.scalars(
+        select(Member.steam_id)
         .join(PlaySession, PlaySession.member_id == Member.id)
-        .filter(
+        .where(
             Member.steam_id.isnot(None),
             Member.steam_id != "",
             PlaySession.steam_app_id == app_id,
         )
         .distinct()
         .limit(_OWNED_GAMES_CALLS_MAX)
-        .all()
-    )
-    return [str(sid).strip() for (sid,) in rows if sid and str(sid).strip()]
+    ).all()
+    return [str(sid).strip() for sid in rows if sid and str(sid).strip()]
 
 
 def _client_icon_cdn_url(app_id: str, icon_hash: str) -> str:

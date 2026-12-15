@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.models.checkin_role_pref import CheckinRolePref
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 def _delete_member_raws(adapter: CheckinPlatformAdapter, db: Session, member_id: int) -> None:
     for model in adapter.member_raw_models:
-        db.query(model).filter(model.member_id == member_id).delete(synchronize_session=False)
+        db.execute(delete(model).where(model.member_id == member_id).execution_options(synchronize_session=False))
 
 
 def after_bind(adapter: CheckinPlatformAdapter, db: Session, bind: Any) -> None:
@@ -54,10 +55,14 @@ def unbind_member(adapter: CheckinPlatformAdapter, db: Session, member_id: int) 
     if bind is None:
         return False
     _delete_member_raws(adapter, db, member_id)
-    db.query(CheckinRolePref).filter(
-        CheckinRolePref.platform == adapter.platform,
-        CheckinRolePref.member_id == member_id,
-    ).delete(synchronize_session=False)
+    db.execute(
+        delete(CheckinRolePref)
+        .where(
+            CheckinRolePref.platform == adapter.platform,
+            CheckinRolePref.member_id == member_id,
+        )
+        .execution_options(synchronize_session=False)
+    )
     db.delete(bind)
     db.commit()
     clear_checkin_attempts(adapter.platform, member_id)

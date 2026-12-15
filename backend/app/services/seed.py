@@ -1,5 +1,6 @@
 """空库不再自动种子管理员；可选 ALLOW_ENV_ADMIN_SEED 供自动化。"""
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -59,10 +60,10 @@ def seed_data(db: Session) -> None:
             ) from exc
         password = env_password or "123456"
 
-    admin = db.query(User).filter(User.username == settings.ADMIN_USERNAME).first()
+    admin = db.scalars(select(User).where(User.username == settings.ADMIN_USERNAME)).first()
     if not admin:
         desired_email = settings.ADMIN_EMAIL.lower()
-        email_taken = db.query(User).filter(User.email == desired_email).first() is not None
+        email_taken = db.scalars(select(User.id).where(User.email == desired_email)).first() is not None
         admin = User(
             username=settings.ADMIN_USERNAME,
             email=None if email_taken else desired_email,

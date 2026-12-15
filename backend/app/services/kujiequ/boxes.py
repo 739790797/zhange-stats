@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.biz_logging import clear_log_until_change, log_until_change
@@ -368,14 +369,12 @@ def get_ww_box_for_member(
     if not role.role_id:
         raise KujiequApiError("鸣潮角色缺少 roleId，请重新绑定库街区")
 
-    row = (
-        db.query(KujiequWwBoxRaw)
-        .filter(
+    row = db.scalars(
+        select(KujiequWwBoxRaw).where(
             KujiequWwBoxRaw.member_id == member.id,
             KujiequWwBoxRaw.role_id == str(role.role_id),
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     if (force or row is None) and not role.server_id:
         roles = list_roles_for_game(upstream_creds(), GAME_WW)
         if target_uid:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -55,14 +56,12 @@ def _stored_map(
     game_mode: str | None = None,
 ) -> dict[str, int]:
     mode = _mode(game_mode)
-    rows = (
-        db.query(TarkovUserHideoutLevel)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserHideoutLevel).where(
             TarkovUserHideoutLevel.user_id == user_id,
             TarkovUserHideoutLevel.game_mode == mode,
         )
-        .all()
-    )
+    ).all()
     out: dict[str, int] = {}
     for row in rows:
         ident = str(row.station_id or "").strip()
@@ -100,12 +99,12 @@ def _persist(
     stamp = now or now_naive()
     existing = {
         str(row.station_id): row
-        for row in db.query(TarkovUserHideoutLevel)
-        .filter(
-            TarkovUserHideoutLevel.user_id == user.id,
-            TarkovUserHideoutLevel.game_mode == mode,
-        )
-        .all()
+        for row in db.scalars(
+            select(TarkovUserHideoutLevel).where(
+                TarkovUserHideoutLevel.user_id == user.id,
+                TarkovUserHideoutLevel.game_mode == mode,
+            )
+        ).all()
     }
     by_id = {str(row.get("id") or ""): row for row in (stations or []) if row.get("id")}
     keep: set[str] = set()

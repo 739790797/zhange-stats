@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -30,7 +31,7 @@ def upload_my_avatar(
     member.avatar_url = url
     db.commit()
     db.refresh(member)
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == member.id).first()
+    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member.id)).unique().first()
     return _profile_from_member(member)
 
 
@@ -45,7 +46,7 @@ def delete_my_avatar(
     member.avatar_url = None
     db.commit()
     db.refresh(member)
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == member.id).first()
+    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member.id)).unique().first()
     return _profile_from_member(member)
 
 
@@ -56,12 +57,12 @@ def upload_member_avatar(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ) -> MemberProfileOut:
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == member_id).first()
+    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member_id)).unique().first()
     if not member:
         raise HTTPException(status_code=404, detail="成员不存在")
     url = save_avatar_upload(member.id, file, db=db, owner_user_id=member.user_id)
     member.avatar_url = url
     db.commit()
     db.refresh(member)
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == member.id).first()
+    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member.id)).unique().first()
     return _profile_from_member(member)

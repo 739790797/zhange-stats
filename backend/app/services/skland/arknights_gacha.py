@@ -169,11 +169,9 @@ def fetch_heybox_export(url: str) -> object:
 def find_operator_ids(db: Session, pulls: list[ParsedGachaPull]) -> tuple[dict[str, str], list[str]]:
     names = {item.operator_name for item in pulls}
     lookup_names = {_OPERATOR_ALIASES.get(name, name) for name in names}
-    operators = (
-        db.query(ArknightsOperator.char_id, ArknightsOperator.name)
-        .filter(ArknightsOperator.name.in_(lookup_names))
-        .all()
-    )
+    operators = db.execute(
+        select(ArknightsOperator.char_id, ArknightsOperator.name).where(ArknightsOperator.name.in_(lookup_names))
+    ).all()
     ids_by_name = {name: char_id for char_id, name in operators}
     ids = {
         name: ids_by_name[_OPERATOR_ALIASES.get(name, name)]

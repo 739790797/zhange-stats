@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from datetime import date
 
+from app.models.skland import SklandCheckinLog
 from app.services.checkin.common import (
     LOG_SOURCE_ACTION,
     LOG_SOURCE_STATUS,
@@ -13,27 +14,9 @@ from app.services.checkin.common import (
 )
 
 
-class _FakeLog:
-    # SQLAlchemy filter 会读这些类属性
-    member_id = object()
-    checkin_date = object()
-    game_code = object()
-    role_uid = object()
-    awards_json = object()
-    source = object()
-
-    def __init__(self, **kw):
-        self.source = LOG_SOURCE_STATUS
-        for k, v in kw.items():
-            setattr(self, k, v)
-
-
-class _FakeQuery:
+class _FakeScalarResult:
     def __init__(self, row):
         self._row = row
-
-    def filter(self, *a, **k):
-        return self
 
     def one_or_none(self):
         return self._row
@@ -44,8 +27,8 @@ class _FakeDb:
         self.added = []
         self._existing = existing
 
-    def query(self, model):
-        return _FakeQuery(self._existing)
+    def scalars(self, _stmt):
+        return _FakeScalarResult(self._existing)
 
     def add(self, row):
         self.added.append(row)
@@ -74,7 +57,7 @@ def test_upsert_status_then_action_keeps_action_source() -> None:
     db = _FakeDb()
     upsert_day_checkin_logs(
         db,
-        _FakeLog,
+        SklandCheckinLog,
         member_id=1,
         bind_id=1,
         checkin_date=date(2026, 8, 6),
@@ -88,7 +71,7 @@ def test_upsert_status_then_action_keeps_action_source() -> None:
     row = db.added[0]
     upsert_day_checkin_logs(
         _FakeDb(existing=row),
-        _FakeLog,
+        SklandCheckinLog,
         member_id=1,
         bind_id=1,
         checkin_date=date(2026, 8, 6),
@@ -100,7 +83,7 @@ def test_upsert_status_then_action_keeps_action_source() -> None:
 
     upsert_day_checkin_logs(
         _FakeDb(existing=row),
-        _FakeLog,
+        SklandCheckinLog,
         member_id=1,
         bind_id=1,
         checkin_date=date(2026, 8, 6),
@@ -113,7 +96,7 @@ def test_upsert_status_then_action_keeps_action_source() -> None:
 
 def test_arknights_action_already_empty_keeps_prior_awards() -> None:
     """B 服重复签到常无 awards：不得冲掉此前 POST 落库的奖励。"""
-    row = _FakeLog(
+    row = SklandCheckinLog(
         member_id=1,
         bind_id=1,
         game_code="arknights",
@@ -142,7 +125,7 @@ def test_arknights_action_already_empty_keeps_prior_awards() -> None:
     )
     upsert_day_checkin_logs(
         _FakeDb(existing=row),
-        _FakeLog,
+        SklandCheckinLog,
         member_id=1,
         bind_id=1,
         checkin_date=date(2026, 8, 6),

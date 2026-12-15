@@ -334,3 +334,36 @@ def test_arknights_repo_history_includes_retired_catalog_runs(monkeypatch) -> No
             assert retired.value.status_code == 404
     finally:
         engine.dispose()
+
+
+def test_last_runs_by_key_queries_with_limit_one() -> None:
+    from sqlalchemy import event
+
+    from app.api.jobs.helpers import _last_runs_by_key
+
+    engine = create_engine("sqlite://")
+    JobRun.__table__.create(bind=engine)
+    seen: list[str] = []
+
+    def _record(_conn, _cursor, statement, *_a) -> None:
+        if "FROM job_runs" in statement:
+            seen.append(statement)
+
+    try:
+        with sessionmaker(bind=engine, autoflush=False)() as db:
+            db.add_all(
+                [
+                    JobRun(job_key="endfield_repo_sync", status="ok", message="first"),
+                    JobRun(job_key="endfield_repo_sync", status="error", message="latest"),
+                ]
+            )
+            db.commit()
+            event.listen(engine, "before_cursor_execute", _record)
+            try:
+                latest = _last_runs_by_key(db, ["endfield_repo_sync"])
+            finally:
+                event.remove(engine, "before_cursor_execute", _record)
+            assert latest["endfield_repo_sync"].message == "latest"
+            assert seen and all(" LIMIT " in stmt for stmt in seen)
+    finally:
+        engine.dispose()

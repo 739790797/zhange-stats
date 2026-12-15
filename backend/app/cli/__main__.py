@@ -61,12 +61,53 @@ def _parser() -> argparse.ArgumentParser:
     run_job.add_argument("job_id")
     run_job.add_argument("--run-id", type=int, help=argparse.SUPPRESS)
     run_job.add_argument("--json-events", action="store_true", help=argparse.SUPPRESS)
+    migrate_cmd = sub.add_parser("migrate", help="加锁执行数据库 Alembic 迁移至 head")
+    migrate_cmd.add_argument(
+        "--check",
+        action="store_true",
+        help="只检查当前库版本是否已达 head（不修改库，落后则返回非零退出码）",
+    )
     return parser
+
+
+def _run_migrate_command(*, check_only: bool) -> int:
+    from app.core.beijing_time_migrate import current_revision
+    from app.core.database import DatabaseNotConfigured, get_engine
+    from app.core.migrate import (
+        MigrationLockError,
+        PendingMigrationsError,
+        UnversionedSchemaError,
+        ensure_schema_current,
+        run_migrations,
+    )
+
+    log = logging.getLogger("zhange.cli")
+    try:
+        if check_only:
+            current, head = ensure_schema_current()
+            log.info("database schema is up to date (revision=%s head=%s)", current or "(none)", head or "(none)")
+            return 0
+        run_migrations()
+        rev = current_revision(get_engine())
+        log.info("database migrations finished (revision=%s)", rev or "(none)")
+        return 0
+    except DatabaseNotConfigured as exc:
+        log.error("数据库未配置：%s", exc)
+        return 2
+    except (PendingMigrationsError, UnversionedSchemaError, MigrationLockError) as exc:
+        log.error("数据库迁移检查失败：%s", exc)
+        return 1
+    except Exception as exc:  # noqa: BLE001
+        log.exception("数据库迁移执行异常：%s", exc)
+        return 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    _configure_logging(json_events=bool(args.json_events))
+    _configure_logging(json_events=bool(getattr(args, "json_events", False)))
+
+    if args.command == "migrate":
+        return _run_migrate_command(check_only=bool(args.check))
 
     from app.core.database import SessionLocal
     from app.services.job_run_progress import category_for_job

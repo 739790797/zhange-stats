@@ -271,35 +271,45 @@ def test_sync_all_raises_when_dump_fails(monkeypatch) -> None:
         raise AssertionError("expected TarkovFullSyncError")
 
 
-class _RawQuery:
-    def __init__(self, session, model):  # noqa: ANN001
-        self.session = session
-        self.model = model
-        self._rows = list(session.store.get(model, []))
-
-    def options(self, *_a, **_k):  # noqa: ANN001
-        return self
-
-    def filter(self, *args, **_k):  # noqa: ANN001
-        for expr in args:
-            left = getattr(expr, "left", None)
-            key = getattr(left, "key", None) or getattr(left, "name", None)
-            right = getattr(expr, "right", None)
-            value = getattr(right, "value", right)
-            if key:
-                self._rows = [r for r in self._rows if getattr(r, key, None) == value]
-        return self
+class _ScalarResult:
+    def __init__(self, rows: list):  # noqa: ANN001
+        self._rows = rows
 
     def one_or_none(self):
         return self._rows[0] if self._rows else None
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
+    def all(self):
+        return list(self._rows)
+
+    def __iter__(self):
+        return iter(self._rows)
 
 
 class _RawDb:
     def __init__(self) -> None:
         self.store = {model: [] for model in upstream_svc.RAW_MODELS.values()}
 
-    def query(self, model):  # noqa: ANN001
-        return _RawQuery(self, model)
+    def scalars(self, stmt):  # noqa: ANN001
+        desc = stmt.column_descriptions[0]
+        model = desc["entity"]
+        rows = list(self.store.get(model, []))
+        for expr in getattr(stmt, "_where_criteria", ()):
+            left = getattr(expr, "left", None)
+            key = getattr(left, "key", None) or getattr(left, "name", None)
+            right = getattr(expr, "right", None)
+            value = getattr(right, "value", right)
+            if key == "lang":
+                value = value or ""
+                rows = [r for r in rows if (getattr(r, "lang", "") or "") == value]
+            elif key:
+                rows = [r for r in rows if getattr(r, key, None) == value]
+        return _ScalarResult(rows)
+
+    def scalar(self, stmt):  # noqa: ANN001
+        return self.scalars(stmt).one_or_none()
 
     def add(self, obj):  # noqa: ANN001
         bucket = self.store.setdefault(type(obj), [])

@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any, TypeVar
 
-from sqlalchemy import exists, func, or_
+from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -394,8 +394,8 @@ def allocate_public_id(db: Session) -> str:
         pid = secrets.token_hex(PUBLIC_ID_LEN // 2)
         if pid in RESERVED_PUBLIC_IDS or is_slot_public_id(pid):
             continue
-        exists = db.query(TarkovRaidRoom.id).filter(TarkovRaidRoom.public_id == pid).first()
-        if exists is None:
+        existing_id = db.scalar(select(TarkovRaidRoom.id).where(TarkovRaidRoom.public_id == pid).limit(1))
+        if existing_id is None:
             return pid
     raise RaidRoomError("无法分配房间号", 503)
 
@@ -419,10 +419,10 @@ def _get_room(db: Session, public_id: str, *, for_update: bool = False) -> Tarko
     key = normalize_public_id(public_id)
     if not key:
         raise RaidRoomError("房间不存在", 404)
-    q = db.query(TarkovRaidRoom).filter(TarkovRaidRoom.public_id == key)
+    stmt = select(TarkovRaidRoom).where(TarkovRaidRoom.public_id == key).limit(1)
     if for_update:
-        q = q.with_for_update()
-    room = q.first()
+        stmt = stmt.with_for_update()
+    room = db.scalar(stmt)
     if room is None:
         raise RaidRoomError("房间不存在", 404)
     return room
@@ -560,21 +560,25 @@ def view_map_is_new(public_id: str, user_id: int) -> bool:
 
 
 def _wipe_board(db: Session, room_id: int) -> None:
-    (db.query(TarkovRaidRoomMark).filter(TarkovRaidRoomMark.room_id == room_id).delete(synchronize_session=False))
-    (
-        db.query(TarkovRaidRoomKeyBring)
-        .filter(TarkovRaidRoomKeyBring.room_id == room_id)
-        .delete(synchronize_session=False)
+    db.execute(
+        delete(TarkovRaidRoomMark)
+        .where(TarkovRaidRoomMark.room_id == room_id)
+        .execution_options(synchronize_session=False)
     )
-    (
-        db.query(TarkovRaidRoomObjectiveDone)
-        .filter(TarkovRaidRoomObjectiveDone.room_id == room_id)
-        .delete(synchronize_session=False)
+    db.execute(
+        delete(TarkovRaidRoomKeyBring)
+        .where(TarkovRaidRoomKeyBring.room_id == room_id)
+        .execution_options(synchronize_session=False)
     )
-    (
-        db.query(TarkovRaidRoomTaskClaim)
-        .filter(TarkovRaidRoomTaskClaim.room_id == room_id)
-        .delete(synchronize_session=False)
+    db.execute(
+        delete(TarkovRaidRoomObjectiveDone)
+        .where(TarkovRaidRoomObjectiveDone.room_id == room_id)
+        .execution_options(synchronize_session=False)
+    )
+    db.execute(
+        delete(TarkovRaidRoomTaskClaim)
+        .where(TarkovRaidRoomTaskClaim.room_id == room_id)
+        .execution_options(synchronize_session=False)
     )
 
 
@@ -587,7 +591,11 @@ def _dissolve_room(
     """最后一人离开或房主清空：擦掉画板/声明后删行，不留空桌。commit 后关掉房间所有 socket。"""
     _queue_close(db, room.public_id, final_event)
     _wipe_board(db, room.id)
-    (db.query(TarkovRaidRoomMember).filter(TarkovRaidRoomMember.room_id == room.id).delete(synchronize_session=False))
+    db.execute(
+        delete(TarkovRaidRoomMember)
+        .where(TarkovRaidRoomMember.room_id == room.id)
+        .execution_options(synchronize_session=False)
+    )
     room.host_user_id = None
     room.host_display_name = ""
     room.map_slug = ""
@@ -600,7 +608,7 @@ def _dissolve_room(
 
 
 def _room_alive(db: Session, room: TarkovRaidRoom) -> bool:
-    return db.query(TarkovRaidRoom.id).filter(TarkovRaidRoom.id == room.id).first() is not None
+    return db.scalar(select(TarkovRaidRoom.id).where(TarkovRaidRoom.id == room.id).limit(1)) is not None
 
 
 def _assign_host(room: TarkovRaidRoom, user: User) -> None:
@@ -609,30 +617,27 @@ def _assign_host(room: TarkovRaidRoom, user: User) -> None:
 
 
 def _seated_members(db: Session, room_id: int) -> list[TarkovRaidRoomMember]:
-    return (
-        db.query(TarkovRaidRoomMember)
-        .filter(
-            TarkovRaidRoomMember.room_id == room_id,
-        )
-        .order_by(
-            TarkovRaidRoomMember.joined_at.asc(),
-            TarkovRaidRoomMember.user_id.asc(),
-        )
-        .all()
+    return list(
+        db.scalars(
+            select(TarkovRaidRoomMember)
+            .where(TarkovRaidRoomMember.room_id == room_id)
+            .order_by(
+                TarkovRaidRoomMember.joined_at.asc(),
+                TarkovRaidRoomMember.user_id.asc(),
+            )
+        ).all()
     )
 
 
 def _transfer_or_clear(db: Session, room: TarkovRaidRoom) -> dict[str, Any] | None:
-    nxt = (
-        db.query(TarkovRaidRoomMember)
-        .filter(
-            TarkovRaidRoomMember.room_id == room.id,
-        )
+    nxt = db.scalar(
+        select(TarkovRaidRoomMember)
+        .where(TarkovRaidRoomMember.room_id == room.id)
         .order_by(
             TarkovRaidRoomMember.joined_at.asc(),
             TarkovRaidRoomMember.user_id.asc(),
         )
-        .first()
+        .limit(1)
     )
     if nxt is None:
         return _dissolve_room(db, room)
@@ -643,24 +648,19 @@ def _transfer_or_clear(db: Session, room: TarkovRaidRoom) -> dict[str, Any] | No
 
 
 def _member(db: Session, room_id: int, user_id: int) -> TarkovRaidRoomMember | None:
-    return (
-        db.query(TarkovRaidRoomMember)
-        .filter(
+    return db.scalar(
+        select(TarkovRaidRoomMember)
+        .where(
             TarkovRaidRoomMember.room_id == room_id,
             TarkovRaidRoomMember.user_id == user_id,
         )
-        .first()
+        .limit(1)
     )
 
 
 def _active_member_count(db: Session, room_id: int) -> int:
     return int(
-        db.query(func.count())
-        .select_from(TarkovRaidRoomMember)
-        .filter(
-            TarkovRaidRoomMember.room_id == room_id,
-        )
-        .scalar()
+        db.scalar(select(func.count()).select_from(TarkovRaidRoomMember).where(TarkovRaidRoomMember.room_id == room_id))
         or 0
     )
 
@@ -668,14 +668,11 @@ def _active_member_count(db: Session, room_id: int) -> int:
 def _active_member_counts(db: Session, room_ids: list[int]) -> dict[int, int]:
     if not room_ids:
         return {}
-    rows = (
-        db.query(TarkovRaidRoomMember.room_id, func.count())
-        .filter(
-            TarkovRaidRoomMember.room_id.in_(room_ids),
-        )
+    rows = db.execute(
+        select(TarkovRaidRoomMember.room_id, func.count())
+        .where(TarkovRaidRoomMember.room_id.in_(room_ids))
         .group_by(TarkovRaidRoomMember.room_id)
-        .all()
-    )
+    ).all()
     return {int(rid): int(cnt) for rid, cnt in rows}
 
 
@@ -705,7 +702,7 @@ def _require_active_member(
 def _user_names(db: Session, user_ids: set[int], fallback: dict[int, str]) -> dict[int, str]:
     if not user_ids:
         return {}
-    rows = db.query(User).filter(User.id.in_(user_ids)).all()
+    rows = db.scalars(select(User).where(User.id.in_(user_ids))).all()
     names = {row.id: _display_name(row) for row in rows}
     for uid in user_ids:
         if uid not in names:
@@ -726,11 +723,12 @@ def serialize_room(
     `view_map_pending` 是「本事务里刚写入、commit 后才真正生效」的查看图（换图走 on_commit 时才动 hub）；
     不传就照 hub 现读。
     """
-    members = (
-        db.query(TarkovRaidRoomMember)
-        .filter(TarkovRaidRoomMember.room_id == room.id)
-        .order_by(TarkovRaidRoomMember.joined_at.asc(), TarkovRaidRoomMember.user_id.asc())
-        .all()
+    members = list(
+        db.scalars(
+            select(TarkovRaidRoomMember)
+            .where(TarkovRaidRoomMember.room_id == room.id)
+            .order_by(TarkovRaidRoomMember.joined_at.asc(), TarkovRaidRoomMember.user_id.asc())
+        ).all()
     )
     viewer_id = viewer.id if viewer is not None else None
     viewer_member = next((row for row in members if viewer_id == row.user_id), None)
@@ -743,30 +741,26 @@ def serialize_room(
             member_count=len(occupants),
             is_host=is_host,
         )
-    claims = (
-        db.query(TarkovRaidRoomTaskClaim)
-        .filter(TarkovRaidRoomTaskClaim.room_id == room.id)
+    claims = db.scalars(
+        select(TarkovRaidRoomTaskClaim)
+        .where(TarkovRaidRoomTaskClaim.room_id == room.id)
         .order_by(TarkovRaidRoomTaskClaim.created_at.asc())
-        .all()
-    )
-    key_brings = (
-        db.query(TarkovRaidRoomKeyBring)
-        .filter(TarkovRaidRoomKeyBring.room_id == room.id)
+    ).all()
+    key_brings = db.scalars(
+        select(TarkovRaidRoomKeyBring)
+        .where(TarkovRaidRoomKeyBring.room_id == room.id)
         .order_by(TarkovRaidRoomKeyBring.created_at.asc())
-        .all()
-    )
-    objective_dones = (
-        db.query(TarkovRaidRoomObjectiveDone)
-        .filter(TarkovRaidRoomObjectiveDone.room_id == room.id)
+    ).all()
+    objective_dones = db.scalars(
+        select(TarkovRaidRoomObjectiveDone)
+        .where(TarkovRaidRoomObjectiveDone.room_id == room.id)
         .order_by(TarkovRaidRoomObjectiveDone.created_at.asc())
-        .all()
-    )
-    marks = (
-        db.query(TarkovRaidRoomMark)
-        .filter(TarkovRaidRoomMark.room_id == room.id)
+    ).all()
+    marks = db.scalars(
+        select(TarkovRaidRoomMark)
+        .where(TarkovRaidRoomMark.room_id == room.id)
         .order_by(TarkovRaidRoomMark.created_at.asc(), TarkovRaidRoomMark.id.asc())
-        .all()
-    )
+    ).all()
     ids: set[int] = set()
     fallback: dict[int, str] = {}
     if room.host_user_id is not None:
@@ -891,15 +885,14 @@ def _seated_members_by_room(db: Session, room_ids: list[int]) -> dict[int, list[
     """一次 IN 查询拿多间房的在座成员，按入座顺序（大厅列表以前每间房查一遍）。"""
     if not room_ids:
         return {}
-    rows = (
-        db.query(TarkovRaidRoomMember)
-        .filter(TarkovRaidRoomMember.room_id.in_(room_ids))
+    rows = db.scalars(
+        select(TarkovRaidRoomMember)
+        .where(TarkovRaidRoomMember.room_id.in_(room_ids))
         .order_by(
             TarkovRaidRoomMember.joined_at.asc(),
             TarkovRaidRoomMember.user_id.asc(),
         )
-        .all()
-    )
+    ).all()
     grouped: dict[int, list[TarkovRaidRoomMember]] = {}
     for row in rows:
         grouped.setdefault(int(row.room_id), []).append(row)
@@ -917,16 +910,15 @@ def serialize_lobby_item(
 ) -> dict[str, Any]:
     """`occupants` 由调用方批量预取（见 `_seated_members_by_room`）；不传就本房查一次。"""
     if occupants is None:
-        occupants = (
-            db.query(TarkovRaidRoomMember)
-            .filter(
-                TarkovRaidRoomMember.room_id == room.id,
-            )
-            .order_by(
-                TarkovRaidRoomMember.joined_at.asc(),
-                TarkovRaidRoomMember.user_id.asc(),
-            )
-            .all()
+        occupants = list(
+            db.scalars(
+                select(TarkovRaidRoomMember)
+                .where(TarkovRaidRoomMember.room_id == room.id)
+                .order_by(
+                    TarkovRaidRoomMember.joined_at.asc(),
+                    TarkovRaidRoomMember.user_id.asc(),
+                )
+            ).all()
         )
     online = online_user_ids or set()
     count = int(member_count) if member_count is not None else len(occupants)
@@ -963,37 +955,37 @@ def serialize_lobby_item(
 
 
 def _drop_member_contrib(db: Session, room_id: int, user_id: int) -> None:
-    (
-        db.query(TarkovRaidRoomTaskClaim)
-        .filter(
+    db.execute(
+        delete(TarkovRaidRoomTaskClaim)
+        .where(
             TarkovRaidRoomTaskClaim.room_id == room_id,
             TarkovRaidRoomTaskClaim.user_id == user_id,
         )
-        .delete(synchronize_session=False)
+        .execution_options(synchronize_session=False)
     )
-    (
-        db.query(TarkovRaidRoomKeyBring)
-        .filter(
+    db.execute(
+        delete(TarkovRaidRoomKeyBring)
+        .where(
             TarkovRaidRoomKeyBring.room_id == room_id,
             TarkovRaidRoomKeyBring.user_id == user_id,
         )
-        .delete(synchronize_session=False)
+        .execution_options(synchronize_session=False)
     )
-    (
-        db.query(TarkovRaidRoomObjectiveDone)
-        .filter(
+    db.execute(
+        delete(TarkovRaidRoomObjectiveDone)
+        .where(
             TarkovRaidRoomObjectiveDone.room_id == room_id,
             TarkovRaidRoomObjectiveDone.user_id == user_id,
         )
-        .delete(synchronize_session=False)
+        .execution_options(synchronize_session=False)
     )
-    (
-        db.query(TarkovRaidRoomMark)
-        .filter(
+    db.execute(
+        delete(TarkovRaidRoomMark)
+        .where(
             TarkovRaidRoomMark.room_id == room_id,
             TarkovRaidRoomMark.author_user_id == user_id,
         )
-        .delete(synchronize_session=False)
+        .execution_options(synchronize_session=False)
     )
 
 
@@ -1019,14 +1011,8 @@ def _settle_room(db: Session, room: TarkovRaidRoom, *, departed: Iterable[int]) 
 
 
 def _live_member_room_ids(db: Session, user_id: int) -> set[int]:
-    rows = (
-        db.query(TarkovRaidRoomMember.room_id)
-        .filter(
-            TarkovRaidRoomMember.user_id == user_id,
-        )
-        .all()
-    )
-    return {int(row[0]) for row in rows}
+    rows = db.scalars(select(TarkovRaidRoomMember.room_id).where(TarkovRaidRoomMember.user_id == user_id)).all()
+    return {int(rid) for rid in rows}
 
 
 def _vacate_other_slots(
@@ -1042,16 +1028,15 @@ def _vacate_other_slots(
     的 `extra_keys`）把这些房间的锁按房间号大小一并拿在手里，否则抛 `_MissingRoomLocks`，
     由外层回滚后补锁整笔重跑。处理顺序按房间号排，和上锁顺序一致。
     """
-    rows = (
-        db.query(TarkovRaidRoomMember, TarkovRaidRoom)
+    rows = db.execute(
+        select(TarkovRaidRoomMember, TarkovRaidRoom)
         .outerjoin(TarkovRaidRoom, TarkovRaidRoom.id == TarkovRaidRoomMember.room_id)
-        .filter(
+        .where(
             TarkovRaidRoomMember.user_id == user.id,
             TarkovRaidRoomMember.room_id != keep_room_id,
         )
         .order_by(TarkovRaidRoom.public_id.asc())
-        .all()
-    )
+    ).all()
     _require_room_locks(*(room.public_id for _row, room in rows if room is not None))
     vacated: list[dict[str, Any]] = []
     for row, room in rows:
@@ -1122,13 +1107,7 @@ def prune_stale_members(
     stamp = to_naive(now)
     cutoff = stamp - timedelta(seconds=MEMBER_IDLE_SECONDS)
     online = online_user_ids or set()
-    rows = (
-        db.query(TarkovRaidRoomMember)
-        .filter(
-            TarkovRaidRoomMember.room_id == room.id,
-        )
-        .all()
-    )
+    rows = db.scalars(select(TarkovRaidRoomMember).where(TarkovRaidRoomMember.room_id == room.id)).all()
     dropped: list[int] = []
     for row in rows:
         if row.user_id in online:
@@ -1155,7 +1134,9 @@ def get_my_live_room(
     room_ids = _live_member_room_ids(db, viewer.id)
     if not room_ids:
         return None
-    rows = db.query(TarkovRaidRoom).filter(TarkovRaidRoom.id.in_(room_ids)).order_by(TarkovRaidRoom.id.asc()).all()
+    rows = db.scalars(
+        select(TarkovRaidRoom).where(TarkovRaidRoom.id.in_(room_ids)).order_by(TarkovRaidRoom.id.asc())
+    ).all()
     # 一次 IN 查询数完所有房，再按顺序挑第一个还有人的（以前每行查一次 count）。
     counts = _active_member_counts(db, [int(row.id) for row in rows])
     live = [row for row in rows if counts.get(int(row.id), 0) > 0]
@@ -1184,18 +1165,17 @@ def prune_idle_rooms(
     stamp = to_naive(now)
     cutoff = stamp - timedelta(seconds=MEMBER_IDLE_SECONDS)
     room_ids = [
-        int(row[0])
-        for row in (
-            db.query(TarkovRaidRoomMember.room_id)
-            .filter(
+        int(rid)
+        for rid in db.scalars(
+            select(TarkovRaidRoomMember.room_id)
+            .where(
                 or_(
                     TarkovRaidRoomMember.last_seen_at.is_(None),
                     TarkovRaidRoomMember.last_seen_at < cutoff,
                 )
             )
             .distinct()
-            .all()
-        )
+        ).all()
     ]
     if not room_ids:
         return
@@ -1203,9 +1183,9 @@ def prune_idle_rooms(
     # 只取标量 (id, public_id)，避免循环内 commit 过期 ORM 对象并在锁外并发删除时抛 ObjectDeletedError。
     targets = [
         (int(rid), str(pid))
-        for rid, pid in (
-            db.query(TarkovRaidRoom.id, TarkovRaidRoom.public_id).filter(TarkovRaidRoom.id.in_(room_ids)).all()
-        )
+        for rid, pid in db.execute(
+            select(TarkovRaidRoom.id, TarkovRaidRoom.public_id).where(TarkovRaidRoom.id.in_(room_ids))
+        ).all()
     ]
     for room_id, pid in targets:
         _prune_room_by_id(
@@ -1239,7 +1219,7 @@ def list_live_rooms(
             online_by_public_id=online_map,
         )
     has_occupant = exists().where(TarkovRaidRoomMember.room_id == TarkovRaidRoom.id)
-    q = db.query(TarkovRaidRoom).filter(
+    conditions = (
         TarkovRaidRoom.listed.is_(True),
         TarkovRaidRoom.game_mode == mode,
         or_(
@@ -1248,9 +1228,15 @@ def list_live_rooms(
         ),
         has_occupant,
     )
-    total = int(q.count())
+    total = int(db.scalar(select(func.count()).select_from(TarkovRaidRoom).where(*conditions)) or 0)
     start = (page_n - 1) * size_n
-    sliced = q.order_by(TarkovRaidRoom.created_at.desc(), TarkovRaidRoom.id.desc()).offset(start).limit(size_n).all()
+    sliced = db.scalars(
+        select(TarkovRaidRoom)
+        .where(*conditions)
+        .order_by(TarkovRaidRoom.created_at.desc(), TarkovRaidRoom.id.desc())
+        .offset(start)
+        .limit(size_n)
+    ).all()
     mine_ids = _live_member_room_ids(db, viewer.id) if viewer is not None else set()
     counts = _active_member_counts(db, [int(row.id) for row in sliced])
     grouped = _seated_members_by_room(db, [int(row.id) for row in sliced])
@@ -1284,27 +1270,24 @@ def list_live_rooms(
 
 
 def occupant_public_ids(db: Session, user_id: int) -> list[str]:
-    rows = (
-        db.query(TarkovRaidRoom.public_id)
+    rows = db.scalars(
+        select(TarkovRaidRoom.public_id)
         .join(TarkovRaidRoomMember, TarkovRaidRoomMember.room_id == TarkovRaidRoom.id)
-        .filter(
-            TarkovRaidRoomMember.user_id == int(user_id),
-        )
-        .all()
-    )
-    return [str(row[0]) for row in rows]
+        .where(TarkovRaidRoomMember.user_id == int(user_id))
+    ).all()
+    return [str(pid) for pid in rows]
 
 
 def _room_key_owns(db: Session, room: TarkovRaidRoom) -> list[dict[str, Any]]:
     members = _seated_members(db, room.id)
     fallback = {int(row.user_id): row.display_name for row in members}
     names = _user_names(db, set(fallback), fallback)
-    brings = db.query(TarkovRaidRoomKeyBring.item_id).filter(TarkovRaidRoomKeyBring.room_id == room.id).all()
+    brings = db.scalars(select(TarkovRaidRoomKeyBring.item_id).where(TarkovRaidRoomKeyBring.room_id == room.id)).all()
     scope = _key_own_scope(
         db,
         room,
         _member_view_maps(room.public_id, set(fallback)),
-        (row[0] for row in brings),
+        brings,
     )
     return [
         {
@@ -1426,7 +1409,7 @@ def _prune_room_by_id(
     pid = normalize_public_id(public_id) or str(public_id).strip().lower()
     with room_lock(pid):
         for attempt in range(2):
-            room = db.query(TarkovRaidRoom).filter(TarkovRaidRoom.id == room_id).first()
+            room = db.scalar(select(TarkovRaidRoom).where(TarkovRaidRoom.id == room_id).limit(1))
             if room is None:
                 discard_room_effects(db)
                 return
@@ -1475,7 +1458,7 @@ def get_room(
             stamp=stamp,
             online_user_ids=online_user_ids,
         )
-        room = db.query(TarkovRaidRoom).filter(TarkovRaidRoom.id == room_id).first()
+        room = db.scalar(select(TarkovRaidRoom).where(TarkovRaidRoom.id == room_id).limit(1))
         if room is None:
             raise RaidRoomError("房间不存在", 404)
     elif not _room_alive(db, room):
@@ -1588,7 +1571,9 @@ def join_room(
 def _locked_member_count(db: Session, room_id: int) -> int:
     """锁定读：多 worker 时也能数到别人刚提交的座位（SQLite 忽略 FOR UPDATE）。"""
     return len(
-        db.query(TarkovRaidRoomMember.user_id).filter(TarkovRaidRoomMember.room_id == room_id).with_for_update().all()
+        db.scalars(
+            select(TarkovRaidRoomMember.user_id).where(TarkovRaidRoomMember.room_id == room_id).with_for_update()
+        ).all()
     )
 
 
@@ -1813,14 +1798,12 @@ class _ClaimState:
     """
 
     def __init__(self, db: Session, room_id: int, map_ids: set[str] | None) -> None:
-        rows = (
-            db.query(
+        rows = db.execute(
+            select(
                 TarkovRaidRoomTaskClaim.task_id,
                 TarkovRaidRoomTaskClaim.user_id,
-            )
-            .filter(TarkovRaidRoomTaskClaim.room_id == room_id)
-            .all()
-        )
+            ).where(TarkovRaidRoomTaskClaim.room_id == room_id)
+        ).all()
         self.pairs: set[tuple[str, int]] = {(str(task_id), int(user_id)) for task_id, user_id in rows}
         self.tasks: set[str] = {task_id for task_id, _user_id in self.pairs}
         self.map_ids = map_ids
@@ -1880,14 +1863,14 @@ def unclaim_task(
     _require_active_member(db, room, user, now=now)
     _require_view_map(room.public_id, user.id)
     tid = _task_id(task_id)
-    row = (
-        db.query(TarkovRaidRoomTaskClaim)
-        .filter(
+    row = db.scalar(
+        select(TarkovRaidRoomTaskClaim)
+        .where(
             TarkovRaidRoomTaskClaim.room_id == room.id,
             TarkovRaidRoomTaskClaim.task_id == tid,
             TarkovRaidRoomTaskClaim.user_id == user.id,
         )
-        .first()
+        .limit(1)
     )
     removed = False
     if row is not None:
@@ -1910,30 +1893,32 @@ def bring_key(
     _require_active_member(db, room, user, now=now)
     _require_view_map(room.public_id, user.id)
     iid = _item_id(item_id)
-    existing = (
-        db.query(TarkovRaidRoomKeyBring)
-        .filter(
+    existing = db.scalar(
+        select(TarkovRaidRoomKeyBring)
+        .where(
             TarkovRaidRoomKeyBring.room_id == room.id,
             TarkovRaidRoomKeyBring.item_id == iid,
             TarkovRaidRoomKeyBring.user_id == user.id,
         )
-        .first()
+        .limit(1)
     )
     added = False
     if existing is None:
         unique = int(
-            db.query(func.count(func.distinct(TarkovRaidRoomKeyBring.item_id)))
-            .filter(TarkovRaidRoomKeyBring.room_id == room.id)
-            .scalar()
+            db.scalar(
+                select(func.count(func.distinct(TarkovRaidRoomKeyBring.item_id))).where(
+                    TarkovRaidRoomKeyBring.room_id == room.id
+                )
+            )
             or 0
         )
-        key_taken = (
-            db.query(TarkovRaidRoomKeyBring)
-            .filter(
+        key_taken = db.scalar(
+            select(TarkovRaidRoomKeyBring)
+            .where(
                 TarkovRaidRoomKeyBring.room_id == room.id,
                 TarkovRaidRoomKeyBring.item_id == iid,
             )
-            .first()
+            .limit(1)
         )
         if key_taken is None and unique >= MAX_UNIQUE_KEYS:
             raise RaidRoomError("本房钥匙声明已满", 409)
@@ -1962,14 +1947,14 @@ def unbring_key(
     _require_active_member(db, room, user, now=now)
     _require_view_map(room.public_id, user.id)
     iid = _item_id(item_id)
-    row = (
-        db.query(TarkovRaidRoomKeyBring)
-        .filter(
+    row = db.scalar(
+        select(TarkovRaidRoomKeyBring)
+        .where(
             TarkovRaidRoomKeyBring.room_id == room.id,
             TarkovRaidRoomKeyBring.item_id == iid,
             TarkovRaidRoomKeyBring.user_id == user.id,
         )
-        .first()
+        .limit(1)
     )
     removed = False
     if row is not None:
@@ -2004,15 +1989,13 @@ def mark_objectives_done(
     if not cleaned:
         return serialize_room(db, room, viewer=user), added
     # 一次查询拿全房记录：以前每对要查两遍（本人是否已记、这对是否已有人记），80 对就是 160 次。
-    rows = (
-        db.query(
+    rows = db.execute(
+        select(
             TarkovRaidRoomObjectiveDone.task_id,
             TarkovRaidRoomObjectiveDone.objective_id,
             TarkovRaidRoomObjectiveDone.user_id,
-        )
-        .filter(TarkovRaidRoomObjectiveDone.room_id == room.id)
-        .all()
-    )
+        ).where(TarkovRaidRoomObjectiveDone.room_id == room.id)
+    ).all()
     mine: set[tuple[str, str, int]] = {
         (str(task_id), str(objective_id), int(user_id)) for task_id, objective_id, user_id in rows
     }
@@ -2069,15 +2052,15 @@ def unmark_objective_done(
     _require_view_map(room.public_id, user.id)
     tid = _task_id(task_id)
     oid = _objective_id(objective_id)
-    row = (
-        db.query(TarkovRaidRoomObjectiveDone)
-        .filter(
+    row = db.scalar(
+        select(TarkovRaidRoomObjectiveDone)
+        .where(
             TarkovRaidRoomObjectiveDone.room_id == room.id,
             TarkovRaidRoomObjectiveDone.task_id == tid,
             TarkovRaidRoomObjectiveDone.objective_id == oid,
             TarkovRaidRoomObjectiveDone.user_id == user.id,
         )
-        .first()
+        .limit(1)
     )
     removed = False
     if row is not None:

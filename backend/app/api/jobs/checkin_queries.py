@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, desc, func
+from sqlalchemy import and_, desc, func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.jobs.catalog import JOB_CATALOG, CHECKIN_PLATFORM_ORDER, _CHECKIN_PLATFORMS
@@ -85,15 +85,15 @@ def list_job_filter_members(
         model = _bind_model(p)
         if model is None:
             continue
-        bound_ids.update(mid for (mid,) in db.query(model.member_id).all() if mid is not None)
+        bound_ids.update(mid for mid in db.scalars(select(model.member_id)).all() if mid is not None)
     if not bound_ids:
         return []
 
     members = (
-        db.query(Member)
-        .options(joinedload(Member.user))
-        .filter(Member.id.in_(bound_ids))
-        .order_by(Member.id.asc())
+        db.scalars(
+            select(Member).options(joinedload(Member.user)).where(Member.id.in_(bound_ids)).order_by(Member.id.asc())
+        )
+        .unique()
         .all()
     )
     out: list[JobMemberOptionOut] = []
@@ -172,7 +172,12 @@ def query_user_checkin_tasks(
 
     member_ids = {t.member_id for t in page_tasks}
     members = (
-        {m.id: m for m in db.query(Member).options(joinedload(Member.user)).filter(Member.id.in_(member_ids)).all()}
+        {
+            m.id: m
+            for m in db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id.in_(member_ids)))
+            .unique()
+            .all()
+        }
         if member_ids
         else {}
     )
@@ -282,7 +287,7 @@ def _task_rows(db: Session, platforms: list[str], *, member_id: int | None) -> l
     """有角色偏好的每个角色一行；尚未写出偏好的整平台一行（时间用 bind 种子）。"""
     if not platforms:
         return []
-    pref_q = db.query(
+    pref_stmt = select(
         CheckinRolePref.platform,
         CheckinRolePref.member_id,
         CheckinRolePref.game_code,
@@ -291,17 +296,17 @@ def _task_rows(db: Session, platforms: list[str], *, member_id: int | None) -> l
         CheckinRolePref.enabled,
         CheckinRolePref.checkin_hour,
         CheckinRolePref.checkin_minute,
-    ).filter(CheckinRolePref.platform.in_(platforms))
+    ).where(CheckinRolePref.platform.in_(platforms))
     if member_id is not None:
-        pref_q = pref_q.filter(CheckinRolePref.member_id == int(member_id))
+        pref_stmt = pref_stmt.where(CheckinRolePref.member_id == int(member_id))
     prefs_by_bind: dict[tuple[str, int], list[Any]] = {}
-    for pref in pref_q.all():
+    for pref in db.execute(pref_stmt).all():
         prefs_by_bind.setdefault((pref.platform, int(pref.member_id)), []).append(pref)
 
     rows: list[_TaskRow] = []
     for p in platforms:
         model = _bind_model(p)
-        q = db.query(
+        stmt = select(
             model.member_id,
             model.auto_checkin,
             model.checkin_hour,
@@ -309,8 +314,8 @@ def _task_rows(db: Session, platforms: list[str], *, member_id: int | None) -> l
             model.bound_at,
         )
         if member_id is not None:
-            q = q.filter(model.member_id == int(member_id))
-        for bind in q.all():
+            stmt = stmt.where(model.member_id == int(member_id))
+        for bind in db.execute(stmt).all():
             mid = int(bind.member_id)
             prefs = prefs_by_bind.get((p, mid))
             if not prefs:
@@ -361,18 +366,18 @@ def _role_log_meta(
     """member_id → 每个角色最近一条「真正执行」签到日志的展示元数据。"""
     if log_model is None or not member_ids:
         return {}
-    q = db.query(
+    latest_stmt = select(
         log_model.member_id,
         log_model.game_code,
         log_model.role_uid,
         func.max(log_model.checkin_date).label("day"),
-    ).filter(log_model.member_id.in_(member_ids))
+    ).where(log_model.member_id.in_(member_ids))
     if hasattr(log_model, "source"):
-        q = q.filter(_action_only_filter(log_model))
+        latest_stmt = latest_stmt.where(_action_only_filter(log_model))
     # logs 按角色+日唯一：最近一天那行就是该角色最近一次执行
-    latest = q.group_by(log_model.member_id, log_model.game_code, log_model.role_uid).subquery()
-    rows = (
-        db.query(
+    latest = latest_stmt.group_by(log_model.member_id, log_model.game_code, log_model.role_uid).subquery()
+    rows = db.execute(
+        select(
             log_model.member_id,
             log_model.game_code,
             log_model.role_uid,
@@ -381,8 +386,7 @@ def _role_log_meta(
             log_model.channel_name,
             log_model.checked_at,
             log_model.checkin_date,
-        )
-        .join(
+        ).join(
             latest,
             and_(
                 log_model.member_id == latest.c.member_id,
@@ -391,8 +395,7 @@ def _role_log_meta(
                 log_model.checkin_date == latest.c.day,
             ),
         )
-        .all()
-    )
+    ).all()
     out: dict[int, dict[tuple[str, str], dict[str, Any]]] = {}
     for row in rows:
         key = (str(row.game_code or ""), str(row.role_uid or ""))
@@ -419,14 +422,12 @@ def _role_today_status_meta(
 
     if log_model is None or not member_ids:
         return {}
-    rows = (
-        db.query(log_model)
-        .filter(
+    rows = db.scalars(
+        select(log_model).where(
             log_model.member_id.in_(member_ids),
             log_model.checkin_date == today(),
         )
-        .all()
-    )
+    ).all()
     out: dict[int, dict[tuple[str, str], dict[str, Any]]] = {}
     for row in rows:
         key = (str(row.game_code or ""), str(row.role_uid or ""))
@@ -494,13 +495,18 @@ def query_checkin_logs(
         model = _checkin_log_model(p)
         if model is None:
             return CheckinLogsPageOut(total=0, page=page, page_size=page_size, items=[])
-        q = db.query(model)
+        stmt = select(model)
+        count_stmt = select(func.count()).select_from(model)
         if member_id is not None:
-            q = q.filter(model.member_id == int(member_id))
+            stmt = stmt.where(model.member_id == int(member_id))
+            count_stmt = count_stmt.where(model.member_id == int(member_id))
         if hasattr(model, "source"):
-            q = q.filter(model.source == LOG_SOURCE_ACTION)
-        total = int(q.count() or 0)
-        rows = q.order_by(desc(model.checked_at), desc(model.id)).offset((page - 1) * page_size).limit(page_size).all()
+            stmt = stmt.where(model.source == LOG_SOURCE_ACTION)
+            count_stmt = count_stmt.where(model.source == LOG_SOURCE_ACTION)
+        total = int(db.scalar(count_stmt) or 0)
+        rows = db.scalars(
+            stmt.order_by(desc(model.checked_at), desc(model.id)).offset((page - 1) * page_size).limit(page_size)
+        ).all()
         page_rows = [(p, row) for row in rows]
     else:
         total = 0
@@ -510,13 +516,16 @@ def query_checkin_logs(
             model = _checkin_log_model(p)
             if model is None:
                 continue
-            q = db.query(model)
+            stmt = select(model)
+            count_stmt = select(func.count()).select_from(model)
             if member_id is not None:
-                q = q.filter(model.member_id == int(member_id))
+                stmt = stmt.where(model.member_id == int(member_id))
+                count_stmt = count_stmt.where(model.member_id == int(member_id))
             if hasattr(model, "source"):
-                q = q.filter(model.source == LOG_SOURCE_ACTION)
-            total += int(q.count() or 0)
-            for row in q.order_by(desc(model.checked_at), desc(model.id)).limit(fetch_n).all():
+                stmt = stmt.where(model.source == LOG_SOURCE_ACTION)
+                count_stmt = count_stmt.where(model.source == LOG_SOURCE_ACTION)
+            total += int(db.scalar(count_stmt) or 0)
+            for row in db.scalars(stmt.order_by(desc(model.checked_at), desc(model.id)).limit(fetch_n)).all():
                 merged.append((p, row))
         merged.sort(
             key=lambda pair: (
@@ -530,7 +539,12 @@ def query_checkin_logs(
 
     member_ids = {r.member_id for _, r in page_rows}
     members = (
-        {m.id: m for m in db.query(Member).options(joinedload(Member.user)).filter(Member.id.in_(member_ids)).all()}
+        {
+            m.id: m
+            for m in db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id.in_(member_ids)))
+            .unique()
+            .all()
+        }
         if member_ids
         else {}
     )

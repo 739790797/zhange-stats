@@ -17,7 +17,7 @@ def _mock_db_with_raw(payload: dict) -> MagicMock:
     row.source = "game-schedule"
     row.synced_at = datetime(2026, 8, 24, 10, 0, tzinfo=BEIJING)
     db = MagicMock()
-    db.query.return_value.filter.return_value.one_or_none.return_value = row
+    db.scalars.return_value.one_or_none.return_value = row
     return db
 
 
@@ -198,12 +198,12 @@ def test_get_game_events_force_sync(monkeypatch) -> None:
         ],
     }
     db = MagicMock()
-    db.query.return_value.filter.return_value.one_or_none.return_value = None
+    db.scalars.return_value.one_or_none.return_value = None
     monkeypatch.setattr(gs, "sync_game_schedule", lambda _db, game: {"game": game})
     monkeypatch.setattr(
         gs,
         "get_game_schedule_raw",
-        lambda _db, game: _mock_db_with_raw(payload).query().filter().one_or_none(),
+        lambda _db, game: _mock_db_with_raw(payload).scalars().one_or_none(),
     )
     monkeypatch.setattr(
         gs,

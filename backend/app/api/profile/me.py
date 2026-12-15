@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -28,16 +29,19 @@ def get_my_profile(
     member = ensure_user_member(db, user)
     db.commit()
     member = (
-        db.query(Member)
-        .options(
-            joinedload(Member.user),
-            joinedload(Member.skland_bind),
-            joinedload(Member.taygedo_bind),
-            joinedload(Member.exilium_bind),
-            joinedload(Member.kujiequ_bind),
-            joinedload(Member.mihoyo_bind),
+        db.scalars(
+            select(Member)
+            .options(
+                joinedload(Member.user),
+                joinedload(Member.skland_bind),
+                joinedload(Member.taygedo_bind),
+                joinedload(Member.exilium_bind),
+                joinedload(Member.kujiequ_bind),
+                joinedload(Member.mihoyo_bind),
+            )
+            .where(Member.id == member.id)
         )
-        .filter(Member.id == member.id)
+        .unique()
         .first()
     )
     return _profile_from_member(member)
@@ -102,5 +106,5 @@ def update_my_profile(
     steam_persona = _apply_profile_fields(db, user, member, data)
     db.commit()
     db.refresh(member)
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == member.id).first()
+    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member.id)).unique().first()
     return _profile_from_member(member, steam_persona)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.articles import Article
@@ -29,10 +30,10 @@ WELCOME_BODY = """战鸽酒馆是圈子的公开文章角：攻略、随笔、�
 
 def ensure_welcome_article(db: Session) -> Article | None:
     """已有同 slug 则不动；没有管理员则跳过。启动时幂等调用。"""
-    existing = db.query(Article).filter(Article.slug == WELCOME_SLUG).first()
+    existing = db.scalar(select(Article).where(Article.slug == WELCOME_SLUG))
     if existing is not None:
         return existing
-    admin = db.query(User).filter(User.role == UserRole.admin).order_by(User.id.asc()).first()
+    admin = db.scalar(select(User).where(User.role == UserRole.admin).order_by(User.id.asc()).limit(1))
     if admin is None:
         return None
     return articles_svc.create_article(

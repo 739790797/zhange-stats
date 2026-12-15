@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -256,7 +257,7 @@ def wiki_activities_to_schedule_data(payload: dict[str, Any]) -> list[dict[str, 
 
 
 def get_game_schedule_raw(db: Session, game: GameCode) -> GameScheduleRaw | None:
-    return db.query(GameScheduleRaw).filter(GameScheduleRaw.game == game).one_or_none()
+    return db.scalars(select(GameScheduleRaw).where(GameScheduleRaw.game == game)).one_or_none()
 
 
 def _download_game_schedule(game: GameCode) -> tuple[dict[str, Any], str]:

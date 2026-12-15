@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -140,7 +141,7 @@ def get_by_serial(db: Session, serial: str) -> UserFile | None:
     key = (serial or "").strip().upper()
     if not key:
         return None
-    return db.query(UserFile).filter(UserFile.serial == key).first()
+    return db.scalars(select(UserFile).where(UserFile.serial == key)).first()
 
 
 def get_by_rel_path(db: Session, rel_path: str) -> UserFile | None:
@@ -148,7 +149,7 @@ def get_by_rel_path(db: Session, rel_path: str) -> UserFile | None:
         rel = normalize_rel_path(rel_path)
     except UserFileError:
         return None
-    return db.query(UserFile).filter(UserFile.rel_path == rel).first()
+    return db.scalars(select(UserFile).where(UserFile.rel_path == rel)).first()
 
 
 def _insert_row(

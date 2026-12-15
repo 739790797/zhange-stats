@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.models.tarkov import TarkovAmmo
@@ -341,19 +342,20 @@ def download_json_api_ammo(*, lang: str = "zh") -> AmmoUpstreamBundle:
 
 
 def ammo_count(db: Session) -> int:
-    return db.query(TarkovAmmo).filter(TarkovAmmo.mode_id == raw_row_id()).count()
+    return int(db.scalar(select(func.count()).select_from(TarkovAmmo).where(TarkovAmmo.mode_id == raw_row_id())) or 0)
 
 
 def list_ammo(db: Session) -> list[TarkovAmmo]:
-    return (
-        db.query(TarkovAmmo)
-        .filter(TarkovAmmo.mode_id == raw_row_id())
-        .order_by(
-            TarkovAmmo.caliber.asc(),
-            TarkovAmmo.penetration.asc(),
-            TarkovAmmo.name.asc(),
-        )
-        .all()
+    return list(
+        db.scalars(
+            select(TarkovAmmo)
+            .where(TarkovAmmo.mode_id == raw_row_id())
+            .order_by(
+                TarkovAmmo.caliber.asc(),
+                TarkovAmmo.penetration.asc(),
+                TarkovAmmo.name.asc(),
+            )
+        ).all()
     )
 
 
@@ -404,7 +406,7 @@ def replace_derived_ammo_rows(
         raise TarkovAmmoError("未解析到弹药数据")
 
     mode_id = raw_row_id()
-    db.query(TarkovAmmo).filter(TarkovAmmo.mode_id == mode_id).delete()
+    db.execute(delete(TarkovAmmo).where(TarkovAmmo.mode_id == mode_id))
     for row in rows:
         db.add(
             TarkovAmmo(
@@ -436,7 +438,14 @@ def ammo_tracer_unpopulated(db: Session) -> bool:
     """已有派生行但曳光尚未投影（新列默认 false）。json dump 里总会有曳光弹。"""
     if ammo_count(db) == 0:
         return False
-    tagged = db.query(TarkovAmmo).filter(TarkovAmmo.mode_id == raw_row_id(), TarkovAmmo.tracer.is_(True)).count()
+    tagged = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TarkovAmmo)
+            .where(TarkovAmmo.mode_id == raw_row_id(), TarkovAmmo.tracer.is_(True))
+        )
+        or 0
+    )
     return tagged == 0
 
 

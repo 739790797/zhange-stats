@@ -12,6 +12,8 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from sqlalchemy import select
+
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(_BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(_BACKEND_ROOT))
@@ -76,7 +78,7 @@ AVATAR_POOL = [
 
 
 def ensure_demo_user(db, username: str, display_name: str, steam_id: str, avatar_url: str) -> Member:
-    user = db.query(User).filter(User.username == username).first()
+    user = db.scalars(select(User).where(User.username == username).limit(1)).first()
     if user is None:
         user = User(
             username=username,
@@ -93,17 +95,19 @@ def ensure_demo_user(db, username: str, display_name: str, steam_id: str, avatar
         user.password_hash = hash_password(DEMO_PASSWORD)
         user.email_verified = True
 
-    member = db.query(Member).filter(Member.user_id == user.id).first()
+    member = db.scalars(select(Member).where(Member.user_id == user.id).limit(1)).first()
     if member is None:
         # 可能是旧脚本按 steam_id 建过成员
-        member = db.query(Member).filter(Member.steam_id == steam_id).first()
+        member = db.scalars(select(Member).where(Member.steam_id == steam_id).limit(1)).first()
         if member is not None:
             member.user_id = user.id
             member.nickname = display_name
             member.avatar_url = avatar_url
         else:
             # 释放其它成员占用的同 steam_id
-            conflict = db.query(Member).filter(Member.steam_id == steam_id, Member.user_id.isnot(None)).first()
+            conflict = db.scalars(
+                select(Member).where(Member.steam_id == steam_id, Member.user_id.isnot(None)).limit(1)
+            ).first()
             if conflict is not None and conflict.user_id != user.id:
                 conflict.steam_id = None
                 db.flush()
@@ -116,14 +120,14 @@ def ensure_demo_user(db, username: str, display_name: str, steam_id: str, avatar
             db.add(member)
             db.flush()
     else:
-        conflict = (
-            db.query(Member)
-            .filter(
+        conflict = db.scalars(
+            select(Member)
+            .where(
                 Member.steam_id == steam_id,
                 Member.id != member.id,
             )
-            .first()
-        )
+            .limit(1)
+        ).first()
         if conflict is not None:
             conflict.steam_id = None
             db.flush()
@@ -137,23 +141,19 @@ def close_all_opens(db, member_ids: set[int], now: datetime) -> None:
     """收尾指定成员的所有进行中会话（任意 source）。"""
     if not member_ids:
         return
-    for s in (
-        db.query(PlaySession)
-        .filter(
+    for s in db.scalars(
+        select(PlaySession).where(
             PlaySession.member_id.in_(member_ids),
             PlaySession.ended_at.is_(None),
         )
-        .all()
     ):
         s.ended_at = now
         s.last_seen_at = now
-    for seg in (
-        db.query(PresenceSegment)
-        .filter(
+    for seg in db.scalars(
+        select(PresenceSegment).where(
             PresenceSegment.member_id.in_(member_ids),
             PresenceSegment.ended_at.is_(None),
         )
-        .all()
     ):
         seg.ended_at = now
         seg.last_seen_at = now
@@ -162,25 +162,21 @@ def close_all_opens(db, member_ids: set[int], now: datetime) -> None:
 def close_demo_opens(db, member_ids: set[int], now: datetime) -> None:
     if not member_ids:
         return
-    for s in (
-        db.query(PlaySession)
-        .filter(
+    for s in db.scalars(
+        select(PlaySession).where(
             PlaySession.member_id.in_(member_ids),
             PlaySession.source == DEMO_SOURCE,
             PlaySession.ended_at.is_(None),
         )
-        .all()
     ):
         s.ended_at = now
         s.last_seen_at = now
-    for seg in (
-        db.query(PresenceSegment)
-        .filter(
+    for seg in db.scalars(
+        select(PresenceSegment).where(
             PresenceSegment.member_id.in_(member_ids),
             PresenceSegment.source == DEMO_SOURCE,
             PresenceSegment.ended_at.is_(None),
         )
-        .all()
     ):
         seg.ended_at = now
         seg.last_seen_at = now
@@ -223,13 +219,13 @@ def main() -> int:
             "demo_bravo",
             "demo_charlie",
         )
-        legacy_ids = {m.id for m in db.query(Member).filter(Member.nickname.in_(legacy_nicks)).all()}
+        legacy_ids = set(db.scalars(select(Member.id).where(Member.nickname.in_(legacy_nicks))))
         # 仅收尾他们身上遗留的 demo 源；真实 steam 会话留给轮询
         close_demo_opens(db, legacy_ids, now)
         # 旧假 steam_id 账号上的任意 open 会话都清掉
         demo_steam_ids = {u[2] for u in DEMO_USERS}
-        old_demo_members = db.query(Member).filter(Member.steam_id.in_(demo_steam_ids)).all()
-        close_all_opens(db, {m.id for m in old_demo_members}, now)
+        old_demo_ids = set(db.scalars(select(Member.id).where(Member.steam_id.in_(demo_steam_ids))))
+        close_all_opens(db, old_demo_ids, now)
 
         created = 0
         for app_id, roster in GAMES:

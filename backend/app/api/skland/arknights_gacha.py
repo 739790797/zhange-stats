@@ -127,11 +127,11 @@ def preview_arknights_gacha_import(
     if export_uid != payload.uid:
         raise HTTPException(status_code=400, detail="导出记录 UID 与所选明日方舟角色不匹配")
 
-    profile = (
-        db.query(ArknightsGachaProfile)
-        .filter(ArknightsGachaProfile.user_id == user.id, ArknightsGachaProfile.uid == payload.uid)
-        .first()
-    )
+    profile = db.scalars(
+        select(ArknightsGachaProfile).where(
+            ArknightsGachaProfile.user_id == user.id, ArknightsGachaProfile.uid == payload.uid
+        )
+    ).first()
     new_pulls = len(new_heybox_pulls(db, profile, pulls))
     operator_ids, unknown_operators = find_operator_ids(db, pulls)
     stored_pulls = [pull_to_storage(pull, operator_ids.get(pull.operator_name)) for pull in pulls]
@@ -262,11 +262,9 @@ def get_arknights_gacha_summary(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    profile = (
-        db.query(ArknightsGachaProfile)
-        .filter(ArknightsGachaProfile.user_id == user.id, ArknightsGachaProfile.uid == uid)
-        .first()
-    )
+    profile = db.scalars(
+        select(ArknightsGachaProfile).where(ArknightsGachaProfile.user_id == user.id, ArknightsGachaProfile.uid == uid)
+    ).first()
     response.headers["Cache-Control"] = "private, no-store"
     return {**build_gacha_summary(db, profile), "official_sync": _gacha_sync_status(db, user, uid, profile)}
 

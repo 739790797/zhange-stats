@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -123,14 +124,12 @@ def _row(
     game_mode: str | None = None,
 ) -> TarkovUserProfile | None:
     mode = _mode(game_mode)
-    return (
-        db.query(TarkovUserProfile)
-        .filter(
+    return db.scalars(
+        select(TarkovUserProfile).where(
             TarkovUserProfile.user_id == user_id,
             TarkovUserProfile.game_mode == mode,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
 
 
 def get_edition(db: Session, user_id: int, *, game_mode: str | None = None) -> str:

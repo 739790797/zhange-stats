@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.member import Member
@@ -10,7 +11,7 @@ from app.models.user import User
 
 def ensure_user_member(db: Session, user: User) -> Member:
     """确保用户有且仅有一个成员档案，昵称与 display_name 对齐。"""
-    member = db.query(Member).filter(Member.user_id == user.id).first()
+    member = db.scalars(select(Member).where(Member.user_id == user.id)).first()
     if not member:
         member = Member(
             nickname=user.display_name or user.username,
@@ -33,7 +34,7 @@ def delete_member_cascade(db: Session, member: Member) -> None:
 
 def delete_user_with_member(db: Session, user: User) -> None:
     """删除用户并同步删除其成员。"""
-    member = db.query(Member).filter(Member.user_id == user.id).first()
+    member = db.scalars(select(Member).where(Member.user_id == user.id)).first()
     if member:
         delete_member_cascade(db, member)
         # 已加载的 user.member 还指着这行：不过期的话 delete(user) 会沿级联再删一遍（0 行匹配 → SAWarning）
@@ -53,11 +54,11 @@ def sync_users_and_members(db: Session) -> dict[str, int]:
     synced = 0
     removed = 0
 
-    users = db.query(User).all()
+    users = db.scalars(select(User)).all()
     for user in users:
         if user.anonymized_at is not None:
             continue
-        before = db.query(Member).filter(Member.user_id == user.id).first()
+        before = db.scalars(select(Member).where(Member.user_id == user.id)).first()
         # ensure 拿到的是同一个对象、原地改昵称：先记下旧值
         old_nickname = before.nickname if before is not None else None
         member = ensure_user_member(db, user)
@@ -66,14 +67,14 @@ def sync_users_and_members(db: Session) -> dict[str, int]:
         elif old_nickname != member.nickname:
             synced += 1
 
-    orphans = db.query(Member).filter(Member.user_id.is_(None)).all()
+    orphans = db.scalars(select(Member).where(Member.user_id.is_(None))).all()
     for member in orphans:
         delete_member_cascade(db, member)
         removed += 1
 
     # 同一用户若误绑多个成员（理论上 unique），保留最早的
     for user in users:
-        members = db.query(Member).filter(Member.user_id == user.id).order_by(Member.id.asc()).all()
+        members = db.scalars(select(Member).where(Member.user_id == user.id).order_by(Member.id.asc())).all()
         for extra in members[1:]:
             extra.user_id = None
             delete_member_cascade(db, extra)

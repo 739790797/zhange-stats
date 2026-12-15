@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -88,22 +89,26 @@ def has_saved_layout(
 ) -> bool:
     mode = _mode(game_mode)
     if (
-        db.query(TarkovUserCollectionLayout)
-        .filter(
-            TarkovUserCollectionLayout.user_id == user_id,
-            TarkovUserCollectionLayout.game_mode == mode,
+        db.scalar(
+            select(TarkovUserCollectionLayout.user_id)
+            .where(
+                TarkovUserCollectionLayout.user_id == user_id,
+                TarkovUserCollectionLayout.game_mode == mode,
+            )
+            .limit(1)
         )
-        .first()
         is not None
     ):
         return True
     return (
-        db.query(TarkovUserCollectionPlacement)
-        .filter(
-            TarkovUserCollectionPlacement.user_id == user_id,
-            TarkovUserCollectionPlacement.game_mode == mode,
+        db.scalar(
+            select(TarkovUserCollectionPlacement.item_id)
+            .where(
+                TarkovUserCollectionPlacement.user_id == user_id,
+                TarkovUserCollectionPlacement.game_mode == mode,
+            )
+            .limit(1)
         )
-        .first()
         is not None
     )
 
@@ -117,14 +122,12 @@ def mark_saved_layout(
 ) -> None:
     mode = _mode(game_mode)
     stamp = now or now_naive()
-    row = (
-        db.query(TarkovUserCollectionLayout)
-        .filter(
+    row = db.scalars(
+        select(TarkovUserCollectionLayout).where(
             TarkovUserCollectionLayout.user_id == user.id,
             TarkovUserCollectionLayout.game_mode == mode,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     if row is None:
         db.add(
             TarkovUserCollectionLayout(
@@ -156,9 +159,9 @@ def list_placements(
     game_mode: str | None = None,
 ) -> list[dict[str, Any]]:
     mode = _mode(game_mode)
-    rows = (
-        db.query(TarkovUserCollectionPlacement)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserCollectionPlacement)
+        .where(
             TarkovUserCollectionPlacement.user_id == user_id,
             TarkovUserCollectionPlacement.game_mode == mode,
         )
@@ -167,8 +170,7 @@ def list_placements(
             TarkovUserCollectionPlacement.col.asc(),
             TarkovUserCollectionPlacement.item_id.asc(),
         )
-        .all()
-    )
+    ).all()
     return [_placement_out(row) for row in rows]
 
 
@@ -183,14 +185,12 @@ def replace_layout(
     mode = _mode(game_mode)
     stamp = now or now_naive()
     incoming = sanitize_placements(placements)
-    rows = (
-        db.query(TarkovUserCollectionPlacement)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserCollectionPlacement).where(
             TarkovUserCollectionPlacement.user_id == user.id,
             TarkovUserCollectionPlacement.game_mode == mode,
         )
-        .all()
-    )
+    ).all()
     have = {str(row.item_id): row for row in rows}
     want = {row["item_id"] for row in incoming}
     for ident, row in have.items():

@@ -7,6 +7,7 @@ import json
 import logging
 from typing import Any
 
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -96,22 +97,22 @@ def parse_character_table(table: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def operator_count(db: Session) -> int:
-    return db.query(ArknightsOperator).count()
+    return int(db.scalar(select(func.count()).select_from(ArknightsOperator)) or 0)
 
 
 def get_catalog_meta(db: Session) -> ArknightsCatalogMeta | None:
-    return db.query(ArknightsCatalogMeta).filter(ArknightsCatalogMeta.id == META_ROW_ID).one_or_none()
+    return db.scalars(select(ArknightsCatalogMeta).where(ArknightsCatalogMeta.id == META_ROW_ID)).one_or_none()
 
 
 def list_operators(db: Session) -> list[ArknightsOperator]:
-    return (
-        db.query(ArknightsOperator)
-        .order_by(
-            ArknightsOperator.rarity.desc(),
-            ArknightsOperator.sort_id.asc(),
-            ArknightsOperator.char_id.asc(),
-        )
-        .all()
+    return list(
+        db.scalars(
+            select(ArknightsOperator).order_by(
+                ArknightsOperator.rarity.desc(),
+                ArknightsOperator.sort_id.asc(),
+                ArknightsOperator.char_id.asc(),
+            )
+        ).all()
     )
 
 
@@ -179,7 +180,7 @@ def refresh_catalog(db: Session, *, force: bool = False) -> dict[str, Any]:
     if not rows:
         raise ArknightsCatalogError("未解析到可招募干员")
 
-    db.query(ArknightsOperator).delete()
+    db.execute(delete(ArknightsOperator))
     now = now_naive()
     for row in rows:
         db.add(

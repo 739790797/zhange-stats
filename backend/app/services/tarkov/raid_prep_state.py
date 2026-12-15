@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -122,15 +123,13 @@ def get_state(
 ) -> dict[str, Any]:
     slug = _map_slug(map_slug)
     mode = _mode(game_mode)
-    row = (
-        db.query(TarkovUserRaidPrep)
-        .filter(
+    row = db.scalars(
+        select(TarkovUserRaidPrep).where(
             TarkovUserRaidPrep.user_id == user.id,
             TarkovUserRaidPrep.game_mode == mode,
             TarkovUserRaidPrep.map_slug == slug,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     if row is None:
         return _empty_state(slug, mode)
     return serialize_state(row)
@@ -158,7 +157,7 @@ def put_state(
         TarkovUserRaidPrep.game_mode == mode,
         TarkovUserRaidPrep.map_slug == slug,
     )
-    row = db.query(TarkovUserRaidPrep).filter(*filters).one_or_none()
+    row = db.scalars(select(TarkovUserRaidPrep).where(*filters)).one_or_none()
     if row is None:
         created = TarkovUserRaidPrep(
             user_id=user.id,
@@ -176,7 +175,7 @@ def put_state(
             row = created
         except IntegrityError:
             db.expunge(created)
-            row = db.query(TarkovUserRaidPrep).filter(*filters).one()
+            row = db.scalars(select(TarkovUserRaidPrep).where(*filters)).one()
             row.selected_json = selected_ids
             row.objective_dones_json = dones
             row.key_brings_json = brings

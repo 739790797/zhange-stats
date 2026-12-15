@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -84,7 +85,7 @@ def _reset_row(
     create: bool = False,
     lock: bool = False,
 ) -> TarkovUserTaskReset | None:
-    query = db.query(TarkovUserTaskReset).filter(
+    stmt = select(TarkovUserTaskReset).where(
         TarkovUserTaskReset.user_id == user_id,
         TarkovUserTaskReset.game_mode == mode,
     )
@@ -92,8 +93,8 @@ def _reset_row(
         _ensure_reset_row(db, user_id, mode)
     if lock:
         # 清空 / 推进下限 / 带 epoch 的写入要读到别的请求已提交的 epoch，并挡住同时进来的另一笔
-        query = query.with_for_update()
-    return query.one_or_none()
+        stmt = stmt.with_for_update()
+    return db.scalars(stmt).one_or_none()
 
 
 def _ensure_reset_row(db: Session, user_id: int, mode: str) -> None:
@@ -129,12 +130,14 @@ def _ensure_reset_row(db: Session, user_id: int, mode: str) -> None:
 
 def _reset_row_exists(db: Session, user_id: int, mode: str) -> bool:
     return (
-        db.query(TarkovUserTaskReset.user_id)
-        .filter(
-            TarkovUserTaskReset.user_id == user_id,
-            TarkovUserTaskReset.game_mode == mode,
+        db.scalar(
+            select(TarkovUserTaskReset.user_id)
+            .where(
+                TarkovUserTaskReset.user_id == user_id,
+                TarkovUserTaskReset.game_mode == mode,
+            )
+            .limit(1)
         )
-        .first()
         is not None
     )
 
@@ -169,15 +172,14 @@ def list_cleared(
     game_mode: str | None = None,
 ) -> list[dict[str, str]]:
     mode = _mode(game_mode)
-    rows = (
-        db.query(TarkovUserTaskCleared)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserTaskCleared)
+        .where(
             TarkovUserTaskCleared.user_id == user_id,
             TarkovUserTaskCleared.game_mode == mode,
         )
         .order_by(TarkovUserTaskCleared.task_id.asc())
-        .all()
-    )
+    ).all()
     return [{"task_id": str(row.task_id), "cleared_at": format_clock(row.cleared_at) or ""} for row in rows]
 
 
@@ -193,9 +195,11 @@ def _mark_cleared(
     stamp = _stamp(at)
     have = {
         str(row.task_id): row
-        for row in db.query(TarkovUserTaskCleared).filter(
-            TarkovUserTaskCleared.user_id == user_id,
-            TarkovUserTaskCleared.game_mode == mode,
+        for row in db.scalars(
+            select(TarkovUserTaskCleared).where(
+                TarkovUserTaskCleared.user_id == user_id,
+                TarkovUserTaskCleared.game_mode == mode,
+            )
         )
     }
     for ident in task_ids[:CLEARED_MAX]:
@@ -223,9 +227,11 @@ def _release_cleared(
 ) -> None:
     if not task_ids:
         return
-    for row in db.query(TarkovUserTaskCleared).filter(
-        TarkovUserTaskCleared.user_id == user_id,
-        TarkovUserTaskCleared.game_mode == mode,
+    for row in db.scalars(
+        select(TarkovUserTaskCleared).where(
+            TarkovUserTaskCleared.user_id == user_id,
+            TarkovUserTaskCleared.game_mode == mode,
+        )
     ):
         if str(row.task_id) in task_ids:
             db.delete(row)
@@ -243,13 +249,13 @@ def _drop_cleared(
     upto=None：整表清空，全部删。给了 upto：只删不晚于下限的标记；晚于下限的仍要挡住
     下限之后、手动取消之前的那次完成（转生 / 换角色的下限可以早于手动取消）。
     """
-    query = db.query(TarkovUserTaskCleared).filter(
+    stmt = delete(TarkovUserTaskCleared).where(
         TarkovUserTaskCleared.user_id == user_id,
         TarkovUserTaskCleared.game_mode == mode,
     )
     if upto is not None:
-        query = query.filter(TarkovUserTaskCleared.cleared_at <= upto)
-    query.delete(synchronize_session=False)
+        stmt = stmt.where(TarkovUserTaskCleared.cleared_at <= upto)
+    db.execute(stmt.execution_options(synchronize_session=False))
 
 
 def check_epoch(
@@ -293,10 +299,14 @@ def _wipe_ledger(db: Session, user_id: int, mode: str) -> None:
         TarkovUserTaskFailed,
         TarkovUserTaskObjectiveDone,
     ):
-        db.query(model).filter(
-            model.user_id == user_id,
-            model.game_mode == mode,
-        ).delete(synchronize_session=False)
+        db.execute(
+            delete(model)
+            .where(
+                model.user_id == user_id,
+                model.game_mode == mode,
+            )
+            .execution_options(synchronize_session=False)
+        )
 
 
 def clear_progress(
@@ -449,16 +459,15 @@ def list_task_ids(
     game_mode: str | None = None,
 ) -> list[str]:
     mode = _mode(game_mode)
-    rows = (
-        db.query(TarkovUserTaskDone.task_id)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserTaskDone.task_id)
+        .where(
             TarkovUserTaskDone.user_id == user_id,
             TarkovUserTaskDone.game_mode == mode,
         )
         .order_by(TarkovUserTaskDone.created_at.asc(), TarkovUserTaskDone.task_id.asc())
-        .all()
-    )
-    return [str(row[0]) for row in rows]
+    ).all()
+    return [str(task_id) for task_id in rows]
 
 
 def list_started_ids(
@@ -468,9 +477,9 @@ def list_started_ids(
     game_mode: str | None = None,
 ) -> list[str]:
     mode = _mode(game_mode)
-    rows = (
-        db.query(TarkovUserTaskStarted.task_id)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserTaskStarted.task_id)
+        .where(
             TarkovUserTaskStarted.user_id == user_id,
             TarkovUserTaskStarted.game_mode == mode,
         )
@@ -478,9 +487,8 @@ def list_started_ids(
             TarkovUserTaskStarted.created_at.asc(),
             TarkovUserTaskStarted.task_id.asc(),
         )
-        .all()
-    )
-    return [str(row[0]) for row in rows]
+    ).all()
+    return [str(task_id) for task_id in rows]
 
 
 def list_failed_ids(
@@ -490,9 +498,9 @@ def list_failed_ids(
     game_mode: str | None = None,
 ) -> list[str]:
     mode = _mode(game_mode)
-    rows = (
-        db.query(TarkovUserTaskFailed.task_id)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserTaskFailed.task_id)
+        .where(
             TarkovUserTaskFailed.user_id == user_id,
             TarkovUserTaskFailed.game_mode == mode,
         )
@@ -500,9 +508,8 @@ def list_failed_ids(
             TarkovUserTaskFailed.created_at.asc(),
             TarkovUserTaskFailed.task_id.asc(),
         )
-        .all()
-    )
-    return [str(row[0]) for row in rows]
+    ).all()
+    return [str(task_id) for task_id in rows]
 
 
 def list_progress(
@@ -550,9 +557,9 @@ def list_objective_dones(
     game_mode: str | None = None,
 ) -> list[dict[str, str]]:
     mode = _mode(game_mode)
-    rows = (
-        db.query(TarkovUserTaskObjectiveDone)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserTaskObjectiveDone)
+        .where(
             TarkovUserTaskObjectiveDone.user_id == user_id,
             TarkovUserTaskObjectiveDone.game_mode == mode,
         )
@@ -561,8 +568,7 @@ def list_objective_dones(
             TarkovUserTaskObjectiveDone.task_id.asc(),
             TarkovUserTaskObjectiveDone.objective_id.asc(),
         )
-        .all()
-    )
+    ).all()
     return [{"task_id": str(row.task_id), "objective_id": str(row.objective_id)} for row in rows]
 
 
@@ -581,13 +587,13 @@ def _started_rows(
     user_id: int,
     mode: str,
 ) -> list[TarkovUserTaskStarted]:
-    return (
-        db.query(TarkovUserTaskStarted)
-        .filter(
-            TarkovUserTaskStarted.user_id == user_id,
-            TarkovUserTaskStarted.game_mode == mode,
-        )
-        .all()
+    return list(
+        db.scalars(
+            select(TarkovUserTaskStarted).where(
+                TarkovUserTaskStarted.user_id == user_id,
+                TarkovUserTaskStarted.game_mode == mode,
+            )
+        ).all()
     )
 
 
@@ -596,13 +602,13 @@ def _failed_rows(
     user_id: int,
     mode: str,
 ) -> list[TarkovUserTaskFailed]:
-    return (
-        db.query(TarkovUserTaskFailed)
-        .filter(
-            TarkovUserTaskFailed.user_id == user_id,
-            TarkovUserTaskFailed.game_mode == mode,
-        )
-        .all()
+    return list(
+        db.scalars(
+            select(TarkovUserTaskFailed).where(
+                TarkovUserTaskFailed.user_id == user_id,
+                TarkovUserTaskFailed.game_mode == mode,
+            )
+        ).all()
     )
 
 
@@ -642,24 +648,23 @@ def add_done(
 ) -> tuple[list[str], bool]:
     ident = normalize_task_id(task_id)
     mode = _mode(game_mode)
-    existing = (
-        db.query(TarkovUserTaskDone)
-        .filter(
+    existing = db.scalars(
+        select(TarkovUserTaskDone).where(
             TarkovUserTaskDone.user_id == user.id,
             TarkovUserTaskDone.game_mode == mode,
             TarkovUserTaskDone.task_id == ident,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     added = False
     if existing is None:
-        current_count = (
-            db.query(TarkovUserTaskDone.task_id)
-            .filter(
-                TarkovUserTaskDone.user_id == user.id,
-                TarkovUserTaskDone.game_mode == mode,
+        current_count = int(
+            db.scalar(
+                select(func.count(TarkovUserTaskDone.task_id)).where(
+                    TarkovUserTaskDone.user_id == user.id,
+                    TarkovUserTaskDone.game_mode == mode,
+                )
             )
-            .count()
+            or 0
         )
         if current_count >= MERGE_MAX:
             raise TarkovTaskDonesError(f"单模式最多记录 {MERGE_MAX} 个已完成任务")
@@ -695,15 +700,13 @@ def remove_done(
     """
     ident = normalize_task_id(task_id)
     mode = _mode(game_mode)
-    row = (
-        db.query(TarkovUserTaskDone)
-        .filter(
+    row = db.scalars(
+        select(TarkovUserTaskDone).where(
             TarkovUserTaskDone.user_id == user.id,
             TarkovUserTaskDone.game_mode == mode,
             TarkovUserTaskDone.task_id == ident,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     started_rows = [item for item in _started_rows(db, user.id, mode) if str(item.task_id) == ident]
     failed_rows = [item for item in _failed_rows(db, user.id, mode) if str(item.task_id) == ident]
     removed = False
@@ -789,14 +792,12 @@ def replace_dones(
     stamp = now or now_naive()
     incoming = _incoming_ids(task_ids)
     wanted = set(incoming)
-    rows = (
-        db.query(TarkovUserTaskDone)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserTaskDone).where(
             TarkovUserTaskDone.user_id == user.id,
             TarkovUserTaskDone.game_mode == mode,
         )
-        .all()
-    )
+    ).all()
     have = {str(row.task_id) for row in rows}
     removed: list[str] = []
     for row in rows:
@@ -998,16 +999,14 @@ def _objective_row(
     task_id: str,
     objective_id: str,
 ) -> TarkovUserTaskObjectiveDone | None:
-    return (
-        db.query(TarkovUserTaskObjectiveDone)
-        .filter(
+    return db.scalars(
+        select(TarkovUserTaskObjectiveDone).where(
             TarkovUserTaskObjectiveDone.user_id == user_id,
             TarkovUserTaskObjectiveDone.game_mode == mode,
             TarkovUserTaskObjectiveDone.task_id == task_id,
             TarkovUserTaskObjectiveDone.objective_id == objective_id,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
 
 
 def merge_objective_dones(
@@ -1053,14 +1052,12 @@ def replace_objective_dones(
     stamp = now or now_naive()
     incoming = _incoming_objective_pairs(items)
     wanted = set(incoming)
-    rows = (
-        db.query(TarkovUserTaskObjectiveDone)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserTaskObjectiveDone).where(
             TarkovUserTaskObjectiveDone.user_id == user.id,
             TarkovUserTaskObjectiveDone.game_mode == mode,
         )
-        .all()
-    )
+    ).all()
     have = {(str(row.task_id), str(row.objective_id)) for row in rows}
     for row in rows:
         if (str(row.task_id), str(row.objective_id)) not in wanted:
@@ -1096,13 +1093,14 @@ def add_objective(
     existing = _objective_row(db, user.id, mode, ident, oid)
     added = False
     if existing is None:
-        current_count = (
-            db.query(TarkovUserTaskObjectiveDone.objective_id)
-            .filter(
-                TarkovUserTaskObjectiveDone.user_id == user.id,
-                TarkovUserTaskObjectiveDone.game_mode == mode,
+        current_count = int(
+            db.scalar(
+                select(func.count(TarkovUserTaskObjectiveDone.objective_id)).where(
+                    TarkovUserTaskObjectiveDone.user_id == user.id,
+                    TarkovUserTaskObjectiveDone.game_mode == mode,
+                )
             )
-            .count()
+            or 0
         )
         if current_count >= OBJECTIVE_MERGE_MAX:
             raise TarkovTaskDonesError(f"单模式最多记录 {OBJECTIVE_MERGE_MAX} 个已完成任务目标")

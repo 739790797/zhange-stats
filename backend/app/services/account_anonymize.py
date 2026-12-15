@@ -6,7 +6,7 @@ import logging
 import secrets
 from collections.abc import Callable
 
-from sqlalchemy import event
+from sqlalchemy import delete, event, select, update
 from sqlalchemy.orm import Session
 
 from app.core.security import bump_token_version, hash_password
@@ -124,15 +124,15 @@ def anonymize_user_account(
         if not others:
             raise AccountAnonymizeError("系统至少保留一名管理员")
 
-    drafts = db.query(Article).filter(Article.author_user_id == user.id, Article.status == "draft").all()
+    drafts = db.scalars(select(Article).where(Article.author_user_id == user.id, Article.status == "draft")).all()
     for row in drafts:
         db.delete(row)
 
-    author = db.query(ArticleAuthor).filter(ArticleAuthor.user_id == user.id).first()
+    author = db.scalars(select(ArticleAuthor).where(ArticleAuthor.user_id == user.id)).first()
     if author is not None:
         db.delete(author)
 
-    member = db.query(Member).filter(Member.user_id == user.id).first()
+    member = db.scalars(select(Member).where(Member.user_id == user.id)).first()
     member_id: int | None = None
     unlink_avatar_member_id: int | None = None
     if member is not None:
@@ -144,37 +144,52 @@ def anonymize_user_account(
         delete_member_cascade(db, member)
 
     for model in PERSONAL_TARKOV_MODELS:
-        db.query(model).filter(model.user_id == user.id).delete(synchronize_session=False)
-    gacha_profile_ids = db.query(ArknightsGachaProfile.id).filter(ArknightsGachaProfile.user_id == user.id)
+        db.execute(delete(model).where(model.user_id == user.id).execution_options(synchronize_session=False))
+    gacha_profile_ids = select(ArknightsGachaProfile.id).where(ArknightsGachaProfile.user_id == user.id)
     for model in (ArknightsGachaPull, ArknightsGachaOfficialPull, ArknightsGachaSyncState):
-        db.query(model).filter(model.profile_id.in_(gacha_profile_ids)).delete(synchronize_session=False)
-    db.query(ArknightsGachaProfile).filter(ArknightsGachaProfile.user_id == user.id).delete(synchronize_session=False)
+        db.execute(
+            delete(model).where(model.profile_id.in_(gacha_profile_ids)).execution_options(synchronize_session=False)
+        )
+    db.execute(
+        delete(ArknightsGachaProfile)
+        .where(ArknightsGachaProfile.user_id == user.id)
+        .execution_options(synchronize_session=False)
+    )
     # 房间行入座时抄了一份显示名，历史留着但名字换掉；同时在提交后立即驱逐该账号在各房间的在线 WS 连接
     room_public_ids = [
         str(pid)
-        for (pid,) in db.query(TarkovRaidRoom.public_id)
-        .join(TarkovRaidRoomMember, TarkovRaidRoomMember.room_id == TarkovRaidRoom.id)
-        .filter(TarkovRaidRoomMember.user_id == user.id)
-        .distinct()
-        .all()
+        for pid in db.scalars(
+            select(TarkovRaidRoom.public_id)
+            .join(TarkovRaidRoomMember, TarkovRaidRoomMember.room_id == TarkovRaidRoom.id)
+            .where(TarkovRaidRoomMember.user_id == user.id)
+            .distinct()
+        ).all()
         if pid
     ]
-    db.query(TarkovRaidRoomMember).filter(TarkovRaidRoomMember.user_id == user.id).update(
-        {TarkovRaidRoomMember.display_name: ANONYMIZED_DISPLAY_NAME},
-        synchronize_session=False,
+    db.execute(
+        update(TarkovRaidRoomMember)
+        .where(TarkovRaidRoomMember.user_id == user.id)
+        .values({TarkovRaidRoomMember.display_name: ANONYMIZED_DISPLAY_NAME})
+        .execution_options(synchronize_session=False)
     )
-    db.query(TarkovRaidRoom).filter(TarkovRaidRoom.host_user_id == user.id).update(
-        {TarkovRaidRoom.host_display_name: ANONYMIZED_DISPLAY_NAME},
-        synchronize_session=False,
+    db.execute(
+        update(TarkovRaidRoom)
+        .where(TarkovRaidRoom.host_user_id == user.id)
+        .values({TarkovRaidRoom.host_display_name: ANONYMIZED_DISPLAY_NAME})
+        .execution_options(synchronize_session=False)
     )
     # 战鸽自走棋：清理未完成的个人续玩存档并标记放弃；已结算排行榜记录与镜像池行靠 users.id 保留，随账号展示为「已注销用户」
-    db.query(AutochessRun).filter(AutochessRun.user_id == user.id, AutochessRun.status == "active").update(
-        {
-            AutochessRun.status: "abandoned",
-            AutochessRun.active_state_json: None,
-            AutochessRun.updated_at: now_naive(),
-        },
-        synchronize_session=False,
+    db.execute(
+        update(AutochessRun)
+        .where(AutochessRun.user_id == user.id, AutochessRun.status == "active")
+        .values(
+            {
+                AutochessRun.status: "abandoned",
+                AutochessRun.active_state_json: None,
+                AutochessRun.updated_at: now_naive(),
+            }
+        )
+        .execution_options(synchronize_session=False)
     )
     target_user_id = user.id
 
@@ -192,7 +207,11 @@ def anonymize_user_account(
     now = now_naive()
     email = (user.email or "").strip().lower()
     if email:
-        (db.query(RegisterChallenge).filter(RegisterChallenge.email == email).delete(synchronize_session=False))
+        db.execute(
+            delete(RegisterChallenge)
+            .where(RegisterChallenge.email == email)
+            .execution_options(synchronize_session=False)
+        )
     user.email = None
     user.email_verified = False
     user.display_name = ANONYMIZED_DISPLAY_NAME

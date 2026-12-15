@@ -42,7 +42,7 @@ from app.core.error_handlers import install_error_handlers
 from app.core.database import engine
 from app.core.file_config import database_is_configured, ensure_config_dir
 from app.core.http_client import close_http_client
-from app.core.migrate import run_migrations
+from app.core.migrate import ensure_schema_current, run_migrations
 from app.core.paths import (
     cleanup_legacy_install_tree,
     hydrate_legacy_runtime,
@@ -58,27 +58,7 @@ from app.core.startup import run_post_database_startup, start_background_service
 from app.services import avatar_store
 from app.services.articles import store as article_store
 from app.services.articles.texteller import MAX_RECOGNIZE_BYTES as MATH_RECOGNIZE_MAX_BYTES
-from app.models import arknights as _arknights  # noqa: F401
-from app.models import arknights_rogue as _arknights_rogue  # noqa: F401
-from app.models import exilium as _exilium  # noqa: F401
-from app.models import kujiequ as _kujiequ  # noqa: F401
-from app.models import mihoyo as _mihoyo  # noqa: F401
-from app.models import job_run as _job_run  # noqa: F401
-from app.models import job_run_log as _job_run_log  # noqa: F401
-from app.models import member as _member  # noqa: F401
-from app.models import play_session as _play_session  # noqa: F401
-from app.models import presence_segment as _presence_segment  # noqa: F401
-from app.models import register_challenge as _register_challenge  # noqa: F401
-from app.models import skland as _skland  # noqa: F401
-from app.models import steam_app as _steam_app  # noqa: F401
-from app.models import system_config as _system_config  # noqa: F401
-from app.models import tarkov as _tarkov  # noqa: F401
-from app.models import taygedo as _taygedo  # noqa: F401
-from app.models import user as _user  # noqa: F401
-from app.models import articles as _articles  # noqa: F401
-from app.models import autochess as _autochess  # noqa: F401
-from app.models import user_files as _user_files  # noqa: F401
-from app.models import rum as _rum  # noqa: F401
+import app.models as _models  # noqa: F401 — 通过统一注册表加载全部 ORM 模型
 
 logger = logging.getLogger("zhange.startup")
 scheduler = BackgroundScheduler()
@@ -239,15 +219,19 @@ async def lifespan(_: FastAPI):
         logger.info("shutdown complete")
         return
 
-    logger.info("startup step 1/9: alembic migrate")
-    try:
-        run_migrations()
-    except Exception:
-        logger.exception(
-            "startup migrate failed — process will exit; "
-            "fix the migration, then git pull and run scripts/linux/install.sh + restart.sh"
-        )
-        raise
+    if cfg.RUN_MIGRATIONS_ON_STARTUP:
+        logger.info("startup step 1/9: alembic migrate")
+        try:
+            run_migrations()
+        except Exception:
+            logger.exception(
+                "startup migrate failed — process will exit; "
+                "fix the migration, then git pull and run scripts/linux/install.sh + restart.sh"
+            )
+            raise
+    else:
+        logger.info("startup step 1/9: skipping alembic migrate (RUN_MIGRATIONS_ON_STARTUP=false); verifying head")
+        ensure_schema_current()
 
     logger.info("startup step 2/9: ensure upload root (%s)", cfg.UPLOAD_DIR)
     upload_path = _ensure_upload_root()

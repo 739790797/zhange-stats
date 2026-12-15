@@ -12,6 +12,7 @@ from fastapi import (
     Response,
 )
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 import urllib.parse
 
@@ -90,7 +91,9 @@ def qq_oauth_start(
     if member_id is not None:
         if not _is_admin_user(user):
             raise HTTPException(status_code=403, detail="仅管理员可为其他成员绑定")
-        member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == member_id).first()
+        member = (
+            db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member_id)).unique().first()
+        )
         if not member or not member.user:
             raise HTTPException(status_code=404, detail="成员不存在")
         target_member_id = member.id
@@ -153,7 +156,7 @@ def _allocate_qq_username(db: Session) -> str | None:
     for _ in range(20):
         suffix = "".join(secrets.choice(alphabet) for _ in range(6))
         candidate = f"qq_{suffix}"
-        if not db.query(User).filter(User.username == candidate).first():
+        if db.scalars(select(User.id).where(User.username == candidate)).first() is None:
             return candidate
     return None
 
@@ -161,7 +164,11 @@ def _allocate_qq_username(db: Session) -> str | None:
 def _upsert_qq_login_user(db: Session, profile) -> User | None:
     import secrets
 
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.qq_openid == profile.openid).first()
+    member = (
+        db.scalars(select(Member).options(joinedload(Member.user)).where(Member.qq_openid == profile.openid))
+        .unique()
+        .first()
+    )
     if member and member.user:
         user = member.user
         member.qq_unionid = profile.unionid or member.qq_unionid
@@ -258,11 +265,15 @@ def _handle_qq_bind_callback(
     actor_id = int(state_data["uid"])
     target_member_id = int(state_data.get("mid") or 0)
 
-    actor = db.query(User).filter(User.id == actor_id).first()
+    actor = db.scalars(select(User).where(User.id == actor_id)).first()
     if not actor:
         return _oauth_fail(request, frontend, PURPOSE_BIND, "/profile", "user_not_found", f"uid={actor_id}")
 
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == target_member_id).first()
+    member = (
+        db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == target_member_id))
+        .unique()
+        .first()
+    )
     if not member:
         return _oauth_fail(request, frontend, PURPOSE_BIND, "/profile", "member_not_found", f"mid={target_member_id}")
     if member.user_id != actor.id and not _is_admin_user(actor):
@@ -378,16 +389,19 @@ def unbind_qq(
         if not _is_admin_user(user):
             raise HTTPException(status_code=403, detail="仅管理员可为其他成员解绑")
         member = (
-            db.query(Member)
-            .options(
-                joinedload(Member.user),
-                joinedload(Member.skland_bind),
-                joinedload(Member.taygedo_bind),
-                joinedload(Member.exilium_bind),
-                joinedload(Member.kujiequ_bind),
-                joinedload(Member.mihoyo_bind),
+            db.scalars(
+                select(Member)
+                .options(
+                    joinedload(Member.user),
+                    joinedload(Member.skland_bind),
+                    joinedload(Member.taygedo_bind),
+                    joinedload(Member.exilium_bind),
+                    joinedload(Member.kujiequ_bind),
+                    joinedload(Member.mihoyo_bind),
+                )
+                .where(Member.id == member_id)
             )
-            .filter(Member.id == member_id)
+            .unique()
             .first()
         )
         if not member:

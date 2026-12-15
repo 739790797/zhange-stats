@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 # MariaDB 11.6+ 快照隔离（1020 ER_CHECKREAD）/ 锁等待超时（1205）/ 死锁（1213）
@@ -421,14 +422,12 @@ def load_day_checkin_results(
     checkin_date: Any,
 ) -> list[CheckinResult] | None:
     """有今日日志则返回；无则 None（调用方应回源）。"""
-    rows = (
-        db.query(log_model)
-        .filter(
+    rows = db.scalars(
+        select(log_model).where(
             log_model.member_id == member_id,
             log_model.checkin_date == checkin_date,
         )
-        .all()
-    )
+    ).all()
     if not rows:
         return None
     return [
@@ -477,10 +476,8 @@ def today_done_from_logs(
 
 
 def _select_one_for_update(db: Any, log_model: Any, filters: tuple[Any, ...]) -> Any | None:
-    query = db.query(log_model).filter(*filters)
-    if hasattr(query, "with_for_update"):
-        query = query.with_for_update()
-    return query.one_or_none()
+    stmt = select(log_model).where(*filters).with_for_update()
+    return db.scalars(stmt).one_or_none()
 
 
 def upsert_day_checkin_logs(

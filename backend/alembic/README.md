@@ -1,6 +1,6 @@
 # Alembic 数据库迁移
 
-表结构的**可执行**记录在 `versions/`。应用启动时会自动执行 `upgrade head`；管理端一键更新会在 **`os.execv` 重启前**先跑迁移，失败则回滚代码、不重启，避免生产 502。
+表结构的**可执行**记录在 `versions/`。默认（`RUN_MIGRATIONS_ON_STARTUP=true`）应用启动时会自动加跨进程/数据库锁执行 `upgrade head`；多 Worker 或预迁移部署可将环境变量 `RUN_MIGRATIONS_ON_STARTUP=false`，启动前先执行 `python -m app.cli migrate`（支持 `--check` 只检查版本而不改表）。管理端一键更新会在 **`os.execv` 重启前**先跑迁移，失败则回滚代码、不重启，避免生产 502。
 
 生产官方数据库为 **MariaDB 11.4+ / 11.8 LTS**，走 Alembic `upgrade head`（CI `backend-migrate-mariadb` 在 `mariadb:11.8` 上空库跑两遍；不支持 MySQL 8.0）。SQLite 仅用于本地开发与轻量部署，首次安装是 ORM `create_all` + `stamp head`，之后与 MariaDB 同一套新 migration。
 
@@ -18,9 +18,11 @@ alembic revision --autogenerate -m "add xxx column"
 alembic upgrade head
 ```
 
-其他环境：拉代码后启动应用即可（lifespan 里会 upgrade），或手动：
+其他环境：拉代码后启动应用即可（lifespan 里会加锁执行 `run_migrations()`；或预执行 CLI 命令），也可以手动检查/迁移：
 
 ```bash
+python -m app.cli migrate           # 持跨进程/库锁执行迁移并记录 revision 变更
+python -m app.cli migrate --check   # 只校验库版本 == head（落后或未建版本表返回非零）
 alembic upgrade head
 alembic current
 alembic history
@@ -38,7 +40,8 @@ SQLite 首次安装走 `create_all` + `stamp head`，之后与 MySQL **同一套
 4. **修订号唯一**：用日期前缀（如 `20260825_0064`），禁止复用短序号。
 5. **SQLite 迁移连接不开外键**：`env.py` 用 `prepare_migration_engine` 让迁移连接保持 `foreign_keys=OFF`（应用引擎是 ON）。batch 模式重建表会 `DROP TABLE`，开着外键会把子表级联删掉；迁移里不要自己打开外键。
 6. **时间列默认值**：模型里用 `default=now_naive`（更新时间加 `onupdate=now_naive`），不要 `server_default=func.now()`（SQLite 的 `CURRENT_TIMESTAMP` 是 UTC）。迁移给 NOT NULL 列加库端默认只为回填旧行（`sa.text("CURRENT_TIMESTAMP")` 或常量）。`env.py` 的 `compare_server_default` 钩子：模型已有 Python 默认时不把这类库端默认算漂移，除非它和模型的常量默认矛盾（如回填用的 `DEFAULT 1` 对 `default=False`：手写 SQL 漏列就会写进应用从不写的值）；模型声明了库端默认而库里没有，照样报。
-7. **SQLite 的 AUTOINCREMENT**：`users` / `members` / `articles` 在 SQLite 新建库上是 `AUTOINCREMENT`（id 不复用）。batch 模式重建表按反射结果建新表，反射不带 AUTOINCREMENT，所以对这三张表要写 `op.batch_alter_table("users", table_kwargs={"sqlite_autoincrement": True})`；`tests/test_sqlite_autoincrement.py` 检查 `20261010_0121` 之后的迁移。
+7. **SQLite 的 AUTOINCREMENT**：`users` / `members` / `articles` / `arknights_stronghold_roles` / `autochess_runs` / `autochess_snapshots` 在 SQLite 新建库上是 `AUTOINCREMENT`（id 不复用）。batch 模式重建表按反射结果建新表，反射不带 AUTOINCREMENT，所以重建这些表时要写 `op.batch_alter_table("users", table_kwargs={"sqlite_autoincrement": True})`；`tests/test_sqlite_autoincrement.py` 检查 `20261010_0121` 之后的迁移。
+8. **约束命名与索引规范**：新增外键与唯一约束必须显式命名（`fk_...` / `uq_...`），每条外键须有前导索引，且不要创建被主键/唯一约束/更宽索引最左前缀覆盖的冗余二级索引；模型规范由 `tests/test_schema_conventions.py` 强制校验（详见 [`docs/database.md`](../../docs/database.md#模型与建表规范)）。
 
 改完模型后在 MariaDB 空库上 `alembic upgrade head` 再 `alembic check`，应输出 `No new upgrade operations detected.`。`tests/test_mariadb_migrations.py` 做同样的检查（空库跑两遍、对照模型、北京时间标记含命令行升级、Alembic 之前的旧库、baseline 保留同名的别家表、开关列库端默认、0119 修补），只在设置 `ZHANGE_TEST_MYSQL_URL` 时运行，并会清空该库的全部表，只能指向临时库。
 

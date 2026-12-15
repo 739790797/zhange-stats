@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Any, TypeVar
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.biz_logging import clear_log_until_change, log_context, log_until_change
@@ -323,9 +324,12 @@ def run_checkin_job(
         )
     binds_by_member = {
         b.member_id: b
-        for b in db.query(adapter.bind_model)
-        .options(joinedload(adapter.bind_model.member))
-        .filter(adapter.bind_model.member_id.in_(list(targets.keys()) or [-1]))
+        for b in db.scalars(
+            select(adapter.bind_model)
+            .options(joinedload(adapter.bind_model.member))
+            .where(adapter.bind_model.member_id.in_(list(targets.keys()) or [-1]))
+        )
+        .unique()
         .all()
     }
     batches = (

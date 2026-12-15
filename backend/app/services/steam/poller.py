@@ -6,6 +6,7 @@ import logging
 import threading
 from datetime import datetime, timedelta
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.biz_logging import clear_log_until_change, log_until_change
@@ -49,16 +50,15 @@ def _open_rows_by_member(db: Session, model, member_ids: list[int]) -> dict[int,
     """一次查出这些成员仍未结束的 steam 行，按成员分组、每组 started_at 倒序。"""
     if not member_ids:
         return {}
-    rows = (
-        db.query(model)
-        .filter(
+    rows = db.scalars(
+        select(model)
+        .where(
             model.member_id.in_(member_ids),
             model.ended_at.is_(None),
             model.source == "steam",
         )
         .order_by(model.member_id, model.started_at.desc())
-        .all()
-    )
+    ).all()
     out: dict[int, list] = {}
     for row in rows:
         out.setdefault(int(row.member_id), []).append(row)
@@ -295,9 +295,12 @@ def _run_steam_presence_poll_locked(db: Session) -> dict:
             raise RuntimeError("STEAM_API_KEY 未配置")
 
         members = (
-            db.query(Member)
-            .options(joinedload(Member.user))
-            .filter(Member.steam_id.isnot(None), Member.steam_id != "")
+            db.scalars(
+                select(Member)
+                .options(joinedload(Member.user))
+                .where(Member.steam_id.isnot(None), Member.steam_id != "")
+            )
+            .unique()
             .all()
         )
         stats["members"] = len(members)
@@ -329,7 +332,7 @@ def _run_steam_presence_poll_locked(db: Session) -> dict:
         db.commit()
         steam_to_mid: dict[str, int] = {
             sid: int(mid)
-            for mid, sid in db.query(Member.id, Member.steam_id).filter(Member.steam_id.in_(steam_ids)).all()
+            for mid, sid in db.execute(select(Member.id, Member.steam_id).where(Member.steam_id.in_(steam_ids))).all()
             if sid
         }
         now = _now()
@@ -345,7 +348,11 @@ def _run_steam_presence_poll_locked(db: Session) -> dict:
             for attempt in range(2):
                 snapshot_stats = dict(stats)
                 try:
-                    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == mid).one_or_none()
+                    member = (
+                        db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == mid))
+                        .unique()
+                        .one_or_none()
+                    )
                     if member is None or member.steam_id != steam_id:
                         succeeded = True
                         break

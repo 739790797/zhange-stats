@@ -13,6 +13,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import BEIJING
@@ -77,7 +78,7 @@ def owner_user_id_for_rel(db: Session, namespace: str, rel_path: str) -> int | N
     stem = name[:-4]
     if not stem.isdigit():
         return None
-    member = db.query(Member).filter(Member.id == int(stem)).first()
+    member = db.scalars(select(Member).where(Member.id == int(stem))).first()
     if member is None or member.user_id is None:
         return None
     return int(member.user_id)
@@ -116,7 +117,7 @@ def backfill_namespace(
     if namespace not in NAMESPACES:
         raise UserFileError("不支持的附件命名空间")
     base = (root or upload_root()).resolve()
-    existing = {rel for (rel,) in db.query(UserFile.rel_path).filter(UserFile.namespace == namespace)}
+    existing = {rel for rel in db.scalars(select(UserFile.rel_path).where(UserFile.namespace == namespace)).all()}
     added = 0
     skipped = 0
     for path in iter_namespace_files(namespace, root=base):
@@ -161,14 +162,12 @@ def backfill_namespace(
 
 def fill_missing_avatar_owners(db: Session, *, commit: bool = True) -> int:
     """已登记但无主的头像，按 avatars/{member_id}.jpg 补 owner_user_id。"""
-    rows = (
-        db.query(UserFile)
-        .filter(
+    rows = db.scalars(
+        select(UserFile).where(
             UserFile.namespace == NS_AVATARS,
             UserFile.owner_user_id.is_(None),
         )
-        .all()
-    )
+    ).all()
     filled = 0
     for row in rows:
         owner = owner_user_id_for_rel(db, NS_AVATARS, row.rel_path)

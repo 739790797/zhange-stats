@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -163,7 +164,7 @@ def public_auth_config(
         "is_production": get_settings().is_production,
     }
     if db is not None:
-        admins = db.query(User).filter(User.role == UserRole.admin).order_by(User.id.asc()).all()
+        admins = db.scalars(select(User).where(User.role == UserRole.admin).order_by(User.id.asc())).all()
         weak_ids: set[int] = set()
         if check_weak_passwords:
             from app.services.password_policy import list_admins_with_weak_password
@@ -200,20 +201,24 @@ def lock_admin_ids(db: Session) -> list[int]:
     降级 / 注销管理员前调用：两笔并发的「各降对方」第二笔会等第一笔提交后读到新状态，
     不会都看到「还有别的管理员」而把管理员清零。SQLite 无行锁，但写事务本就串行。
     """
-    rows = (
-        db.query(User.id)
-        .filter(User.role == UserRole.admin, User.anonymized_at.is_(None))
+    rows = db.scalars(
+        select(User.id)
+        .where(User.role == UserRole.admin, User.anonymized_at.is_(None))
         .order_by(User.id.asc())
         .with_for_update()
-        .all()
-    )
-    return [int(row[0]) for row in rows]
+    ).all()
+    return [int(uid) for uid in rows]
 
 
 def admins_remaining(db: Session) -> int:
     """本事务内（含未提交改动）还剩几名管理员；改完角色后复核用。"""
     db.flush()
-    return db.query(User).filter(User.role == UserRole.admin, User.anonymized_at.is_(None)).count()
+    return int(
+        db.scalar(
+            select(func.count()).select_from(User).where(User.role == UserRole.admin, User.anonymized_at.is_(None))
+        )
+        or 0
+    )
 
 
 def enforce_single_admin_if_needed(
@@ -226,13 +231,12 @@ def enforce_single_admin_if_needed(
         return
     # 生产 SessionLocal(autoflush=False) 下，先 flush 待提交的角色变更，再加行锁查询活跃管理员
     db.flush()
-    admins = (
-        db.query(User)
-        .filter(User.role == UserRole.admin, User.anonymized_at.is_(None))
+    admins = db.scalars(
+        select(User)
+        .where(User.role == UserRole.admin, User.anonymized_at.is_(None))
         .order_by(User.id.asc())
         .with_for_update()
-        .all()
-    )
+    ).all()
     if len(admins) <= 1:
         return
     keeper_id = keep_user_id

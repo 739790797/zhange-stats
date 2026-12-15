@@ -1,4 +1,5 @@
 from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -32,10 +33,10 @@ def load_user_by_access_token(
     principal = decode_access_token(token)
     if principal is None:
         return None
-    q = db.query(User)
+    stmt = select(User).where(User.id == principal.user_id)
     if with_member:
-        q = q.options(joinedload(User.member))
-    user = q.filter(User.id == principal.user_id).first()
+        stmt = stmt.options(joinedload(User.member))
+    user = db.scalars(stmt).unique().first()
     if not user or user_is_anonymized(user):
         return None
     if not token_version_matches(principal, user):

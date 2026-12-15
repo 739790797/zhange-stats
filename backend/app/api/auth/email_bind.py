@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -148,15 +149,18 @@ def link_existing_account(
     auth_limiter.hit(f"link-existing:uid:{user.id}", limit=10, window_sec=600)
 
     temp_member = (
-        db.query(Member)
-        .options(
-            joinedload(Member.skland_bind),
-            joinedload(Member.taygedo_bind),
-            joinedload(Member.exilium_bind),
-            joinedload(Member.kujiequ_bind),
-            joinedload(Member.mihoyo_bind),
+        db.scalars(
+            select(Member)
+            .options(
+                joinedload(Member.skland_bind),
+                joinedload(Member.taygedo_bind),
+                joinedload(Member.exilium_bind),
+                joinedload(Member.kujiequ_bind),
+                joinedload(Member.mihoyo_bind),
+            )
+            .where(Member.user_id == user.id)
         )
-        .filter(Member.user_id == user.id)
+        .unique()
         .first()
     )
     if not temp_member or not temp_member.qq_openid:

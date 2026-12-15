@@ -103,6 +103,11 @@ def test_fresh_chain_runs_twice_and_matches_models(mariadb) -> None:
 
     assert _schema_diffs(mariadb) == []
     assert _marker(mariadb) == "beijing_v1"
+    # Verify advisory lock path + double-checked skip works cleanly on live MariaDB.
+    from app.core.migrate import ensure_schema_current
+
+    current, head = ensure_schema_current(mariadb)
+    assert current == head
 
 
 @pytest.mark.parametrize("upgrade", ["run_migrations", "alembic upgrade head"])

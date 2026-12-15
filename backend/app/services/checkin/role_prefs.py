@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -52,25 +53,26 @@ def load_pref_map(
     platform: str,
     member_id: int,
 ) -> dict[RoleKey, CheckinRolePref]:
-    rows = (
-        db.query(CheckinRolePref)
-        .filter(
+    rows = db.scalars(
+        select(CheckinRolePref).where(
             CheckinRolePref.platform == platform,
             CheckinRolePref.member_id == int(member_id),
         )
-        .all()
-    )
+    ).all()
     return {role_key(r.game_code, r.role_uid): r for r in rows}
 
 
 def count_prefs(db: Session, *, platform: str, member_id: int) -> int:
-    return (
-        db.query(CheckinRolePref)
-        .filter(
-            CheckinRolePref.platform == platform,
-            CheckinRolePref.member_id == int(member_id),
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(CheckinRolePref)
+            .where(
+                CheckinRolePref.platform == platform,
+                CheckinRolePref.member_id == int(member_id),
+            )
         )
-        .count()
+        or 0
     )
 
 
@@ -140,14 +142,16 @@ def sync_bind_auto_checkin_from_prefs(
     # SessionLocal 不 autoflush：调用方刚改的 pref 不先刷进去，下面的查询看到的是改之前
     db.flush()
     any_on = (
-        db.query(CheckinRolePref.id)
-        .filter(
-            CheckinRolePref.platform == platform,
-            CheckinRolePref.member_id == int(member_id),
-            CheckinRolePref.included.is_(True),
-            CheckinRolePref.enabled.is_(True),
-        )
-        .first()
+        db.scalars(
+            select(CheckinRolePref.id)
+            .where(
+                CheckinRolePref.platform == platform,
+                CheckinRolePref.member_id == int(member_id),
+                CheckinRolePref.included.is_(True),
+                CheckinRolePref.enabled.is_(True),
+            )
+            .limit(1)
+        ).first()
         is not None
     )
     if bool(getattr(bind, "auto_checkin", False)) != any_on:
@@ -344,7 +348,7 @@ def list_due_role_keys(
     member_id: int | None = None,
 ) -> dict[int, set[RoleKey]]:
     """返回 member_id → 到点且已加入且 enabled 的角色键集合。"""
-    q = db.query(CheckinRolePref).filter(
+    stmt = select(CheckinRolePref).where(
         CheckinRolePref.platform == platform,
         CheckinRolePref.included.is_(True),
         CheckinRolePref.enabled.is_(True),
@@ -352,9 +356,9 @@ def list_due_role_keys(
         CheckinRolePref.checkin_minute == int(minute),
     )
     if member_id is not None:
-        q = q.filter(CheckinRolePref.member_id == int(member_id))
+        stmt = stmt.where(CheckinRolePref.member_id == int(member_id))
     grouped: dict[int, set[RoleKey]] = {}
-    for row in q.all():
+    for row in db.scalars(stmt).all():
         grouped.setdefault(int(row.member_id), set()).add(role_key(row.game_code, row.role_uid))
     return grouped
 
@@ -369,20 +373,18 @@ def enabled_role_keys_by_member(
     ids = sorted({int(mid) for mid in member_ids})
     if not ids:
         return {}
-    rows = (
-        db.query(
+    rows = db.execute(
+        select(
             CheckinRolePref.member_id,
             CheckinRolePref.game_code,
             CheckinRolePref.role_uid,
             CheckinRolePref.included,
             CheckinRolePref.enabled,
-        )
-        .filter(
+        ).where(
             CheckinRolePref.platform == platform,
             CheckinRolePref.member_id.in_(ids),
         )
-        .all()
-    )
+    ).all()
     out: dict[int, set[RoleKey] | None] = {mid: None for mid in ids}
     for mid, gc, uid, included, enabled in rows:
         keys = out.get(int(mid))
@@ -426,15 +428,13 @@ def _action_outcomes_by_member(
 
     if not member_ids:
         return {}, set()
-    rows = (
-        db.query(log_model)
-        .filter(
+    rows = db.scalars(
+        select(log_model).where(
             log_model.member_id.in_(member_ids),
             log_model.checkin_date == checkin_date,
             log_model.source == LOG_SOURCE_ACTION,
         )
-        .all()
-    )
+    ).all()
     success: dict[int, set[RoleKey]] = {}
     failed_members: set[int] = set()
     for row in rows:
@@ -472,7 +472,7 @@ def collect_checkin_job_targets(
     targets: dict[int, set[RoleKey] | None] = {}
 
     if member_id is not None and not due_only:
-        bind = db.query(bind_model).filter(bind_model.member_id == int(member_id)).one_or_none()
+        bind = db.scalars(select(bind_model).where(bind_model.member_id == int(member_id))).one_or_none()
         if bind is not None and bind.auto_checkin:
             targets[bind.member_id] = list_enabled_role_keys_for_member(db, platform=platform, member_id=bind.member_id)
         return targets
@@ -480,13 +480,13 @@ def collect_checkin_job_targets(
     if due_only:
         t = now if now is not None else now_beijing()
         window = window_minutes_of_day(t.hour, t.minute)
-        pref_q = db.query(
+        pref_stmt = select(
             CheckinRolePref.member_id,
             CheckinRolePref.game_code,
             CheckinRolePref.role_uid,
             CheckinRolePref.checkin_hour,
             CheckinRolePref.checkin_minute,
-        ).filter(
+        ).where(
             CheckinRolePref.platform == platform,
             CheckinRolePref.included.is_(True),
             CheckinRolePref.enabled.is_(True),
@@ -495,7 +495,7 @@ def collect_checkin_job_targets(
             (CheckinRolePref.checkin_hour * 60 + CheckinRolePref.checkin_minute).in_(window),
         )
         if member_id is not None:
-            pref_q = pref_q.filter(CheckinRolePref.member_id == int(member_id))
+            pref_stmt = pref_stmt.where(CheckinRolePref.member_id == int(member_id))
         items: list[CheckinQueueItem] = [
             CheckinQueueItem(
                 member_id=int(mid),
@@ -504,24 +504,26 @@ def collect_checkin_job_targets(
                 minute=int(minute),
                 scheduled_date=scheduled_date_for(int(hour), int(minute), t),
             )
-            for mid, gc, uid, hour, minute in pref_q.all()
+            for mid, gc, uid, hour, minute in db.execute(pref_stmt).all()
         ]
-        legacy_q = db.query(bind_model.member_id, bind_model.checkin_hour, bind_model.checkin_minute).filter(
+        legacy_stmt = select(bind_model.member_id, bind_model.checkin_hour, bind_model.checkin_minute).where(
             bind_model.auto_checkin.is_(True),
             (bind_model.checkin_hour * 60 + bind_model.checkin_minute).in_(window),
         )
         if member_id is not None:
-            legacy_q = legacy_q.filter(bind_model.member_id == int(member_id))
-        legacy_rows = legacy_q.all()
+            legacy_stmt = legacy_stmt.where(bind_model.member_id == int(member_id))
+        legacy_rows = db.execute(legacy_stmt).all()
         if legacy_rows:
             with_prefs = {
                 int(mid)
-                for (mid,) in db.query(CheckinRolePref.member_id)
-                .filter(
-                    CheckinRolePref.platform == platform,
-                    CheckinRolePref.member_id.in_([int(row[0]) for row in legacy_rows]),
-                )
-                .distinct()
+                for mid in db.scalars(
+                    select(CheckinRolePref.member_id)
+                    .where(
+                        CheckinRolePref.platform == platform,
+                        CheckinRolePref.member_id.in_([int(row[0]) for row in legacy_rows]),
+                    )
+                    .distinct()
+                ).all()
             }
             for mid, hour, minute in legacy_rows:
                 if int(mid) in with_prefs:
@@ -560,7 +562,9 @@ def collect_checkin_job_targets(
             items = filter_retry_ready(platform, items, now=t)
         return plan_checkin_queue(items, now=t)
 
-    auto_ids = [int(mid) for (mid,) in db.query(bind_model.member_id).filter(bind_model.auto_checkin.is_(True))]
+    auto_ids = [
+        int(mid) for mid in db.scalars(select(bind_model.member_id).where(bind_model.auto_checkin.is_(True))).all()
+    ]
     return enabled_role_keys_by_member(db, platform=platform, member_ids=auto_ids)
 
 
@@ -581,32 +585,30 @@ def split_due_targets_by_schedule_date(
 
     member_ids = sorted(targets.keys())
     pref_dates: dict[tuple[int, RoleKey], Any] = {}
-    for mid, gc, uid, hour, minute in (
-        db.query(
+    for mid, gc, uid, hour, minute in db.execute(
+        select(
             CheckinRolePref.member_id,
             CheckinRolePref.game_code,
             CheckinRolePref.role_uid,
             CheckinRolePref.checkin_hour,
             CheckinRolePref.checkin_minute,
-        )
-        .filter(
+        ).where(
             CheckinRolePref.platform == platform,
             CheckinRolePref.member_id.in_(member_ids),
             CheckinRolePref.checkin_hour.isnot(None),
             CheckinRolePref.checkin_minute.isnot(None),
         )
-        .all()
-    ):
+    ).all():
         pref_dates[(int(mid), role_key(gc, uid))] = scheduled_date_for(int(hour), int(minute), now)
 
     legacy_ids = [mid for mid, keys in targets.items() if keys is None]
     legacy_dates: dict[int, Any] = {}
     if legacy_ids:
-        for mid, hour, minute in (
-            db.query(bind_model.member_id, bind_model.checkin_hour, bind_model.checkin_minute)
-            .filter(bind_model.member_id.in_(legacy_ids))
-            .all()
-        ):
+        for mid, hour, minute in db.execute(
+            select(bind_model.member_id, bind_model.checkin_hour, bind_model.checkin_minute).where(
+                bind_model.member_id.in_(legacy_ids)
+            )
+        ).all():
             if hour is not None and minute is not None:
                 legacy_dates[int(mid)] = scheduled_date_for(int(hour), int(minute), now)
 

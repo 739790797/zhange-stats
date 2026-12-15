@@ -26,6 +26,7 @@ import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, undefer
 
@@ -108,10 +109,10 @@ class GuideRawPipeline:
 
 
 def load_row(db: Session, game: str, resource: str, *, with_body: bool = False) -> GuideRaw | None:
-    query = db.query(GuideRaw).filter(GuideRaw.game == game, GuideRaw.resource == resource)
+    stmt = select(GuideRaw).where(GuideRaw.game == game, GuideRaw.resource == resource)
     if with_body:
-        query = query.options(undefer(GuideRaw.raw_body))
-    return query.one_or_none()
+        stmt = stmt.options(undefer(GuideRaw.raw_body))
+    return db.scalars(stmt).one_or_none()
 
 
 def raw_fingerprint(body: str) -> str:

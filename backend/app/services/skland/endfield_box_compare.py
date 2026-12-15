@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.security import strip_markup_chars
@@ -51,29 +52,28 @@ def _member_nickname(member: Member) -> str:
 
 def _candidate_member_ids(db: Session, self_id: int) -> set[int]:
     ids = {
-        int(member_id) for (member_id,) in db.query(EndfieldBoxRaw.member_id).distinct().all() if member_id is not None
+        int(member_id) for member_id in db.scalars(select(EndfieldBoxRaw.member_id).distinct()) if member_id is not None
     }
     for model in (EndfieldAttendanceRaw,):
         ids.update(
-            int(member_id) for (member_id,) in db.query(model.member_id).distinct().all() if member_id is not None
+            int(member_id) for member_id in db.scalars(select(model.member_id).distinct()) if member_id is not None
         )
-    for (member_id,) in (
-        db.query(SklandCheckinLog.member_id).filter(SklandCheckinLog.game_code == GAME_ENDFIELD).distinct().all()
+    for member_id in db.scalars(
+        select(SklandCheckinLog.member_id).where(SklandCheckinLog.game_code == GAME_ENDFIELD).distinct()
     ):
         if member_id is not None:
             ids.add(int(member_id))
-    for (member_id,) in (
-        db.query(CheckinRolePref.member_id)
-        .filter(
+    for member_id in db.scalars(
+        select(CheckinRolePref.member_id)
+        .where(
             CheckinRolePref.platform == "skland",
             CheckinRolePref.game_code == GAME_ENDFIELD,
         )
         .distinct()
-        .all()
     ):
         if member_id is not None:
             ids.add(int(member_id))
-    if db.query(SklandBind.id).filter(SklandBind.member_id == self_id).first():
+    if db.scalar(select(SklandBind.id).where(SklandBind.member_id == self_id)) is not None:
         ids.add(self_id)
     return ids
 
@@ -95,36 +95,33 @@ def _cached_game_role_names(db: Session, member_ids: set[int]) -> dict[int, str]
     names: dict[int, str] = {}
     if not member_ids:
         return names
-    snapshots = (
-        db.query(EndfieldBoxRaw)
-        .filter(EndfieldBoxRaw.member_id.in_(member_ids))
+    snapshots = db.scalars(
+        select(EndfieldBoxRaw)
+        .where(EndfieldBoxRaw.member_id.in_(member_ids))
         .order_by(EndfieldBoxRaw.member_id, EndfieldBoxRaw.role_id)
-        .all()
-    )
+    ).all()
     for snapshot in snapshots:
         box = _parse_cached_box(snapshot.raw_json)
         if box and box.name:
             names.setdefault(int(snapshot.member_id), box.name)
 
-    attendance_names = (
-        db.query(EndfieldAttendanceRaw.member_id, EndfieldAttendanceRaw.role_name)
-        .filter(EndfieldAttendanceRaw.member_id.in_(member_ids))
+    attendance_names = db.execute(
+        select(EndfieldAttendanceRaw.member_id, EndfieldAttendanceRaw.role_name)
+        .where(EndfieldAttendanceRaw.member_id.in_(member_ids))
         .order_by(EndfieldAttendanceRaw.member_id, EndfieldAttendanceRaw.role_id)
-        .all()
-    )
+    ).all()
     for member_id, role_name in attendance_names:
         if member_id is not None and role_name:
             names.setdefault(int(member_id), str(role_name))
 
-    checkin_names = (
-        db.query(SklandCheckinLog.member_id, SklandCheckinLog.role_name)
-        .filter(
+    checkin_names = db.execute(
+        select(SklandCheckinLog.member_id, SklandCheckinLog.role_name)
+        .where(
             SklandCheckinLog.member_id.in_(member_ids),
             SklandCheckinLog.game_code == GAME_ENDFIELD,
         )
         .order_by(SklandCheckinLog.member_id, SklandCheckinLog.checked_at.desc())
-        .all()
-    )
+    ).all()
     for member_id, role_name in checkin_names:
         if member_id is not None and role_name:
             names.setdefault(int(member_id), str(role_name))
@@ -139,9 +136,12 @@ def list_compare_candidates(db: Session, viewer: User) -> list[dict[str, Any]]:
         return []
     role_names = _cached_game_role_names(db, ids)
     members = (
-        db.query(Member)
-        .options(joinedload(Member.user), joinedload(Member.skland_bind))
-        .filter(Member.id.in_(ids), Member.user_id.isnot(None))
+        db.scalars(
+            select(Member)
+            .options(joinedload(Member.user), joinedload(Member.skland_bind))
+            .where(Member.id.in_(ids), Member.user_id.isnot(None))
+        )
+        .unique()
         .all()
     )
     candidates = []
@@ -174,9 +174,9 @@ def _enrich_roles_from_cached_boxes(db: Session, member_id: int, roles: list[Skl
     by_role_id = {str(role.role_id): role for role in roles if role.role_id}
     if not by_role_id:
         return roles
-    snapshots = (
-        db.query(EndfieldBoxRaw).filter(EndfieldBoxRaw.member_id == member_id).order_by(EndfieldBoxRaw.role_id).all()
-    )
+    snapshots = db.scalars(
+        select(EndfieldBoxRaw).where(EndfieldBoxRaw.member_id == member_id).order_by(EndfieldBoxRaw.role_id)
+    ).all()
     for snapshot in snapshots:
         role = by_role_id.get(str(snapshot.role_id))
         if role is None:
@@ -195,12 +195,11 @@ def _cached_roles(db: Session, member_id: int) -> list[SklandRole]:
     seen_uids = {role.uid for role in roles}
     meta = GAME_META[GAME_ENDFIELD]
 
-    attendance_rows = (
-        db.query(EndfieldAttendanceRaw)
-        .filter(EndfieldAttendanceRaw.member_id == member_id)
+    attendance_rows = db.scalars(
+        select(EndfieldAttendanceRaw)
+        .where(EndfieldAttendanceRaw.member_id == member_id)
         .order_by(EndfieldAttendanceRaw.role_id)
-        .all()
-    )
+    ).all()
     for row in attendance_rows:
         role = SklandRole(
             game_code=GAME_ENDFIELD,
@@ -215,15 +214,14 @@ def _cached_roles(db: Session, member_id: int) -> list[SklandRole]:
             roles.append(role)
             seen_uids.add(role.uid)
 
-    checkin_rows = (
-        db.query(SklandCheckinLog)
-        .filter(
+    checkin_rows = db.scalars(
+        select(SklandCheckinLog)
+        .where(
             SklandCheckinLog.member_id == member_id,
             SklandCheckinLog.game_code == GAME_ENDFIELD,
         )
         .order_by(SklandCheckinLog.checked_at.desc())
-        .all()
-    )
+    ).all()
     for row in checkin_rows:
         role = SklandRole(
             game_code=GAME_ENDFIELD,
@@ -236,17 +234,16 @@ def _cached_roles(db: Session, member_id: int) -> list[SklandRole]:
             roles.append(role)
             seen_uids.add(role.uid)
 
-    preferences = (
-        db.query(CheckinRolePref.role_uid)
-        .filter(
+    preferences = db.scalars(
+        select(CheckinRolePref.role_uid)
+        .where(
             CheckinRolePref.member_id == member_id,
             CheckinRolePref.platform == "skland",
             CheckinRolePref.game_code == GAME_ENDFIELD,
         )
         .order_by(CheckinRolePref.role_uid)
-        .all()
-    )
-    for (uid,) in preferences:
+    ).all()
+    for uid in preferences:
         uid = str(uid or "").strip()
         if not uid:
             continue
@@ -336,14 +333,12 @@ def _cached_box(
     )
     if role is None:
         return None, None, "该成员没有此终末地角色的缓存数据", None
-    row = (
-        db.query(EndfieldBoxRaw)
-        .filter(
+    row = db.scalars(
+        select(EndfieldBoxRaw).where(
             EndfieldBoxRaw.member_id == member.id,
             EndfieldBoxRaw.role_id == str(role.role_id or ""),
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     if row is None:
         return None, role, "暂无养成快照；成员打开干员信息页同步后可见", None
     try:
@@ -404,9 +399,12 @@ def build_box_compare(
 
     catalog = list_operators()
     members = (
-        db.query(Member)
-        .options(joinedload(Member.user), joinedload(Member.skland_bind))
-        .filter(Member.id.in_(ordered_ids))
+        db.scalars(
+            select(Member)
+            .options(joinedload(Member.user), joinedload(Member.skland_bind))
+            .where(Member.id.in_(ordered_ids))
+        )
+        .unique()
         .all()
     )
     by_id = {member.id: member for member in members}

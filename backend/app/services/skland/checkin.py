@@ -6,7 +6,7 @@ import logging
 from datetime import datetime
 from typing import Any, Callable
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.biz_logging import clear_log_until_change, log_until_change
@@ -68,7 +68,7 @@ JOB_KEY = "skland_checkin"
 
 
 def get_bind_for_member(db: Session, member_id: int) -> SklandBind | None:
-    return db.query(SklandBind).filter(SklandBind.member_id == member_id).one_or_none()
+    return db.scalars(select(SklandBind).where(SklandBind.member_id == member_id)).one_or_none()
 
 
 def _looks_like_skland_auth_error(message: str | None) -> bool:
@@ -103,8 +103,10 @@ def bind_skland(db: Session, member: Member, raw_token: str) -> SklandBind:
     else:
         bind.token_enc = encrypt_secret(token)
         # 与凭证更新一起提交，防止读取到上一绑定的练度。
-        db.query(ArknightsBoxSnapshot).filter(ArknightsBoxSnapshot.member_id == member.id).delete(
-            synchronize_session=False
+        db.execute(
+            delete(ArknightsBoxSnapshot)
+            .where(ArknightsBoxSnapshot.member_id == member.id)
+            .execution_options(synchronize_session=False)
         )
     from app.services.skland.stronghold_sync import register_binding_roles
 
@@ -210,17 +212,15 @@ def _arknights_today_log_hint(
     """今日本地签到日志：是否已签 + 结构化奖励（供奖励唯一匹配推断进度）。"""
     from app.services.checkin.common import SUCCESS_STATUSES, loads_awards_json
 
-    row = (
-        db.query(SklandCheckinLog)
-        .filter(
+    row = db.scalars(
+        select(SklandCheckinLog).where(
             SklandCheckinLog.member_id == member_id,
             SklandCheckinLog.role_uid == role_uid,
             SklandCheckinLog.game_code == GAME_ARKNIGHTS,
             SklandCheckinLog.checkin_date == today(),
             SklandCheckinLog.status.in_(tuple(SUCCESS_STATUSES)),
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     if row is None:
         return False, None
     awards = None
@@ -261,14 +261,12 @@ def get_arknights_attendance_calendar_for_member(
     if role is None:
         raise SklandApiError("UID 不在当前森空岛绑定列表中")
 
-    row = (
-        db.query(SklandAttendanceRaw)
-        .filter(
+    row = db.scalars(
+        select(SklandAttendanceRaw).where(
             SklandAttendanceRaw.member_id == member.id,
             SklandAttendanceRaw.uid == role.uid,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
 
     def _same_beijing_month(synced_at: datetime | None) -> bool:
         if synced_at is None:
@@ -352,27 +350,25 @@ def get_arknights_attendance_calendar_for_member(
 
 def invalidate_arknights_attendance_raws(db: Session, member_id: int, *, uids: list[str] | None = None) -> None:
     """签到成功后丢弃日历 raw，下次打开页回源。"""
-    q = db.query(SklandAttendanceRaw).filter(SklandAttendanceRaw.member_id == member_id)
+    stmt = delete(SklandAttendanceRaw).where(SklandAttendanceRaw.member_id == member_id)
     if uids:
-        q = q.filter(SklandAttendanceRaw.uid.in_(uids))
-    q.delete(synchronize_session=False)
+        stmt = stmt.where(SklandAttendanceRaw.uid.in_(uids))
+    db.execute(stmt.execution_options(synchronize_session=False))
 
 
 def _endfield_today_log_hint(db: Session, *, member_id: int, role_uid: str) -> bool:
     """今日本地签到日志是否已成功（供日历 hasToday 回退）。"""
     from app.services.checkin.common import SUCCESS_STATUSES
 
-    row = (
-        db.query(SklandCheckinLog)
-        .filter(
+    row = db.scalars(
+        select(SklandCheckinLog).where(
             SklandCheckinLog.member_id == member_id,
             SklandCheckinLog.role_uid == role_uid,
             SklandCheckinLog.game_code == GAME_ENDFIELD,
             SklandCheckinLog.checkin_date == today(),
             SklandCheckinLog.status.in_(tuple(SUCCESS_STATUSES)),
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     return row is not None
 
 
@@ -417,14 +413,12 @@ def get_endfield_attendance_calendar_for_member(
     if not role.role_id:
         raise SklandApiError("终末地角色缺少 roleId，请重新绑定森空岛")
 
-    row = (
-        db.query(EndfieldAttendanceRaw)
-        .filter(
+    row = db.scalars(
+        select(EndfieldAttendanceRaw).where(
             EndfieldAttendanceRaw.member_id == member.id,
             EndfieldAttendanceRaw.role_id == str(role.role_id),
         )
-        .one_or_none()
-    )
+    ).one_or_none()
 
     def _same_beijing_month(synced_at: datetime | None) -> bool:
         if synced_at is None:
@@ -498,10 +492,10 @@ def get_endfield_attendance_calendar_for_member(
 
 def invalidate_endfield_attendance_raws(db: Session, member_id: int, *, uids: list[str] | None = None) -> None:
     """签到成功后丢弃终末地日历 raw，下次打开页回源。"""
-    q = db.query(EndfieldAttendanceRaw).filter(EndfieldAttendanceRaw.member_id == member_id)
+    stmt = delete(EndfieldAttendanceRaw).where(EndfieldAttendanceRaw.member_id == member_id)
     if uids:
-        q = q.filter(EndfieldAttendanceRaw.uid.in_(uids))
-    q.delete(synchronize_session=False)
+        stmt = stmt.where(EndfieldAttendanceRaw.uid.in_(uids))
+    db.execute(stmt.execution_options(synchronize_session=False))
 
 
 def get_endfield_box_for_member(
@@ -542,14 +536,12 @@ def get_endfield_box_for_member(
     if not role.role_id:
         raise SklandApiError("终末地角色缺少 roleId，请重新绑定森空岛")
 
-    row = (
-        db.query(EndfieldBoxRaw)
-        .filter(
+    row = db.scalars(
+        select(EndfieldBoxRaw).where(
             EndfieldBoxRaw.member_id == member.id,
             EndfieldBoxRaw.role_id == str(role.role_id),
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     stale = False
     if force or row is None:
         log_key = f"skland-endfield-card:{member.id}:{role.role_id}"

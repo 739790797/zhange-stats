@@ -38,9 +38,11 @@ class AutochessRun(Base):
     final_context_json: Mapped[dict[str, Any] | None] = mapped_column(PortableJSON, nullable=True)
     revision: Mapped[str | None] = mapped_column(String(32), nullable=True)
     active_state_json: Mapped[dict[str, Any] | None] = mapped_column(PortableJSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_naive, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now_naive, onupdate=now_naive, nullable=False)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_naive, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_naive, onupdate=now_naive, nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AutochessSnapshot(Base):
@@ -55,6 +57,8 @@ class AutochessSnapshot(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # 仅作索引/去重键，故意不建指向 autochess_runs.run_id 的外键：
+    # 异步 PVP 镜像池生命周期与单局存档解耦（账号注销随 user_id 级联清理）。
     run_id: Mapped[str] = mapped_column(String(64), nullable=False)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     round_num: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -64,7 +68,7 @@ class AutochessSnapshot(Base):
     combat_context_json: Mapped[dict[str, Any] | None] = mapped_column(PortableJSON, nullable=True)
     defender_wins: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     defender_losses: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_naive, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_naive, nullable=False)
 
 
 class AutochessRound(Base):

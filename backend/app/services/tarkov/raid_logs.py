@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -82,19 +83,19 @@ def normalize_raid(raw: Any) -> dict[str, Any] | None:
 
 def _prune_oldest(db: Session, user_id: int) -> None:
     """每人只留按开局时间最近的 KEEP_MAX 局。"""
-    stale = [
-        row[0]
-        for row in db.query(TarkovUserRaidLog.id)
-        .filter(TarkovUserRaidLog.user_id == user_id)
-        .order_by(TarkovUserRaidLog.started_at.desc(), TarkovUserRaidLog.id.desc())
-        .offset(KEEP_MAX)
-        .all()
-    ]
+    stale = list(
+        db.scalars(
+            select(TarkovUserRaidLog.id)
+            .where(TarkovUserRaidLog.user_id == user_id)
+            .order_by(TarkovUserRaidLog.started_at.desc(), TarkovUserRaidLog.id.desc())
+            .offset(KEEP_MAX)
+        ).all()
+    )
     for start in range(0, len(stale), IMPORT_MAX):
-        (
-            db.query(TarkovUserRaidLog)
-            .filter(TarkovUserRaidLog.id.in_(stale[start : start + IMPORT_MAX]))
-            .delete(synchronize_session=False)
+        db.execute(
+            delete(TarkovUserRaidLog)
+            .where(TarkovUserRaidLog.id.in_(stale[start : start + IMPORT_MAX]))
+            .execution_options(synchronize_session=False)
         )
 
 
@@ -120,14 +121,12 @@ def upsert_raids(
         return {"inserted": 0, "updated": 0, "skipped": 0, "total": 0}
 
     keys = [item["dedupe_key"] for item in incoming]
-    existing_rows = (
-        db.query(TarkovUserRaidLog)
-        .filter(
+    existing_rows = db.scalars(
+        select(TarkovUserRaidLog).where(
             TarkovUserRaidLog.user_id == user.id,
             TarkovUserRaidLog.dedupe_key.in_(keys),
         )
-        .all()
-    )
+    ).all()
     by_key = {row.dedupe_key: row for row in existing_rows}
     inserted = 0
     updated = 0
@@ -201,16 +200,14 @@ def list_raids(
     limit: int = 30,
 ) -> dict[str, Any]:
     cap = max(1, min(int(limit or 30), 100))
-    query = db.query(TarkovUserRaidLog).filter(TarkovUserRaidLog.user_id == user.id)
+    stmt = select(TarkovUserRaidLog).where(TarkovUserRaidLog.user_id == user.id)
     slug = (map_id or "").strip().lower()
     if slug:
-        query = query.filter(TarkovUserRaidLog.map_id == slug)
-    rows = (
-        query.order_by(
+        stmt = stmt.where(TarkovUserRaidLog.map_id == slug)
+    rows = db.scalars(
+        stmt.order_by(
             TarkovUserRaidLog.started_at.desc(),
             TarkovUserRaidLog.id.desc(),
-        )
-        .limit(cap)
-        .all()
-    )
+        ).limit(cap)
+    ).all()
     return {"items": [serialize_raid(row) for row in rows]}

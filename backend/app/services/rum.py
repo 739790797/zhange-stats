@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
-from sqlalchemy import insert
+from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive, to_naive
@@ -325,9 +325,11 @@ def ingest_rum_events(
 
 def prune_rum_samples(db: Session, *, now: datetime | None = None) -> int:
     cutoff = (now or now_naive()) - timedelta(days=KEEP_DAYS)
-    deleted = db.query(RumSample).filter(RumSample.recorded_at < cutoff).delete(synchronize_session=False)
+    res = db.execute(
+        delete(RumSample).where(RumSample.recorded_at < cutoff).execution_options(synchronize_session=False)
+    )
     db.flush()
-    return int(deleted)
+    return int(res.rowcount or 0)
 
 
 SUMMARY_STREAM_BATCH = 2000
@@ -507,8 +509,8 @@ def summarize_rum(
     moment = now or now_naive()
     since = moment - timedelta(hours=hours)
     step = rum_series_step(hours)
-    rows = (
-        db.query(
+    rows = db.execute(
+        select(
             RumSample.kind,
             RumSample.url_key,
             RumSample.host,
@@ -517,8 +519,8 @@ def summarize_rum(
             RumSample.transfer_size,
             RumSample.recorded_at,
         )
-        .filter(RumSample.recorded_at >= since)
-        .yield_per(SUMMARY_STREAM_BATCH)
+        .where(RumSample.recorded_at >= since)
+        .execution_options(yield_per=SUMMARY_STREAM_BATCH)
     )
     groups: dict[tuple[str, str, str], _Acc] = {}
     biz_groups: dict[tuple[str, str], _Acc] = defaultdict(_Acc)

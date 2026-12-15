@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
@@ -57,7 +58,7 @@ def fail_job_run(
 
 def mark_interrupted_job_runs(db: Session) -> int:
     """启动时把上个进程遗留的 queued / running 记录收尾为 error。"""
-    rows = db.query(JobRun).filter(JobRun.status.in_(("queued", "running"))).all()
+    rows = db.scalars(select(JobRun).where(JobRun.status.in_(("queued", "running")))).all()
     for row in rows:
         row.status = "error"
         row.finished_at = now_naive()
@@ -89,21 +90,22 @@ def prune_checkin_logs(db: Session, *, retention_days: int) -> dict[str, int]:
     deleted: dict[str, int] = {}
     for platform, adapter in get_checkin_adapters().items():
         model = adapter.log_model
-        n = db.query(model).filter(model.checkin_date < cutoff).delete(synchronize_session=False)
-        deleted[platform] = int(n)
+        res = db.execute(delete(model).where(model.checkin_date < cutoff).execution_options(synchronize_session=False))
+        deleted[platform] = int(res.rowcount or 0)
     db.flush()
     return deleted
 
 
 def prune_expired_auth_rows(db: Session) -> dict[str, int]:
-    challenges = (
-        db.query(RegisterChallenge)
-        .filter(RegisterChallenge.expires_at < now_naive() - CHALLENGE_PRUNE_GRACE)
-        .delete(synchronize_session=False)
+    res = db.execute(
+        delete(RegisterChallenge)
+        .where(RegisterChallenge.expires_at < now_naive() - CHALLENGE_PRUNE_GRACE)
+        .execution_options(synchronize_session=False)
     )
+    challenges = int(res.rowcount or 0)
     db.flush()
     return {
-        "register_challenges": int(challenges),
+        "register_challenges": challenges,
         "oauth_exchange_tickets": prune_expired_oauth_tickets(db),
     }
 
@@ -120,15 +122,16 @@ def _delete_job_runs_batched(
 ) -> int:
     total = 0
     while True:
-        q = db.query(JobRun.id).filter(JobRun.started_at < cutoff)
+        stmt = select(JobRun.id).where(JobRun.started_at < cutoff)
         if keep_run_id is not None:
-            q = q.filter(JobRun.id != keep_run_id)
-        ids = [row_id for (row_id,) in q.order_by(JobRun.id.asc()).limit(batch_size).all()]
+            stmt = stmt.where(JobRun.id != keep_run_id)
+        ids = list(db.scalars(stmt.order_by(JobRun.id.asc()).limit(batch_size)).all())
         if not ids:
             break
-        deleted = db.query(JobRun).filter(JobRun.id.in_(ids)).delete(synchronize_session=False)
+        res = db.execute(delete(JobRun).where(JobRun.id.in_(ids)).execution_options(synchronize_session=False))
+        deleted = int(res.rowcount or 0)
         db.flush()
-        total += int(deleted)
+        total += deleted
         if len(ids) < batch_size:
             break
     return total

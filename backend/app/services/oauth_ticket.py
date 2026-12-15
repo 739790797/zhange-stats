@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 from datetime import timedelta
 
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from app.core.crypto_secret import decrypt_secret, encrypt_secret
@@ -45,14 +46,15 @@ def consume_oauth_ticket(db: Session, code: str) -> str:
         db.flush()
         raise ValueError("换票码已过期，请重新登录")
     sealed = row.access_token
-    deleted = (
-        db.query(OAuthExchangeTicket)
-        .filter(
+    res = db.execute(
+        delete(OAuthExchangeTicket)
+        .where(
             OAuthExchangeTicket.code == raw,
             OAuthExchangeTicket.expires_at >= now,
         )
-        .delete(synchronize_session=False)
+        .execution_options(synchronize_session=False)
     )
+    deleted = int(res.rowcount or 0)
     db.expunge(row)
     if deleted != 1:
         raise ValueError("换票码无效或已使用")
@@ -64,8 +66,10 @@ def consume_oauth_ticket(db: Session, code: str) -> str:
 
 def prune_expired_oauth_tickets(db: Session) -> int:
     cutoff = now_naive()
-    deleted = (
-        db.query(OAuthExchangeTicket).filter(OAuthExchangeTicket.expires_at < cutoff).delete(synchronize_session=False)
+    res = db.execute(
+        delete(OAuthExchangeTicket)
+        .where(OAuthExchangeTicket.expires_at < cutoff)
+        .execution_options(synchronize_session=False)
     )
     db.flush()
-    return int(deleted)
+    return int(res.rowcount or 0)

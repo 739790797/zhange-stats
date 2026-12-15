@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import func, or_
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session, defer, joinedload, load_only, selectinload
 
 from app.core.timeutil import now_naive
@@ -45,7 +45,7 @@ def _raise(status: int, message: str) -> None:
 
 
 def is_listed_author(db: Session, user_id: int) -> bool:
-    return db.query(ArticleAuthor.user_id).filter(ArticleAuthor.user_id == user_id).first() is not None
+    return db.scalar(select(ArticleAuthor.user_id).where(ArticleAuthor.user_id == user_id)) is not None
 
 
 def can_write(db: Session, user: User) -> bool:
@@ -88,14 +88,16 @@ def _version_payload(row: Article) -> dict[str, str | None]:
 
 
 def _prune_versions(db: Session, article_id: int) -> None:
-    newest = db.query(func.max(ArticleVersion.version_no)).filter(ArticleVersion.article_id == article_id).scalar()
+    newest = db.scalar(select(func.max(ArticleVersion.version_no)).where(ArticleVersion.article_id == article_id))
     if newest is None or newest <= MAX_VERSIONS:
         return
     # 版本号按篇连续递增（只从最旧端裁剪），保留最近 MAX_VERSIONS 个号即保留最近 MAX_VERSIONS 版。
-    db.query(ArticleVersion).filter(
-        ArticleVersion.article_id == article_id,
-        ArticleVersion.version_no <= newest - MAX_VERSIONS,
-    ).delete()
+    db.execute(
+        delete(ArticleVersion).where(
+            ArticleVersion.article_id == article_id,
+            ArticleVersion.version_no <= newest - MAX_VERSIONS,
+        )
+    )
 
 
 def append_version_if_changed(
@@ -109,11 +111,11 @@ def append_version_if_changed(
     if row.status != STATUS_PUBLISHED:
         return None
     payload = _version_payload(row)
-    last = (
-        db.query(ArticleVersion)
-        .filter(ArticleVersion.article_id == row.id)
+    last = db.scalar(
+        select(ArticleVersion)
+        .where(ArticleVersion.article_id == row.id)
         .order_by(ArticleVersion.version_no.desc())
-        .first()
+        .limit(1)
     )
     if (
         not force
@@ -150,10 +152,10 @@ def _unique_slug(db: Session, base: str, *, exclude_id: int | None = None) -> st
     slug = base
     n = 2
     while True:
-        q = db.query(Article.id).filter(Article.slug == slug)
+        stmt = select(Article.id).where(Article.slug == slug)
         if exclude_id is not None:
-            q = q.filter(Article.id != exclude_id)
-        if q.first() is None:
+            stmt = stmt.where(Article.id != exclude_id)
+        if db.scalar(stmt) is None:
             return slug
         suffix = f"-{n}"
         slug = f"{base[: 191 - len(suffix)]}{suffix}"
@@ -167,7 +169,7 @@ def _load_terms(
 ) -> list:
     if not ids:
         return []
-    rows = db.query(model).filter(model.id.in_(ids)).all()
+    rows = list(db.scalars(select(model).where(model.id.in_(ids))).all())
     found = {row.id for row in rows}
     missing = [i for i in ids if i not in found]
     if missing:
@@ -259,12 +261,11 @@ def article_to_detail(db: Session, row: Article) -> dict:
 def _comment_counts(db: Session, article_ids: list[int]) -> dict[int, int]:
     if not article_ids:
         return {}
-    rows = (
-        db.query(ArticleComment.article_id, func.count(ArticleComment.id))
-        .filter(ArticleComment.article_id.in_(article_ids))
+    rows = db.execute(
+        select(ArticleComment.article_id, func.count(ArticleComment.id))
+        .where(ArticleComment.article_id.in_(article_ids))
         .group_by(ArticleComment.article_id)
-        .all()
-    )
+    ).all()
     return {int(article_id): int(n) for article_id, n in rows}
 
 
@@ -299,8 +300,8 @@ def comment_to_out(row: ArticleComment) -> dict:
     }
 
 
-def _article_query(db: Session):
-    return db.query(Article).options(
+def _article_query():
+    return select(Article).options(
         joinedload(Article.author).joinedload(User.member),
         selectinload(Article.categories),
         selectinload(Article.tags),
@@ -322,46 +323,49 @@ def list_published(
     sort_key = (sort or "latest").strip().lower()
     if sort_key not in ALLOWED_SORT:
         _raise(400, "排序无效")
-    query = db.query(Article).filter(Article.status == STATUS_PUBLISHED)
+    conditions = [Article.status == STATUS_PUBLISHED]
     if category:
-        query = query.filter(Article.categories.any(ArticleCategory.slug == category))
+        conditions.append(Article.categories.any(ArticleCategory.slug == category))
     if tag:
-        query = query.filter(Article.tags.any(ArticleTag.slug == tag))
+        conditions.append(Article.tags.any(ArticleTag.slug == tag))
     needle = (q or "").strip()[:MAX_SEARCH_Q]
     if needle:
-        query = query.filter(
+        conditions.append(
             or_(
                 Article.title.contains(needle, autoescape=True),
                 Article.summary.contains(needle, autoescape=True),
             )
         )
-    total = query.count()
+    total = int(db.scalar(select(func.count()).select_from(Article).where(*conditions)) or 0)
+    stmt = select(Article).where(*conditions)
     if sort_key == "hot":
         comment_n = (
-            db.query(
+            select(
                 ArticleComment.article_id.label("article_id"),
                 func.count(ArticleComment.id).label("n"),
             )
             .group_by(ArticleComment.article_id)
             .subquery()
         )
-        query = query.outerjoin(comment_n, Article.id == comment_n.c.article_id)
-        query = query.order_by(
+        stmt = stmt.outerjoin(comment_n, Article.id == comment_n.c.article_id).order_by(
             func.coalesce(comment_n.c.n, 0).desc(),
             Article.published_at.desc(),
             Article.id.desc(),
         )
     else:
-        query = query.order_by(Article.published_at.desc(), Article.id.desc())
-    rows = (
-        query.options(
-            defer(Article.body),
-            joinedload(Article.author).joinedload(User.member),
-            selectinload(Article.categories),
-            selectinload(Article.tags),
+        stmt = stmt.order_by(Article.published_at.desc(), Article.id.desc())
+    rows = list(
+        db.scalars(
+            stmt.options(
+                defer(Article.body),
+                joinedload(Article.author).joinedload(User.member),
+                selectinload(Article.categories),
+                selectinload(Article.tags),
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
         )
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        .unique()
         .all()
     )
     return _page_out(db, rows, total=total, page=page, page_size=page_size)
@@ -376,36 +380,41 @@ def list_admin(
 ) -> dict:
     page = max(1, page)
     page_size = min(MAX_PAGE_SIZE, max(1, page_size))
-    q = db.query(Article)
+    conditions = []
     if status:
         if status not in ALLOWED_LIST_STATUS:
             _raise(400, "状态无效")
-        q = q.filter(Article.status == status)
-    total = q.count()
-    rows = (
-        q.options(
-            defer(Article.body),
-            joinedload(Article.author).joinedload(User.member),
-            selectinload(Article.categories),
-            selectinload(Article.tags),
+        conditions.append(Article.status == status)
+    total = int(db.scalar(select(func.count()).select_from(Article).where(*conditions)) or 0)
+    rows = list(
+        db.scalars(
+            select(Article)
+            .where(*conditions)
+            .options(
+                defer(Article.body),
+                joinedload(Article.author).joinedload(User.member),
+                selectinload(Article.categories),
+                selectinload(Article.tags),
+            )
+            .order_by(Article.updated_at.desc(), Article.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
         )
-        .order_by(Article.updated_at.desc(), Article.id.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        .unique()
         .all()
     )
     return _page_out(db, rows, total=total, page=page, page_size=page_size)
 
 
 def get_published_by_slug(db: Session, slug: str) -> Article:
-    row = _article_query(db).filter(Article.slug == slug, Article.status == STATUS_PUBLISHED).first()
+    row = db.scalars(_article_query().where(Article.slug == slug, Article.status == STATUS_PUBLISHED)).unique().first()
     if row is None:
         _raise(404, "文章不存在")
     return row
 
 
 def get_by_id(db: Session, article_id: int) -> Article:
-    row = _article_query(db).filter(Article.id == article_id).first()
+    row = db.scalars(_article_query().where(Article.id == article_id)).unique().first()
     if row is None:
         _raise(404, "文章不存在")
     return row
@@ -539,7 +548,7 @@ def update_article(
 
 
 def delete_article(db: Session, article_id: int, *, actor: User) -> None:
-    row = db.query(Article).filter(Article.id == article_id).first()
+    row = db.scalar(select(Article).where(Article.id == article_id))
     if row is None:
         _raise(404, "文章不存在")
     ensure_can_edit(db, actor, row)
@@ -558,22 +567,27 @@ def list_mine(
     ensure_can_write(db, user)
     page = max(1, page)
     page_size = min(MAX_PAGE_SIZE, max(1, page_size))
-    q = db.query(Article).filter(Article.author_user_id == user.id)
+    conditions = [Article.author_user_id == user.id]
     if status:
         if status not in ALLOWED_LIST_STATUS:
             _raise(400, "状态无效")
-        q = q.filter(Article.status == status)
-    total = q.count()
-    rows = (
-        q.options(
-            defer(Article.body),
-            joinedload(Article.author).joinedload(User.member),
-            selectinload(Article.categories),
-            selectinload(Article.tags),
+        conditions.append(Article.status == status)
+    total = int(db.scalar(select(func.count()).select_from(Article).where(*conditions)) or 0)
+    rows = list(
+        db.scalars(
+            select(Article)
+            .where(*conditions)
+            .options(
+                defer(Article.body),
+                joinedload(Article.author).joinedload(User.member),
+                selectinload(Article.categories),
+                selectinload(Article.tags),
+            )
+            .order_by(Article.updated_at.desc(), Article.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
         )
-        .order_by(Article.updated_at.desc(), Article.id.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
+        .unique()
         .all()
     )
     return _page_out(db, rows, total=total, page=page, page_size=page_size)
@@ -608,21 +622,24 @@ def _version_to_detail(row: ArticleVersion) -> dict:
 def list_versions(db: Session, article_id: int, actor: User) -> list[dict]:
     article = get_for_editor(db, article_id, actor)
     rows = (
-        db.query(ArticleVersion)
-        .options(
-            load_only(
-                ArticleVersion.id,
-                ArticleVersion.version_no,
-                ArticleVersion.title,
-                ArticleVersion.summary,
-                ArticleVersion.note,
-                ArticleVersion.created_at,
-                ArticleVersion.created_by_user_id,
-            ),
-            joinedload(ArticleVersion.created_by).joinedload(User.member),
+        db.scalars(
+            select(ArticleVersion)
+            .options(
+                load_only(
+                    ArticleVersion.id,
+                    ArticleVersion.version_no,
+                    ArticleVersion.title,
+                    ArticleVersion.summary,
+                    ArticleVersion.note,
+                    ArticleVersion.created_at,
+                    ArticleVersion.created_by_user_id,
+                ),
+                joinedload(ArticleVersion.created_by).joinedload(User.member),
+            )
+            .where(ArticleVersion.article_id == article.id)
+            .order_by(ArticleVersion.version_no.desc())
         )
-        .filter(ArticleVersion.article_id == article.id)
-        .order_by(ArticleVersion.version_no.desc())
+        .unique()
         .all()
     )
     return [_version_to_item(r) for r in rows]
@@ -631,12 +648,15 @@ def list_versions(db: Session, article_id: int, actor: User) -> list[dict]:
 def get_version(db: Session, article_id: int, version_id: int, actor: User) -> dict:
     get_for_editor(db, article_id, actor)
     row = (
-        db.query(ArticleVersion)
-        .options(joinedload(ArticleVersion.created_by).joinedload(User.member))
-        .filter(
-            ArticleVersion.id == version_id,
-            ArticleVersion.article_id == article_id,
+        db.scalars(
+            select(ArticleVersion)
+            .options(joinedload(ArticleVersion.created_by).joinedload(User.member))
+            .where(
+                ArticleVersion.id == version_id,
+                ArticleVersion.article_id == article_id,
+            )
         )
+        .unique()
         .first()
     )
     if row is None:
@@ -651,13 +671,11 @@ def restore_version(
     actor: User,
 ) -> Article:
     article = get_for_editor(db, article_id, actor)
-    ver = (
-        db.query(ArticleVersion)
-        .filter(
+    ver = db.scalar(
+        select(ArticleVersion).where(
             ArticleVersion.id == version_id,
             ArticleVersion.article_id == article.id,
         )
-        .first()
     )
     if ver is None:
         _raise(404, "版本不存在")
@@ -683,7 +701,9 @@ def restore_version(
 
 
 def list_authors(db: Session) -> list[dict]:
-    rows = db.query(ArticleAuthor).options(joinedload(ArticleAuthor.user).joinedload(User.member)).all()
+    rows = list(
+        db.scalars(select(ArticleAuthor).options(joinedload(ArticleAuthor.user).joinedload(User.member))).unique().all()
+    )
     rows.sort(key=lambda r: (r.user.display_name if r.user else "", r.user_id))
     return [_author_payload(r.user) | {"user_id": r.user_id} for r in rows]
 
@@ -698,11 +718,11 @@ def set_authors(db: Session, user_ids: list[int]) -> list[dict]:
         seen.add(uid)
         wanted.append(uid)
     if wanted:
-        found = {u.id for u in db.query(User).filter(User.id.in_(wanted)).all()}
+        found = set(db.scalars(select(User.id).where(User.id.in_(wanted))).all())
         missing = [i for i in wanted if i not in found]
         if missing:
             _raise(400, "用户不存在")
-    existing = db.query(ArticleAuthor).all()
+    existing = db.scalars(select(ArticleAuthor)).all()
     for row in existing:
         if row.user_id not in seen:
             db.delete(row)
@@ -715,12 +735,14 @@ def set_authors(db: Session, user_ids: list[int]) -> list[dict]:
 
 
 def list_categories(db: Session) -> list[dict]:
-    rows = db.query(ArticleCategory).order_by(ArticleCategory.sort_order.asc(), ArticleCategory.id.asc()).all()
+    rows = db.scalars(
+        select(ArticleCategory).order_by(ArticleCategory.sort_order.asc(), ArticleCategory.id.asc())
+    ).all()
     return [category_to_out(r) for r in rows]
 
 
 def list_tags(db: Session) -> list[dict]:
-    rows = db.query(ArticleTag).order_by(ArticleTag.name.asc()).all()
+    rows = db.scalars(select(ArticleTag).order_by(ArticleTag.name.asc())).all()
     return [{"id": r.id, "slug": r.slug, "name": r.name} for r in rows]
 
 
@@ -741,10 +763,10 @@ def upsert_category(
     if is_reserved_slug(base):
         _raise(400, "该短链为系统保留，请换一个")
     color = normalize_chip_color(chip_color)
-    q = db.query(ArticleCategory).filter(ArticleCategory.slug == base)
+    stmt = select(ArticleCategory.id).where(ArticleCategory.slug == base)
     if category_id is not None:
-        q = q.filter(ArticleCategory.id != category_id)
-    if q.first():
+        stmt = stmt.where(ArticleCategory.id != category_id)
+    if db.scalar(stmt) is not None:
         _raise(400, "分类短链已存在")
     if category_id is None:
         row = ArticleCategory(
@@ -757,7 +779,7 @@ def upsert_category(
         )
         db.add(row)
     else:
-        row = db.query(ArticleCategory).filter(ArticleCategory.id == category_id).first()
+        row = db.scalar(select(ArticleCategory).where(ArticleCategory.id == category_id))
         if row is None:
             _raise(404, "分类不存在")
         row.name = name
@@ -771,7 +793,7 @@ def upsert_category(
 
 
 def delete_category(db: Session, category_id: int) -> None:
-    row = db.query(ArticleCategory).filter(ArticleCategory.id == category_id).first()
+    row = db.scalar(select(ArticleCategory).where(ArticleCategory.id == category_id))
     if row is None:
         _raise(404, "分类不存在")
     db.delete(row)
@@ -789,16 +811,16 @@ def upsert_tag(
     if not name:
         _raise(400, "标签名不能为空")
     base = ensure_slug(name, slug)
-    q = db.query(ArticleTag).filter(ArticleTag.slug == base)
+    stmt = select(ArticleTag.id).where(ArticleTag.slug == base)
     if tag_id is not None:
-        q = q.filter(ArticleTag.id != tag_id)
-    if q.first():
+        stmt = stmt.where(ArticleTag.id != tag_id)
+    if db.scalar(stmt) is not None:
         _raise(400, "标签短链已存在")
     if tag_id is None:
         row = ArticleTag(name=name, slug=base, created_at=now_naive())
         db.add(row)
     else:
-        row = db.query(ArticleTag).filter(ArticleTag.id == tag_id).first()
+        row = db.scalar(select(ArticleTag).where(ArticleTag.id == tag_id))
         if row is None:
             _raise(404, "标签不存在")
         row.name = name
@@ -809,7 +831,7 @@ def upsert_tag(
 
 
 def delete_tag(db: Session, tag_id: int) -> None:
-    row = db.query(ArticleTag).filter(ArticleTag.id == tag_id).first()
+    row = db.scalar(select(ArticleTag).where(ArticleTag.id == tag_id))
     if row is None:
         _raise(404, "标签不存在")
     db.delete(row)
@@ -819,10 +841,13 @@ def delete_tag(db: Session, tag_id: int) -> None:
 def list_comments(db: Session, slug: str) -> list[dict]:
     article = get_published_by_slug(db, slug)
     rows = (
-        db.query(ArticleComment)
-        .options(joinedload(ArticleComment.user).joinedload(User.member))
-        .filter(ArticleComment.article_id == article.id)
-        .order_by(ArticleComment.created_at.asc(), ArticleComment.id.asc())
+        db.scalars(
+            select(ArticleComment)
+            .options(joinedload(ArticleComment.user).joinedload(User.member))
+            .where(ArticleComment.article_id == article.id)
+            .order_by(ArticleComment.created_at.asc(), ArticleComment.id.asc())
+        )
+        .unique()
         .all()
     )
     return [comment_to_out(r) for r in rows]
@@ -844,13 +869,11 @@ def add_comment(
         _raise(400, "评论过长")
     parent: ArticleComment | None = None
     if parent_id is not None:
-        parent = (
-            db.query(ArticleComment)
-            .filter(
+        parent = db.scalar(
+            select(ArticleComment).where(
                 ArticleComment.id == parent_id,
                 ArticleComment.article_id == article.id,
             )
-            .first()
         )
         if parent is None:
             _raise(400, "回复的评论不存在")
@@ -867,19 +890,22 @@ def add_comment(
     db.commit()
     db.refresh(row)
     row = (
-        db.query(ArticleComment)
-        .options(joinedload(ArticleComment.user).joinedload(User.member))
-        .filter(ArticleComment.id == row.id)
+        db.scalars(
+            select(ArticleComment)
+            .options(joinedload(ArticleComment.user).joinedload(User.member))
+            .where(ArticleComment.id == row.id)
+        )
+        .unique()
         .one()
     )
     return row
 
 
 def delete_comment(db: Session, comment_id: int, *, article_id: int | None = None) -> None:
-    q = db.query(ArticleComment).filter(ArticleComment.id == comment_id)
+    stmt = select(ArticleComment).where(ArticleComment.id == comment_id)
     if article_id is not None:
-        q = q.filter(ArticleComment.article_id == article_id)
-    row = q.first()
+        stmt = stmt.where(ArticleComment.article_id == article_id)
+    row = db.scalar(stmt)
     if row is None:
         _raise(404, "评论不存在")
     db.delete(row)
@@ -888,7 +914,7 @@ def delete_comment(db: Session, comment_id: int, *, article_id: int | None = Non
 
 def ensure_category_by_slug(db: Session, *, name: str, slug: str) -> ArticleCategory:
     slug = slugify(slug) or slugify(name) or "cat"
-    row = db.query(ArticleCategory).filter(ArticleCategory.slug == slug).first()
+    row = db.scalar(select(ArticleCategory).where(ArticleCategory.slug == slug))
     if row:
         return row
     row = ArticleCategory(
@@ -906,7 +932,7 @@ def ensure_category_by_slug(db: Session, *, name: str, slug: str) -> ArticleCate
 
 def ensure_tag_by_slug(db: Session, *, name: str, slug: str) -> ArticleTag:
     slug = slugify(slug) or slugify(name) or "tag"
-    row = db.query(ArticleTag).filter(ArticleTag.slug == slug).first()
+    row = db.scalar(select(ArticleTag).where(ArticleTag.slug == slug))
     if row:
         return row
     row = ArticleTag(name=name.strip() or slug, slug=slug, created_at=now_naive())

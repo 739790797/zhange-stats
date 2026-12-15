@@ -6,6 +6,7 @@ import json
 import logging
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.crypto_secret import decrypt_secret, encrypt_secret
@@ -60,7 +61,7 @@ JOB_KEY = "exilium_checkin"
 
 
 def get_bind_for_member(db: Session, member_id: int) -> ExiliumBind | None:
-    return db.query(ExiliumBind).filter(ExiliumBind.member_id == member_id).one_or_none()
+    return db.scalars(select(ExiliumBind).where(ExiliumBind.member_id == member_id)).one_or_none()
 
 
 def _load_payload(bind: ExiliumBind) -> dict[str, Any]:

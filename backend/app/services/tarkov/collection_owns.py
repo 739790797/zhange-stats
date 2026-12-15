@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -43,9 +43,9 @@ def list_item_ids(
     game_mode: str | None = None,
 ) -> list[str]:
     mode = _mode(game_mode)
-    rows = (
-        db.query(TarkovUserCollectionOwn.item_id)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserCollectionOwn.item_id)
+        .where(
             TarkovUserCollectionOwn.user_id == user_id,
             TarkovUserCollectionOwn.game_mode == mode,
         )
@@ -53,9 +53,8 @@ def list_item_ids(
             TarkovUserCollectionOwn.created_at.asc(),
             TarkovUserCollectionOwn.item_id.asc(),
         )
-        .all()
-    )
-    return [str(row[0]) for row in rows]
+    ).all()
+    return [str(item_id) for item_id in rows]
 
 
 def add_own(
@@ -68,24 +67,20 @@ def add_own(
 ) -> tuple[list[str], bool]:
     ident = normalize_item_id(item_id)
     mode = _mode(game_mode)
-    existing = (
-        db.query(TarkovUserCollectionOwn)
-        .filter(
+    existing = db.scalars(
+        select(TarkovUserCollectionOwn).where(
             TarkovUserCollectionOwn.user_id == user.id,
             TarkovUserCollectionOwn.game_mode == mode,
             TarkovUserCollectionOwn.item_id == ident,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     added = False
     if existing is None:
-        have = (
-            db.query(func.count(TarkovUserCollectionOwn.item_id))
-            .filter(
+        have = db.scalar(
+            select(func.count(TarkovUserCollectionOwn.item_id)).where(
                 TarkovUserCollectionOwn.user_id == user.id,
                 TarkovUserCollectionOwn.game_mode == mode,
             )
-            .scalar()
         )
         if int(have or 0) >= OWNS_MAX:
             raise TarkovCollectionOwnsError(f"最多记录 {OWNS_MAX} 件收集道具", 409)
@@ -111,15 +106,13 @@ def remove_own(
 ) -> tuple[list[str], bool]:
     ident = normalize_item_id(item_id)
     mode = _mode(game_mode)
-    row = (
-        db.query(TarkovUserCollectionOwn)
-        .filter(
+    row = db.scalars(
+        select(TarkovUserCollectionOwn).where(
             TarkovUserCollectionOwn.user_id == user.id,
             TarkovUserCollectionOwn.game_mode == mode,
             TarkovUserCollectionOwn.item_id == ident,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     removed = False
     if row is not None:
         db.delete(row)
@@ -195,14 +188,12 @@ def replace_owns(
         incoming.append(ident)
         if len(incoming) >= MERGE_MAX:
             break
-    rows = (
-        db.query(TarkovUserCollectionOwn)
-        .filter(
+    rows = db.scalars(
+        select(TarkovUserCollectionOwn).where(
             TarkovUserCollectionOwn.user_id == user.id,
             TarkovUserCollectionOwn.game_mode == mode,
         )
-        .all()
-    )
+    ).all()
     have = {str(row.item_id): row for row in rows}
     want = set(incoming)
     for ident, row in have.items():

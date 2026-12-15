@@ -4,6 +4,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 import urllib.parse
 
@@ -122,7 +123,9 @@ def steam_openid_start(
     if member_id is not None:
         if not _is_admin_user(user):
             raise HTTPException(status_code=403, detail="仅管理员可为其他成员绑定")
-        member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == member_id).first()
+        member = (
+            db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member_id)).unique().first()
+        )
         if not member or not member.user:
             raise HTTPException(status_code=404, detail="成员不存在")
         target_member_id = member.id
@@ -197,11 +200,15 @@ def steam_openid_callback(
 
     actor_id = int(state_data["uid"])
     target_member_id = int(state_data.get("mid") or 0)
-    actor = db.query(User).filter(User.id == actor_id).first()
+    actor = db.scalars(select(User).where(User.id == actor_id)).first()
     if not actor:
         return _reject(frontend, "/profile", "user_not_found", f"uid={actor_id}")
 
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == target_member_id).first()
+    member = (
+        db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == target_member_id))
+        .unique()
+        .first()
+    )
     if not member:
         return _reject(frontend, "/profile", "member_not_found", f"mid={target_member_id}")
 

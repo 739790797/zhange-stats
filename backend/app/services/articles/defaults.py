@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -45,11 +46,11 @@ _LEGACY_EMPTY = (
 def drop_legacy_empty_categories(db: Session) -> None:
     """清掉开发种子留下的空分类（资讯 / 分享），有文章的不动。"""
     for slug, name in _LEGACY_EMPTY:
-        row = db.query(ArticleCategory).filter(ArticleCategory.slug == slug, ArticleCategory.name == name).first()
+        row = db.scalar(select(ArticleCategory).where(ArticleCategory.slug == slug, ArticleCategory.name == name))
         if row is None:
             continue
-        linked = (
-            db.query(article_category_links.c.article_id).filter(article_category_links.c.category_id == row.id).first()
+        linked = db.scalar(
+            select(article_category_links.c.article_id).where(article_category_links.c.category_id == row.id).limit(1)
         )
         if linked is not None:
             continue
@@ -61,7 +62,7 @@ def ensure_default_categories(db: Session) -> dict[str, ArticleCategory]:
     """按 slug 补齐开发夹具分类；已有同 slug 不改名称 / 颜色 / 权限。"""
     found: dict[str, ArticleCategory] = {}
     for spec in DEFAULT_CATEGORIES:
-        row = db.query(ArticleCategory).filter(ArticleCategory.slug == spec.slug).first()
+        row = db.scalar(select(ArticleCategory).where(ArticleCategory.slug == spec.slug))
         if row is None:
             row = ArticleCategory(
                 slug=spec.slug,

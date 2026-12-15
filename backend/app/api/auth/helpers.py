@@ -7,6 +7,7 @@ import unicodedata
 from datetime import timedelta
 
 from fastapi import HTTPException
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive, to_naive
@@ -102,12 +103,12 @@ def find_user_by_exact_email(
     verified_only: bool = False,
     exclude_user_id: int | None = None,
 ) -> User | None:
-    query = db.query(User).filter(User.email == email)
+    stmt = select(User).where(User.email == email)
     if verified_only:
-        query = query.filter(User.email_verified.is_(True))
+        stmt = stmt.where(User.email_verified.is_(True))
     if exclude_user_id is not None:
-        query = query.filter(User.id != exclude_user_id)
-    for row in query.all():
+        stmt = stmt.where(User.id != exclude_user_id)
+    for row in db.scalars(stmt).all():
         if exact_email_match(row.email, email):
             return row
     return None
@@ -116,7 +117,7 @@ def find_user_by_exact_email(
 def find_user_by_exact_username(db: Session, username: str) -> User | None:
     if not username or has_disallowed_auth_chars(username):
         return None
-    for row in db.query(User).filter(User.username == username).all():
+    for row in db.scalars(select(User).where(User.username == username)).all():
         if exact_username_match(row.username, username):
             return row
     return None
@@ -131,7 +132,7 @@ def _gen_username(db: Session) -> str:
     for _ in range(20):
         suffix = "".join(secrets.choice(alphabet) for _ in range(6))
         username = f"user_{suffix}"
-        if not db.query(User).filter(User.username == username).first():
+        if db.scalars(select(User.id).where(User.username == username)).first() is None:
             return username
     raise HTTPException(status_code=500, detail="无法生成唯一用户名，请重试")
 
@@ -163,14 +164,12 @@ def _upsert_register_challenge(
     cfg = load_email_config(db)
     code = _gen_code()
     expires = now_naive() + timedelta(minutes=code_expire_minutes(cfg))
-    rows = (
-        db.query(RegisterChallenge)
-        .filter(
+    rows = db.scalars(
+        select(RegisterChallenge).where(
             RegisterChallenge.email == email,
             RegisterChallenge.purpose == purpose,
         )
-        .all()
-    )
+    ).all()
     row = next((r for r in rows if exact_email_match(r.email, email)), None)
     colliding_other = bool(rows) and row is None
     if row:
@@ -198,14 +197,12 @@ def _upsert_register_challenge(
     mode = delivery.get("mode")
     if mode in _DELIVERY_ERRORS:
         if not colliding_other:
-            cleanup_rows = (
-                db.query(RegisterChallenge)
-                .filter(
+            cleanup_rows = db.scalars(
+                select(RegisterChallenge).where(
                     RegisterChallenge.email == email,
                     RegisterChallenge.purpose == purpose,
                 )
-                .all()
-            )
+            ).all()
             cleanup_row = next((r for r in cleanup_rows if exact_email_match(r.email, email)), None)
             if cleanup_row:
                 db.delete(cleanup_row)
@@ -218,7 +215,7 @@ def _delete_challenges_for_email(db: Session, email: str) -> None:
     ident = normalize_auth_email(email) if (email or "").strip() else ""
     if not ident:
         return
-    rows = db.query(RegisterChallenge).filter(RegisterChallenge.email == ident).all()
+    rows = db.scalars(select(RegisterChallenge).where(RegisterChallenge.email == ident)).all()
     for row in rows:
         if exact_email_match(row.email, ident):
             db.delete(row)
@@ -239,14 +236,14 @@ def _consume_register_challenge(
 ) -> None:
     """校验并删除验证码。码错时失败计数会立即提交，调用前不要留未提交的写入。"""
     email = normalize_auth_email(email)
-    query = db.query(RegisterChallenge).filter(
+    stmt = select(RegisterChallenge).where(
         RegisterChallenge.email == email,
         RegisterChallenge.purpose == purpose,
     )
     bind = db.get_bind()
     if bind is not None and bind.dialect.name != "sqlite":
-        query = query.with_for_update()
-    rows = query.all()
+        stmt = stmt.with_for_update()
+    rows = db.scalars(stmt).all()
     row = next((r for r in rows if exact_email_match(r.email, email)), None)
     if not row:
         raise HTTPException(status_code=400, detail="请先发送验证码")
@@ -259,24 +256,26 @@ def _consume_register_challenge(
     )
     if len(provided) != len(row.code) or not hmac.compare_digest(row.code, provided):
         # 原子自增：并发猜码不会因读-改-写丢计数
-        db.query(RegisterChallenge).filter(*challenge).update(
-            {RegisterChallenge.attempts: RegisterChallenge.attempts + 1},
-            synchronize_session=False,
+        db.execute(
+            update(RegisterChallenge)
+            .where(*challenge)
+            .values({RegisterChallenge.attempts: RegisterChallenge.attempts + 1})
+            .execution_options(synchronize_session=False)
         )
-        attempts = db.query(RegisterChallenge.attempts).filter(*challenge).scalar() or 0
+        attempts = db.scalar(select(RegisterChallenge.attempts).where(*challenge)) or 0
         exhausted = attempts >= MAX_CODE_ATTEMPTS
         if exhausted:
-            db.query(RegisterChallenge).filter(*challenge).delete(synchronize_session=False)
+            db.execute(delete(RegisterChallenge).where(*challenge).execution_options(synchronize_session=False))
         db.commit()
         if exhausted:
             raise HTTPException(status_code=400, detail="验证码错误次数过多，请重新获取")
         raise HTTPException(status_code=400, detail="验证码错误")
     # 条件原子删除：并发重放同一有效验证码时仅首次命中 rowcount == 1
-    deleted = (
-        db.query(RegisterChallenge)
-        .filter(*challenge, RegisterChallenge.code == provided)
-        .delete(synchronize_session=False)
-    )
+    deleted = db.execute(
+        delete(RegisterChallenge)
+        .where(*challenge, RegisterChallenge.code == provided)
+        .execution_options(synchronize_session=False)
+    ).rowcount
     if int(deleted or 0) != 1:
         raise HTTPException(status_code=400, detail="验证码已失效，请重新获取")
     db.flush()

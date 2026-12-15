@@ -18,54 +18,21 @@ from app.services.tarkov import items as svc
 from app.services.tarkov.ammo import SOURCE_GRAPHQL, SOURCE_JSON_API
 
 
-class _FakeQuery:
-    def __init__(self, session, model):  # noqa: ANN001
-        self.session = session
-        self.model = model
-        self._rows = list(session.store.get(model, []))
-
-    def options(self, *_a, **_k):  # noqa: ANN001
-        return self
-
-    def filter(self, *args, **_k):  # noqa: ANN001
-        for expr in args:
-            left = getattr(expr, "left", None)
-            key = getattr(left, "key", None) or getattr(left, "name", None)
-            right = getattr(expr, "right", None)
-            value = getattr(right, "value", right)
-            if key == "icon_link":
-                self._rows = [r for r in self._rows if str(getattr(r, "icon_link", "") or "")]
-                continue
-            if key == "tracer":
-                self._rows = [r for r in self._rows if bool(getattr(r, "tracer", False))]
-                continue
-            if key in ("id", "mode_id"):
-                try:
-                    value = int(value)
-                except (TypeError, ValueError):
-                    pass
-            if key == "lang":
-                value = value or ""
-            if key:
-                self._rows = [r for r in self._rows if getattr(r, key, None) == value]
-        return self
-
-    def order_by(self, *_a, **_k):  # noqa: ANN001
-        return self
-
-    def count(self):
-        return len(self._rows)
-
-    def delete(self):
-        drop = {id(r) for r in self._rows}
-        self.session.store[self.model] = [r for r in self.session.store.get(self.model, []) if id(r) not in drop]
-        self._rows = []
+class _ScalarResult:
+    def __init__(self, rows: list):  # noqa: ANN001
+        self._rows = rows
 
     def one_or_none(self):
         return self._rows[0] if self._rows else None
 
+    def first(self):
+        return self._rows[0] if self._rows else None
+
     def all(self):
         return list(self._rows)
+
+    def __iter__(self):
+        return iter(self._rows)
 
 
 class FakeSession:
@@ -77,8 +44,66 @@ class FakeSession:
         }
         self.committed = False
 
-    def query(self, model):  # noqa: ANN001
-        return _FakeQuery(self, model)
+    def _model_for_table(self, table):  # noqa: ANN001
+        for model in self.store:
+            if model.__table__ == table:
+                return model
+        return None
+
+    def _filter_rows(self, model, criteria):  # noqa: ANN001
+        rows = list(self.store.get(model, []))
+        for expr in criteria:
+            left = getattr(expr, "left", None)
+            key = getattr(left, "key", None) or getattr(left, "name", None)
+            right = getattr(expr, "right", None)
+            value = getattr(right, "value", right)
+            if key == "icon_link":
+                rows = [r for r in rows if str(getattr(r, "icon_link", "") or "")]
+                continue
+            if key == "tracer":
+                rows = [r for r in rows if bool(getattr(r, "tracer", False))]
+                continue
+            if key in ("id", "mode_id"):
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    pass
+            if key == "lang":
+                value = value or ""
+                rows = [r for r in rows if (getattr(r, "lang", "") or "") == value]
+                continue
+            if key:
+                rows = [r for r in rows if getattr(r, key, None) == value]
+        return rows
+
+    def scalars(self, stmt):  # noqa: ANN001
+        desc = stmt.column_descriptions[0]
+        model = desc["entity"]
+        if model is None:
+            froms = stmt.get_final_froms()
+            model = self._model_for_table(froms[0]) if froms else None
+        rows = self._filter_rows(model, getattr(stmt, "_where_criteria", ()))
+        expr = desc["expr"]
+        if getattr(expr, "name", None) == "count":
+            return _ScalarResult([len(rows)])
+        if model is not None and expr is not model:
+            attr = getattr(expr, "key", None)
+            if attr:
+                return _ScalarResult([getattr(r, attr, None) for r in rows])
+        return _ScalarResult(rows)
+
+    def scalar(self, stmt):  # noqa: ANN001
+        return self.scalars(stmt).one_or_none()
+
+    def execute(self, stmt):  # noqa: ANN001
+        if getattr(stmt, "is_delete", False):
+            model = self._model_for_table(stmt.table)
+            if model is not None:
+                matched = self._filter_rows(model, getattr(stmt, "_where_criteria", ()))
+                drop = {id(r) for r in matched}
+                self.store[model] = [r for r in self.store.get(model, []) if id(r) not in drop]
+            return None
+        return self.scalars(stmt)
 
     def add(self, obj):  # noqa: ANN001
         bucket = self.store.setdefault(type(obj), [])

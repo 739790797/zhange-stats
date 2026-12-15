@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = 15
     DB_MAX_OVERFLOW: int = 10
     DB_POOL_TIMEOUT: int = 10
+    # 启动时自动执行 Alembic 迁移；多 Worker 预迁移部署可设为 false，改由 python -m app.cli migrate 执行
+    RUN_MIGRATIONS_ON_STARTUP: bool = True
     # 环境变量 SECRET_KEY；留空或保持占位值时，首次读 settings.SECRET_KEY 才生成并写入 DATA_DIR/.secret_key
     SECRET_KEY_CONFIGURED: str = Field(default=DEFAULT_SECRET_KEY, validation_alias="SECRET_KEY", repr=False)
     _secret_key: str | None = PrivateAttr(default=None)

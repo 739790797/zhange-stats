@@ -5,7 +5,7 @@ import threading
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import desc, func
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from app.api.jobs.catalog import JOB_CATALOG, _KNOWN_JOB_IDS
@@ -270,19 +270,17 @@ def list_job_runs(
     _: User = Depends(require_admin),
 ) -> JobRunsPageOut:
     job_filter = JobRun.job_key.in_(_job_history_keys(job_id))
-    query = db.query(JobRun).filter(job_filter)
+    stmt = select(JobRun).where(job_filter)
+    count_stmt = select(func.count(JobRun.id)).where(job_filter)
     if run_id is not None:
-        query = query.filter(JobRun.id == run_id)
-    total = db.query(func.count(JobRun.id)).filter(job_filter)
-    if run_id is not None:
-        total = total.filter(JobRun.id == run_id)
-    total_count = total.scalar() or 0
-    rows = (
-        query.order_by(desc(JobRun.started_at), desc(JobRun.id))
+        stmt = stmt.where(JobRun.id == run_id)
+        count_stmt = count_stmt.where(JobRun.id == run_id)
+    total_count = db.scalar(count_stmt) or 0
+    rows = db.scalars(
+        stmt.order_by(desc(JobRun.started_at), desc(JobRun.id))
         .offset((page - 1) * page_size if run_id is None else 0)
         .limit(page_size if run_id is None else 1)
-        .all()
-    )
+    ).all()
     items = [_job_run_out(row) for row in rows]
     return JobRunsPageOut(
         total=int(total_count),

@@ -57,7 +57,7 @@ articles ── * article_versions
 | `article_category_links` / `article_tag_links` | 文章与分类/标签多对多 |
 | `article_comments` | 酒馆评论（一层回复 `parent_id`）；`user_id` 可空（游客评用 `guest_name`）；ON DELETE CASCADE 随文章 |
 | `autochess_runs` | 战鸽自走棋单局主表（`sqlite_autoincrement=True`）：`run_id` 唯一幂等键、`user_id` FK `users.id` ON DELETE CASCADE、`status`（`active` / `finished` / `abandoned`）、`round_reached`、`hp_remaining`、`cleared`、`is_endless`、`score`（服务端权威核算）、`final_board_json` / `final_items_json` / `final_context_json`（结算快照供抄作业）、`revision`（可空的 32 位十六进制存档版本，随写入原子更新）、`active_state_json`（进行中自动续玩存档，结算或注销时清空）。索引 `(user_id, status)`、`(status, score, finished_at)` |
-| `autochess_snapshots` | 战鸽自走棋异步 PVP 镜像池（`sqlite_autoincrement=True`）：记录各回合合法备战快照（`run_id`、`user_id` FK `users.id` ON DELETE CASCADE、`round_num`、`power_rating`、`board_json`、`items_json`、`combat_context_json`、`defender_wins`、`defender_losses`）。索引 `(round_num, power_rating)`、`user_id`、`run_id` |
+| `autochess_snapshots` | 战鸽自走棋异步 PVP 镜像池（`sqlite_autoincrement=True`）：记录各回合合法备战快照（`run_id` 仅为检索/去重键，故意不建 `autochess_runs` 外键以解耦镜像池与对局存档生命周期；`user_id` FK `users.id` ON DELETE CASCADE、`round_num`、`power_rating`、`board_json`、`items_json`、`combat_context_json`、`defender_wins`、`defender_losses`）。索引 `(round_num, power_rating)`、`user_id`、`run_id` |
 | `autochess_rounds` | 复合主键 `(run_id, round_num)`，`run_id` 引用 `autochess_runs.run_id`（ON DELETE CASCADE）。`seed` 和 `opponent_json` 固定开战对手（空值表示本地按种子生成 PVE），`published` 记录我方是否已入池，`winner` 记录该回合已计入的守门结果。无自增 ID。 |
 | `members` | 档案、站内头像/昵称、Steam 绑定（含 `steam_persona_name` / `steam_avatar_url`）、QQ 互联（`qq_openid` 等）；`user_id` ON DELETE CASCADE |
 | `play_sessions` | 游戏中会话（热力）；索引含 `(member_id, started_at)` / `(member_id, ended_at)` / `(source, started_at)` / `last_seen_at`（复合最左前缀覆盖 member_id，无单列 member_id）；`member_id` ON DELETE CASCADE |
@@ -149,7 +149,7 @@ articles ── * article_versions
 
 应用引擎的每条连接都设 `foreign_keys=ON`（上表各外键的 ON DELETE CASCADE / SET NULL 在 SQLite 上同样生效）和 `busy_timeout=10000`；文件库另设 `journal_mode=WAL` 与 `synchronous=NORMAL`。文件系统不支持 WAL 时保持回滚日志与 `synchronous=FULL`，只打一条 WARNING。WAL 会在库旁生成 `zhange.sqlite-wal` / `zhange.sqlite-shm`，最近的提交可能只在 `-wal` 里：运行中不要单独拷贝、删除或替换这几个文件，备份走 `backup` 脚本（SQLite 在线备份 API）。Alembic 的迁移连接保持 `foreign_keys=OFF`：batch 模式重建表要 `DROP TABLE`，开着外键会把子表级联删掉。
 
-`users` / `members` / `articles` 的 id 会出现在令牌、Cookie、URL 和缓存键里。SQLite 新建库（`create_all`）这三张表用 `AUTOINCREMENT`：删掉当前最大 id 后，这个 id 也不会再发给新行。已有的 SQLite 库不重建、照常可用，仍是 rowid 规则：删掉当前最大 id 后，下一行可能拿到同一个 id（外键已开，子行随父行删掉，新行不会继承旧数据）。MariaDB 的 `AUTO_INCREMENT` 计数器（10.2.4 起持久化）本来就不回退。迁移里 batch 重建这三张表时要带 `table_kwargs={"sqlite_autoincrement": True}`，否则重建出的表会丢掉 `AUTOINCREMENT`。
+`users` / `members` / `articles` / `arknights_stronghold_roles` / `autochess_runs` / `autochess_snapshots` 的自增 id 会出现在令牌、Cookie、URL、外键或镜像/快照键里。SQLite 新建库（`create_all`）这六张表用 `AUTOINCREMENT`（见 `backend/tests/test_sqlite_autoincrement.py`）：删掉当前最大 id 后，这个 id 也不会再发给新行。已有的 SQLite 库不重建、照常可用，仍是 rowid 规则：删掉当前最大 id 后，下一行可能拿到同一个 id（外键已开，子行随父行删掉，新行不会继承旧数据）。MariaDB 的 `AUTO_INCREMENT` 计数器（10.2.4 起持久化）本来就不回退。迁移里 batch 重建这些表时要带 `table_kwargs={"sqlite_autoincrement": True}`，否则重建出的表会丢掉 `AUTOINCREMENT`。
 
 ## 时间与默认值
 
@@ -160,6 +160,19 @@ articles ── * article_versions
 ## 连接池
 
 MySQL/MariaDB 每个进程一个连接池：`DB_POOL_SIZE`（默认 15）+ `DB_MAX_OVERFLOW`（默认 10），借不到连接时等 `DB_POOL_TIMEOUT`（默认 10 秒）后报错。三者只读环境变量，不在 `config/*.json` 里。`pool_recycle=3600` 短于 MariaDB 默认 `wait_timeout`（28800 秒），并开 `pool_pre_ping`。会同时借连接的线程：同步路由与依赖跑在 AnyIO 线程池（默认 40），APScheduler 线程池 10，WebSocket 经 `asyncio.to_thread` 走默认执行器（`min(32, CPU 数 + 4)`）。会话都是短借短还，平时 25 条够用；日志出现 `QueuePool limit ... reached` 时再加大 `DB_MAX_OVERFLOW`，并保证「进程数 ×（`DB_POOL_SIZE` + `DB_MAX_OVERFLOW`）」低于库的 `max_connections`（MariaDB 默认 151）。SQLite 用 SQLAlchemy 默认池；写入串行，等锁最多 `busy_timeout` 10 秒。
+
+## 模型与建表规范
+
+模型静态规范由 `backend/tests/test_schema_conventions.py` 在单测中强制检查：
+
+- **统一注册入口**：所有 `backend/app/models/*.py` 模块必须在 `backend/app/models/__init__.py` 导入；应用入口、Alembic 与脚本统一通过 `import app.models` 注册元数据，避免新增表漏挂 `Base.metadata`。
+- **显式命名约束**：新建外键须显式传入 `name="fk_..."`，新建唯一约束须显式定义 `UniqueConstraint(..., name="uq_...")`，普通索引以 `ix_...` 命名（唯一索引可用 `uq_...` 或 `ix_...`），便于 SQLite batch 重建与 MariaDB 精准改表；存量历史未命名约束保留在测试白名单中只减不增。
+- **外键前导索引与冗余索引**：每条外键列（或复合外键有序前缀）必须有主键、唯一约束或二级索引覆盖最左前缀；禁止新增已被主键、唯一约束或更宽索引最左前缀严格覆盖的冗余二级索引。
+- **列类型一致**：时间列统一使用 `DateTime(timezone=True)`（配合 `now_naive` 存北京墙钟）；新增结构化 `*_json` 列统一使用 `app.core.sqltypes.PortableJSON`，仅超 64KB 或含 `gz1:` 压缩的上游大载荷使用 `LongText`（历史存量 `Text` JSON 列不再新增）。
+- **新域表收敛原则**：新增非塔科夫上游原文统一复用 `guide_raws` + `GuideRawPipeline`，不按游戏/页面再建单表；若接入第 6 个及以上多平台签到，禁止继续复制 `*_binds` / `*_checkin_logs` / `*_attendance_raws` / `*_box_raws` 多件套，须收敛到通用平台表 + `CheckinPlatformAdapter`；低频轻量用户配置优先挂入已有偏好模型或结构化 JSON 列，不单独拆表。
+- **成员/用户删除与匿名化策略**：所有引用 `members.id` 的外键须声明 `ondelete="CASCADE"`；因账号注销保留 `users.id` 仅匿名化 PII，所有引用 `users.id` 的表必须在 `app.services.account_anonymize` 清洗或在 `tests/test_schema_conventions.py` 的保留策略表中明确声明（只审核，不遗漏）。
+- **SQLAlchemy 2.0 查询规范**：`backend/app/` 与受版本追踪的 `backend/local_dev/` 种子模块已全面清零遗留 `Session.query()` 调用，禁止新增或回退到 `Session.query()`；统一使用 `select()` / `sa.update()` / `sa.delete()` 配合 `db.scalars()` / `db.scalar()` / `db.execute()`（有序或非唯一单行查询须显式带 `.limit(1)`），由 `backend/tests/test_query_conventions.py` 强制零容忍校验。
+- **启动迁移与并发锁**：默认 `RUN_MIGRATIONS_ON_STARTUP=true` 下 `run_migrations()` 持跨进程/库锁执行，多 Worker 部署可设 `RUN_MIGRATIONS_ON_STARTUP=false` 并先跑 `python -m app.cli migrate`（详见 [`backend/alembic/README.md`](../backend/alembic/README.md)）。
 
 ## 明日方舟抽卡分析迁移
 

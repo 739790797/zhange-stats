@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.member import Member
@@ -13,8 +14,8 @@ def visible_member_ids_for_user(db: Session, user: User) -> set[int]:
     """当前用户在 Steam 日历等场景可见的成员 ID（全部站内用户）。"""
     ensure_user_member(db, user)
     db.flush()
-    rows = db.query(Member.id).filter(Member.user_id.isnot(None)).all()
-    return {r[0] for r in rows}
+    rows = db.scalars(select(Member.id).where(Member.user_id.isnot(None))).all()
+    return {int(mid) for mid in rows}
 
 
 def visibility_meta(

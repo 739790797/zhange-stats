@@ -5,7 +5,7 @@ from typing import Any
 
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from sqlalchemy import desc
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.api.jobs.catalog import JOB_CATALOG
@@ -64,7 +64,9 @@ def _describe_trigger(trigger: Any) -> tuple[str, str]:
 def _last_runs_by_key(db: Session, keys: list[str]) -> dict[str, JobRun]:
     out: dict[str, JobRun] = {}
     for key in dict.fromkeys(keys):
-        row = db.query(JobRun).filter(JobRun.job_key == key).order_by(desc(JobRun.started_at), desc(JobRun.id)).first()
+        row = db.scalars(
+            select(JobRun).where(JobRun.job_key == key).order_by(desc(JobRun.started_at), desc(JobRun.id)).limit(1)
+        ).first()
         if row is not None:
             out[key] = row
     return out
@@ -72,13 +74,15 @@ def _last_runs_by_key(db: Session, keys: list[str]) -> dict[str, JobRun]:
 
 def _job_has_running_run(db: Session, job_id: str) -> bool:
     return (
-        db.query(JobRun.id)
-        .filter(
-            JobRun.job_key == job_id,
-            JobRun.status.in_(("queued", "running")),
-            JobRun.started_at >= now_naive() - STALE_RUNNING_AFTER,
-        )
-        .first()
+        db.scalars(
+            select(JobRun.id)
+            .where(
+                JobRun.job_key == job_id,
+                JobRun.status.in_(("queued", "running")),
+                JobRun.started_at >= now_naive() - STALE_RUNNING_AFTER,
+            )
+            .limit(1)
+        ).first()
         is not None
     )
 

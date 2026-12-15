@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 from datetime import date
 
+from app.models.exilium import ExiliumCheckinLog
 from app.services.checkin.common import (
     CheckinResult,
     is_placeholder_awards,
@@ -83,24 +84,9 @@ def test_summarize_results() -> None:
 def test_upsert_and_reload_preserves_extra_text() -> None:
     """logs 无 extra_text 列；读回后须从现场 results 回填（追放每日任务）。"""
 
-    class _Log:
-        member_id = object()
-        checkin_date = object()
-        game_code = object()
-        role_uid = object()
-        awards_json = object()
-        source = object()
-
-        def __init__(self, **kw):
-            for k, v in kw.items():
-                setattr(self, k, v)
-
-    class _Query:
+    class _ScalarResult:
         def __init__(self, rows):
             self._rows = rows
-
-        def filter(self, *a, **k):
-            return self
 
         def one_or_none(self):
             return self._rows[0] if self._rows else None
@@ -112,8 +98,8 @@ def test_upsert_and_reload_preserves_extra_text() -> None:
         def __init__(self):
             self.rows: list = []
 
-        def query(self, model):
-            return _Query(self.rows)
+        def scalars(self, _stmt):
+            return _ScalarResult(self.rows)
 
         def add(self, row):
             self.rows.append(row)
@@ -139,7 +125,7 @@ def test_upsert_and_reload_preserves_extra_text() -> None:
     db = _Db()
     merged = upsert_and_reload_day_results(
         db,
-        _Log,
+        ExiliumCheckinLog,
         member_id=1,
         bind_id=1,
         checkin_date=date(2026, 8, 7),

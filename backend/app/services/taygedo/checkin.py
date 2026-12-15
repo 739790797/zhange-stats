@@ -7,6 +7,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.crypto_secret import decrypt_secret, encrypt_secret
@@ -72,7 +73,7 @@ JOB_KEY = "taygedo_checkin"
 
 
 def get_bind_for_member(db: Session, member_id: int) -> TaygedoBind | None:
-    return db.query(TaygedoBind).filter(TaygedoBind.member_id == member_id).one_or_none()
+    return db.scalars(select(TaygedoBind).where(TaygedoBind.member_id == member_id)).one_or_none()
 
 
 def _load_creds(bind: TaygedoBind) -> TaygedoCredentials:
@@ -501,17 +502,15 @@ def query_today_for_bind(db: Session, bind: TaygedoBind, *, force: bool = False)
 def _taygedo_today_log_hint(db: Session, *, member_id: int, game_code: str, role_uid: str) -> bool:
     from app.services.checkin.common import SUCCESS_STATUSES
 
-    row = (
-        db.query(TaygedoCheckinLog)
-        .filter(
+    row = db.scalars(
+        select(TaygedoCheckinLog).where(
             TaygedoCheckinLog.member_id == member_id,
             TaygedoCheckinLog.game_code == game_code,
             TaygedoCheckinLog.role_uid == role_uid,
             TaygedoCheckinLog.checkin_date == today(),
             TaygedoCheckinLog.status.in_(tuple(SUCCESS_STATUSES)),
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     return row is not None
 
 
@@ -523,12 +522,12 @@ def invalidate_taygedo_attendance_raws(
     role_uids: list[str] | None = None,
 ) -> None:
     """签到成功后丢弃日历 raw，下次打开页回源。"""
-    q = db.query(TaygedoAttendanceRaw).filter(TaygedoAttendanceRaw.member_id == member_id)
+    stmt = delete(TaygedoAttendanceRaw).where(TaygedoAttendanceRaw.member_id == member_id)
     if game_code:
-        q = q.filter(TaygedoAttendanceRaw.game_code == game_code)
+        stmt = stmt.where(TaygedoAttendanceRaw.game_code == game_code)
     if role_uids:
-        q = q.filter(TaygedoAttendanceRaw.role_uid.in_(role_uids))
-    q.delete(synchronize_session=False)
+        stmt = stmt.where(TaygedoAttendanceRaw.role_uid.in_(role_uids))
+    db.execute(stmt.execution_options(synchronize_session=False))
 
 
 def get_taygedo_attendance_calendar_for_member(
@@ -583,15 +582,13 @@ def get_taygedo_attendance_calendar_for_member(
     if role is None:
         raise TaygedoApiError("角色不在当前塔吉多绑定列表中")
 
-    row = (
-        db.query(TaygedoAttendanceRaw)
-        .filter(
+    row = db.scalars(
+        select(TaygedoAttendanceRaw).where(
             TaygedoAttendanceRaw.member_id == member.id,
             TaygedoAttendanceRaw.game_code == game_code,
             TaygedoAttendanceRaw.role_uid == role.role_id,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
 
     def _same_beijing_month(synced_at: datetime | None) -> bool:
         if synced_at is None:

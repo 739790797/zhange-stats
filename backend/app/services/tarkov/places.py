@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -113,15 +113,13 @@ def place_map_key(slug: str) -> str:
 def places_cache_token(db: Session, slug: str) -> str:
     """地名条数 / 最大 id / 最近更新，给地图详情 ETag；不序列化整表。"""
     key = place_map_key(slug)
-    count, max_id, max_updated = (
-        db.query(
+    count, max_id, max_updated = db.execute(
+        select(
             func.count(TarkovMapPlace.id),
             func.max(TarkovMapPlace.id),
             func.max(TarkovMapPlace.updated_at),
-        )
-        .filter(TarkovMapPlace.map_key == key)
-        .one()
-    )
+        ).where(TarkovMapPlace.map_key == key)
+    ).one()
     updated = max_updated.isoformat() if max_updated else ""
     return f"{int(count or 0)}:{int(max_id or 0)}:{updated}"
 
@@ -258,18 +256,17 @@ def _parse_item(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def _next_sort(db: Session, map_key: str) -> int:
-    current = db.query(func.max(TarkovMapPlace.sort_order)).filter(TarkovMapPlace.map_key == map_key).scalar()
+    current = db.scalar(select(func.max(TarkovMapPlace.sort_order)).where(TarkovMapPlace.map_key == map_key))
     return int(current or 0) + 1
 
 
 def list_places(db: Session, slug: str) -> list[dict[str, Any]]:
     key = place_map_key(slug)
-    rows = (
-        db.query(TarkovMapPlace)
-        .filter(TarkovMapPlace.map_key == key)
+    rows = db.scalars(
+        select(TarkovMapPlace)
+        .where(TarkovMapPlace.map_key == key)
         .order_by(TarkovMapPlace.sort_order.asc(), TarkovMapPlace.id.asc())
-        .all()
-    )
+    ).all()
     return [_row_out(row) for row in rows]
 
 
@@ -348,7 +345,7 @@ def import_places(
     items: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     key = place_map_key(slug)
-    existing = db.query(TarkovMapPlace.id).filter(TarkovMapPlace.map_key == key).first()
+    existing = db.scalar(select(TarkovMapPlace.id).where(TarkovMapPlace.map_key == key).limit(1))
     if existing is not None:
         raise TarkovMapPlacesError("此地已有自定义地名", 409)
     if len(items) > IMPORT_MAX:

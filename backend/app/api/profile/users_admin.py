@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -52,26 +53,29 @@ def list_users(
     _: User = Depends(require_admin),
 ) -> list[UserBrief]:
     users = (
-        db.query(User)
-        .options(joinedload(User.member))
-        .filter(User.anonymized_at.is_(None))
-        .order_by(User.id.asc())
+        db.scalars(
+            select(User).options(joinedload(User.member)).where(User.anonymized_at.is_(None)).order_by(User.id.asc())
+        )
+        .unique()
         .all()
     )
     for u in users:
         ensure_user_member(db, u)
     db.commit()
     users = (
-        db.query(User)
-        .options(
-            joinedload(User.member).joinedload(Member.skland_bind),
-            joinedload(User.member).joinedload(Member.taygedo_bind),
-            joinedload(User.member).joinedload(Member.exilium_bind),
-            joinedload(User.member).joinedload(Member.kujiequ_bind),
-            joinedload(User.member).joinedload(Member.mihoyo_bind),
+        db.scalars(
+            select(User)
+            .options(
+                joinedload(User.member).joinedload(Member.skland_bind),
+                joinedload(User.member).joinedload(Member.taygedo_bind),
+                joinedload(User.member).joinedload(Member.exilium_bind),
+                joinedload(User.member).joinedload(Member.kujiequ_bind),
+                joinedload(User.member).joinedload(Member.mihoyo_bind),
+            )
+            .where(User.anonymized_at.is_(None))
+            .order_by(User.id.asc())
         )
-        .filter(User.anonymized_at.is_(None))
-        .order_by(User.id.asc())
+        .unique()
         .all()
     )
     return [_user_brief(u) for u in users]
@@ -93,7 +97,7 @@ def create_user(
         raise HTTPException(status_code=400, detail="用户名不能为空")
     if has_markup_chars(display_name):
         raise HTTPException(status_code=400, detail=DISPLAY_NAME_MARKUP_ERROR)
-    if db.query(User).filter(User.email == email).first():
+    if db.scalars(select(User.id).where(User.email == email).limit(1)).first() is not None:
         raise HTTPException(status_code=400, detail="该邮箱已被注册")
 
     try:
@@ -118,7 +122,7 @@ def create_user(
     if body.steam_id is not None:
         _set_steam_id(db, member, body.steam_id)
     db.commit()
-    user = db.query(User).options(joinedload(User.member)).filter(User.id == user.id).first()
+    user = db.scalars(select(User).options(joinedload(User.member)).where(User.id == user.id)).unique().first()
     return _user_brief(user)
 
 
@@ -131,7 +135,7 @@ def update_user(
     db: Session = Depends(get_db),
     current: User = Depends(require_admin),
 ) -> UserBrief:
-    user = db.query(User).options(joinedload(User.member)).filter(User.id == user_id).first()
+    user = db.scalars(select(User).options(joinedload(User.member)).where(User.id == user_id)).unique().first()
     if not user or user_is_anonymized(user):
         raise HTTPException(status_code=404, detail="用户不存在")
 
@@ -154,7 +158,7 @@ def update_user(
         email = _normalize_email(data["email"])
         if "@" not in email:
             raise HTTPException(status_code=400, detail="邮箱格式不正确")
-        taken = db.query(User).filter(User.email == email, User.id != user.id).first()
+        taken = db.scalars(select(User).where(User.email == email, User.id != user.id).limit(1)).first()
         if taken:
             raise HTTPException(status_code=400, detail="该邮箱已被注册")
         user.email = email
@@ -215,7 +219,7 @@ def update_user(
     db.commit()
     if password_set and user.id == current.id:
         issue_session(response, request, user)
-    user = db.query(User).options(joinedload(User.member)).filter(User.id == user_id).first()
+    user = db.scalars(select(User).options(joinedload(User.member)).where(User.id == user_id)).unique().first()
     return _user_brief(user)
 
 
@@ -225,7 +229,7 @@ def delete_user(
     db: Session = Depends(get_db),
     current: User = Depends(require_admin),
 ) -> None:
-    user = db.query(User).options(joinedload(User.member)).filter(User.id == user_id).first()
+    user = db.scalars(select(User).options(joinedload(User.member)).where(User.id == user_id)).unique().first()
     if not user or user_is_anonymized(user):
         raise HTTPException(status_code=404, detail="用户不存在")
     if user.id == current.id:

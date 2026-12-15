@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
@@ -175,12 +176,14 @@ def _stamp(days_ago: int, hour: int, minute: int):
 
 
 def _commenters(db: Session, admin: User) -> list[User]:
-    others = db.query(User).filter(User.id != admin.id).order_by(User.id.asc()).limit(3).all()
+    others = list(db.scalars(select(User).where(User.id != admin.id).order_by(User.id.asc()).limit(3)).all())
     return others or [admin]
 
 
 def _refresh_welcome(db: Session, notice: ArticleCategory) -> None:
-    row = db.query(Article).options(selectinload(Article.categories)).filter(Article.slug == WELCOME_SLUG).first()
+    row = db.scalars(
+        select(Article).options(selectinload(Article.categories)).where(Article.slug == WELCOME_SLUG)
+    ).first()
     if row is None:
         return
     changed = False
@@ -204,7 +207,7 @@ def _apply_sample_categories(db: Session, cats: dict[str, ArticleCategory]) -> N
         cat = cats.get(cat_key)
         if cat is None:
             continue
-        row = db.query(Article).options(selectinload(Article.categories)).filter(Article.slug == slug).first()
+        row = db.scalars(select(Article).options(selectinload(Article.categories)).where(Article.slug == slug)).first()
         if row is None:
             continue
         if [item.id for item in row.categories] != [cat.id]:
@@ -218,7 +221,7 @@ def ensure_dev_sample_articles(db: Session) -> dict:
     """幂等写入分类、示例稿和少量评论。仅 CLI 灌数；生产与启动路径不调用。"""
     if get_settings().is_production:
         return {"created": 0, "skipped": "production"}
-    admin = db.query(User).filter(User.role == UserRole.admin).order_by(User.id.asc()).first()
+    admin = db.scalar(select(User).where(User.role == UserRole.admin).order_by(User.id.asc()).limit(1))
     if admin is None:
         return {"created": 0, "skipped": "no-admin"}
 
@@ -229,7 +232,7 @@ def ensure_dev_sample_articles(db: Session) -> dict:
     created = 0
     commenters = _commenters(db, admin)
     for spec in _SAMPLES:
-        existing = db.query(Article.id).filter(Article.slug == spec["slug"]).first()
+        existing = db.scalar(select(Article.id).where(Article.slug == spec["slug"]))
         if existing is not None:
             continue
         cat = cats[spec["category"]]

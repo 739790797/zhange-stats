@@ -6,7 +6,7 @@ from collections.abc import Collection
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -44,17 +44,16 @@ def _known_key_ids(db: Session) -> frozenset[str]:
 
 
 def _own_count(db: Session, user_id: int) -> int:
-    return int(db.query(func.count(TarkovUserKeyOwn.item_id)).filter(TarkovUserKeyOwn.user_id == user_id).scalar() or 0)
+    return int(db.scalar(select(func.count(TarkovUserKeyOwn.item_id)).where(TarkovUserKeyOwn.user_id == user_id)) or 0)
 
 
 def list_item_ids(db: Session, user_id: int) -> list[str]:
-    rows = (
-        db.query(TarkovUserKeyOwn.item_id)
-        .filter(TarkovUserKeyOwn.user_id == user_id)
+    rows = db.scalars(
+        select(TarkovUserKeyOwn.item_id)
+        .where(TarkovUserKeyOwn.user_id == user_id)
         .order_by(TarkovUserKeyOwn.created_at.asc(), TarkovUserKeyOwn.item_id.asc())
-        .all()
-    )
-    return [str(row[0]) for row in rows]
+    ).all()
+    return [str(item_id) for item_id in rows]
 
 
 def list_owns_for_users(
@@ -67,14 +66,18 @@ def list_owns_for_users(
     ids = sorted({int(uid) for uid in user_ids if uid is not None})
     if not ids or (item_ids is not None and not item_ids):
         return []
-    query = db.query(TarkovUserKeyOwn).filter(TarkovUserKeyOwn.user_id.in_(ids))
+    stmt = select(TarkovUserKeyOwn).where(TarkovUserKeyOwn.user_id.in_(ids))
     if item_ids is not None:
-        query = query.filter(TarkovUserKeyOwn.item_id.in_(sorted(item_ids)))
-    return query.order_by(
-        TarkovUserKeyOwn.created_at.asc(),
-        TarkovUserKeyOwn.user_id.asc(),
-        TarkovUserKeyOwn.item_id.asc(),
-    ).all()
+        stmt = stmt.where(TarkovUserKeyOwn.item_id.in_(sorted(item_ids)))
+    return list(
+        db.scalars(
+            stmt.order_by(
+                TarkovUserKeyOwn.created_at.asc(),
+                TarkovUserKeyOwn.user_id.asc(),
+                TarkovUserKeyOwn.item_id.asc(),
+            )
+        ).all()
+    )
 
 
 def add_own(
@@ -85,14 +88,12 @@ def add_own(
     now: datetime | None = None,
 ) -> tuple[list[str], bool]:
     ident = normalize_item_id(item_id)
-    existing = (
-        db.query(TarkovUserKeyOwn)
-        .filter(
+    existing = db.scalars(
+        select(TarkovUserKeyOwn).where(
             TarkovUserKeyOwn.user_id == user.id,
             TarkovUserKeyOwn.item_id == ident,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     added = False
     if existing is None:
         if ident not in _known_key_ids(db):
@@ -113,14 +114,12 @@ def add_own(
 
 def remove_own(db: Session, user: User, item_id: str) -> tuple[list[str], bool]:
     ident = normalize_item_id(item_id)
-    row = (
-        db.query(TarkovUserKeyOwn)
-        .filter(
+    row = db.scalars(
+        select(TarkovUserKeyOwn).where(
             TarkovUserKeyOwn.user_id == user.id,
             TarkovUserKeyOwn.item_id == ident,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     removed = False
     if row is not None:
         db.delete(row)

@@ -6,6 +6,7 @@ import json
 import logging
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.biz_logging import clear_log_until_change, log_until_change
@@ -84,25 +85,23 @@ def _payload_has_detail(payload: dict[str, Any]) -> bool:
 def _load_snapshot(db: Session, member_id: int, uid: str | None) -> dict[str, Any] | None:
     day = today()
     if uid:
-        row = (
-            db.query(ArknightsBoxSnapshot)
-            .filter(
+        row = db.scalar(
+            select(ArknightsBoxSnapshot).where(
                 ArknightsBoxSnapshot.member_id == member_id,
                 ArknightsBoxSnapshot.uid == uid,
                 ArknightsBoxSnapshot.sync_date == day,
             )
-            .first()
         )
     else:
         # 未指定 uid：用当日任一快照里的 roles 推断默认角色
-        row = (
-            db.query(ArknightsBoxSnapshot)
-            .filter(
+        row = db.scalar(
+            select(ArknightsBoxSnapshot)
+            .where(
                 ArknightsBoxSnapshot.member_id == member_id,
                 ArknightsBoxSnapshot.sync_date == day,
             )
             .order_by(ArknightsBoxSnapshot.synced_at.desc())
-            .first()
+            .limit(1)
         )
         if row is None:
             return None
@@ -140,13 +139,11 @@ def _save_snapshot(db: Session, member_id: int, payload: dict[str, Any]) -> None
     uid = str(payload.get("uid") or "").strip()
     if not uid:
         return
-    row = (
-        db.query(ArknightsBoxSnapshot)
-        .filter(
+    row = db.scalar(
+        select(ArknightsBoxSnapshot).where(
             ArknightsBoxSnapshot.member_id == member_id,
             ArknightsBoxSnapshot.uid == uid,
         )
-        .first()
     )
     blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     from app.services.raw_payload_monitor import note_raw_payload
@@ -190,10 +187,10 @@ def _empty_box(status: str, message: str, roles: list[dict[str, Any]] | None = N
 
 def load_latest_box_snapshot(db: Session, member_id: int, uid: str | None) -> dict[str, Any] | None:
     """读取已有有效快照，使用记录的 UID 和同步时间。"""
-    q = db.query(ArknightsBoxSnapshot).filter(ArknightsBoxSnapshot.member_id == member_id)
+    stmt = select(ArknightsBoxSnapshot).where(ArknightsBoxSnapshot.member_id == member_id)
     if uid:
-        q = q.filter(ArknightsBoxSnapshot.uid == uid)
-    for row in q.order_by(ArknightsBoxSnapshot.synced_at.desc()).limit(5):
+        stmt = stmt.where(ArknightsBoxSnapshot.uid == uid)
+    for row in db.scalars(stmt.order_by(ArknightsBoxSnapshot.synced_at.desc()).limit(5)):
         try:
             payload = json.loads(row.payload_json)
         except json.JSONDecodeError:
@@ -311,12 +308,9 @@ def fetch_member_owned_chars(
 
     if payload["status"] == "ok":
         try:
-            current_binding = (
-                db.query(SklandBind.id, SklandBind.token_enc)
-                .filter(SklandBind.member_id == member_id)
-                .with_for_update()
-                .one_or_none()
-            )
+            current_binding = db.execute(
+                select(SklandBind.id, SklandBind.token_enc).where(SklandBind.member_id == member_id).with_for_update()
+            ).one_or_none()
             if current_binding != binding:
                 db.rollback()
                 return _empty_box("error", "森空岛绑定已变更")
@@ -334,15 +328,17 @@ def fetch_member_owned_chars(
 def _member_ids_with_arknights(db: Session) -> set[int]:
     """站内可判定有明日方舟角色的成员（不依赖 Steam 好友）。"""
     ids: set[int] = set()
-    for (mid,) in db.query(ArknightsBoxSnapshot.member_id).distinct():
+    for mid in db.scalars(select(ArknightsBoxSnapshot.member_id).distinct()):
         if mid is not None:
             ids.add(int(mid))
-    for (mid,) in db.query(SklandCheckinLog.member_id).filter(SklandCheckinLog.game_code == GAME_ARKNIGHTS).distinct():
+    for mid in db.scalars(
+        select(SklandCheckinLog.member_id).where(SklandCheckinLog.game_code == GAME_ARKNIGHTS).distinct()
+    ):
         if mid is not None:
             ids.add(int(mid))
-    for (mid,) in (
-        db.query(CheckinRolePref.member_id)
-        .filter(
+    for mid in db.scalars(
+        select(CheckinRolePref.member_id)
+        .where(
             CheckinRolePref.platform == "skland",
             CheckinRolePref.game_code == GAME_ARKNIGHTS,
         )
@@ -350,7 +346,7 @@ def _member_ids_with_arknights(db: Session) -> set[int]:
     ):
         if mid is not None:
             ids.add(int(mid))
-    for (mid,) in db.query(SklandAttendanceRaw.member_id).distinct():
+    for mid in db.scalars(select(SklandAttendanceRaw.member_id).distinct()):
         if mid is not None:
             ids.add(int(mid))
     return ids
@@ -377,16 +373,19 @@ def list_compare_candidates(db: Session, viewer: User) -> list[dict[str, Any]]:
     self_id = _viewer_member_id(db, viewer)
     candidate_ids = _member_ids_with_arknights(db)
     # 自己已绑森空岛即可出现在列表（即便尚未写出方舟日志/快照）
-    self_bind = db.query(SklandBind.id).filter(SklandBind.member_id == self_id).first()
+    self_bind = db.scalar(select(SklandBind.id).where(SklandBind.member_id == self_id))
     if self_bind is not None:
         candidate_ids.add(self_id)
     if not candidate_ids:
         return []
 
     rows = (
-        db.query(Member)
-        .options(joinedload(Member.user), joinedload(Member.skland_bind))
-        .filter(Member.id.in_(candidate_ids), Member.user_id.isnot(None))
+        db.scalars(
+            select(Member)
+            .options(joinedload(Member.user), joinedload(Member.skland_bind))
+            .where(Member.id.in_(candidate_ids), Member.user_id.isnot(None))
+        )
+        .unique()
         .all()
     )
     out: list[dict[str, Any]] = []
@@ -431,7 +430,7 @@ def build_box_compare(
 
     self_id = _viewer_member_id(db, viewer)
     allowed = _member_ids_with_arknights(db)
-    self_bind = db.query(SklandBind.id).filter(SklandBind.member_id == self_id).first()
+    self_bind = db.scalar(select(SklandBind.id).where(SklandBind.member_id == self_id))
     if self_bind is not None:
         allowed.add(self_id)
     for mid in ordered_ids:
@@ -442,9 +441,12 @@ def build_box_compare(
     meta = get_catalog_meta(db)
 
     members = (
-        db.query(Member)
-        .options(joinedload(Member.user), joinedload(Member.skland_bind))
-        .filter(Member.id.in_(ordered_ids))
+        db.scalars(
+            select(Member)
+            .options(joinedload(Member.user), joinedload(Member.skland_bind))
+            .where(Member.id.in_(ordered_ids))
+        )
+        .unique()
         .all()
     )
     by_id = {m.id: m for m in members}
@@ -515,7 +517,7 @@ def sync_box_for_bind(db: Session, bind: SklandBind) -> dict[str, Any]:
     """强制刷新该绑定下所有明日方舟角色盒子。"""
     member = bind.member
     if member is None:
-        member = db.query(Member).filter(Member.id == bind.member_id).first()
+        member = db.scalar(select(Member).where(Member.id == bind.member_id))
     if member is None:
         return {"ok": False, "message": "成员不存在"}
 
@@ -538,18 +540,18 @@ def sync_box_for_bind(db: Session, bind: SklandBind) -> dict[str, Any]:
 
 
 def run_arknights_box_sync_job(db: Session) -> dict[str, Any]:
-    binds = db.query(SklandBind).options(joinedload(SklandBind.member)).all()
+    binds = list(db.scalars(select(SklandBind).options(joinedload(SklandBind.member))).unique().all())
     stats: dict[str, Any] = {"total": len(binds), "ok": 0, "failed": 0, "skipped": 0}
     day = today()
     for bind in binds:
         # 当日已有任意快照则跳过，避免重复打森空岛
-        exists = (
-            db.query(ArknightsBoxSnapshot.id)
-            .filter(
+        exists = db.scalar(
+            select(ArknightsBoxSnapshot.id)
+            .where(
                 ArknightsBoxSnapshot.member_id == bind.member_id,
                 ArknightsBoxSnapshot.sync_date == day,
             )
-            .first()
+            .limit(1)
         )
         if exists is not None:
             stats["skipped"] += 1

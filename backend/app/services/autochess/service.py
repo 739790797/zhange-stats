@@ -8,7 +8,7 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any, Concatenate, ParamSpec
 
-from sqlalchemy import desc, func
+from sqlalchemy import desc, func, select, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -103,8 +103,8 @@ def _sanitize_items(items: list[str]) -> list[str]:
 def _user_profile_map(db: Session, user_ids: set[int]) -> dict[int, tuple[str, str | None]]:
     if not user_ids:
         return {}
-    users = db.query(User).filter(User.id.in_(user_ids)).all()
-    members = db.query(Member).filter(Member.user_id.in_(user_ids)).all()
+    users = db.scalars(select(User).where(User.id.in_(user_ids))).all()
+    members = db.scalars(select(Member).where(Member.user_id.in_(user_ids))).all()
     member_by_uid = {m.user_id: m for m in members if m.user_id is not None}
     out: dict[int, tuple[str, str | None]] = {}
     for u in users:
@@ -146,32 +146,47 @@ def start_run(
 ) -> dict[str, Any]:
     """创建新对局；若传入已存在的同用户 run_id 则幂等返回。"""
     # 两个页面都查到空档时，自动开局也必须串行复查。此时还没有可锁的对局行。
-    active = db.query(AutochessRun).filter(AutochessRun.user_id == user.id, AutochessRun.status == "active")
+    active_where = (AutochessRun.user_id == user.id, AutochessRun.status == "active")
     if db.get_bind().dialect.name == "sqlite":
-        active.update({AutochessRun.updated_at: AutochessRun.updated_at}, synchronize_session=False)
+        db.execute(
+            update(AutochessRun)
+            .where(*active_where)
+            .values({AutochessRun.updated_at: AutochessRun.updated_at})
+            .execution_options(synchronize_session=False)
+        )
     else:
-        db.query(User.id).filter(User.id == user.id).with_for_update().one()
+        db.scalars(select(User.id).where(User.id == user.id).with_for_update()).one()
     clean_run_id = (run_id or "").strip()[:64]
     if clean_run_id:
-        existing = db.query(AutochessRun).filter(AutochessRun.run_id == clean_run_id).with_for_update().first()
+        existing = db.scalars(select(AutochessRun).where(AutochessRun.run_id == clean_run_id).with_for_update()).first()
         if existing is not None:
             if existing.user_id != user.id:
                 raise AutochessError("run_id 冲突", status_code=409)
             return _serialize_run(existing, include_state=True)
     if resume_if_active:
-        current = active.order_by(desc(AutochessRun.updated_at), desc(AutochessRun.id)).with_for_update().first()
+        current = db.scalars(
+            select(AutochessRun)
+            .where(*active_where)
+            .order_by(desc(AutochessRun.updated_at), desc(AutochessRun.id))
+            .limit(1)
+            .with_for_update()
+        ).first()
         if current is not None:
             return _serialize_run(current, include_state=True)
 
     now = now_naive()
     if abandon_previous:
-        active.update(
-            {
-                AutochessRun.status: "abandoned",
-                AutochessRun.active_state_json: None,
-                AutochessRun.updated_at: now,
-            },
-            synchronize_session=False,
+        db.execute(
+            update(AutochessRun)
+            .where(*active_where)
+            .values(
+                {
+                    AutochessRun.status: "abandoned",
+                    AutochessRun.active_state_json: None,
+                    AutochessRun.updated_at: now,
+                }
+            )
+            .execution_options(synchronize_session=False)
         )
 
     run = AutochessRun(
@@ -194,12 +209,12 @@ def start_run(
 
 
 def get_active_run(db: Session, user: User) -> dict[str, Any] | None:
-    run = (
-        db.query(AutochessRun)
-        .filter(AutochessRun.user_id == user.id, AutochessRun.status == "active")
+    run = db.scalars(
+        select(AutochessRun)
+        .where(AutochessRun.user_id == user.id, AutochessRun.status == "active")
         .order_by(desc(AutochessRun.updated_at), desc(AutochessRun.id))
-        .first()
-    )
+        .limit(1)
+    ).first()
     if run is None:
         return None
     return _serialize_run(run, include_state=True)
@@ -208,10 +223,17 @@ def get_active_run(db: Session, user: User) -> dict[str, Any] | None:
 def _lock_run(db: Session, user: User, run_id: str) -> AutochessRun:
     # 锁同一局而不是整个镜像池。SQLite 没有 FOR UPDATE，先取得写锁再读，
     # 避免两个标签页同时创建锁定记录、发布镜像或重复统计。
-    query = db.query(AutochessRun).filter(AutochessRun.run_id == run_id, AutochessRun.user_id == user.id)
+    where_clause = (AutochessRun.run_id == run_id, AutochessRun.user_id == user.id)
     if db.get_bind().dialect.name == "sqlite":
-        query.update({AutochessRun.updated_at: AutochessRun.updated_at}, synchronize_session=False)
-    run = query.populate_existing().with_for_update().first()
+        db.execute(
+            update(AutochessRun)
+            .where(*where_clause)
+            .values({AutochessRun.updated_at: AutochessRun.updated_at})
+            .execution_options(synchronize_session=False)
+        )
+    run = db.scalars(
+        select(AutochessRun).where(*where_clause).with_for_update().execution_options(populate_existing=True)
+    ).first()
     if run is None:
         raise AutochessError("未找到对应对局", status_code=404)
     return run
@@ -241,8 +263,11 @@ def _record_results(
         snapshot_id = (match.opponent_json or {}).get("snapshot_id")
         if snapshot_id and winner in {"ally", "enemy"}:
             counter = AutochessSnapshot.defender_wins if winner == "enemy" else AutochessSnapshot.defender_losses
-            db.query(AutochessSnapshot).filter(AutochessSnapshot.id == snapshot_id).update(
-                {counter: counter + 1}, synchronize_session=False
+            db.execute(
+                update(AutochessSnapshot)
+                .where(AutochessSnapshot.id == snapshot_id)
+                .values({counter: counter + 1})
+                .execution_options(synchronize_session=False)
             )
 
 
@@ -381,12 +406,13 @@ def _pick_opponent(
     带内优先非本人镜像，并按战力距离反比加权抽样，避免稀疏或偏态池引入极端强弱对手。"""
     if _is_pve(number):
         return None
-    nearest = (
-        db.query(AutochessSnapshot)
-        .filter(AutochessSnapshot.round_num == number, AutochessSnapshot.run_id != run_id)
-        .order_by(func.abs(AutochessSnapshot.power_rating - power), desc(AutochessSnapshot.id))
-        .limit(24)
-        .all()
+    nearest = list(
+        db.scalars(
+            select(AutochessSnapshot)
+            .where(AutochessSnapshot.round_num == number, AutochessSnapshot.run_id != run_id)
+            .order_by(func.abs(AutochessSnapshot.power_rating - power), desc(AutochessSnapshot.id))
+            .limit(24)
+        ).all()
     )
     if not nearest:
         return None
@@ -482,7 +508,14 @@ def match_opponent(
             clean_board = _sanitize_board(board)
             if clean_board:
                 # 旧版侦察可能已写入一份快照，原位更新而不是复制。
-                snap = db.query(AutochessSnapshot).filter_by(run_id=run_id, round_num=round_num).first()
+                snap = db.scalars(
+                    select(AutochessSnapshot)
+                    .where(
+                        AutochessSnapshot.run_id == run_id,
+                        AutochessSnapshot.round_num == round_num,
+                    )
+                    .limit(1)
+                ).first()
                 if snap is None:
                     snap = AutochessSnapshot(run_id=run_id, user_id=user.id, round_num=round_num)
                     db.add(snap)
@@ -561,9 +594,9 @@ def finish_run(
 
 def get_leaderboard(db: Session, *, limit: int = 30) -> list[dict[str, Any]]:
     safe_limit = max(1, min(100, int(limit)))
-    rows = (
-        db.query(AutochessRun)
-        .filter(AutochessRun.status == "finished")
+    rows = db.scalars(
+        select(AutochessRun)
+        .where(AutochessRun.status == "finished")
         .order_by(
             desc(AutochessRun.score),
             desc(AutochessRun.round_reached),
@@ -571,8 +604,7 @@ def get_leaderboard(db: Session, *, limit: int = 30) -> list[dict[str, Any]]:
             AutochessRun.id.asc(),
         )
         .limit(safe_limit)
-        .all()
-    )
+    ).all()
     profiles = _user_profile_map(db, {r.user_id for r in rows})
     items: list[dict[str, Any]] = []
     for idx, r in enumerate(rows, start=1):
@@ -598,7 +630,9 @@ def get_leaderboard(db: Session, *, limit: int = 30) -> list[dict[str, Any]]:
 
 
 def get_run_detail(db: Session, run_id: str) -> dict[str, Any]:
-    run = db.query(AutochessRun).filter(AutochessRun.run_id == run_id, AutochessRun.status == "finished").first()
+    run = db.scalars(
+        select(AutochessRun).where(AutochessRun.run_id == run_id, AutochessRun.status == "finished")
+    ).first()
     if run is None:
         raise AutochessError("未找到已结算的对局记录", status_code=404)
     profiles = _user_profile_map(db, {run.user_id})

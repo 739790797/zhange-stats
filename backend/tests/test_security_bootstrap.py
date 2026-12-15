@@ -35,23 +35,29 @@ def test_is_weak_common() -> None:
     assert not is_weak_password("Str0ng-Enough!")
 
 
-class _NoAdminQuery:
-    def filter(self, *_a, **_k):
-        return self
-
-    def count(self):
-        return 0
+class _FakeScalars:
+    def __init__(self, rows):
+        self._rows = rows
 
     def all(self):
-        return []
+        return self._rows
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
+    def __iter__(self):
+        return iter(self._rows)
 
 
 class _NoAdminSession:
     def __init__(self, *, marker: bool = False) -> None:
         self._marker = marker
 
-    def query(self, *_a, **_k):
-        return _NoAdminQuery()
+    def scalar(self, *_a, **_k):
+        return 0
+
+    def scalars(self, *_a, **_k):
+        return _FakeScalars([])
 
     def get(self, model, key):
         if model is SystemConfig and self._marker:
@@ -89,31 +95,18 @@ def test_check_rejects_weak_admin_in_db(monkeypatch) -> None:
         email_verified=True,
     )
 
-    class _Q:
-        def __init__(self, rows):
-            self._rows = rows
-
-        def filter(self, *_a, **_k):
-            return self
-
-        def order_by(self, *_a, **_k):
-            return self
-
-        def all(self):
-            return self._rows
-
-        def count(self):
-            return len(self._rows)
-
-        def first(self):
-            return None
-
     class DummySession:
-        def query(self, model):
-            name = getattr(model, "__name__", "")
-            if name == "SystemConfig":
-                return _Q([])
-            return _Q([admin])
+        def scalar(self, *_a, **_k):
+            return 1
+
+        def scalars(self, stmt):
+            descs = getattr(stmt, "column_descriptions", ())
+            if descs and getattr(descs[0].get("entity"), "__name__", "") == "SystemConfig":
+                return _FakeScalars([])
+            return _FakeScalars([admin])
+
+        def get(self, *_a, **_k):
+            return None
 
     ensure_setup_token()
     try:

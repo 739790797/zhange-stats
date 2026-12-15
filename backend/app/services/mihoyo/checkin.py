@@ -6,6 +6,7 @@ import json
 import logging
 from typing import Any
 
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.crypto_secret import decrypt_secret, encrypt_secret
@@ -63,7 +64,7 @@ JOB_KEY = "mihoyo_checkin"
 
 
 def get_bind_for_member(db: Session, member_id: int) -> MihoyoBind | None:
-    return db.query(MihoyoBind).filter(MihoyoBind.member_id == member_id).one_or_none()
+    return db.scalars(select(MihoyoBind).where(MihoyoBind.member_id == member_id)).one_or_none()
 
 
 def _load_creds(bind: MihoyoBind) -> MihoyoCredentials:
@@ -434,28 +435,26 @@ def invalidate_mihoyo_attendance_raws(
     role_uids: list[str] | None = None,
 ) -> None:
     """签到成功后丢弃日历 raw，下次打开页回源。"""
-    q = db.query(MihoyoAttendanceRaw).filter(MihoyoAttendanceRaw.member_id == member_id)
+    stmt = delete(MihoyoAttendanceRaw).where(MihoyoAttendanceRaw.member_id == member_id)
     if game_code:
-        q = q.filter(MihoyoAttendanceRaw.game_code == game_code)
+        stmt = stmt.where(MihoyoAttendanceRaw.game_code == game_code)
     if role_uids:
-        q = q.filter(MihoyoAttendanceRaw.role_uid.in_(role_uids))
-    q.delete(synchronize_session=False)
+        stmt = stmt.where(MihoyoAttendanceRaw.role_uid.in_(role_uids))
+    db.execute(stmt.execution_options(synchronize_session=False))
 
 
 def _mihoyo_today_log_hint(db: Session, *, member_id: int, game_code: str, role_uid: str) -> bool:
     from app.core.timeutil import today as beijing_today
 
     day = beijing_today()
-    row = (
-        db.query(MihoyoCheckinLog)
-        .filter(
+    row = db.scalars(
+        select(MihoyoCheckinLog).where(
             MihoyoCheckinLog.member_id == member_id,
             MihoyoCheckinLog.checkin_date == day,
             MihoyoCheckinLog.game_code == game_code,
             MihoyoCheckinLog.role_uid == role_uid,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
     return bool(row and is_success_status(row.status))
 
 
@@ -515,15 +514,13 @@ def get_mihoyo_attendance_calendar_for_member(
     if role is None:
         raise MihoyoApiError("角色不在当前米游社绑定列表中")
 
-    row = (
-        db.query(MihoyoAttendanceRaw)
-        .filter(
+    row = db.scalars(
+        select(MihoyoAttendanceRaw).where(
             MihoyoAttendanceRaw.member_id == member.id,
             MihoyoAttendanceRaw.game_code == game_code,
             MihoyoAttendanceRaw.role_uid == role.role_uid,
         )
-        .one_or_none()
-    )
+    ).one_or_none()
 
     def _same_beijing_month(synced_at: datetime | None) -> bool:
         if synced_at is None:

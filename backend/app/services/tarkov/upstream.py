@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from email.utils import format_datetime
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, SessionTransaction, undefer
 
@@ -249,13 +249,13 @@ def load_raw_row(
 ) -> TarkovCatalogRawMixin | None:
     """默认只取表头（source / synced_at / note）；with_json 时同一条查询带上 raw_json。"""
     model = raw_model(resource)
-    query = db.query(model)
-    if with_json:
-        query = query.options(undefer(model.raw_json))
-    return query.filter(
+    stmt = select(model).where(
         model.mode_id == (mode_id if mode_id is not None else raw_row_id()),
         model.lang == normalize_raw_lang(lang),
-    ).one_or_none()
+    )
+    if with_json:
+        stmt = stmt.options(undefer(model.raw_json))
+    return db.scalars(stmt).one_or_none()
 
 
 _SESSION_MEMO_KEY = "tarkov_raw_memo"

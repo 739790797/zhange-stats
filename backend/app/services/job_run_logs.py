@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Iterable
 
-from sqlalchemy import func
+from sqlalchemy import func, select
 
 from app.core.database import SessionLocal
 from app.core.biz_logging import current_log_context
@@ -135,14 +135,16 @@ def append_job_run_logs(run_id: int, events: Iterable[JobRunLogEvent]) -> int:
 
     db = SessionLocal()
     try:
-        count = int(db.query(func.count(JobRunLog.id)).filter(JobRunLog.run_id == run_id).scalar() or 0)
+        count = int(db.scalar(select(func.count(JobRunLog.id)).where(JobRunLog.run_id == run_id)) or 0)
         already_truncated = (
-            db.query(JobRunLog.id)
-            .filter(
-                JobRunLog.run_id == run_id,
-                JobRunLog.is_truncation.is_(True),
-            )
-            .first()
+            db.scalars(
+                select(JobRunLog.id)
+                .where(
+                    JobRunLog.run_id == run_id,
+                    JobRunLog.is_truncation.is_(True),
+                )
+                .limit(1)
+            ).first()
             is not None
         )
         if already_truncated:
@@ -175,12 +177,13 @@ def append_job_run_logs(run_id: int, events: Iterable[JobRunLogEvent]) -> int:
 def list_job_run_logs(run_id: int, *, after_id: int = 0, limit: int = 200) -> list[JobRunLog]:
     db = SessionLocal()
     try:
-        return (
-            db.query(JobRunLog)
-            .filter(JobRunLog.run_id == run_id, JobRunLog.id > max(0, after_id))
-            .order_by(JobRunLog.id.asc())
-            .limit(max(1, min(501, limit)))
-            .all()
+        return list(
+            db.scalars(
+                select(JobRunLog)
+                .where(JobRunLog.run_id == run_id, JobRunLog.id > max(0, after_id))
+                .order_by(JobRunLog.id.asc())
+                .limit(max(1, min(501, limit)))
+            ).all()
         )
     finally:
         db.close()

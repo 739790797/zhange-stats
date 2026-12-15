@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
@@ -26,16 +27,19 @@ def get_member_profile(
     viewer: User = Depends(get_current_user),
 ) -> MemberProfileOut:
     member = (
-        db.query(Member)
-        .options(
-            joinedload(Member.user),
-            joinedload(Member.skland_bind),
-            joinedload(Member.taygedo_bind),
-            joinedload(Member.exilium_bind),
-            joinedload(Member.kujiequ_bind),
-            joinedload(Member.mihoyo_bind),
+        db.scalars(
+            select(Member)
+            .options(
+                joinedload(Member.user),
+                joinedload(Member.skland_bind),
+                joinedload(Member.taygedo_bind),
+                joinedload(Member.exilium_bind),
+                joinedload(Member.kujiequ_bind),
+                joinedload(Member.mihoyo_bind),
+            )
+            .where(Member.id == member_id)
         )
-        .filter(Member.id == member_id)
+        .unique()
         .first()
     )
     if not member:
@@ -51,7 +55,7 @@ def update_member_profile(
     _: User = Depends(require_admin),
 ) -> MemberProfileOut:
     """管理员代编辑成员个人中心（测试绑定等）。"""
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == member_id).first()
+    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member_id)).unique().first()
     if not member:
         raise HTTPException(status_code=404, detail="成员不存在")
     if not member.user:
@@ -61,5 +65,5 @@ def update_member_profile(
     steam_persona = _apply_profile_fields(db, member.user, member, data)
     db.commit()
     db.refresh(member)
-    member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == member.id).first()
+    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member.id)).unique().first()
     return _profile_from_member(member, steam_persona)

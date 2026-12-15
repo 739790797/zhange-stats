@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive
@@ -241,13 +242,16 @@ def _derived_gaps(db: Session, raw) -> tuple[bool, bool]:
     """(弹药或枪械派生为空, 弹药 icon 全空或曳光尚未投影)。"""
     if ammo_svc.ammo_count(db) == 0 or gun_svc.gun_count(db) == 0:
         return True, False
-    with_icon = (
-        db.query(TarkovAmmo)
-        .filter(
-            TarkovAmmo.mode_id == raw_row_id(),
-            TarkovAmmo.icon_link != "",
+    with_icon = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TarkovAmmo)
+            .where(
+                TarkovAmmo.mode_id == raw_row_id(),
+                TarkovAmmo.icon_link != "",
+            )
         )
-        .count()
+        or 0
     )
     if with_icon == 0:
         return False, True
@@ -304,12 +308,12 @@ def get_ammo_item_detail(db: Session, item_id: str) -> dict[str, Any]:
 
     ensure_items(db)
     if (
-        db.query(TarkovAmmo.item_id)
-        .filter(
-            TarkovAmmo.mode_id == raw_row_id(),
-            TarkovAmmo.item_id == item_id,
+        db.scalar(
+            select(TarkovAmmo.item_id).where(
+                TarkovAmmo.mode_id == raw_row_id(),
+                TarkovAmmo.item_id == item_id,
+            )
         )
-        .one_or_none()
         is None
     ):
         raise TarkovItemsError(f"未找到弹药: {item_id}")

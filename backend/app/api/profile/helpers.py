@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.public_url import (
@@ -52,7 +53,7 @@ def _set_qq_profile(
         member.qq_avatar_url = None
         return None
 
-    conflict = db.query(Member).filter(Member.qq_openid == value, Member.id != member.id).first()
+    conflict = db.scalars(select(Member).where(Member.qq_openid == value, Member.id != member.id).limit(1)).first()
     if conflict:
         raise BindError(400, "该 QQ 已绑定其他账号", reason="already_bound")
 
@@ -196,14 +197,16 @@ def _set_steam_id(db: Session, member: Member, steam_id: str | None) -> str | No
             reason="steam_private",
         )
 
-    taken = db.query(Member).filter(Member.steam_id == profile.steam_id, Member.id != member.id).first()
+    taken = db.scalars(
+        select(Member).where(Member.steam_id == profile.steam_id, Member.id != member.id).limit(1)
+    ).first()
     if taken:
         raise BindError(400, "该 Steam 账号已被其他成员绑定", reason="already_bound")
 
     member.steam_id = profile.steam_id
     user = member.user
     if user is None and member.user_id is not None:
-        user = db.query(User).filter(User.id == member.user_id).first()
+        user = db.scalars(select(User).where(User.id == member.user_id)).first()
     force_set_steam_persona_name(
         member,
         profile.persona_name,

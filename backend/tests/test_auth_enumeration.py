@@ -333,16 +333,19 @@ def test_collation_collision_in_db_lookup_is_rejected_by_exact_match(env) -> Non
 
     # 模拟 SQL `LOWER(email) = :email` 因数据库 collation 返回了不精确相等的 victim 行：
     # find_user_by_exact_email 必须按应用层精确比对过滤掉假命中
-    class _FakeQuery:
-        def filter(self, *_a, **_k):
-            return self
+    class _FakeScalarResult:
+        def __init__(self, rows):
+            self._rows = rows
 
         def all(self):
-            return [victim]
+            return self._rows
+
+        def __iter__(self):
+            return iter(self._rows)
 
     class _FakeDB:
-        def query(self, _model):
-            return _FakeQuery()
+        def scalars(self, _stmt):
+            return _FakeScalarResult([victim])
 
     assert auth_helpers.find_user_by_exact_email(_FakeDB(), "takén@example.com", verified_only=True) is None
     assert auth_helpers.find_user_by_exact_email(_FakeDB(), TAKEN, verified_only=True) is victim

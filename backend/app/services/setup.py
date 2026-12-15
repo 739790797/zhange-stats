@@ -11,6 +11,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -62,7 +63,7 @@ class SetupError(Exception):
 
 
 def needs_setup(db: Session) -> bool:
-    return db.query(User).filter(User.role == UserRole.admin).count() == 0
+    return (db.scalar(select(func.count()).select_from(User).where(User.role == UserRole.admin)) or 0) == 0
 
 
 def setup_marker_exists(db: Session) -> bool:
@@ -188,7 +189,7 @@ def _unique_username(db: Session) -> str:
     for _ in range(20):
         suffix = "".join(secrets.choice(alphabet) for _ in range(6))
         username = f"admin_{suffix}"
-        if not db.query(User).filter(User.username == username).first():
+        if db.scalars(select(User.id).where(User.username == username)).first() is None:
             return username
     raise SetupError("无法生成唯一用户名，请重试", status_code=500)
 
@@ -213,7 +214,7 @@ def complete_initial_admin(
     if "@" not in email_norm:
         raise SetupError("邮箱格式不正确")
 
-    if db.query(User).filter(User.email == email_norm).first():
+    if db.scalars(select(User.id).where(User.email == email_norm)).first() is not None:
         raise SetupError("该邮箱已被使用")
 
     try:
@@ -237,7 +238,10 @@ def complete_initial_admin(
         db.flush()
 
         # 极窄竞态：若已有其他管理员，撤销本次创建
-        others = db.query(User).filter(User.role == UserRole.admin, User.id != user.id).count()
+        others = (
+            db.scalar(select(func.count()).select_from(User).where(User.role == UserRole.admin, User.id != user.id))
+            or 0
+        )
         if others > 0:
             db.rollback()
             raise SetupError("系统已完成初始化", status_code=409)

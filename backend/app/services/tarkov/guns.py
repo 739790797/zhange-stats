@@ -10,6 +10,7 @@ import json
 import logging
 from typing import Any
 
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.models.tarkov import TarkovGun
@@ -375,18 +376,19 @@ def parse_gun_raw(source: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def gun_count(db: Session) -> int:
-    return db.query(TarkovGun).filter(TarkovGun.mode_id == raw_row_id()).count()
+    return int(db.scalar(select(func.count()).select_from(TarkovGun).where(TarkovGun.mode_id == raw_row_id())) or 0)
 
 
 def list_guns(db: Session) -> list[TarkovGun]:
-    return (
-        db.query(TarkovGun)
-        .filter(TarkovGun.mode_id == raw_row_id())
-        .order_by(
-            TarkovGun.caliber.asc(),
-            TarkovGun.name.asc(),
-        )
-        .all()
+    return list(
+        db.scalars(
+            select(TarkovGun)
+            .where(TarkovGun.mode_id == raw_row_id())
+            .order_by(
+                TarkovGun.caliber.asc(),
+                TarkovGun.name.asc(),
+            )
+        ).all()
     )
 
 
@@ -401,7 +403,7 @@ def replace_derived_gun_rows(
     if not rows:
         raise TarkovGunError("未解析到枪械数据")
     mode_id = raw_row_id()
-    db.query(TarkovGun).filter(TarkovGun.mode_id == mode_id).delete()
+    db.execute(delete(TarkovGun).where(TarkovGun.mode_id == mode_id))
     for row in rows:
         db.add(
             TarkovGun(

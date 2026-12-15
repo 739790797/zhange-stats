@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, Generic, Protocol, TypeVar
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core.crypto_secret import encrypt_secret
@@ -78,10 +79,14 @@ def store_creds_if_changed(
         "updated_at": now_naive(),
         **(extra or {}),
     }
-    updated = (
-        db.query(model)
-        .filter(model.id == bind.id, model.credentials_enc == stored.loaded_enc)
-        .update(values, synchronize_session=False)
+    updated = int(
+        db.execute(
+            update(model)
+            .where(model.id == bind.id, model.credentials_enc == stored.loaded_enc)
+            .values(values)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        or 0
     )
     db.expire(bind, list(values))
     if not updated:

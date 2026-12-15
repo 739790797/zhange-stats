@@ -5,6 +5,7 @@ from __future__ import annotations
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload, load_only
 
 from app.core.timeutil import day_bounds, ensure, now, to_naive, today
@@ -70,13 +71,15 @@ def _day_bounds(d: date) -> tuple[datetime, datetime]:
     return day_bounds(d)
 
 
-def _overlapping_rows(q, model, ws: datetime) -> list:
+def _overlapping_rows(db: Session, stmt, model, ws: datetime) -> list:
     """与窗口有交集 = 窗口内结束或仍在进行。
 
     拆成两条查询而不写 OR，各自能走 (member_id, ended_at) 索引；收尾时 last_seen_at 与
     ended_at 同时写，last_seen_at 不会晚于 ended_at，不必再按它筛。
     """
-    return q.filter(model.ended_at >= ws).all() + q.filter(model.ended_at.is_(None)).all()
+    return list(db.scalars(stmt.where(model.ended_at >= ws)).unique().all()) + list(
+        db.scalars(stmt.where(model.ended_at.is_(None))).unique().all()
+    )
 
 
 def _sessions_in_window(
@@ -88,8 +91,8 @@ def _sessions_in_window(
 ) -> list[PlaySession]:
     ws = _to_db_naive(window_start)
     we = _to_db_naive(window_end)
-    q = (
-        db.query(PlaySession)
+    stmt = (
+        select(PlaySession)
         .options(
             load_only(
                 PlaySession.id,
@@ -102,18 +105,18 @@ def _sessions_in_window(
                 PlaySession.source,
             )
         )
-        .filter(
+        .where(
             PlaySession.source == "steam",
             PlaySession.started_at < we,
         )
     )
     if member_id is not None:
-        q = q.filter(PlaySession.member_id == member_id)
+        stmt = stmt.where(PlaySession.member_id == member_id)
     elif member_ids is not None:
         if not member_ids:
             return []
-        q = q.filter(PlaySession.member_id.in_(member_ids))
-    rows = _overlapping_rows(q, PlaySession, ws)
+        stmt = stmt.where(PlaySession.member_id.in_(member_ids))
+    rows = _overlapping_rows(db, stmt, PlaySession, ws)
     return sorted(rows, key=lambda s: _to_aware(s.started_at), reverse=True)
 
 
@@ -131,7 +134,7 @@ def build_calendar(
 
     sessions = _sessions_in_window(db, window_start, window_end, member_ids=visible_ids)
     member_map = {
-        m.id: m for m in db.query(Member).filter(Member.id.in_({s.member_id for s in sessions} or [-1])).all()
+        m.id: m for m in db.scalars(select(Member).where(Member.id.in_({s.member_id for s in sessions} or [-1]))).all()
     }
 
     # date -> totals; (member_id, date) -> seconds
@@ -199,17 +202,16 @@ def build_calendar(
     # year 视图即使无游玩也列出可见好友，便于对照活跃图
     if granularity == "year" and visible_ids:
         known = {m["member_id"] for m in members}
-        steam_members = (
-            db.query(Member)
-            .filter(
+        steam_members = db.scalars(
+            select(Member)
+            .where(
                 Member.id.in_(visible_ids),
                 Member.user_id.isnot(None),
                 Member.steam_id.isnot(None),
                 Member.steam_id != "",
             )
             .order_by(Member.nickname.asc())
-            .all()
-        )
+        ).all()
         for m in steam_members:
             if m.id in known:
                 continue
@@ -301,9 +303,10 @@ def build_range_detail(
     presence_rows = (
         sorted(
             _overlapping_rows(
-                db.query(PresenceSegment)
+                db,
+                select(PresenceSegment)
                 .options(joinedload(PresenceSegment.member))
-                .filter(
+                .where(
                     PresenceSegment.source == "steam",
                     PresenceSegment.member_id.in_(visible_ids),
                     PresenceSegment.started_at < _to_db_naive(window_end),
@@ -373,15 +376,18 @@ def build_range_detail(
     member_list = sorted(by_member.values(), key=lambda x: x["total_seconds"], reverse=True)
 
     steam_members = (
-        db.query(Member)
-        .filter(
-            Member.id.in_(visible_ids),
-            Member.user_id.isnot(None),
-            Member.steam_id.isnot(None),
-            Member.steam_id != "",
+        list(
+            db.scalars(
+                select(Member)
+                .where(
+                    Member.id.in_(visible_ids),
+                    Member.user_id.isnot(None),
+                    Member.steam_id.isnot(None),
+                    Member.steam_id != "",
+                )
+                .order_by(Member.nickname.asc())
+            ).all()
         )
-        .order_by(Member.nickname.asc())
-        .all()
         if visible_ids
         else []
     )
@@ -443,7 +449,7 @@ def build_range_detail(
     known_ids = {m.id for m in steam_members}
     missing_ids = [mid for mid, segs in segments_by_member.items() if mid not in known_ids and segs]
     if missing_ids:
-        steam_members.extend(db.query(Member).filter(Member.id.in_(missing_ids)).all())
+        steam_members.extend(db.scalars(select(Member).where(Member.id.in_(missing_ids))).all())
 
     timeline = []
     for m in steam_members:
@@ -500,14 +506,17 @@ def list_now_playing(db: Session, viewer: User) -> list[dict]:
     if not visible_ids:
         return []
     sessions = (
-        db.query(PlaySession)
-        .options(joinedload(PlaySession.member))
-        .filter(
-            PlaySession.source.in_(("steam", "demo")),
-            PlaySession.ended_at.is_(None),
-            PlaySession.member_id.in_(visible_ids),
+        db.scalars(
+            select(PlaySession)
+            .options(joinedload(PlaySession.member))
+            .where(
+                PlaySession.source.in_(("steam", "demo")),
+                PlaySession.ended_at.is_(None),
+                PlaySession.member_id.in_(visible_ids),
+            )
+            .order_by(PlaySession.started_at.desc())
         )
-        .order_by(PlaySession.started_at.desc())
+        .unique()
         .all()
     )
     now_dt = now()
@@ -543,7 +552,9 @@ def build_overview(db: Session, viewer: User) -> dict:
     _, window_end = _day_bounds(today_d)
 
     members = (
-        db.query(Member).filter(Member.id.in_(visible_ids), Member.user_id.isnot(None)).all() if visible_ids else []
+        db.scalars(select(Member).where(Member.id.in_(visible_ids), Member.user_id.isnot(None))).all()
+        if visible_ids
+        else []
     )
     member_count = len(members)
     steam_bound_count = sum(1 for m in members if m.steam_id)
@@ -555,12 +566,12 @@ def build_overview(db: Session, viewer: User) -> dict:
 
     now_playing = list_now_playing(db, viewer)
 
-    recent_q = db.query(PlaySession).options(joinedload(PlaySession.member)).filter(PlaySession.source == "steam")
+    recent_stmt = select(PlaySession).options(joinedload(PlaySession.member)).where(PlaySession.source == "steam")
     if visible_ids:
-        recent_q = recent_q.filter(PlaySession.member_id.in_(visible_ids))
+        recent_stmt = recent_stmt.where(PlaySession.member_id.in_(visible_ids))
     else:
-        recent_q = recent_q.filter(PlaySession.id < 0)
-    recent = recent_q.order_by(PlaySession.started_at.desc()).limit(20).all()
+        recent_stmt = recent_stmt.where(PlaySession.id < 0)
+    recent = db.scalars(recent_stmt.order_by(PlaySession.started_at.desc()).limit(20)).unique().all()
     recent_sessions = []
     now_dt = now()
     name_map = resolve_app_names(db, [s.steam_app_id for s in recent], fetch_missing=False)

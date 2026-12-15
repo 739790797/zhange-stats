@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -13,7 +13,7 @@ import app.models  # noqa: F401
 from app.core.database import Base
 from app.models.checkin_role_pref import CheckinRolePref
 from app.models.member import Member
-from app.models.skland import SklandBind
+from app.models.skland import SklandBind, SklandCheckinLog
 from app.services.checkin.role_prefs import (
     enrich_result_dicts,
     load_pref_map,
@@ -38,7 +38,7 @@ def db():
 
 
 def _bind(db) -> SklandBind:
-    return db.query(SklandBind).filter_by(member_id=1).one()
+    return db.scalars(select(SklandBind).where(SklandBind.member_id == 1)).one()
 
 
 def _pref(db, game_code: str, role_uid: str, *, on: bool) -> None:
@@ -127,12 +127,9 @@ def test_build_membership_tree_from_roles() -> None:
 def test_today_done_from_logs_role_keys() -> None:
     from app.services.checkin.common import today_done_from_logs
 
-    class FakeQuery:
+    class FakeScalarResult:
         def __init__(self, rows):
             self._rows = rows
-
-        def filter(self, *a, **k):
-            return self
 
         def all(self):
             return self._rows
@@ -141,8 +138,8 @@ def test_today_done_from_logs_role_keys() -> None:
         def __init__(self, rows):
             self._rows = rows
 
-        def query(self, model):
-            return FakeQuery(self._rows)
+        def scalars(self, _stmt):
+            return FakeScalarResult(self._rows)
 
     rows = [
         SimpleNamespace(
@@ -169,7 +166,7 @@ def test_today_done_from_logs_role_keys() -> None:
         ),
     ]
     db = FakeDb(rows)
-    log_model = SimpleNamespace(member_id=None, checkin_date=None)
+    log_model = SklandCheckinLog
     done = today_done_from_logs(
         db,
         log_model,

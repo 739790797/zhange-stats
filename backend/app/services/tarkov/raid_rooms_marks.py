@@ -6,7 +6,7 @@ import math
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.timeutil import now_naive, to_naive
@@ -41,14 +41,15 @@ def _rooms_mod():
 
 def _mark_count(db: Session, room_id: int, kind: str, map_slug: str) -> int:
     return int(
-        db.query(func.count())
-        .select_from(TarkovRaidRoomMark)
-        .filter(
-            TarkovRaidRoomMark.room_id == room_id,
-            TarkovRaidRoomMark.kind == kind,
-            TarkovRaidRoomMark.map_slug == map_slug,
+        db.scalar(
+            select(func.count())
+            .select_from(TarkovRaidRoomMark)
+            .where(
+                TarkovRaidRoomMark.room_id == room_id,
+                TarkovRaidRoomMark.kind == kind,
+                TarkovRaidRoomMark.map_slug == map_slug,
+            )
         )
-        .scalar()
         or 0
     )
 
@@ -84,7 +85,7 @@ def add_mark(
     if mark_kind == MARK_TEXT and _mark_count(db, room.id, MARK_TEXT, slug) >= MAX_TEXTS:
         raise RaidRoomError("文字已满", 409)
     if (
-        db.query(func.count()).select_from(TarkovRaidRoomMark).filter(TarkovRaidRoomMark.room_id == room.id).scalar()
+        db.scalar(select(func.count()).select_from(TarkovRaidRoomMark).where(TarkovRaidRoomMark.room_id == room.id))
         or 0
     ) >= MAX_ROOM_MARKS:
         # 分图上限之外再加整房总量，否则每换一张图都能把画板堆满，快照随地图数膨胀。
@@ -141,10 +142,11 @@ def move_text_mark(
     room = _rooms_mod()._get_room(db, public_id)
     _rooms_mod()._require_active_member(db, room, user, now=now)
     slug = _rooms_mod()._require_view_map(room.public_id, user.id)
-    row = (
-        db.query(TarkovRaidRoomMark)
-        .filter(TarkovRaidRoomMark.id == mark_id, TarkovRaidRoomMark.room_id == room.id)
-        .first()
+    row = db.scalar(
+        select(TarkovRaidRoomMark).where(
+            TarkovRaidRoomMark.id == mark_id,
+            TarkovRaidRoomMark.room_id == room.id,
+        )
     )
     if row is None or (row.map_slug or "") != slug:
         return _rooms_mod().serialize_room(db, room, viewer=user), None
@@ -174,10 +176,11 @@ def remove_mark(
     room = _rooms_mod()._get_room(db, public_id)
     _rooms_mod()._require_active_member(db, room, user, now=now)
     slug = _rooms_mod()._require_view_map(room.public_id, user.id)
-    row = (
-        db.query(TarkovRaidRoomMark)
-        .filter(TarkovRaidRoomMark.id == mark_id, TarkovRaidRoomMark.room_id == room.id)
-        .first()
+    row = db.scalar(
+        select(TarkovRaidRoomMark).where(
+            TarkovRaidRoomMark.id == mark_id,
+            TarkovRaidRoomMark.room_id == room.id,
+        )
     )
     if row is None or (row.map_slug or "") != slug:
         return _rooms_mod().serialize_room(db, room, viewer=user), False
@@ -198,15 +201,15 @@ def undo_own_mark(
     room = _rooms_mod()._get_room(db, public_id)
     _rooms_mod()._require_active_member(db, room, user, now=now)
     slug = _rooms_mod()._require_view_map(room.public_id, user.id)
-    row = (
-        db.query(TarkovRaidRoomMark)
-        .filter(
+    row = db.scalar(
+        select(TarkovRaidRoomMark)
+        .where(
             TarkovRaidRoomMark.room_id == room.id,
             TarkovRaidRoomMark.author_user_id == user.id,
             TarkovRaidRoomMark.map_slug == slug,
         )
         .order_by(TarkovRaidRoomMark.created_at.desc(), TarkovRaidRoomMark.id.desc())
-        .first()
+        .limit(1)
     )
     if row is None:
         return _rooms_mod().serialize_room(db, room, viewer=user), None
@@ -228,13 +231,13 @@ def clear_marks(
     slug = _rooms_mod()._require_view_map(room.public_id, user.id)
     if room.host_user_id != user.id:
         raise RaidRoomError("只有房主可以清板", 403)
-    (
-        db.query(TarkovRaidRoomMark)
-        .filter(
+    db.execute(
+        delete(TarkovRaidRoomMark)
+        .where(
             TarkovRaidRoomMark.room_id == room.id,
             TarkovRaidRoomMark.map_slug == slug,
         )
-        .delete(synchronize_session=False)
+        .execution_options(synchronize_session=False)
     )
     db.flush()
     return _rooms_mod().serialize_room(db, room, viewer=user)
