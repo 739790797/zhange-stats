@@ -20,7 +20,9 @@ MANIFEST_PATH = ASSETS_DIR / "manifest.json"
 
 SIZE_LIMITS_KB = {
     "unit": 25.0,
+    "unit_anim": 140.0,
     "pve": 45.0,
+    "npc": 45.0,
     "tile": 12.0,
     "equipment": 10.0,
     "item": 10.0,
@@ -32,6 +34,7 @@ SIZE_LIMITS_KB = {
 EXPECTED_DIMS = {
     "unit": {(108, 108), (64, 64)},
     "pve": {(128, 128), (96, 96)},
+    "npc": {(128, 128)},
     "tile": {(64, 64)},
     "equipment": {(48, 48), (64, 64)},
     "item": {(48, 48), (64, 64)},
@@ -95,6 +98,72 @@ def validate() -> int:
             if min(f_cov) < 0.5:
                 warnings.append(f"[{key}] VFX has very sparse/empty frame: coverage%={f_cov}")
             print(f"  PASS {key:32s} {w}x{h} {size_kb:6.1f}KB  border_max={b_max:.1f}  frames%={f_cov}")
+            continue
+
+        if cat == "unit_anim":
+            frames = int(meta.get("frames", 0))
+            fw = int(meta.get("frameWidth", 0))
+            fh = int(meta.get("frameHeight", 0))
+            clips = meta.get("clips") or {}
+            if frames < 2 or fw <= 0 or fh <= 0 or w != frames * fw or h != fh:
+                errors.append(f"[{key}] invalid strip dims: file={w}x{h}, frames={frames}, frame={fw}x{fh}")
+                continue
+            if not clips or "idle" not in clips:
+                errors.append(f"[{key}] missing clips metadata or idle clip")
+            for cname, cmeta in clips.items():
+                sf = int(cmeta.get("startFrame", -1))
+                cnt = int(cmeta.get("frameCount", 0))
+                fps = int(cmeta.get("fps", 0))
+                if sf < 0 or cnt < 1 or sf + cnt > frames or fps <= 0:
+                    errors.append(f"[{key}] invalid clip {cname}: {cmeta}")
+
+            anchor_mode = meta.get("anchorMode")
+            if anchor_mode is not None and anchor_mode not in {"ground", "hover", "turret"}:
+                errors.append(f"[{key}] invalid anchorMode: {anchor_mode}")
+            cast_motion = meta.get("castMotion")
+            if cast_motion is not None and cast_motion not in {"lunge", "recoil", "channel", "none"}:
+                errors.append(f"[{key}] invalid castMotion: {cast_motion}")
+            muzzle_anchor = meta.get("muzzleAnchor")
+            if muzzle_anchor is not None:
+                if (
+                    not isinstance(muzzle_anchor, list)
+                    or len(muzzle_anchor) != 2
+                    or not all(isinstance(v, (int, float)) and 0.0 <= float(v) <= 1.0 for v in muzzle_anchor)
+                ):
+                    errors.append(f"[{key}] invalid muzzleAnchor: {muzzle_anchor}")
+            hover_bob = meta.get("hoverBobPx")
+            if hover_bob is not None and (
+                not isinstance(hover_bob, (int, float)) or not (0.0 <= float(hover_bob) <= 24.0)
+            ):
+                errors.append(f"[{key}] invalid hoverBobPx: {hover_bob}")
+
+            arr = np.array(im.convert("RGBA"), dtype=np.int16)
+            chroma_mode = meta.get("chromaMode", "green")
+            max_spill = 0
+            max_semi = 0
+            for fi in range(frames):
+                sub = arr[:, fi * fw : (fi + 1) * fw, :]
+                r, g, b, a = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2], sub[:, :, 3]
+                corners = [int(a[0, 0]), int(a[0, fw - 1]), int(a[fh - 1, 0]), int(a[fh - 1, fw - 1])]
+                if max(corners) > 0:
+                    errors.append(f"[{key}] frame {fi} non-transparent corners: {corners}")
+                opaque = a > 127
+                if not opaque.any():
+                    errors.append(f"[{key}] frame {fi} is empty")
+                max_semi = max(max_semi, int(((a > 0) & (a <= 127)).sum()))
+                if chroma_mode == "green":
+                    spill = int((opaque & (g >= 170) & ((g - r) >= 65) & ((g - b) >= 65)).sum())
+                else:
+                    spill = int((opaque & (r >= 170) & (b >= 170) & ((r - g) >= 65) & ((b - g) >= 65)).sum())
+                max_spill = max(max_spill, spill)
+            if max_semi > 0:
+                warnings.append(f"[{key}] semi-transparent halo pixels up to {max_semi}/frame")
+            if max_spill > 6:
+                warnings.append(f"[{key}] possible chroma spill up to {max_spill} px/frame")
+            print(
+                f"  PASS {key:32s} {w}x{h} {size_kb:6.1f}KB  {frames}x({fw}x{fh})  "
+                f"clips={len(clips)}  spill_max={max_spill}  semi_max={max_semi}"
+            )
             continue
 
         # RGBA sprites & tiles

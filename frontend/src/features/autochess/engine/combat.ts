@@ -20,6 +20,11 @@ import {
   computeDamage,
 } from "@/features/autochess/engine/formulas";
 import { DeterministicRng } from "@/features/autochess/engine/rng";
+import {
+  DEFAULT_FALLBACK_SKILL,
+  MECHA_TURRET_SKILL,
+  resolveSkillSpecForStar,
+} from "@/features/autochess/engine/skillScaling";
 import type {
   AutochessSfxKey,
   AutochessVfxId,
@@ -90,6 +95,7 @@ interface QueuedDamageEvent {
   bonusCritChance?: number;
   isBasicAttack: boolean;
   isReflected: boolean;
+  isThorns?: boolean;
   isSkill?: boolean;
   floatingLabel?: string;
   floatingColor?: string;
@@ -98,11 +104,12 @@ interface QueuedDamageEvent {
 export interface RenderProjectile {
   id: number;
   side: TeamSide;
+  sourceUid?: string;
   fromX: number;
   fromY: number;
   toX: number;
   toY: number;
-  progress: number; // 0..1
+  progress: number; // <0 = queued stagger, 0..1 = in flight
   color: string;
 }
 
@@ -164,6 +171,8 @@ export interface CombatUnitRuntime {
   magicPenPct: number;
   tenacity: number;
   healShieldPower: number;
+  lifesteal: number;
+  omnivamp: number;
   range: number;
   moveSpeed: number;
   damageDealtPct: number;
@@ -173,6 +182,7 @@ export interface CombatUnitRuntime {
   attackCooldown: number;
   targetUid: string | null;
   attackModeTimer: number;
+  attackModeBuffRatio: number;
   banishTimer: number;
   rootTimer: number;
   /** Which side currently has Pulse Scan active on this unit (enemy of the scanning team). */
@@ -389,6 +399,8 @@ function applyModifierToUnit(
   if (mod.magicPenPct) unit.magicPenPct = clamp01(unit.magicPenPct + mod.magicPenPct);
   if (mod.tenacity) unit.tenacity = clamp01(unit.tenacity + mod.tenacity);
   if (mod.healShieldPower) unit.healShieldPower += mod.healShieldPower;
+  if (mod.lifesteal) unit.lifesteal = Math.max(0, unit.lifesteal + mod.lifesteal);
+  if (mod.omnivamp) unit.omnivamp = Math.max(0, unit.omnivamp + mod.omnivamp);
   if (mod.range) unit.range += mod.range;
   if (mod.moveSpeedPct) unit.moveSpeed *= 1 + mod.moveSpeedPct;
   if (mod.damageDealtPct) unit.damageDealtPct += mod.damageDealtPct;
@@ -397,7 +409,7 @@ function applyModifierToUnit(
 }
 
 function getEffectiveAd(unit: CombatUnitRuntime): number {
-  const modeMult = unit.attackModeTimer > 0 ? 1 + ATTACK_MODE_STAT_MULT : 1;
+  const modeMult = unit.attackModeTimer > 0 ? 1 + unit.attackModeBuffRatio : 1;
   const xiaoMult =
     unit.isMihoyoVersionAnswer && unit.mihoyoXiaoStacks > 0
       ? 1 + unit.mihoyoXiaoStacks * MIHOYO_XIAO_AD_PER_STACK
@@ -406,7 +418,7 @@ function getEffectiveAd(unit: CombatUnitRuntime): number {
 }
 
 function getEffectiveAp(unit: CombatUnitRuntime): number {
-  const modeMult = unit.attackModeTimer > 0 ? 1 + ATTACK_MODE_STAT_MULT : 1;
+  const modeMult = unit.attackModeTimer > 0 ? 1 + unit.attackModeBuffRatio : 1;
   const rhodesMult = 1 + unit.rhodesApStacks * RHODES_AP_STACK_PCT;
   return unit.ap * modeMult * rhodesMult;
 }
@@ -416,12 +428,9 @@ function getNightowlPerStack(tier: number, isFrenzy: boolean): number {
   return isFrenzy ? base * 2 : base;
 }
 
-const DEFAULT_FALLBACK_SKILL: UnitSkillSpec = {
-  kind: "attack_mode",
-  name: "攻击模式",
-  summary: "进入 5 秒攻击模式，AD 与 AP 提高 30%。",
-  durationSec: 5,
-};
+export function getSniperTraitRangeBonus(sniperTier: number): number {
+  return sniperTier >= 6 ? 2.0 : sniperTier >= 4 ? 1.2 : sniperTier >= 2 ? 0.6 : 0;
+}
 
 function buildRuntimeUnit(
   inst: BoardUnitInstance,
@@ -447,6 +456,8 @@ function buildRuntimeUnit(
       magicPenPct: 0,
       tenacity: 0,
       healShieldPower: 0,
+      lifesteal: 0,
+      omnivamp: 0,
       range: 1.35,
       moveSpeed: 1.9,
       maxMana: 100,
@@ -498,7 +509,7 @@ function buildRuntimeUnit(
     role: inst.customRole ?? def?.role ?? "warrior",
     primaryFaction,
     factions,
-    skill: def?.skill ?? DEFAULT_FALLBACK_SKILL,
+    skill: resolveSkillSpecForStar(def?.skill ?? DEFAULT_FALLBACK_SKILL, inst.star),
     spriteKey: inst.spriteKey ?? def?.spriteKey,
     avatarUrl: def?.avatarUrl,
     isSummon: false,
@@ -533,6 +544,8 @@ function buildRuntimeUnit(
     magicPenPct: baseStats.magicPenPct,
     tenacity: baseStats.tenacity,
     healShieldPower: baseStats.healShieldPower,
+    lifesteal: baseStats.lifesteal,
+    omnivamp: baseStats.omnivamp,
     range: baseStats.range,
     moveSpeed: baseStats.moveSpeed,
     damageDealtPct: 0,
@@ -542,6 +555,7 @@ function buildRuntimeUnit(
     attackCooldown: 0,
     targetUid: null,
     attackModeTimer: 0,
+    attackModeBuffRatio: ATTACK_MODE_STAT_MULT,
     banishTimer: 0,
     rootTimer: 0,
     pulseScannedBy: null,
@@ -784,7 +798,8 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
     const brawlerTier = getTeamTier(side, "brawler");
     if (brawlerTier >= 2 && u.factions.has("brawler")) {
       const adPct = brawlerTier >= 6 ? 0.42 : brawlerTier >= 4 ? 0.25 : 0.12;
-      applyModifierToUnit(u, { adPct }, true);
+      const lifesteal = brawlerTier >= 6 ? 0.28 : brawlerTier >= 4 ? 0.18 : 0.1;
+      applyModifierToUnit(u, { adPct, lifesteal }, true);
     }
 
     const vanguardTier = getTeamTier(side, "vanguard");
@@ -797,7 +812,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
 
     const sniperTier = getTeamTier(side, "sniper");
     if (sniperTier >= 2 && u.factions.has("sniper")) {
-      const range = sniperTier >= 6 ? 2.0 : sniperTier >= 4 ? 1.2 : 0.6;
+      const range = getSniperTraitRangeBonus(sniperTier);
       applyModifierToUnit(u, { range }, true);
     }
 
@@ -844,6 +859,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
     const mechaTier = getTeamTier(side, "mecha");
     if (mechaTier < 1) continue;
     const mkLabel = mechaTier >= 3 ? "Mk.III" : mechaTier >= 2 ? "Mk.II" : "Mk.I";
+    const turretStar: UnitStar = mechaTier >= 3 ? 3 : mechaTier >= 2 ? 2 : 1;
     const hp = mechaTier >= 3 ? 1900 : mechaTier >= 2 ? 1250 : 780;
     const ad = mechaTier >= 3 ? 145 : mechaTier >= 2 ? 98 : 66;
     const resist = mechaTier >= 3 ? 65 : mechaTier >= 2 ? 45 : 30;
@@ -855,17 +871,12 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       name: `机甲炮台 ${mkLabel}`,
       side,
       cost: 5,
-      star: mechaTier >= 3 ? 3 : mechaTier >= 2 ? 2 : 1,
+      star: turretStar,
       constellation: 0,
       role: "marksman",
       primaryFaction: "mecha",
       factions: new Set<FactionId>(["mecha"]),
-      skill: {
-        kind: "rapid_volley",
-        name: "炮台齐射",
-        summary: "发射高频追踪激光弹幕。",
-        ratio: 1.85,
-      },
+      skill: resolveSkillSpecForStar(MECHA_TURRET_SKILL, turretStar),
       spriteKey: "mecha_turret",
       isSummon: true,
       initCol: 5,
@@ -897,6 +908,8 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       magicPenPct: 0,
       tenacity: 0.25,
       healShieldPower: 0,
+      lifesteal: 0,
+      omnivamp: 0,
       range: 4.2,
       moveSpeed: 1.4,
       damageDealtPct: 0,
@@ -905,6 +918,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       attackCooldown: 0,
       targetUid: null,
       attackModeTimer: 0,
+      attackModeBuffRatio: ATTACK_MODE_STAT_MULT,
       banishTimer: 0,
       rootTimer: 0,
       pulseScannedBy: null,
@@ -1023,6 +1037,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
   const emitVfx = (params: {
     vfxId: AutochessVfxId;
     sfxKey?: AutochessSfxKey;
+    sourceUid?: string;
     fromX: number;
     fromY: number;
     toX: number;
@@ -1030,6 +1045,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
     radius?: number;
     scale?: number;
     durationSec?: number;
+    elapsedSec?: number;
     color?: string;
     followUnitUid?: string;
   }) => {
@@ -1039,6 +1055,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       tick,
       vfxId: params.vfxId,
       sfxKey: params.sfxKey,
+      sourceUid: params.sourceUid,
       fromX: params.fromX,
       fromY: params.fromY,
       toX: params.toX,
@@ -1046,7 +1063,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       radius: params.radius,
       scale: params.scale ?? 1,
       durationSec: params.durationSec ?? 0.35,
-      elapsedSec: 0,
+      elapsedSec: params.elapsedSec ?? 0,
       color: params.color,
       followUnitUid: params.followUnitUid,
     });
@@ -1070,7 +1087,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
 
   if (allyVersionAnswer) {
     pushHighlight(
-      `我方米卫兵(${allyTiers.mihoyo}) 选定【${allyVersionAnswer.name}】为版本答案（+20% AD）`,
+      `我方米卫兵(${allyTiers.mihoyo}) 选定【${allyVersionAnswer.name}】为版本答案（+20% 攻击力）`,
     );
   }
   if (allyFreeMarketActive && (input.allyFreeMarketBadges?.length ?? 0) > 0) {
@@ -1386,12 +1403,12 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
     if (tier >= 10) {
       for (const ally of livingAllies) {
         ally.mana = Math.min(ally.maxMana, ally.mana + 15);
-        addFloatingText(ally.x, ally.y - 0.48, "+15法力", "#38bdf8", 0.85);
+        addFloatingText(ally.x, ally.y - 0.48, "+15 法力值", "#38bdf8", 0.85);
       }
     }
 
     pushHighlight(
-      `${casterSide === "ally" ? "我方" : "敌方"}罗德岛(${tier}) 触发源石爆发（无来源魔伤 ${Math.round(burstDamage)}${tier >= 10 ? "，全队 +15 法力" : ""}）`,
+      `${casterSide === "ally" ? "我方" : "敌方"}罗德岛(${tier}) 触发源石爆发（无来源 ${Math.round(burstDamage)} 点魔法伤害${tier >= 10 ? "，全队 +15 法力值" : ""}）`,
     );
   };
 
@@ -1457,7 +1474,13 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         );
         ally.shield += shieldAmount;
         ally.shieldTimer = Math.max(ally.shieldTimer, WOL_SHIELD_DURATION_SEC);
-        addFloatingText(ally.x, ally.y - 0.5, `护盾 +${Math.round(shieldAmount)}`, "#fde047", 1.0);
+        addFloatingText(
+          ally.x,
+          ally.y - 0.5,
+          `护盾值 +${Math.round(shieldAmount)}`,
+          "#fde047",
+          1.0,
+        );
         emitVfx({
           vfxId: "vfx_fortify_shield",
           fromX: ally.x,
@@ -1472,7 +1495,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
     }
 
     pushHighlight(
-      `${casterSide === "ally" ? "我方" : "敌方"}光之战士(${tier}) 释放【极限技 ${lbLevel}】！（基础魔伤 ${Math.round(baseDamage)}${shieldPct > 0 ? `，全体 ${Math.round(shieldPct * 100)}% 护盾` : ""}）`,
+      `${casterSide === "ally" ? "我方" : "敌方"}光之战士(${tier}) 释放【极限技 ${lbLevel}】！（基础 ${Math.round(baseDamage)} 点魔法伤害${shieldPct > 0 ? `，全体获得 ${Math.round(shieldPct * 100)}% 最大生命值的护盾值` : ""}）`,
     );
   };
 
@@ -1496,8 +1519,12 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         );
         u.shield += amount;
         u.shieldTimer = Math.max(u.shieldTimer, sk.durationSec ?? 6);
+        u.attackModeBuffRatio =
+          u.attackModeTimer > 0
+            ? Math.max(u.attackModeBuffRatio, ATTACK_MODE_STAT_MULT)
+            : ATTACK_MODE_STAT_MULT;
         u.attackModeTimer = Math.max(u.attackModeTimer, 3.5);
-        addFloatingText(u.x, u.y - 0.4, `护盾 +${Math.round(amount)}`, "#60a5fa", 0.9);
+        addFloatingText(u.x, u.y - 0.4, `护盾值 +${Math.round(amount)}`, "#60a5fa", 0.9);
         emitVfx({
           vfxId: "vfx_fortify_shield",
           sfxKey: "shield_up",
@@ -1512,6 +1539,10 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         break;
       }
       case "cleave_strike": {
+        u.attackModeBuffRatio =
+          u.attackModeTimer > 0
+            ? Math.max(u.attackModeBuffRatio, ATTACK_MODE_STAT_MULT)
+            : ATTACK_MODE_STAT_MULT;
         u.attackModeTimer = Math.max(u.attackModeTimer, 3.5);
         if (primaryTarget) {
           const radius = sk.radius ?? 1.5;
@@ -1555,6 +1586,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
           emitVfx({
             vfxId: "vfx_snipe_shot",
             sfxKey: "skill_cast",
+            sourceUid: u.uid,
             fromX: u.x,
             fromY: u.y,
             toX: primaryTarget.x,
@@ -1565,6 +1597,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
           projectiles.push({
             id: nextFxId++,
             side: u.side,
+            sourceUid: u.uid,
             fromX: u.x,
             fromY: u.y,
             toX: primaryTarget.x,
@@ -1594,6 +1627,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
           emitVfx({
             vfxId: "vfx_snipe_shot",
             sfxKey: "atk_shot",
+            sourceUid: u.uid,
             fromX: u.x,
             fromY: u.y,
             toX: primaryTarget.x,
@@ -1601,15 +1635,27 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
             scale: 1.05,
             durationSec: 0.28,
           });
+          emitVfx({
+            vfxId: "vfx_proj_bullet",
+            sourceUid: u.uid,
+            fromX: u.x,
+            fromY: u.y + 0.08,
+            toX: primaryTarget.x,
+            toY: primaryTarget.y,
+            scale: 0.95,
+            durationSec: 0.26,
+            elapsedSec: -0.09,
+          });
           for (let shot = 0; shot < 2; shot += 1) {
             projectiles.push({
               id: nextFxId++,
               side: u.side,
+              sourceUid: u.uid,
               fromX: u.x,
               fromY: u.y + (shot === 0 ? -0.1 : 0.1),
               toX: primaryTarget.x,
               toY: primaryTarget.y,
-              progress: 0.05,
+              progress: shot === 0 ? 0.05 : -0.22,
               color: "#fbbf24",
             });
             eventQueue.push({
@@ -1641,6 +1687,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
           projectiles.push({
             id: nextFxId++,
             side: u.side,
+            sourceUid: u.uid,
             fromX: u.x,
             fromY: u.y,
             toX: primaryTarget.x,
@@ -1651,6 +1698,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
           emitVfx({
             vfxId: "vfx_arcane_blast",
             sfxKey: "skill_cast",
+            sourceUid: u.uid,
             fromX: u.x,
             fromY: u.y,
             toX: primaryTarget.x,
@@ -1764,11 +1812,48 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
             frenzyHealMult,
           );
           patient.hp = Math.min(patient.maxHp, patient.hp + heal);
-          addFloatingText(u.x, u.y - 0.42, `全队盾 +${Math.round(shieldAmount)}`, "#2dd4bf", 0.95);
+          addFloatingText(
+            u.x,
+            u.y - 0.42,
+            `全队护盾值 +${Math.round(shieldAmount)}`,
+            "#2dd4bf",
+            0.95,
+          );
+        }
+        break;
+      }
+      case "team_heal_barrier": {
+        const allies = units.filter((a) => a.alive && a.side === u.side && a.banishTimer <= 0);
+        const amount = amplifyHealOrShield(
+          getEffectiveAp(u) * (sk.ratio ?? 1.45),
+          u.healShieldPower,
+          frenzyHealMult,
+        );
+        const duration = sk.durationSec ?? 6;
+        for (const [idx, ally] of allies.entries()) {
+          ally.hp = Math.min(ally.maxHp, ally.hp + amount);
+          ally.shield += amount;
+          ally.shieldTimer = Math.max(ally.shieldTimer, duration);
+          addFloatingText(ally.x, ally.y - 0.36, `+${Math.round(amount)}`, "#4ade80", 0.85);
+          emitVfx({
+            vfxId: "vfx_team_barrier",
+            sfxKey: idx === 0 ? "heal" : undefined,
+            fromX: u.x,
+            fromY: u.y,
+            toX: ally.x,
+            toY: ally.y,
+            scale: 1.15,
+            durationSec: 0.42,
+            followUnitUid: ally.uid,
+          });
+        }
+        if (allies.length > 0) {
+          addFloatingText(u.x, u.y - 0.56, `全队疗盾 +${Math.round(amount)}`, "#38bdf8", 0.95);
         }
         break;
       }
       default: {
+        u.attackModeBuffRatio = sk.ratio ?? ATTACK_MODE_STAT_MULT;
         u.attackModeTimer = sk.durationSec ?? ATTACK_MODE_DURATION_SEC;
         addFloatingText(u.x, u.y - 0.38, "攻击模式!", "#fbbf24", 0.9);
         emitVfx({
@@ -1888,7 +1973,9 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
     tick += 1;
     if (!frenzy && tick >= FRENZY_START_TICK) {
       frenzy = true;
-      pushHighlight("战斗超过 60 秒，进入狂暴模式！（全员伤害与攻速翻倍，治疗护盾 -75%）");
+      pushHighlight(
+        "战斗超过 60 秒，进入狂暴模式！（全员造成伤害与攻击速度翻倍，治疗与护盾强度 -75%）",
+      );
     }
 
     const frenzyDamageMult = frenzy ? 2.0 : 1.0;
@@ -2141,7 +2228,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
             });
             const receiver = otherAllies[0];
             receiver.mana = Math.min(receiver.maxMana, receiver.mana + 10);
-            addFloatingText(receiver.x, receiver.y - 0.45, "+10蓝", "#38bdf8", 0.7);
+            addFloatingText(receiver.x, receiver.y - 0.45, "+10 法力值", "#38bdf8", 0.7);
           }
         }
         if (rhodesTier >= 6 && u.rhodesApStacks < RHODES_AP_MAX_STACKS) {
@@ -2201,6 +2288,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         projectiles.push({
           id: nextFxId++,
           side: u.side,
+          sourceUid: u.uid,
           fromX: u.x,
           fromY: u.y,
           toX: target.x,
@@ -2217,6 +2305,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         emitVfx({
           vfxId: isMagicAttacker ? "vfx_proj_arcane" : "vfx_proj_bullet",
           sfxKey: isMagicAttacker ? "atk_arcane" : "atk_shot",
+          sourceUid: u.uid,
           fromX: u.x,
           fromY: u.y,
           toX: target.x,
@@ -2228,6 +2317,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         emitVfx({
           vfxId: "vfx_atk_slash",
           sfxKey: "atk_slash",
+          sourceUid: u.uid,
           fromX: u.x,
           fromY: u.y,
           toX: target.x,
@@ -2428,12 +2518,13 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         target.hp -= remaining;
       }
 
-      // Brawler (狂战) basic attack lifesteal
-      if (source && source.alive && ev.isBasicAttack && source.factions.has("brawler")) {
-        const brawlerTier = getTeamTier(source.side, "brawler");
-        if (brawlerTier >= 2) {
-          const vamp = brawlerTier >= 6 ? 0.28 : brawlerTier >= 4 ? 0.18 : 0.1;
-          const heal = amplifyHealOrShield(dmg * vamp, source.healShieldPower, frenzyHealMult);
+      // Lifesteal (basic attacks) & Omnivamp (all non-thorns damage dealt)
+      if (source && source.alive && dmg > 0) {
+        const vampRate =
+          (ev.isBasicAttack ? Math.max(0, source.lifesteal) : 0) +
+          (!ev.isThorns ? Math.max(0, source.omnivamp) : 0);
+        if (vampRate > 0) {
+          const heal = amplifyHealOrShield(dmg * vampRate, source.healShieldPower, frenzyHealMult);
           source.hp = Math.min(source.maxHp, source.hp + heal);
         }
       }
@@ -2487,6 +2578,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
               canCrit: false,
               isBasicAttack: false,
               isReflected: true,
+              isThorns: true,
             });
           }
         }

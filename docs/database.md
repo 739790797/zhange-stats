@@ -57,7 +57,7 @@ articles ── * article_versions
 | `article_category_links` / `article_tag_links` | 文章与分类/标签多对多 |
 | `article_comments` | 酒馆评论（一层回复 `parent_id`）；`user_id` 可空（游客评用 `guest_name`）；ON DELETE CASCADE 随文章 |
 | `autochess_runs` | 战鸽自走棋单局主表（`sqlite_autoincrement=True`）：`run_id` 唯一幂等键、`user_id` FK `users.id` ON DELETE CASCADE、`status`（`active` / `finished` / `abandoned`）、`round_reached`、`hp_remaining`、`cleared`、`is_endless`、`score`（服务端权威核算）、`final_board_json` / `final_items_json` / `final_context_json`（结算快照供抄作业）、`revision`（可空的 32 位十六进制存档版本，随写入原子更新）、`active_state_json`（进行中自动续玩存档，结算或注销时清空）。索引 `(user_id, status)`、`(status, score, finished_at)` |
-| `autochess_snapshots` | 战鸽自走棋异步 PVP 镜像池（`sqlite_autoincrement=True`）：记录各回合合法备战快照（`run_id` 仅为检索/去重键，故意不建 `autochess_runs` 外键以解耦镜像池与对局存档生命周期；`user_id` FK `users.id` ON DELETE CASCADE、`round_num`、`power_rating`、`board_json`、`items_json`、`combat_context_json`、`defender_wins`、`defender_losses`）。索引 `(round_num, power_rating)`、`user_id`、`run_id` |
+| `autochess_snapshots` | 战鸽自走棋异步 PVP 镜像池（`sqlite_autoincrement=True`）：记录各回合合法备战快照（`run_id` 仅为检索/去重键，故意不建 `autochess_runs` 外键以解耦镜像池与对局存档生命周期；`user_id` FK `users.id` ON DELETE CASCADE、`pool_version` 版本隔离字段、默认 `1`/V5 为 `2`、`round_num`、`power_rating`、`board_json`、`items_json`、`combat_context_json`、`defender_wins`、`defender_losses`）。索引 `(pool_version, round_num, power_rating)`、`(round_num, power_rating)`、`user_id`、`run_id` |
 | `autochess_rounds` | 复合主键 `(run_id, round_num)`，`run_id` 引用 `autochess_runs.run_id`（ON DELETE CASCADE）。`seed` 和 `opponent_json` 固定开战对手（空值表示本地按种子生成 PVE），`published` 记录我方是否已入池，`winner` 记录该回合已计入的守门结果。无自增 ID。 |
 | `members` | 档案、站内头像/昵称、Steam 绑定（含 `steam_persona_name` / `steam_avatar_url`）、QQ 互联（`qq_openid` 等）；`user_id` ON DELETE CASCADE |
 | `play_sessions` | 游戏中会话（热力）；索引含 `(member_id, started_at)` / `(member_id, ended_at)` / `(source, started_at)` / `last_seen_at`（复合最左前缀覆盖 member_id，无单列 member_id）；`member_id` ON DELETE CASCADE |
@@ -192,3 +192,4 @@ MySQL/MariaDB 每个进程一个连接池：`DB_POOL_SIZE`（默认 15）+ `DB_M
 - `20261208_0139`：新增战鸽自走棋表 `autochess_runs` 与 `autochess_snapshots`（含 `sqlite_autoincrement=True`、外键索引与排行榜/匹配复合索引）。
 - `20261214_0140`：新增 `autochess_rounds` 及镜像、终局两列可空战斗上下文，既有存档和排名无需重建或回填。
 - `20261214_0141`：`autochess_runs` 新增可空 `revision`。旧档保持 NULL，首次带版本写入后，保存、开战及结算均校验上次确认版本；与表示镜像入池的 `autochess_rounds.published` 无关。
+- `20261215_0142`：`autochess_snapshots` 新增 `pool_version`（非空整型、模型默认 `1`、库端回填默认 `'1'`）及复合索引 `ix_autochess_snapshots_pool_round_power(pool_version, round_num, power_rating)`，用于隔离 V5 路线分支地图与历史 V4 回合制的异步 PVP 镜像池。

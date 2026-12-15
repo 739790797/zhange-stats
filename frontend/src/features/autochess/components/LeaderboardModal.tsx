@@ -1,5 +1,6 @@
 import s from "./Bridge.module.css";
 import { Glyph, Modifiers } from "./BridgeIcons";
+import { RichStatText } from "./RichStatText";
 import { useState } from "react";
 import { Avatar, Button, Descriptions, Empty, Modal, Space, Table, Tag } from "antd";
 import { UserOutlined } from "@ant-design/icons";
@@ -150,8 +151,8 @@ export function LeaderboardModal({
               <Descriptions.Item label="到达回合">
                 R{detailQuery.data.round_reached}
               </Descriptions.Item>
-              <Descriptions.Item label="剩余血量">
-                {detailQuery.data.hp_remaining}
+              <Descriptions.Item label={<RichStatText text="剩余生命值" />}>
+                <RichStatText text={`${detailQuery.data.hp_remaining} 生命值`} />
               </Descriptions.Item>
             </Descriptions>
             {detailQuery.data.final_context && (

@@ -167,7 +167,7 @@
 
 .unitsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 252px), 1fr));
   gap: 8px;
 }
 
@@ -383,6 +383,7 @@
   font-weight: 700;
   color: #f8fafc;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -971,4 +972,56 @@
 }
 .glossary b {
   color: #edf4ff;
+}
+
+.animPreviewFrame {
+  width: 100%;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: #091324;
+  display: flex;
+  justify-content: center;
+}
+
+.animPreviewCanvas {
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  aspect-ratio: 320 / 148;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.animPreviewControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.animPreviewTools {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+@media (max-width: 960px) {
+  .unitsWorkspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .unitInspector {
+    position: static;
+    max-height: none;
+  }
+
+  .traitsGrid,
+  .equipGrid,
+  .itemsGrid,
+  .mechGrid2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

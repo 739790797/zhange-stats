@@ -1,4 +1,5 @@
 import { Glyph, Modifiers } from "../BridgeIcons";
+import { RichStatText } from "../RichStatText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Input, Tag } from "antd";
 import { ArrowRightOutlined, SearchOutlined } from "@ant-design/icons";
@@ -162,7 +163,9 @@ export function CodexEquipmentSection({
                     {result.cost}金
                   </span>
                 </div>
-                <span className={styles.statName}>{result.description}</span>
+                <span className={styles.statName}>
+                  <RichStatText text={result.description} />
+                </span>
               </button>
             );
           })}
@@ -240,7 +243,8 @@ export function CodexEquipmentSection({
         （米卫兵转职）无金铲铲合成公式，仅可通过道具栏/里程碑传说礼盒获取；
         <strong>【奇特系列】</strong>需场上激活 2 特工后在商店装备栏刷出；
         <strong>【专武】</strong>由米卫兵专武卡池抽取，且同名专武可拖拽合并提升至 +6 命座（
-        {CONSTELLATION_TIER_LABELS.join(" / ")}）。
+        <RichStatText text={CONSTELLATION_TIER_LABELS.join(" / ")} />
+        ）。
       </div>
 
       {/* Equipment Cards */}
@@ -324,11 +328,14 @@ export function CodexEquipmentSection({
 
               {eq.effect && (
                 <div className={styles.effectPill}>
-                  <Glyph id="ad" /> 特效：{formatEquipmentEffectBadge(eq.effect)}
+                  <Glyph id="ad" /> 特效：
+                  <RichStatText text={formatEquipmentEffectBadge(eq.effect)} />
                 </div>
               )}
 
-              <div className={styles.inspectorBodyText}>{eq.description}</div>
+              <div className={styles.inspectorBodyText}>
+                <RichStatText text={eq.description} />
+              </div>
 
               {(ownerUnit || grantedTrait) && (
                 <div className={styles.memberStrip}>

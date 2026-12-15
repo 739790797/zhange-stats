@@ -1,12 +1,26 @@
 import { getSignatureWeaponForUnit } from "../data/equipment";
 import { isMihoyoUnit } from "../data/units";
-import { useMemo, useState, type ReactNode, type CSSProperties } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type DragEvent,
+  type ReactNode,
+  type CSSProperties,
+} from "react";
 import { Modal } from "antd";
 import { type TraitId, type UnitCost } from "../engine/types";
-import { EQUIPMENT_KIND_LABELS, ITEM_TRIGGER_LABELS } from "../model/codexModel";
-import { previewRecruit } from "../model/prepPreview";
-import { UnitSummary } from "./CrewDetail";
-import { Glyph, EquipmentMark, Modifiers, TraitMark } from "./BridgeIcons";
+import { EQUIPMENT_KIND_LABELS } from "../model/codexModel";
+import { DRAG_MIME_TYPE, decodeDragPayload, type AutochessDragPayload } from "../model/dragPayload";
+import { previewRecruit, previewUnitSell } from "../model/prepPreview";
+import {
+  Glyph,
+  EquipmentMark,
+  TraitMark,
+  EquipmentTooltipContent,
+  TraitTooltipContent,
+} from "./BridgeIcons";
+import { UnitTooltipCard } from "./UnitTooltipCard";
 import s from "./Bridge.module.css";
 import { Button, Progress, Space, Tag, Tooltip } from "antd";
 import { GiftOutlined } from "@ant-design/icons";
@@ -14,12 +28,10 @@ import { FreeMarketPanel } from "@/features/autochess/components/FreeMarketPanel
 import { PixelAssetIcon } from "@/features/autochess/components/PixelAssetIcon";
 import { getLevelConfig } from "@/features/autochess/data/economy";
 import { getEquipmentDef } from "@/features/autochess/data/equipment";
-import { RARITY_META, getRogueItemDef } from "@/features/autochess/data/items";
 import { COST_COLORS, ROLE_META, TRAIT_MAP } from "@/features/autochess/data/traits";
 import { getUnitDef } from "@/features/autochess/data/units";
 import {
   DEFAULT_FRIEND_DISPLAY_STRATEGY,
-  resolveRogueItemIconAsset,
   resolveEquipmentIconAsset,
   resolveRoleIconAsset,
   resolveUnitSpriteAsset,
@@ -31,6 +43,9 @@ import {
   MIHOYO_WEAPON_PITY_GOLD,
   MIHOYO_WEAPON_SINGLE_COST,
   MIHOYO_WEAPON_TEN_COST,
+  buyShopEquipment,
+  getEffectiveMaxPopulation,
+  isPrepManagementPhase,
 } from "@/features/autochess/engine/runManager";
 import type {
   FriendDisplayStrategy,
@@ -48,18 +63,25 @@ interface ShopPanelProps {
   counts: Record<TraitId, number>;
   run: RunState;
   disabled: boolean;
+  dragPayload?: AutochessDragPayload | null;
   mihoyoTier: number;
   hasBoardMihoyo: boolean;
   freeMarketTier: number;
   friendDisplayStrategy?: FriendDisplayStrategy;
   gachaGoldHighlight?: boolean;
   liquidationAlertText?: string | null;
+  ownedUnitIds?: ReadonlySet<string>;
+  onHoverTraits?: (traits: readonly TraitId[]) => void;
+  onDragEndPayload?: () => void;
+  onSellUnit?: (uid: string) => void;
   onRefresh: () => void;
   onToggleLock: () => void;
+  onToggleEquipmentLock?: () => void;
+  systemPanel?: "market" | "gacha" | null;
+  onSystemPanelChange?: (panel: "market" | "gacha" | null) => void;
   onBuyXp: () => void;
   onBuyUnit: (slot: number) => void;
   onBuyEquipment: (slot: number) => void;
-  onBuyItem: (slot: number) => void;
   onPullMihoyo: (banner: "unit" | "weapon", count: 1 | 10) => void;
   onOpenStock: (
     stockId: StockId,
@@ -78,18 +100,25 @@ export function ShopPanel({
   counts,
   run,
   disabled,
+  dragPayload = null,
   mihoyoTier,
   hasBoardMihoyo,
   freeMarketTier,
   friendDisplayStrategy = DEFAULT_FRIEND_DISPLAY_STRATEGY,
   gachaGoldHighlight = false,
   liquidationAlertText = null,
+  ownedUnitIds,
+  onHoverTraits,
+  onDragEndPayload,
+  onSellUnit,
   onRefresh,
   onToggleLock,
+  onToggleEquipmentLock,
+  systemPanel,
+  onSystemPanelChange,
   onBuyXp,
   onBuyUnit,
   onBuyEquipment,
-  onBuyItem,
   onPullMihoyo,
   onOpenStock,
   onCloseStock,
@@ -97,22 +126,98 @@ export function ShopPanel({
 }: ShopPanelProps) {
   const lvlCfg = getLevelConfig(run.level);
   const refreshCost = run.freeRefreshesLeft > 0 ? 0 : run.rules.shopRefreshCost;
+  const maxPop = getEffectiveMaxPopulation(run);
+  const popFull = run.board.length >= maxPop;
+  const bothShopsLocked = run.shop.locked && run.shop.equipmentLocked;
+  const partialLockHint = run.shop.locked
+    ? "仅刷新装备栏（棋子商店已锁定）"
+    : run.shop.equipmentLocked
+      ? "仅刷新棋子栏（装备商店已锁定）"
+      : "同时刷新棋子与装备";
 
-  const [panel, setPanel] = useState<"market" | "gacha" | null>(null);
+  const [internalPanel, setInternalPanel] = useState<"market" | "gacha" | null>(null);
+  const panel = systemPanel !== undefined ? systemPanel : internalPanel;
+  const setPanel = onSystemPanelChange ?? setInternalPanel;
+  const [hoveredCardTrait, setHoveredCardTrait] = useState<{
+    slot: number;
+    traitId: TraitId;
+  } | null>(null);
   const canTrade = freeMarketTier >= 2 || run.freeMarket.positions.length > 0;
   const bannerUnits = [
     ...new Set(run.board.filter((u) => isMihoyoUnit(u.unitId)).map((u) => u.unitId)),
   ];
   const canPull = mihoyoTier >= 2;
+  const resolvedOwnedUnitIds =
+    ownedUnitIds ?? new Set([...run.board, ...run.bench].map((u) => u.unitId));
   const cards = useMemo(
     () => run.shop.units.map((offer) => previewRecruit(run, offer, counts)),
     [run, counts],
   );
   const active = visible && !disabled && !run.pendingRecruit;
   const odds = lvlCfg.shopOdds.map((rate, i) => `${i + 1}费 ${rate}%`).join(" · ");
+  const [sellDropActive, setSellDropActive] = useState(false);
+
+  const sellPreview = useMemo(() => {
+    if (
+      !active ||
+      !dragPayload ||
+      (dragPayload.kind !== "board_unit" && dragPayload.kind !== "bench_unit")
+    ) {
+      return null;
+    }
+    const result = previewUnitSell(run, dragPayload.uid);
+    return result && !result.error ? result : null;
+  }, [active, dragPayload, run]);
+
+  useEffect(() => {
+    if (!sellPreview) setSellDropActive(false);
+  }, [sellPreview]);
+
+  const handleShopDragOver = (e: DragEvent<HTMLElement>) => {
+    if (!sellPreview) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    if (!sellDropActive) setSellDropActive(true);
+  };
+
+  const handleShopDragLeave = (e: DragEvent<HTMLElement>) => {
+    if (!sellDropActive) return;
+    const related = e.relatedTarget as Node | null;
+    if (related && e.currentTarget.contains(related)) return;
+    if (!related && !(e.clientX === 0 && e.clientY === 0)) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom
+      ) {
+        return;
+      }
+    }
+    setSellDropActive(false);
+  };
+
+  const handleShopDrop = (e: DragEvent<HTMLElement>) => {
+    if (!sellPreview) return;
+    e.preventDefault();
+    setSellDropActive(false);
+    const raw = e.dataTransfer.getData(DRAG_MIME_TYPE) || e.dataTransfer.getData("text/plain");
+    const payload = decodeDragPayload(raw) ?? dragPayload;
+    if (payload && (payload.kind === "board_unit" || payload.kind === "bench_unit")) {
+      onSellUnit?.(payload.uid);
+    }
+    onDragEndPayload?.();
+  };
+
   return (
     <>
-      <section className={s.shop} aria-label="棋子商店">
+      <section
+        className={s.shop}
+        aria-label="棋子商店"
+        data-sell-ready={Boolean(sellPreview)}
+        data-sell-active={Boolean(sellPreview && sellDropActive)}
+      >
         <div className={s.shopBar}>
           <Tooltip
             trigger={["hover", "focus", "click"]}
@@ -133,6 +238,23 @@ export function ShopPanel({
                   />
                 </i>
                 <small>{lvlCfg.xpToNext ? `${run.xp} / ${lvlCfg.xpToNext} XP` : "满级"}</small>
+              </span>
+            </button>
+          </Tooltip>
+          <Tooltip
+            trigger={["hover", "focus", "click"]}
+            title={`当前出战人口 ${run.board.length} / ${maxPop}${run.rules.bonusPopulation > 0 ? `（含道具/纹章 +${run.rules.bonusPopulation}）` : ""}`}
+          >
+            <button
+              type="button"
+              className={`${s.shopPop} ${s.infoTrigger}`}
+              data-full={popFull}
+              aria-label={`当前出战人口 ${run.board.length} / ${maxPop}`}
+            >
+              <Glyph id="population" size={14} color={popFull ? "#ffc65c" : "#56d9f4"} />
+              <span>
+                <b>{run.board.length}</b>
+                <small>/{maxPop}</small>
               </span>
             </button>
           </Tooltip>
@@ -172,23 +294,25 @@ export function ShopPanel({
             disabled={disabled}
             onClick={onToggleLock}
           >
-            {run.shop.locked ? "已锁定" : "锁定商店"}
+            {run.shop.locked ? "已锁棋子" : "锁定棋子"}
           </Button>
           <Tooltip
             title={
-              run.gold < refreshCost
-                ? "金币不足"
-                : run.freeRefreshesLeft > 0
-                  ? `剩余 ${run.freeRefreshesLeft} 次免费刷新`
-                  : "同时刷新棋子、装备与道具"
+              bothShopsLocked
+                ? "棋子与装备商店已全部锁定，请至少解锁一侧后刷新"
+                : run.gold < refreshCost
+                  ? "金币不足"
+                  : run.freeRefreshesLeft > 0
+                    ? `剩余 ${run.freeRefreshesLeft} 次免费刷新（${partialLockHint}）`
+                    : partialLockHint
             }
           >
             <Button
               icon={<Glyph id={refreshCost ? "refresh" : "freeRefresh"} />}
-              disabled={disabled || run.gold < refreshCost}
+              disabled={disabled || bothShopsLocked || run.gold < refreshCost}
               onClick={onRefresh}
             >
-              刷新三栏{" "}
+              刷新商店{" "}
               {refreshCost ? <Cost amount={refreshCost} /> : <b>免费 ×{run.freeRefreshesLeft}</b>}
             </Button>
           </Tooltip>
@@ -207,29 +331,28 @@ export function ShopPanel({
               unitId: def.id,
               strategy: friendDisplayStrategy,
             });
+            const hoveredTraitDef =
+              hoveredCardTrait?.slot === offer.slot
+                ? TRAIT_MAP[hoveredCardTrait.traitId]
+                : undefined;
+            const hoveredTraitCount = hoveredTraitDef ? (counts[hoveredTraitDef.id] ?? 0) : 0;
             return (
               <Tooltip
                 zIndex={980}
-                rootClassName={s.dragTip}
+                rootClassName={`${s.dragTip} ${hoveredTraitDef ? s.traitTipOverlay : s.unitTipOverlay}`}
                 key={offer.slot}
                 trigger={["hover", "focus"]}
                 title={
-                  <div className={s.tip}>
-                    <strong>
-                      {def.name} · {def.cost} 费
-                    </strong>
-                    <UnitSummary def={def} />
-                    <div>
-                      已拥有 {info.owned} 枚 · 牌库余 {run.pool[def.id] ?? 0} 张
-                      {info.promoted ? " · 购买可升星" : ""}
-                    </div>
-                    <div>
-                      {info.gain.length
-                        ? "首次上场：" + info.gain.join("，")
-                        : "同名棋子不重复计入羁绊"}
-                    </div>
-                    {info.error && <em>{info.error}</em>}
-                  </div>
+                  sellPreview ? null : hoveredTraitDef ? (
+                    <TraitTooltipContent
+                      trait={hoveredTraitDef}
+                      activeCount={hoveredTraitCount}
+                      strategy={friendDisplayStrategy}
+                      ownedUnitIds={resolvedOwnedUnitIds}
+                    />
+                  ) : (
+                    <UnitTooltipCard def={def} strategy={friendDisplayStrategy} />
+                  )
                 }
               >
                 <button
@@ -238,6 +361,13 @@ export function ShopPanel({
                   style={{ "--rarity": COST_COLORS[def.cost] } as CSSProperties}
                   data-promote={info.promoted}
                   aria-disabled={!!info.error || disabled}
+                  onMouseEnter={() => {
+                    if (!sellPreview) onHoverTraits?.(def.factions);
+                  }}
+                  onMouseLeave={() => {
+                    setHoveredCardTrait((prev) => (prev?.slot === offer.slot ? null : prev));
+                    onHoverTraits?.([]);
+                  }}
                   onClick={() => !info.error && !disabled && onBuyUnit(offer.slot)}
                 >
                   <div className={s.cardTitle}>
@@ -248,7 +378,21 @@ export function ShopPanel({
                     <PixelAssetIcon url={sprite.url} alt={def.name} size={86} isUnitSprite />
                     <div>
                       {def.factions.map((id) => (
-                        <span key={id}>
+                        <span
+                          key={id}
+                          className={s.cardTrait}
+                          data-trait-id={id}
+                          onMouseEnter={() => {
+                            setHoveredCardTrait({ slot: offer.slot, traitId: id });
+                            if (!sellPreview) onHoverTraits?.([id]);
+                          }}
+                          onMouseLeave={() => {
+                            setHoveredCardTrait((prev) =>
+                              prev?.slot === offer.slot && prev.traitId === id ? null : prev,
+                            );
+                            if (!sellPreview) onHoverTraits?.(def.factions);
+                          }}
+                        >
                           <TraitMark id={id} size={18} />
                           {TRAIT_MAP[id].name}
                         </span>
@@ -263,16 +407,18 @@ export function ShopPanel({
                         alt={ROLE_META[def.role].label}
                       />
                       {ROLE_META[def.role].label}
-                      {def.growthKind && <Glyph id="growth" size={14} color="#70e1b4" />}
+                      {def.growthKind && <Glyph id="growth" size={14} color="#4ade80" />}
                       {def.shopRequiresTrait && <Glyph id="intel" size={14} />}
                     </span>
                     <span>
-                      {info.error ??
-                        (info.promoted
-                          ? "可升星"
-                          : info.owned
-                            ? `持有 ${info.owned}`
-                            : `余 ${run.pool[def.id] ?? 0}`)}
+                      {!isPrepManagementPhase(run.phase)
+                        ? "非备战阶段"
+                        : (info.error ??
+                          (info.promoted
+                            ? "可升星"
+                            : info.owned
+                              ? `持有 ${info.owned}`
+                              : `余 ${run.pool[def.id] ?? 0}`))}
                     </span>
                   </div>
                 </button>
@@ -280,6 +426,45 @@ export function ShopPanel({
             );
           })}
         </div>
+        {sellPreview && (
+          <button
+            type="button"
+            tabIndex={-1}
+            className={s.sellDropOverlay}
+            aria-label={`松手出售 ${sellPreview.displayName}，可获得 ${sellPreview.sellGold} 金`}
+            aria-live="polite"
+            onDragOver={handleShopDragOver}
+            onDragLeave={handleShopDragLeave}
+            onDrop={handleShopDrop}
+          >
+            <div className={s.sellDropBox}>
+              <div className={s.sellDropTitle}>
+                <Glyph id="gold" size={20} />
+                <span>
+                  {sellDropActive ? "松手出售 " : "拖至此处出售 "}
+                  <strong>
+                    {sellPreview.displayName} {"★".repeat(sellPreview.star)}
+                  </strong>
+                </span>
+                <span className={s.sellDropGold}>+{sellPreview.sellGold} 金</span>
+              </div>
+              <div className={s.sellDropMeta}>
+                {sellPreview.equipmentIds.length > 0 ? (
+                  <>
+                    <span>将自动卸下 {sellPreview.equipmentIds.length} 件装备退回背包：</span>
+                    <span className={s.sellDropGear}>
+                      {sellPreview.equipmentIds.map((token, idx) => (
+                        <EquipmentMark key={`${token}-${idx}`} token={token} size={20} />
+                      ))}
+                    </span>
+                  </>
+                ) : (
+                  <span>出售后返还棋子拷贝数至牌库并立即结算金币</span>
+                )}
+              </div>
+            </div>
+          </button>
+        )}
       </section>
       <aside className={s.right} aria-label="物资与出战">
         {bag}
@@ -287,79 +472,136 @@ export function ShopPanel({
           <h2>
             <Glyph id="equipment" />
             装备商店
+            <small>6 栏位</small>
+            <Button
+              size="small"
+              className={s.goodsLockBtn}
+              aria-pressed={run.shop.equipmentLocked}
+              icon={<Glyph id={run.shop.equipmentLocked ? "lock" : "unlock"} size={13} />}
+              disabled={disabled}
+              onClick={() => onToggleEquipmentLock?.()}
+            >
+              {run.shop.equipmentLocked ? "已锁装备" : "锁定装备"}
+            </Button>
           </h2>
           {run.shop.equipment.map((o) => {
-            const def = o.equipmentId ? getEquipmentDef(o.equipmentId) : undefined;
-            return o.purchased || !def ? (
-              <div key={o.slot} className={s.sold}>
-                {o.purchased ? "已购买" : "暂无装备"}
-              </div>
-            ) : (
+            const eqDef = o.equipmentId ? getEquipmentDef(o.equipmentId) : undefined;
+            const isUnitOffer = o.offerKind === "unit" || (!o.equipmentId && Boolean(o.unitId));
+            const unitDef = isUnitOffer && o.unitId ? getUnitDef(o.unitId) : undefined;
+            if (o.purchased || (!eqDef && !unitDef)) {
+              return (
+                <div key={o.slot} className={s.sold}>
+                  {o.purchased ? "已购买" : "暂无装备"}
+                </div>
+              );
+            }
+
+            const isAgentSlotZero =
+              o.slot === 0 &&
+              (counts.agent ?? 0) >= 2 &&
+              (eqDef?.shopRequiresTrait === "agent" || unitDef?.shopRequiresTrait === "agent");
+
+            if (unitDef) {
+              const buyPreview = buyShopEquipment(run, o.slot);
+              const sprite = resolveUnitSpriteAsset({
+                unitId: unitDef.id,
+                role: unitDef.role,
+                isFriendUnit: unitDef.isFriendUnit,
+                spriteKey: unitDef.spriteKey,
+                avatarUrl: unitDef.avatarUrl,
+                strategy: friendDisplayStrategy,
+              });
+              const ownedCopies = [...run.board, ...run.bench].filter(
+                (u) => u.unitId === unitDef.id,
+              );
+              const willStarUp = ownedCopies.filter((u) => u.star === 1).length >= 2;
+              const unitOfferLabel = isAgentSlotZero ? "特工首格专属 · 隐藏棋子" : "特工隐藏棋子";
+              return (
+                <Offer
+                  key={o.slot}
+                  cost={o.cost}
+                  disabled={disabled || Boolean(buyPreview.error)}
+                  agentSlot={isAgentSlotZero}
+                  color={isAgentSlotZero ? "#fb923c" : undefined}
+                  name={unitDef.name}
+                  icon={
+                    <PixelAssetIcon
+                      url={sprite.url}
+                      alt={unitDef.name}
+                      size={32}
+                      isUnitSprite
+                      accentColor={COST_COLORS[unitDef.cost]}
+                      fallbackLabel={unitDef.name.slice(0, 1)}
+                    />
+                  }
+                  onBuy={() => onBuyEquipment(o.slot)}
+                  onMouseEnter={() => onHoverTraits?.(unitDef.factions)}
+                  onMouseLeave={() => onHoverTraits?.([])}
+                  label={willStarUp ? `${unitOfferLabel} · 可升星` : unitOfferLabel}
+                  tooltipRootClassName={`${s.dragTip} ${s.unitTipOverlay}`}
+                  tooltipContent={
+                    <UnitTooltipCard
+                      def={unitDef}
+                      cost={unitDef.cost}
+                      strategy={friendDisplayStrategy}
+                      footer={
+                        !isPrepManagementPhase(run.phase)
+                          ? "非备战阶段暂不可购买"
+                          : buyPreview.error
+                            ? buyPreview.error
+                            : isAgentSlotZero
+                              ? "特工(2+) 激活：商店第 1 格固定刷新特工专属装备或隐藏无人机（未锁定时生效）"
+                              : undefined
+                      }
+                      hint={
+                        !buyPreview.error && isPrepManagementPhase(run.phase)
+                          ? willStarUp
+                            ? "点击招募并自动升星至备战席"
+                            : "点击招募隐藏无人机至备战席"
+                          : undefined
+                      }
+                    />
+                  }
+                />
+              );
+            }
+
+            const eq = eqDef!;
+            const offerKindLabel = isAgentSlotZero
+              ? "特工首格专属"
+              : eq.kind === "component"
+                ? "散件"
+                : EQUIPMENT_KIND_LABELS[eq.kind];
+            return (
               <Offer
                 key={o.slot}
                 cost={o.cost}
                 disabled={disabled || run.gold < o.cost}
-                name={def.name}
-                icon={<EquipmentMark token={def.id} size={40} />}
+                agentSlot={isAgentSlotZero}
+                color={isAgentSlotZero ? "#fb923c" : undefined}
+                name={eq.name}
+                icon={<EquipmentMark token={eq.id} size={32} />}
                 onBuy={() => onBuyEquipment(o.slot)}
-                description={def.description}
-                label={def.kind === "component" ? "散件" : EQUIPMENT_KIND_LABELS[def.kind]}
-              >
-                <Modifiers stats={def.stats} />
-              </Offer>
-            );
-          })}
-        </section>
-        <section className={s.goods}>
-          <h2>
-            <Glyph id="items" />
-            道具商店
-          </h2>
-          {run.shop.items.map((o) => {
-            const def = o.itemId ? getRogueItemDef(o.itemId) : undefined;
-            return o.purchased || !def ? (
-              <div key={o.slot} className={s.sold}>
-                {o.purchased ? "已购买" : "暂无道具"}
-              </div>
-            ) : (
-              <Offer
-                key={o.slot}
-                cost={o.cost}
-                disabled={disabled || run.gold < o.cost}
-                name={def.name}
-                icon={
-                  <PixelAssetIcon {...resolveRogueItemIconAsset(def.id)} size={40} alt={def.name} />
+                label={offerKindLabel}
+                tooltipRootClassName={`${s.dragTip} ${s.recipeTipOverlay}`}
+                tooltipContent={
+                  <EquipmentTooltipContent
+                    token={eq.id}
+                    kindLabel={offerKindLabel}
+                    insufficientGold={run.gold < o.cost}
+                    extraHint={
+                      !isPrepManagementPhase(run.phase)
+                        ? "非备战阶段暂不可购买"
+                        : isAgentSlotZero
+                          ? "特工(2+) 激活：商店第 1 格固定刷新特工专属装备或隐藏无人机（未锁定时生效）"
+                          : undefined
+                    }
+                  />
                 }
-                onBuy={() => onBuyItem(o.slot)}
-                description={def.description}
-                color={RARITY_META[def.rarity].color}
-                label={`${RARITY_META[def.rarity].label} · ${ITEM_TRIGGER_LABELS[def.trigger]}`}
-              >
-                {def.teamStats && <Modifiers stats={def.teamStats} />}
-              </Offer>
+              />
             );
           })}
         </section>
-        {(canPull || canTrade) && (
-          <div className={s.systems}>
-            {canPull && (
-              <Button
-                icon={<Glyph id="banners" color="#e5a1ff" />}
-                onClick={() => setPanel("gacha")}
-              >
-                双卡池
-              </Button>
-            )}
-            {canTrade && (
-              <Button
-                icon={<Glyph id={freeMarketTier < 2 ? "frozen" : "market"} color="#70e1b4" />}
-                onClick={() => setPanel("market")}
-              >
-                {freeMarketTier < 2 ? "持仓冻结" : "自由市场"}
-              </Button>
-            )}
-          </div>
-        )}
         {launch}
       </aside>
       <Modal
@@ -557,41 +799,44 @@ function Offer({
   name,
   icon,
   disabled,
+  agentSlot,
   cost,
-  description,
   label,
+  tooltipRootClassName,
+  tooltipContent,
   onBuy,
-  children,
+  onMouseEnter,
+  onMouseLeave,
   color,
 }: {
   name: string;
   icon: ReactNode;
   disabled: boolean;
+  agentSlot?: boolean;
   cost: number;
-  description: string;
   label: string;
+  tooltipRootClassName: string;
+  tooltipContent: ReactNode;
   onBuy: () => void;
-  children?: ReactNode;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
   color?: string;
 }) {
   return (
     <Tooltip
       zIndex={980}
       placement="left"
+      rootClassName={tooltipRootClassName}
       trigger={["hover", "focus"]}
-      title={
-        <div className={s.tip}>
-          <strong>{name}</strong>
-          <div>{description}</div>
-          <div>{children}</div>
-          {disabled && <em>金币不足</em>}
-        </div>
-      }
+      title={tooltipContent}
     >
       <button
         type="button"
         className={s.offer}
+        data-agent-slot={agentSlot ? "true" : undefined}
         aria-disabled={disabled}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
         onClick={() => !disabled && onBuy()}
       >
         {icon}

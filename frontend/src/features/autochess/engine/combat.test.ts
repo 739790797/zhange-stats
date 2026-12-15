@@ -45,6 +45,8 @@ function makeCustomStats(overrides: Partial<BaseUnitStats> = {}): BaseUnitStats 
     magicPenPct: 0,
     tenacity: 0,
     healShieldPower: 0,
+    lifesteal: 0,
+    omnivamp: 0,
     range: 2.0,
     moveSpeed: 2.0,
     maxMana: 100,
@@ -94,7 +96,8 @@ describe("autochess V1 roster & trait invariants", () => {
       expect(costs.has(5)).toBe(true);
     }
 
-    // All 8 regular classes have 6 standard units; all 4 high traits have 4 standard units (all 4..5 cost)
+    // All 8 regular classes have 6 standard units; all 4 high traits have 4 standard units
+    // (all 4..5 cost, except 3-cost 旅行者 under nightowl after the 方块人/旅行者 cost swap)
     for (const cid of CLASS_TRAIT_IDS) {
       const members = STANDARD_UNIT_DEFINITIONS.filter((u) => u.factions.includes(cid));
       expect(members.length).toBe(6);
@@ -102,8 +105,18 @@ describe("autochess V1 roster & trait invariants", () => {
     for (const hid of HIGH_TRAIT_IDS) {
       const members = STANDARD_UNIT_DEFINITIONS.filter((u) => u.factions.includes(hid));
       expect(members.length).toBe(4);
-      expect(members.every((u) => u.cost >= 4)).toBe(true);
+      expect(
+        members.every((u) => u.cost >= 4 || (hid === "nightowl" && u.id === "mihoyo_archon")),
+      ).toBe(true);
     }
+    expect(getUnitDef("fangkuairen")).toMatchObject({
+      cost: 5,
+      factions: ["mihoyo", "brawler"],
+    });
+    expect(getUnitDef("mihoyo_archon")).toMatchObject({
+      cost: 3,
+      factions: ["mihoyo", "nightowl"],
+    });
 
     // Mihoyo includes 小浪, 凯宝, 方块人 and has lower base stats (~80-85%) than non-Mihoyo peers
     const mihoyoIds = new Set(
@@ -1104,5 +1117,268 @@ describe("autochess deterministic combat engine", () => {
     expect(seenVfxIds.has("vfx_unit_death")).toBe(true);
     expect(sawCritText).toBe(true);
     expect(sawBossDeathTick).toBe(true);
+  });
+
+  it("distinguishes lifesteal (basic attacks only) from omnivamp (skills too) and excludes thorns", () => {
+    const enemyAttacker = (overrides: Partial<BaseUnitStats> = {}): BoardUnitInstance[] => [
+      {
+        uid: "dummy",
+        unitId: "gongan_rookie",
+        star: 1,
+        col: 5,
+        row: 3,
+        equipmentIds: [],
+        customStats: makeCustomStats({
+          maxHp: 6000,
+          ad: 80,
+          ap: 0,
+          attackSpeed: 2.0,
+          armor: 0,
+          mr: 0,
+          range: 4.5,
+          maxMana: 9999,
+          ...overrides,
+        }),
+      },
+    ];
+
+    const runCaster = (vamp: { lifesteal?: number; omnivamp?: number }) => {
+      const sim = createCombatSimulation({
+        allyBoard: [
+          {
+            uid: "caster",
+            unitId: "rhodes_caster",
+            star: 2,
+            col: 5,
+            row: 3,
+            equipmentIds: [],
+            customRole: "warrior",
+            customStats: makeCustomStats({
+              maxHp: 3000,
+              ad: 1,
+              ap: 500,
+              attackSpeed: 0.5,
+              armor: 0,
+              mr: 0,
+              range: 4.5,
+              startMana: 20,
+              maxMana: 100,
+              manaPerAttack: 40,
+              lifesteal: vamp.lifesteal ?? 0,
+              omnivamp: vamp.omnivamp ?? 0,
+            }),
+          },
+        ],
+        enemyBoard: enemyAttacker({ ad: 160, attackSpeed: 2.5 }),
+        seed: 7071,
+      });
+      for (let t = 0; t < TPS * 3; t += 1) {
+        if (!sim.step()) break;
+      }
+      return sim.getRenderSnapshot().units.find((u) => u.uid === "ally:caster")!;
+    };
+
+    const casterNone = runCaster({});
+    const casterLifesteal = runCaster({ lifesteal: 0.8 });
+    const casterOmnivamp = runCaster({ omnivamp: 0.8 });
+
+    // Confirm arcane_blast actually fired so skill-damage difference is measurable
+    expect(casterNone.lastCastTick).toBeGreaterThanOrEqual(0);
+    expect(casterNone.damageDealt).toBeGreaterThan(500);
+    expect(casterNone.hp).toBeLessThan(casterNone.maxHp);
+
+    // Lifesteal heals ONLY basic attacks (ad: 1 -> < 5 HP diff), NOT skill casts
+    expect(casterLifesteal.hp - casterNone.hp).toBeLessThan(5);
+    // Omnivamp heals substantially on the arcane_blast skill damage
+    expect(casterOmnivamp.hp - casterLifesteal.hp).toBeGreaterThan(300);
+
+    // Lifesteal DOES heal substantially when damage comes from basic attacks
+    const runAutoBrawler = (lifesteal: number) => {
+      const sim = createCombatSimulation({
+        allyBoard: [
+          {
+            uid: "bruiser",
+            unitId: "gongan_rookie",
+            star: 1,
+            col: 5,
+            row: 3,
+            equipmentIds: [],
+            customStats: makeCustomStats({
+              maxHp: 3000,
+              ad: 200,
+              attackSpeed: 0.9,
+              armor: 0,
+              mr: 0,
+              range: 4.5,
+              maxMana: 9999,
+              lifesteal,
+            }),
+          },
+        ],
+        enemyBoard: enemyAttacker({ ad: 150, attackSpeed: 1.5 }),
+        seed: 7072,
+      });
+      for (let t = 0; t < TPS * 3; t += 1) {
+        if (!sim.step()) break;
+      }
+      return sim.getRenderSnapshot().units.find((u) => u.uid === "ally:bruiser")!;
+    };
+    const autoNone = runAutoBrawler(0);
+    const autoVamp = runAutoBrawler(0.5);
+    expect(autoVamp.hp - autoNone.hp).toBeGreaterThan(150);
+
+    // Thorns reflected magic damage must NEVER heal the reflector via omnivamp
+    const runThornsCheck = (omnivamp: number) => {
+      const sim = createCombatSimulation({
+        allyBoard: [
+          {
+            uid: "attacker",
+            unitId: "gongan_rookie",
+            star: 1,
+            col: 5,
+            row: 3,
+            equipmentIds: [],
+            customStats: makeCustomStats({
+              maxHp: 3000,
+              ad: 60,
+              attackSpeed: 1.2,
+              armor: 0,
+              mr: 0,
+              range: 5.0,
+              maxMana: 9999,
+            }),
+          },
+        ],
+        enemyBoard: [
+          {
+            uid: "reflector",
+            unitId: "uesugi_ronin",
+            star: 1,
+            col: 5,
+            row: 3,
+            equipmentIds: ["bramble_vest"],
+            customStats: makeCustomStats({
+              maxHp: 3000,
+              ad: 1,
+              attackSpeed: 0.5,
+              armor: 0,
+              mr: 0,
+              range: 0.2,
+              moveSpeed: 0,
+              maxMana: 9999,
+              omnivamp,
+            }),
+          },
+        ],
+        seed: 7073,
+      });
+      for (let t = 0; t < TPS * 4; t += 1) {
+        if (!sim.step()) break;
+      }
+      const snap = sim.getRenderSnapshot();
+      return {
+        ally: snap.units.find((u) => u.uid === "ally:attacker")!,
+        reflector: snap.units.find((u) => u.uid === "enemy:reflector")!,
+      };
+    };
+    const thornsBase = runThornsCheck(0);
+    const thornsHighVamp = runThornsCheck(0.9);
+    expect(thornsBase.reflector.hp).toBeLessThan(thornsBase.reflector.maxHp);
+    expect(thornsBase.ally.damageTaken).toBeGreaterThan(0);
+    expect(thornsHighVamp.reflector.hp).toBe(thornsBase.reflector.hp);
+  });
+
+  it("activates Brawler (2) lifesteal cleanly via unified unit.lifesteal", () => {
+    const sim = createCombatSimulation({
+      allyBoard: [
+        { uid: "b1", unitId: "uesugi_ronin", star: 1, col: 5, row: 2, equipmentIds: [] },
+        { uid: "b2", unitId: "wol_paladin", star: 1, col: 5, row: 4, equipmentIds: [] },
+      ],
+      enemyBoard: [
+        { uid: "e1", unitId: "gongan_rookie", star: 1, col: 5, row: 3, equipmentIds: [] },
+      ],
+      seed: 7074,
+    });
+    const b1 = sim.getRenderSnapshot().units.find((u) => u.uid === "ally:b1")!;
+    const e1 = sim.getRenderSnapshot().units.find((u) => u.uid === "enemy:e1")!;
+    expect(b1.lifesteal).toBeCloseTo(0.1, 4);
+    expect(b1.omnivamp).toBe(0);
+    expect(e1.lifesteal).toBe(0);
+  });
+
+  it("reworks shd_hunter into support healer that heals all living allies and grants equal barrier shield", () => {
+    const def = getUnitDef("shd_hunter")!;
+    expect(def.role).toBe("support");
+    expect(def.factions).toEqual(["agent", "medic"]);
+    expect(def.skill.kind).toBe("team_heal_barrier");
+
+    const sim = createCombatSimulation({
+      allyBoard: [
+        {
+          uid: "hunter",
+          unitId: "shd_hunter",
+          star: 1,
+          col: 1,
+          row: 3,
+          equipmentIds: [],
+          customStats: makeCustomStats({
+            maxHp: 1200,
+            ad: 40,
+            ap: 200,
+            attackSpeed: 1.0,
+            healShieldPower: 0.5,
+            startMana: 90,
+            maxMana: 100,
+            manaPerAttack: 10,
+            range: 5.0,
+          }),
+        },
+        {
+          uid: "injured_front",
+          unitId: "dandan",
+          star: 1,
+          col: 5,
+          row: 3,
+          equipmentIds: [],
+          customStats: makeCustomStats({ maxHp: 2000, ad: 1, attackSpeed: 0.2, range: 1.2 }),
+        },
+      ],
+      enemyBoard: [
+        {
+          uid: "target_dummy",
+          unitId: "gongan_rookie",
+          star: 1,
+          col: 5,
+          row: 3,
+          equipmentIds: [],
+          customStats: makeCustomStats({ maxHp: 5000, ad: 0, attackSpeed: 0.5, range: 1.0 }),
+        },
+      ],
+      seed: 7075,
+    });
+
+    const beforeSnap = sim.getRenderSnapshot();
+    const frontBefore = beforeSnap.units.find((u) => u.uid === "ally:injured_front")!;
+    const hunterBefore = beforeSnap.units.find((u) => u.uid === "ally:hunter")!;
+    frontBefore.hp = 1000;
+    hunterBefore.hp = 800;
+
+    // Step until after shd_hunter's first cast
+    for (let t = 0; t < TPS * 2; t += 1) {
+      sim.step();
+      if (sim.getRenderSnapshot().units.find((u) => u.uid === "ally:hunter")!.lastCastTick >= 0) {
+        break;
+      }
+    }
+
+    const afterSnap = sim.getRenderSnapshot();
+    const frontAfter = afterSnap.units.find((u) => u.uid === "ally:injured_front")!;
+    const hunterAfter = afterSnap.units.find((u) => u.uid === "ally:hunter")!;
+    expect(hunterAfter.lastCastTick).toBeGreaterThanOrEqual(0);
+    // Expected heal & barrier = 1.45 * 200 * (1 + 0.5) = 435
+    expect(frontAfter.hp).toBeCloseTo(1435, 1);
+    expect(frontAfter.shield).toBeCloseTo(435, 1);
+    expect(hunterAfter.hp).toBeCloseTo(1200, 1);
+    expect(hunterAfter.shield).toBeCloseTo(435, 1);
   });
 });

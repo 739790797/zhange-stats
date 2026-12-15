@@ -56,7 +56,30 @@ def test_memory_rate_limit_blocks(memory_backend) -> None:
     with pytest.raises(HTTPException) as exc:
         lim.hit("t:a", limit=2, window_sec=60)
     assert exc.value.status_code == 429
+    assert exc.value.headers == {"Retry-After": "60"}
     lim.hit("t:b", limit=2, window_sec=60)
+
+
+def test_redis_rate_limit_includes_retry_after(monkeypatch) -> None:
+    from app.core import rate_limit
+
+    monkeypatch.setattr(rate_limit, "rate_limit_enabled", lambda: True)
+    _fake_clock(monkeypatch, start=1000.0)
+
+    class FakeRedis:
+        def eval(self, *_args):
+            return 0
+
+        def zrange(self, *_args, withscores=False):
+            assert withscores
+            return [("member", 965.0)]
+
+    monkeypatch.setattr(rate_limit, "_get_redis", lambda: FakeRedis())
+    lim = RateLimiter()
+    with pytest.raises(HTTPException) as exc:
+        lim.hit("redis:key", limit=2, window_sec=60)
+    assert exc.value.status_code == 429
+    assert exc.value.headers == {"Retry-After": "25"}
 
 
 def test_rate_limit_switch_off_lets_everything_through(memory_backend, monkeypatch) -> None:
@@ -71,9 +94,12 @@ def test_window_slides(memory_backend, monkeypatch) -> None:
     clock = _fake_clock(monkeypatch)
     lim = RateLimiter()
     lim.hit("t:a", limit=1, window_sec=60)
-    with pytest.raises(HTTPException):
+    clock["now"] += 20
+    with pytest.raises(HTTPException) as exc:
         lim.hit("t:a", limit=1, window_sec=60)
-    clock["now"] += 61
+    assert exc.value.status_code == 429
+    assert exc.value.headers == {"Retry-After": "40"}
+    clock["now"] += 41
     lim.hit("t:a", limit=1, window_sec=60)
 
 

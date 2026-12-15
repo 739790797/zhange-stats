@@ -2,8 +2,14 @@ import { BridgeHeader, LaunchControl } from "../components/BridgeHeader";
 import { FleetRail } from "../components/FleetRail";
 import { CrewDetail } from "../components/CrewDetail";
 import { Glyph } from "../components/BridgeIcons";
+import { RichStatText } from "../components/RichStatText";
+import { statInfo } from "../model/statInfo";
 import { Bench, Inventory } from "../components/Inventory";
-import { previewGoods } from "../model/prepPreview";
+import {
+  computeEffectiveBoardUnitRange,
+  previewGoods,
+  previewUnitSell,
+} from "../model/prepPreview";
 import s from "../components/Bridge.module.css";
 import type { ThemeConfig } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -22,20 +28,23 @@ import {
   Typography,
   theme,
 } from "antd";
-import { CheckCircleOutlined, ReadOutlined } from "@ant-design/icons";
+import { CheckCircleOutlined, ReadOutlined, SyncOutlined } from "@ant-design/icons";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import { useAutochessSession } from "../hooks/useAutochessSession";
 import { BattleCanvas } from "@/features/autochess/components/BattleCanvas";
 import { CodexPanel } from "@/features/autochess/components/codex/CodexPanel";
 import { LeaderboardModal } from "@/features/autochess/components/LeaderboardModal";
 import { PixelAssetIcon } from "@/features/autochess/components/PixelAssetIcon";
+import { SkillDescription } from "@/features/autochess/components/SkillDescription";
 import {
   PrepBoardGrid,
   type PrepUnitEffectKind,
 } from "@/features/autochess/components/PrepBoardGrid";
 import { ShopPanel } from "@/features/autochess/components/ShopPanel";
 import { type AutochessDragPayload } from "@/features/autochess/model/dragPayload";
-import { calculateScoreBreakdown, getRoundNodeKind } from "@/features/autochess/data/economy";
+import { PostBattleRewardHubModal } from "@/features/autochess/components/PostBattleRewardHubModal";
+import { MapRouteOverlay } from "@/features/autochess/components/MapRouteOverlay";
+import { calculateScoreBreakdown } from "@/features/autochess/data/economy";
 import {
   findEquipmentRecipe,
   getEquipmentDisplayName,
@@ -43,7 +52,6 @@ import {
   isSignatureEquipment,
   parseEquipmentToken,
 } from "@/features/autochess/data/equipment";
-import { RARITY_META, getRogueItemDef } from "@/features/autochess/data/items";
 import {
   COST_COLORS,
   MAIN_FACTION_IDS,
@@ -56,9 +64,9 @@ import {
   playAutochessSfx,
   prefersReducedMotion,
   preloadAutochessAssets,
+  preloadUnitAnimAssets,
   readFriendDisplayStrategy,
   resolveEquipmentIconAsset,
-  resolveRogueItemIconAsset,
   resolveRoleIconAsset,
   resolveTraitIconAsset,
   resolveUnitSpriteAsset,
@@ -68,6 +76,7 @@ import {
   computeBoardTraitCounts,
   createEmptyTraitCounts,
 } from "@/features/autochess/engine/combat";
+import { getCurrentMapNode } from "@/features/autochess/engine/mapGenerator";
 import {
   MIHOYO_SHARD_REFUND,
   MIHOYO_UNIT_PITY_GOLD,
@@ -79,28 +88,35 @@ import {
   activateConsumableItem,
   applyMihoyoShard,
   buyShopEquipment,
-  buyShopItem,
+  buyShopNodeItem,
   buyShopUnit,
   buyXp,
-  chooseMilestoneReward,
+  chooseCampfireAction,
   chooseTargetedRecruit,
   canChooseRecruit,
   isRecruitBlocked,
   cancelBlockedRecruit,
+  clickRewardEntry,
+  closeActiveRewardEntry,
   closeAllFreeMarketPositions,
   closeFreeMarketPosition,
   combatContext,
   combineBagComponents,
   enterEndlessMode,
+  enterMapNode,
   equipItemToUnit,
   evaluateTeamCombatPower,
   getActiveItemIds,
   getEffectiveMaxPopulation,
+  isPrepManagementPhase,
+  leaveShopNode,
   markRunFinished,
   mergeMihoyoUnits,
   moveBoardUnit,
   moveBoardUnitToBench,
   openFreeMarketPosition,
+  pickCampfireOption,
+  pickRewardOption,
   placeBenchUnitOnBoard,
   pullMihoyoGacha,
   refreshShop,
@@ -108,6 +124,8 @@ import {
   sellMihoyoShard,
   sellUnit,
   setMihoyoVersionAnswer,
+  skipAllRewards,
+  skipCampfirePicker,
   toggleShopLock,
   unequipItemFromUnit,
 } from "@/features/autochess/engine/runManager";
@@ -115,10 +133,13 @@ import type {
   BattleResult,
   BoardUnitInstance,
   FriendDisplayStrategy,
+  MapNodeKind,
+  RoundNodeKind,
   RunState,
   StockId,
   StockLeverage,
   StockPositionSide,
+  TraitId,
 } from "@/features/autochess/engine/types";
 import {
   type AutochessWorkspaceTab,
@@ -129,6 +150,18 @@ import {
 import styles from "@/features/autochess/pages/AutochessPage.module.css";
 
 const { Text } = Typography;
+
+function mapNodeToBattleCanvasKind(kind: MapNodeKind, act: number): RoundNodeKind {
+  if (kind === "battle_warmup") return "pve_warmup";
+  if (kind === "battle_elite") return "pve_elite";
+  if (kind === "boss") {
+    if (act <= 1) return "pve_mini_boss";
+    if (act === 2) return "pve_mid_boss";
+    if (act === 3) return "pve_final_boss";
+    return "endless_boss";
+  }
+  return act >= 4 ? "endless_pvp" : "pvp";
+}
 
 const bridgeTheme: ThemeConfig = {
   algorithm: theme.darkAlgorithm,
@@ -185,6 +218,7 @@ function GameSession({ owner }: { owner: number }) {
     practice,
     startFresh,
     matching,
+    matchWaitSec,
     lockError,
     retryOpponent,
     startBattle,
@@ -195,15 +229,19 @@ function GameSession({ owner }: { owner: number }) {
     settlementConflict,
     discardSettlement,
     saveError,
+    saveQueued,
     retrySave,
   } = useAutochessSession(owner);
   const [selectedUnitUid, setSelectedUnitUid] = useState<string | null>(null);
   const [selectedBagIndex, setSelectedBagIndex] = useState<number | null>(null);
   const [selectedShardIndex, setSelectedShardIndex] = useState<number | null>(null);
   const [dragPayload, setDragPayload] = useState<AutochessDragPayload | null>(null);
+  const [hoveredTraitIds, setHoveredTraitIds] = useState<readonly TraitId[]>([]);
 
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [mapPreviewOpen, setMapPreviewOpen] = useState(false);
+  const [systemPanel, setSystemPanel] = useState<"market" | "gacha" | null>(null);
 
   const [friendDisplayStrategy, setFriendDisplayStrategy] = useState<FriendDisplayStrategy>(() =>
     readFriendDisplayStrategy(),
@@ -354,8 +392,17 @@ function GameSession({ owner }: { owner: number }) {
     setSelectedBagIndex(null);
     setSelectedShardIndex(null);
     setDragPayload(null);
+    setMapPreviewOpen(false);
+    setSystemPanel(null);
     void startFresh();
   };
+
+  useEffect(() => {
+    if (run?.phase === "battle" || run?.phase === "map_choice") {
+      setMapPreviewOpen(false);
+      setSystemPanel(null);
+    }
+  }, [run?.phase]);
 
   const traitCounts = useMemo(
     () =>
@@ -366,12 +413,32 @@ function GameSession({ owner }: { owner: number }) {
   const mihoyoTier = getActiveTraitTier("mihoyo", traitCounts.mihoyo);
   const mihoyoIntelActive = mihoyoTier >= 2;
   const freeMarketTier = getActiveTraitTier("free_market", traitCounts.free_market);
+  const canPullMihoyo = mihoyoTier >= 2;
+  const canTradeMarket = freeMarketTier >= 2 || (run?.freeMarket.positions.length ?? 0) > 0;
   const hasBoardMihoyo = useMemo(
     () => Boolean(run?.board.some((u) => isMihoyoUnit(u.unitId))),
     [run],
   );
 
   const effectiveScoutedOpponent = mihoyoIntelActive ? (run?.roundLock?.opponent ?? null) : null;
+
+  const preloadBoard = run?.board;
+  const preloadBench = run?.bench;
+  const preloadOpponentBoard = run?.roundLock?.opponent.board;
+  useEffect(() => {
+    if (!preloadBoard && !preloadBench && !preloadOpponentBoard) return;
+    const targets = [
+      ...(preloadBoard ?? []).map((u) => u.unitId),
+      ...(preloadBench ?? []).map((u) => u.unitId),
+      ...(preloadOpponentBoard ?? []).map((u) => ({
+        unitId: u.unitId,
+        role: u.customRole,
+        spriteKey: u.spriteKey,
+        strategy: friendDisplayStrategy,
+      })),
+    ];
+    void preloadUnitAnimAssets(targets);
+  }, [preloadBoard, preloadBench, preloadOpponentBoard, friendDisplayStrategy]);
 
   const teamPowerEval = useMemo(() => {
     if (!run) return null;
@@ -412,7 +479,7 @@ function GameSession({ owner }: { owner: number }) {
   };
 
   const handleCellClick = (col: number, row: number, occupant: BoardUnitInstance | undefined) => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
 
     // 1. If a Mihoyo constellation shard is selected and cell has a unit -> apply shard
     if (selectedShardIndex !== null && occupant) {
@@ -476,7 +543,7 @@ function GameSession({ owner }: { owner: number }) {
     occupant: BoardUnitInstance | undefined,
     payload: AutochessDragPayload,
   ) => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
 
     if (payload.kind === "shard") {
       if (!occupant) return;
@@ -547,7 +614,7 @@ function GameSession({ owner }: { owner: number }) {
   };
 
   const handleBenchUnitClick = (uid: string) => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
     if (selectedShardIndex !== null) {
       const res = applyMihoyoShard(run, selectedShardIndex, uid);
       setSelectedShardIndex(null);
@@ -574,11 +641,31 @@ function GameSession({ owner }: { owner: number }) {
     setSelectedUnitUid((prev) => (prev === uid ? null : uid));
   };
 
+  const handleSellUnit = (uid: string) => {
+    if (!run || !isPrepManagementPhase(run.phase)) return;
+    const previewInfo = previewUnitSell(run, uid);
+    const res = sellUnit(run, uid);
+    if (!res.error) {
+      if (selectedUnitUid === uid) setSelectedUnitUid(null);
+      setDragPayload(null);
+    }
+    const gearSuffix =
+      previewInfo && previewInfo.equipmentIds.length > 0
+        ? `，已自动卸下 ${previewInfo.equipmentIds.length} 件装备退回背包`
+        : "";
+    applyRunResult(
+      res,
+      previewInfo
+        ? `出售 ${previewInfo.displayName} ${"★".repeat(previewInfo.star)} +${previewInfo.sellGold} 金${gearSuffix}`
+        : undefined,
+    );
+  };
+
   const handleDropOnBenchSlot = (
     targetBenchUnit: { uid: string; unitId: string } | undefined,
     payload: AutochessDragPayload,
   ) => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
 
     if (payload.kind === "shard") {
       if (!targetBenchUnit) return;
@@ -642,7 +729,7 @@ function GameSession({ owner }: { owner: number }) {
   };
 
   const handleBagItemClick = (idx: number) => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
     setSelectedShardIndex(null);
 
     // If a unit is already selected, equip directly onto that unit
@@ -690,7 +777,7 @@ function GameSession({ owner }: { owner: number }) {
   };
 
   const handleDropBagOnBag = (sourceIdx: number, targetIdx: number) => {
-    if (!run || run.phase !== "prep" || sourceIdx === targetIdx) return;
+    if (!run || !isPrepManagementPhase(run.phase) || sourceIdx === targetIdx) return;
     const res = combineBagComponents(run, sourceIdx, targetIdx);
     setSelectedBagIndex(null);
     if (!res.error && res.combinedName) {
@@ -702,7 +789,7 @@ function GameSession({ owner }: { owner: number }) {
   };
 
   const handleQuickMergeSelectedMihoyo = (targetUid: string) => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
     const target = run.board.find((u) => u.uid === targetUid);
     if (!target || !isMihoyoUnit(target.unitId)) return;
     const duplicate =
@@ -731,7 +818,7 @@ function GameSession({ owner }: { owner: number }) {
   };
 
   const handlePullMihoyo = (banner: "unit" | "weapon", count: 1 | 10) => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
     const res = pullMihoyoGacha(run, banner, count);
     if (res.error) {
       antdMessage.warning(res.error);
@@ -757,7 +844,7 @@ function GameSession({ owner }: { owner: number }) {
     leverage: StockLeverage,
     margin: number,
   ) => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
     const res = openFreeMarketPosition(run, stockId, side, leverage, margin);
     applyRunResult(
       res,
@@ -768,7 +855,7 @@ function GameSession({ owner }: { owner: number }) {
   };
 
   const handleCloseStock = (positionUid: string) => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
     const res = closeFreeMarketPosition(run, positionUid);
     applyRunResult(
       res,
@@ -779,7 +866,7 @@ function GameSession({ owner }: { owner: number }) {
   };
 
   const handleCloseAllStocks = () => {
-    if (!run || run.phase !== "prep") return;
+    if (!run || !isPrepManagementPhase(run.phase)) return;
     const res = closeAllFreeMarketPositions(run);
     applyRunResult(
       res,
@@ -794,6 +881,7 @@ function GameSession({ owner }: { owner: number }) {
     setSelectedBagIndex(null);
     setSelectedShardIndex(null);
     setDragPayload(null);
+    setHoveredTraitIds([]);
     await startBattle();
   };
 
@@ -840,7 +928,7 @@ function GameSession({ owner }: { owner: number }) {
           ? `胜利！+${summary.totalGoldGained} 金（利息 ${summary.interestGold}、连胜 ${summary.streakGold}${extraStr}）`
           : result.winner === "draw"
             ? `平局（90 秒判平，不扣血、连胜/连败不变）+${summary.totalGoldGained} 金${extraStr}`
-            : `战败 ${summary.hpDelta} 血，+${summary.totalGoldGained} 金${extraStr}${summary.retryingR20 ? "（R20 存活，下回合可重战最终 Boss）" : ""}`;
+            : `战败 ${summary.hpDelta} 血，+${summary.totalGoldGained} 金${extraStr}${summary.retryingR20 ? "（Boss 战败存活，留在当前节点可调整阵容重战）" : ""}`;
       if (result.winner === "ally") antdMessage.success(banner);
       else if (result.winner === "draw") antdMessage.info(banner);
       else antdMessage.warning(banner);
@@ -865,6 +953,7 @@ function GameSession({ owner }: { owner: number }) {
         cleared: run.cleared,
         roundReached: run.round,
         hpRemaining: run.hp,
+        act: run.act,
       })
     : null;
   const selectedBoardUnit = run ? run.board.find((u) => u.uid === selectedUnitUid) : undefined;
@@ -877,7 +966,9 @@ function GameSession({ owner }: { owner: number }) {
           (u) => u.unitId === selectedBoardUnit.unitId && u.uid !== selectedBoardUnit.uid,
         )),
   );
-  const roundKind = run ? getRoundNodeKind(run.round) : "pve_warmup";
+  const currentNode = run ? getCurrentMapNode(run.currentMap) : undefined;
+  const nodeKind: MapNodeKind = currentNode?.kind ?? "battle_pvp";
+  const roundKind = mapNodeToBattleCanvasKind(nodeKind, run?.act ?? 1);
   const ceremonyToneClass =
     ceremonyBanner?.tone === "gold"
       ? styles.ceremonyToneGold
@@ -926,6 +1017,27 @@ function GameSession({ owner }: { owner: number }) {
   );
   const selected = selectedBoardUnit ?? run?.bench.find((u) => u.uid === selectedUnitUid);
   const answerUid = teamPowerEval?.versionAnswerUid ?? null;
+  const canHoverPrepTraits = Boolean(
+    run && activeTab === "play" && isPrepManagementPhase(run.phase) && !run.pendingRecruit,
+  );
+  useEffect(() => {
+    if (!canHoverPrepTraits) {
+      setHoveredTraitIds([]);
+    }
+  }, [canHoverPrepTraits]);
+  const ownedUnitIds = useMemo(
+    () => (run ? new Set([...run.board, ...run.bench].map((u) => u.unitId)) : new Set<string>()),
+    [run],
+  );
+  const selectedEffectiveRange = useMemo(() => {
+    if (!run || !selectedBoardUnit) return undefined;
+    return computeEffectiveBoardUnitRange({
+      unit: selectedBoardUnit,
+      board: run.board,
+      activeItemIds: getActiveItemIds(run),
+      extraBuffs: run.nextBattleBuffs,
+    }).effectiveRange;
+  }, [run, selectedBoardUnit]);
   const gear = {
     preview,
     drag: dragPayload,
@@ -942,6 +1054,7 @@ function GameSession({ owner }: { owner: number }) {
         strategy={friendDisplayStrategy}
         finishing={finishing}
         onTab={handleTabChange}
+        onOpenMap={run ? () => setMapPreviewOpen(true) : undefined}
         onRules={() => setRulesOpen(true)}
         onRanking={() => setLeaderboardOpen(true)}
         onStrategy={handleChangeFriendDisplayStrategy}
@@ -977,12 +1090,20 @@ function GameSession({ owner }: { owner: number }) {
           </div>
         ) : (
           <>
-            <FleetRail counts={traitCounts} run={run}>
-              {selected && run.phase === "prep" ? (
+            <FleetRail
+              counts={traitCounts}
+              run={run}
+              strategy={friendDisplayStrategy}
+              ownedUnitIds={ownedUnitIds}
+              hoveredTraitIds={hoveredTraitIds}
+              onHoverTraits={setHoveredTraitIds}
+            >
+              {selected && isPrepManagementPhase(run.phase) ? (
                 <CrewDetail
                   key={selected.uid}
                   unit={selected}
                   deployed={!!selectedBoardUnit}
+                  effectiveRange={selectedEffectiveRange}
                   strategy={friendDisplayStrategy}
                   canDesignate={!!selectedBoardUnit && mihoyoTier >= 4}
                   answer={mihoyoTier >= 4 && answerUid === selected.uid}
@@ -990,7 +1111,7 @@ function GameSession({ owner }: { owner: number }) {
                   onClose={clearSelection}
                   onSell={() => {
                     clearSelection();
-                    applyRunResult(sellUnit(run, selected.uid));
+                    handleSellUnit(selected.uid);
                   }}
                   onBench={() => {
                     clearSelection();
@@ -1012,7 +1133,7 @@ function GameSession({ owner }: { owner: number }) {
                 simulation={activeBattle.simulation}
                 opponentName={activeBattle.opponent.opponentName}
                 opponentSource={activeBattle.opponent.source}
-                roundNum={run.round}
+                roundNum={run.battlesFought}
                 roundKind={roundKind}
                 friendDisplayStrategy={friendDisplayStrategy}
                 onFinish={handleBattleFinished}
@@ -1020,7 +1141,33 @@ function GameSession({ owner }: { owner: number }) {
             ) : (
               <>
                 <div className={s.stage}>
-                  {ceremonyBanner && run.phase === "prep" && (
+                  {(saveError || saveQueued) &&
+                    !loadError &&
+                    isPrepManagementPhase(run.phase) &&
+                    (saveError ? (
+                      <Tooltip title={saveError}>
+                        <Button
+                          className={s.retrySave}
+                          onClick={retrySave}
+                          disabled={matching}
+                          danger
+                        >
+                          存档未同步 · 重试
+                        </Button>
+                      </Tooltip>
+                    ) : (
+                      <Tooltip title="已在本机实时备份，正在排队等待服务端窗口自动同步">
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className={`${s.retrySave} ${s.retrySaveQueued}`}
+                        >
+                          <SyncOutlined spin />
+                          <span>正在排队同步存档…</span>
+                        </div>
+                      </Tooltip>
+                    ))}
+                  {ceremonyBanner && isPrepManagementPhase(run.phase) && (
                     <div role="status" className={`${styles.ceremonyBanner} ${ceremonyToneClass}`}>
                       <Glyph
                         id={
@@ -1037,11 +1184,15 @@ function GameSession({ owner }: { owner: number }) {
                     </div>
                   )}
                   <PrepBoardGrid
+                    phase={run.phase}
+                    gold={run.gold}
                     board={run.board}
                     selectedUnitUid={selectedUnitUid}
                     selectedBagIndex={bagIndex}
                     selectedShardIndex={shardIndex}
                     dragPayload={dragPayload}
+                    activeItemIds={getActiveItemIds(run)}
+                    extraBuffs={run.nextBattleBuffs}
                     targets={preview.targets}
                     populationFull={run.board.length >= maxPop}
                     friendDisplayStrategy={friendDisplayStrategy}
@@ -1049,21 +1200,89 @@ function GameSession({ owner }: { owner: number }) {
                     mihoyoVersionAnswerUid={answerUid}
                     mihoyoIntelActive={mihoyoIntelActive}
                     scoutedOpponent={effectiveScoutedOpponent}
+                    shopNodeOffers={run.shopNodeOffers}
+                    campfireState={run.campfireState}
+                    hoveredTraitIds={hoveredTraitIds}
+                    onHoverTraits={setHoveredTraitIds}
+                    canRecruitUnit={(unitId) => canChooseRecruit(run, unitId)}
                     onDragStartPayload={setDragPayload}
                     onDragEndPayload={() => setDragPayload(null)}
                     onCellClick={handleCellClick}
                     onDropOnCell={handleDropOnCell}
+                    onBuyShopNodeItem={(slot) => applyRunResult(buyShopNodeItem(run, slot))}
+                    onChooseCampfireAction={(action) => {
+                      const res = chooseCampfireAction(run, action);
+                      applyRunResult(
+                        res,
+                        action === "rest" ? "营火休息恢复生命值，结算 +2 XP" : undefined,
+                      );
+                    }}
+                    onPickCampfireOption={(optionId) => {
+                      const isRecruit = run.campfireState?.mode === "recruit_pick";
+                      const res = pickCampfireOption(run, optionId);
+                      if (!res.error && isRecruit) detectAndCelebrateStarUp(run, res.state);
+                      applyRunResult(
+                        res,
+                        isRecruit
+                          ? "已招募棋子并离开营火（+2 XP）"
+                          : "已获取探索道具并离开营火（+2 XP）",
+                      );
+                    }}
+                    onSkipCampfirePicker={() =>
+                      applyRunResult(skipCampfirePicker(run), "已离开营火，结算 +2 XP")
+                    }
+                    arenaFooter={
+                      isPrepManagementPhase(run.phase) &&
+                      !run.pendingRecruit &&
+                      (canPullMihoyo || canTradeMarket) ? (
+                        <div
+                          className={styles.arenaSystemsDock}
+                          role="region"
+                          aria-label="专属系统入口"
+                        >
+                          {canPullMihoyo && (
+                            <Button
+                              size="small"
+                              aria-pressed={systemPanel === "gacha"}
+                              icon={<Glyph id="banners" color="#e5a1ff" />}
+                              onClick={() => setSystemPanel("gacha")}
+                            >
+                              双卡池
+                            </Button>
+                          )}
+                          {canTradeMarket && (
+                            <Button
+                              size="small"
+                              aria-pressed={systemPanel === "market"}
+                              icon={
+                                <Glyph
+                                  id={freeMarketTier < 2 ? "frozen" : "market"}
+                                  color={statInfo.maxHp[1]}
+                                />
+                              }
+                              onClick={() => setSystemPanel("market")}
+                            >
+                              {freeMarketTier < 2 ? "持仓冻结" : "自由市场"}
+                            </Button>
+                          )}
+                        </div>
+                      ) : undefined
+                    }
                   />
                 </div>
                 <Bench
                   {...gear}
                   run={run}
+                  hoveredTraitIds={hoveredTraitIds}
+                  onHoverTraits={setHoveredTraitIds}
                   onPick={handleBenchUnitClick}
                   onPlace={handleDropOnBenchSlot}
                 />
                 <ShopPanel
                   visible={activeTab === "play"}
                   counts={traitCounts}
+                  ownedUnitIds={ownedUnitIds}
+                  onHoverTraits={setHoveredTraitIds}
                   bag={
                     <Inventory
                       {...gear}
@@ -1095,29 +1314,50 @@ function GameSession({ owner }: { owner: number }) {
                     <LaunchControl
                       run={run}
                       matching={matching}
+                      matchWaitSec={matchWaitSec}
                       lockError={lockError}
                       onRetry={retryOpponent}
                       onStart={handleStartBattle}
+                      onLeaveShopNode={() => {
+                        clearSelection();
+                        applyRunResult(leaveShopNode(run), "已离开神秘商店（+2 XP）");
+                      }}
                     />
                   }
                   run={run}
-                  disabled={run.phase !== "prep"}
+                  disabled={!isPrepManagementPhase(run.phase)}
+                  dragPayload={dragPayload}
                   mihoyoTier={mihoyoTier}
                   hasBoardMihoyo={hasBoardMihoyo}
                   freeMarketTier={freeMarketTier}
                   friendDisplayStrategy={friendDisplayStrategy}
                   gachaGoldHighlight={gachaGoldHighlight}
                   liquidationAlertText={liquidationAlertText}
+                  onDragEndPayload={() => setDragPayload(null)}
+                  onSellUnit={handleSellUnit}
                   onRefresh={() => applyRunResult(refreshShop(run))}
-                  onToggleLock={() => setRun(toggleShopLock(run))}
+                  onToggleLock={() => setRun(toggleShopLock(run, "units"))}
+                  onToggleEquipmentLock={() => setRun(toggleShopLock(run, "equipment"))}
+                  systemPanel={systemPanel}
+                  onSystemPanelChange={setSystemPanel}
                   onBuyXp={() => applyRunResult(buyXp(run))}
                   onBuyUnit={(slot) => {
                     const res = buyShopUnit(run, slot);
                     if (!res.error) detectAndCelebrateStarUp(run, res.state);
                     applyRunResult(res);
                   }}
-                  onBuyEquipment={(slot) => applyRunResult(buyShopEquipment(run, slot))}
-                  onBuyItem={(slot) => applyRunResult(buyShopItem(run, slot))}
+                  onBuyEquipment={(slot) => {
+                    const res = buyShopEquipment(run, slot);
+                    if (!res.error && res.purchasedUnitId) {
+                      detectAndCelebrateStarUp(run, res.state);
+                    }
+                    applyRunResult(
+                      res,
+                      res.purchasedUnitId
+                        ? `已招募特工隐藏棋子：${getUnitDef(res.purchasedUnitId)?.name ?? res.purchasedUnitId}`
+                        : undefined,
+                    );
+                  }}
                   onPullMihoyo={handlePullMihoyo}
                   onOpenStock={handleOpenStock}
                   onCloseStock={handleCloseStock}
@@ -1128,19 +1368,16 @@ function GameSession({ owner }: { owner: number }) {
           </>
         )}
       </div>
-      {saveError && !loadError && run?.phase === "prep" && activeTab === "play" && (
-        <Tooltip title={saveError}>
-          <Button className={s.retrySave} onClick={retrySave} disabled={matching} danger>
-            存档未同步 · 重试
-          </Button>
-        </Tooltip>
-      )}
       {run && !loadError && scoreBreakdown && (
         <>
           {/* Targeted Faction Recruit 3-choice Modal */}
           <Modal
             className={s.consoleModal}
-            open={activeTab === "play" && run.phase === "prep" && Boolean(run.pendingRecruit)}
+            open={
+              activeTab === "play" &&
+              isPrepManagementPhase(run.phase) &&
+              Boolean(run.pendingRecruit)
+            }
             closable={false}
             footer={
               isRecruitBlocked(run) ? (
@@ -1222,7 +1459,7 @@ function GameSession({ owner }: { owner: number }) {
                         ))}
                       </Space>
                       <Text type="secondary" style={{ fontSize: 12 }}>
-                        {def.skill.name}：{def.skill.summary}
+                        {def.skill.name}：<SkillDescription skill={def.skill} activeStar={1} />
                       </Text>
                     </Space>
                   </button>
@@ -1231,75 +1468,41 @@ function GameSession({ owner }: { owner: number }) {
             </div>
           </Modal>
 
-          {/* Milestone 3-choice Reward Modal (R10 / R15 / R20 / Endless Boss) */}
-          <Modal
-            className={s.consoleModal}
-            open={activeTab === "play" && run.phase === "reward" && Boolean(run.pendingReward)}
-            closable={false}
-            footer={null}
-            width={850}
-            title={
-              <Space>
-                <Glyph id="reward" color="#ffc65c" />
-                <span>
-                  R{run.pendingReward?.round} 里程碑胜利 · 肉鸽道具三选一（
-                  {run.pendingReward?.rarityLabel}）
-                </span>
-              </Space>
-            }
-          >
-            <div className={styles.rewardGrid}>
-              {run.pendingReward?.optionItemIds.map((itemId) => {
-                const def = getRogueItemDef(itemId);
-                if (!def) return null;
-                const itemIcon = resolveRogueItemIconAsset(itemId);
-                return (
-                  <button
-                    type="button"
-                    className={s.rewardCard}
-                    key={itemId}
-                    aria-label={`领取 ${def.name}`}
-                    onClick={() =>
-                      applyRunResult(chooseMilestoneReward(run, itemId), `获得道具：${def.name}`)
-                    }
-                    style={{ borderTop: `3px solid ${RARITY_META[def.rarity].color}` }}
-                  >
-                    <Space direction="vertical" size={6} style={{ width: "100%" }}>
-                      <div className={styles.recruitCardHeader}>
-                        <PixelAssetIcon
-                          url={itemIcon.url}
-                          secondaryUrl={itemIcon.secondaryUrl}
-                          alt={def.name}
-                          size={64}
-                          accentColor={RARITY_META[def.rarity].color}
-                        />
-                        <Space direction="vertical" size={2}>
-                          <Space size={4} wrap>
-                            <Tag color={RARITY_META[def.rarity].color}>
-                              {RARITY_META[def.rarity].label}
-                            </Tag>
-                            <Tag>
-                              {def.trigger === "passive"
-                                ? "常驻被动"
-                                : def.trigger === "consumable"
-                                  ? "主动消耗"
-                                  : "获取即效"}
-                            </Tag>
-                          </Space>
-                          <strong>{def.name}</strong>
-                        </Space>
-                      </div>
-                      <Text type="secondary" style={{ fontSize: 12 }}>
-                        {def.description}
-                      </Text>
-                    </Space>
-                  </button>
-                );
-              })}
-            </div>
-          </Modal>
+          {/* StS2-style Post-Battle Reward Hub Modal */}
+          <PostBattleRewardHubModal
+            open={activeTab === "play" && run.phase === "reward" && Boolean(run.rewardHub)}
+            run={run}
+            rewardHub={run.rewardHub}
+            friendDisplayStrategy={friendDisplayStrategy}
+            onClickEntry={(entryId) => applyRunResult(clickRewardEntry(run, entryId))}
+            onCloseEntry={() => setRun(closeActiveRewardEntry(run))}
+            onPickOption={(optionId, entryId) => {
+              const targetEntry = entryId
+                ? run.rewardHub?.entries.find((e) => e.id === entryId)
+                : run.rewardHub?.entries.find((e) => e.id === run.rewardHub?.activeEntryId);
+              const isRecruit = targetEntry?.kind === "recruit_unit_choice";
+              const res = pickRewardOption(run, optionId, entryId);
+              if (!res.error && isRecruit) detectAndCelebrateStarUp(run, res.state);
+              applyRunResult(res);
+            }}
+            onSkipAll={() => applyRunResult(skipAllRewards(run))}
+          />
 
-          {/* R20 Clear Choice Modal: Finish vs Enter Endless */}
+          {/* 3-Act × 10-Step Branching Map Route Choice & Preview Overlay */}
+          <MapRouteOverlay
+            open={activeTab === "play" && (run.phase === "map_choice" || mapPreviewOpen)}
+            map={run.currentMap}
+            mode={run.phase === "map_choice" ? "choice" : "preview"}
+            act={run.act}
+            isEndless={run.isEndless}
+            onSelectNode={(nodeId) => {
+              clearSelection();
+              applyRunResult(enterMapNode(run, nodeId));
+            }}
+            onClose={() => setMapPreviewOpen(false)}
+          />
+
+          {/* Act 3 Boss Clear Choice Modal: Finish vs Enter Endless */}
           <Modal
             className={s.consoleModal}
             open={activeTab === "play" && run.phase === "endless_choice"}
@@ -1307,25 +1510,27 @@ function GameSession({ owner }: { owner: number }) {
             footer={null}
             title={
               <Space>
-                <CheckCircleOutlined style={{ color: "#22c55e" }} /> 恭喜通关主线 R20！
+                <CheckCircleOutlined style={{ color: "#22c55e" }} /> 恭喜通关主线 Act 3！
               </Space>
             }
           >
             <Space direction="vertical" size={14} style={{ width: "100%" }}>
               <Text>
-                你已击败最终大 Boss，当前预计综合积分 <strong>{scoreBreakdown.total}</strong>
-                （通关奖励 {scoreBreakdown.clearedBonus} + 回合分 {scoreBreakdown.roundScore} +
+                你已击败终极大 Boss（Act {run.act} · 累计 {run.totalSteps} 步），当前预计综合积分{" "}
+                <strong>{scoreBreakdown.total}</strong>
+                （通关奖励 {scoreBreakdown.clearedBonus} + 步数分 {scoreBreakdown.roundScore} +
                 余血分 {scoreBreakdown.hpScore}）。
               </Text>
               <Text type="secondary">
                 {run.runId ? "可现在落袋为安结算上榜" : "可现在结束离线试玩"}
-                ，或保留已通关状态进入无尽模式（R21+，每 5 回合插入无尽 Boss）继续冲击更高回合分。
+                ，或保留已通关状态进入无尽模式（Act 4+，每章 10 步分支地图含无尽精英与无尽
+                Boss）继续冲击更高步数分。
               </Text>
               <Space>
                 <Button type="primary" loading={finishing} onClick={handleFinishNow}>
                   {run.runId ? "结束游戏并结算上榜" : "结束离线试玩"}
                 </Button>
-                <Button onClick={() => setRun(enterEndlessMode(run))}>进入无尽模式 (R21+)</Button>
+                <Button onClick={() => setRun(enterEndlessMode(run))}>进入无尽模式 (Act 4+)</Button>
               </Space>
             </Space>
           </Modal>
@@ -1349,8 +1554,9 @@ function GameSession({ owner }: { owner: number }) {
                 {!run.runId ? "离线积分" : serverScore === null ? "预计积分" : "综合积分"}：
                 <strong className={s.finalScore}>{serverScore ?? scoreBreakdown.total}</strong> 分
                 <div style={{ fontSize: 12, opacity: 0.75, marginTop: 4 }}>
-                  通关奖励 {scoreBreakdown.clearedBonus} + 存活回合分 {scoreBreakdown.roundScore} (R
-                  {run.round}) + 剩余血量分 {scoreBreakdown.hpScore} ({run.hp} HP)
+                  <RichStatText
+                    text={`通关奖励 ${scoreBreakdown.clearedBonus} + 推进步数分 ${scoreBreakdown.roundScore} (Act ${run.act} 步 ${run.stepInMap} · 累计 ${run.round} 步) + 剩余生命值分 ${scoreBreakdown.hpScore} (${run.hp} 生命值)`}
+                  />
                 </div>
               </div>
               <div className={s.lineup}>
@@ -1395,7 +1601,11 @@ function GameSession({ owner }: { owner: number }) {
                   </Button>
                 )}
                 {!settlementConflict && (
-                  <Button type="primary" disabled={serverScore === null} onClick={startFreshRun}>
+                  <Button
+                    type="primary"
+                    disabled={Boolean(run.runId) && serverScore === null}
+                    onClick={startFreshRun}
+                  >
                     再来一局
                   </Button>
                 )}
@@ -1431,7 +1641,9 @@ function GameSession({ owner }: { owner: number }) {
             <Text type="secondary">
               左侧 5×5 为我方备战盘（Col 5 最靠前，坦克/战士推荐放前排，刺客推荐部署中排 Col 3
               防止开局被前排集火秒杀），中间 2×5 为中立缓冲区，开战后在 12×5 连续平面自由移动。超 60
-              秒进入狂暴（伤害/攻速翻倍，治疗护盾 -75%），90 秒判平。
+              秒进入狂暴（
+              <RichStatText text="造成伤害与攻击速度翻倍，治疗与护盾强度 -75%" />
+              ），90 秒判平。
             </Text>
           </div>
           <div>
@@ -1443,10 +1655,10 @@ function GameSession({ owner }: { owner: number }) {
               (2/4/6)、米卫兵 (2/4/6/8，7 棋子需 1 转职/之魂解锁 8 羁绊)。
               <br />• <strong>8 常规职业 (2/4/6)</strong>
               ：铁卫、狂战、强袭、狙击、神射、秘术、影刃、支援。
-              <br />• <strong>4 高阶特殊职业 (1/2/3，限 4~5 费)</strong>
-              ：群主威压、通宵战神、欧皇赌狗、机械飞升。
-              <br />• 肉鸽商店与里程碑提供「+1
-              阵营之魂」常驻遗物与「定向招募令」三选一，助你平滑成型。
+              <br />• <strong>4 高阶特殊职业 (1/2/3，以 4~5 费为主)</strong>
+              ：群主威压、通宵战神（含 3 费旅行者）、欧皇赌狗、机械飞升。
+              <br />• 战后战利品、神秘商店与营火探索提供常规强化道具与「定向招募令」，Boss
+              战利品额外独占掉落「+1 阵营之魂」与阵营转职礼盒，助你平滑成型。
             </Text>
             <div className={styles.rulesTraitRow}>
               {MAIN_FACTION_IDS.map((fid) => {
@@ -1482,28 +1694,42 @@ function GameSession({ owner }: { owner: number }) {
               名「版本答案」叠「孝」；【米卫兵(6)】解锁 1 格 50% 溅射普攻；【米卫兵(8)】抽卡 100%
               必出货！每枚命座分解固定返还 {MIHOYO_SHARD_REFUND} 金。
               <br />• 相同米卫兵棋子或相同专武可直接拖拽合并 +1 命（专武仅限绑定棋子穿戴），+1~+6
-              依次提供 +10% 生命、+20% 攻击、+30% 攻速、+40% 攻击、+50% 韧性、+60% 获胜经济收益。
+              依次提供{" "}
+              <RichStatText text="+10% 最大生命值、+20% 攻击力、+30% 攻击速度、+40% 攻击力、+50% 韧性" />
+              、获胜时 +60% 经济收益。
             </Text>
           </div>
           <div>
             <strong>4. 自由市场属性股票与做空机制</strong>
             <br />
             <Text type="secondary">
-              • 激活【自由市场(2)】后商店开放 6
-              支属性股票（生命/双抗/攻击/法强/攻速/双穿），资金进入独立持仓账户（不吃现金利息），按实时市值给全体友军提供属性加成。战斗胜利按结算伤害上涨，战败按承受扣血下跌，受单次涨跌幅与股票价格上下限约束。
+              • 激活【自由市场(2)】后商店开放 6 支属性股票（
+              <RichStatText text="最大生命值 / 护甲与魔法抗性 / 攻击力 / 法术强度 / 攻击速度 / 护甲穿透与法术穿透" />
+              ），资金进入独立持仓账户（不吃现金利息），按实时市值给全体友军提供属性加成。战斗胜利按结算伤害上涨，战败按承受扣血下跌，受单次涨跌幅与股票价格上下限约束。
               <br />• 【自由市场(4)】解锁 2x / 3x 杠杆，同步放大全队属性与盈亏，净值跌破 10%
               保证金将强制平仓归零；【自由市场(6)】解锁做空（可叠加杠杆），借股卖出下跌获利，同时全体友军承担对应属性下降。
               <br />• 羁绊降至 &lt;2 时停盘冻结（停止涨跌与属性生效，但随时可按冻结价平仓变现）。
             </Text>
           </div>
           <div>
-            <strong>5. 四阶段 20 回合与无尽</strong>
+            <strong>5. 3 大地图路线、6 栏装备与无尽模式</strong>
             <br />
             <Text type="secondary">
-              R1 热身、R5 精英（奖金币）、R10/R15/R20 Boss（金币 + 道具三选一；场上 ≥2 米卫兵时 R10
-              会加权开放米卫兵转职/之魂）。异步 PVP 节点按 EHP×EDPS 战力评估在同回合 ±12%/±25%
-              自适应战力带内锁定对手。R20
-              战败若存活下回合继续挑战；通关后可选择结算或进无尽模式冲分。
+              • <strong>3 章分支路线</strong>：主线共 Act 1~3（每章 10 步，常规路线含 8~9 场战斗与{" "}
+              <strong>2~3 处精英试炼</strong>、1~2 处神秘商店与 0~2
+              处营火），后半程开放金色虚线「提前直冲 Boss
+              近路」；红色虚线为慢速推进的追兵防线（永不锁死）。
+              <br />• <strong>战后 StS2 战利品 & 6 栏装备</strong>：移除底部道具商店并改为 6
+              栏位装备商店（棋子栏与装备栏支持独立锁定；激活【特工(2)】后装备商店仅第 1
+              格固定刷新特工专属装备或突击/治疗无人机，其余 5
+              格仅刷新普通散件）；每次战斗结束触发堆栈式战利品清单（含道具三选一，胜场稀有度更高；8
+              羁绊之魂 + 3 转职礼盒共 11 件羁绊道具仅在 Boss 战利品出现）。
+              <br />• <strong>商店 & 营火节点</strong>：商店节点在右侧 5×5 左两排摆满 10 件道具（4
+              普通 / 3 稀有 / 2 史诗 / 1 传说，离店 +2 XP
+              且仅结算每回合养成成长，不计战斗金币）；营火节点支持休息回复生命值、探索普通道具三选一或招募棋子三选一。
+              <br />• <strong>Boss 战败保护</strong>：各章 Boss
+              战败若未阵亡将留在当前节点保留对手重战；击败 Act 3 终极鸽王后可结算上榜或进入无尽 Act
+              4+。
             </Text>
           </div>
           <Button

@@ -38,9 +38,32 @@ describe("方块人 · 折影突袭", () => {
     expect(merged.board[0].equipmentIds).toEqual(["sig_fangkuairen+4"]);
     expect(getSignatureWeaponForUnit("fangkuairen")).toMatchObject({
       name: "专武·夜隙",
+      cost: 9,
+      stats: { ad: 55, attackSpeedPct: 0.25, critChance: 0.25, critDamage: 0.4 },
+      effect: { kind: "bonus_true_hit", damage: 30 },
+    });
+    expect(getSignatureWeaponForUnit("mihoyo_archon")).toMatchObject({
+      name: "专武·版本答案大剑",
       cost: 7,
       stats: { ad: 38, armor: 25, critDamage: 0.35 },
       effect: { kind: "heal_on_attack", flatHeal: 32 },
+    });
+    expect(getUnitDef("mihoyo_archon")).toMatchObject({
+      cost: 3,
+      factions: ["mihoyo", "nightowl"],
+      skill: { kind: "shadow_strike", name: "无想版本一刀", ratio: 2.45 },
+      stats: {
+        maxHp: 820,
+        ad: 68,
+        ap: 36,
+        attackSpeed: 0.8,
+        critChance: 0.15,
+        armor: 39,
+        mr: 35,
+        range: 1.4,
+        moveSpeed: 2.55,
+        startMana: 55,
+      },
     });
     const snap = createCombatSimulation({
       allyBoard: merged.board,
@@ -50,8 +73,8 @@ describe("方块人 · 折影突袭", () => {
     expect(snap.allyTraitCounts).toMatchObject({ mihoyo: 2, brawler: 2, shadow: 0 });
     expect(snap.units.find((u) => u.uid === "ally:hero")).toMatchObject({
       role: "assassin",
-      cost: 3,
-      moveSpeed: 2.55,
+      cost: 5,
+      moveSpeed: 2.75,
       skill: { kind: "blink_strike", name: "折影突袭" },
       constellation: 2,
     });
@@ -194,13 +217,13 @@ describe("方块人 · 折影突袭", () => {
     expect(floatingTexts.some((t) => t.text.startsWith("瞬杀"))).toBe(true);
   });
 
-  it("applies 245% AD to just one target with 25 extra crit points, armor and shields", () => {
+  it("applies 325% AD to just one target with 25 extra crit points, armor and shields", () => {
     const target = dummy("rear", 3, 3);
     target.customStats = { ...target.customStats!, armor: 100 };
     const input = {
       allyBoard: [hero],
       enemyBoard: [target, dummy("nearby", 3, 4)],
-      allyExtraBuffs: [{ startMana: 20, critChance: 0.6 }],
+      allyExtraBuffs: [{ startMana: 20, critChance: 0.43 }],
       seed: 8,
     };
     const sim = createCombatSimulation(input);
@@ -210,7 +233,7 @@ describe("方块人 · 折影突袭", () => {
     rear.shieldTimer = 5;
     sim.step();
     expect(rear.shield).toBe(0);
-    expect(rear.maxHp - rear.hp).toBeCloseTo((68 * 2.45 * 2) / 2 - 50);
+    expect(rear.maxHp - rear.hp).toBeCloseTo((107 * 3.25 * 2) / 2 - 50);
     expect(units.find((u) => u.uid === "enemy:nearby")!.damageTaken).toBe(0);
     expect(units.find((u) => u.uid === "ally:hero")!.critChance).toBeCloseTo(0.75);
     expect(simulateBattleToEnd(input)).toEqual(simulateBattleToEnd(input));

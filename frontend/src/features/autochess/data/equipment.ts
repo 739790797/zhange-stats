@@ -29,11 +29,11 @@ export function formatEquipmentToken(baseId: string, constellation = 0): string 
 
 /**
  * Cumulative combat stat modifier for a Mihoyo unit OR signature weapon constellation (+1..+6):
- * +1: +10% maxHp
- * +2: +20% AD
- * +3: +30% AS
- * +4: +40% AD (cumulative +60% AD)
- * +5: +50% tenacity
+ * +1: +10% 最大生命值
+ * +2: +20% 攻击力
+ * +3: +30% 攻击速度
+ * +4: +40% 攻击力 (cumulative +60% 攻击力)
+ * +5: +50% 韧性
  * +6: +60% victory economy income (handled in runManager round settlement)
  */
 export function getConstellationStatModifier(constellation: number): StatModifier {
@@ -96,7 +96,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     name: "负极斗篷",
     kind: "component",
     cost: 3,
-    description: "+20 魔抗",
+    description: "+20 魔法抗性",
     stats: { mr: 20 },
   },
   {
@@ -132,7 +132,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["sword", "rod"],
-    description: "+22 AD，+22 AP，普攻回复 28 生命",
+    description: "+22 攻击力，+22 法术强度，普攻回复 28 点生命值",
     stats: { ad: 22, ap: 22, healShieldPower: 0.1 },
     effect: { kind: "heal_on_attack", flatHeal: 28 },
   },
@@ -142,7 +142,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["sword", "bow"],
-    description: "+25 AD，+20% 攻速，+18% 护甲穿透",
+    description: "+25 攻击力，+20% 攻击速度，+18% 护甲穿透",
     stats: { ad: 25, attackSpeedPct: 0.2, armorPenPct: 0.18 },
   },
   {
@@ -151,7 +151,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["sword", "vest"],
-    description: "+22 AD，+30 护甲，开战获 20% 生命护盾",
+    description: "+22 攻击力，+30 护甲，开战获得 20% 最大生命值的护盾值",
     stats: { ad: 22, armor: 30 },
     effect: { kind: "start_shield", shieldPctMaxHp: 0.2, durationSec: 8 },
   },
@@ -161,7 +161,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["sword", "cloak"],
-    description: "+25 AD，+25 魔抗，普攻回复 36 生命",
+    description: "+25 攻击力，+25 魔法抗性，普攻回复 36 点生命值",
     stats: { ad: 25, mr: 25 },
     effect: { kind: "heal_on_attack", flatHeal: 36 },
   },
@@ -171,7 +171,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["sword", "belt"],
-    description: "+25 AD，+260 生命，+15% 韧性",
+    description: "+25 攻击力，+260 最大生命值，+15% 韧性",
     stats: { ad: 25, maxHp: 260, tenacity: 0.15 },
   },
   {
@@ -189,7 +189,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["rod", "bow"],
-    description: "+20 AP，+30% 攻速，施法额外 +12 AP",
+    description: "+20 法术强度，+30% 攻击速度，施法额外 +12 法术强度",
     stats: { ap: 20, attackSpeedPct: 0.3 },
     effect: { kind: "spell_amp_on_cast", apGain: 12 },
   },
@@ -199,7 +199,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["rod", "vest"],
-    description: "+22 AP，+30 护甲，+18% 护盾与治疗强度，开战护盾",
+    description: "+22 法术强度，+30 护甲，+18% 治疗与护盾强度，开战获得护盾值",
     stats: { ap: 22, armor: 30, healShieldPower: 0.18 },
     effect: { kind: "start_shield", shieldPctMaxHp: 0.24, durationSec: 10 },
   },
@@ -209,7 +209,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["rod", "cloak"],
-    description: "+25 AP，+30 魔抗，+25% 法术穿透",
+    description: "+25 法术强度，+30 魔法抗性，+25% 法术穿透",
     stats: { ap: 25, mr: 30, magicPenPct: 0.25 },
   },
   {
@@ -218,7 +218,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["rod", "belt"],
-    description: "+25 AP，+240 生命，攻击附带灼烧（每秒 24 魔伤，4 秒）",
+    description: "+25 法术强度，+240 最大生命值，攻击附带灼烧（每秒 24 点魔法伤害，4 秒）",
     stats: { ap: 25, maxHp: 240 },
     effect: { kind: "burn_on_hit", dps: 24, durationSec: 4 },
   },
@@ -228,7 +228,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["bow", "bow"],
-    description: "+45% 攻击速度，+1 攻击距离，+15% 暴击率",
+    description: "+45% 攻击速度，+1 攻击范围，+15% 暴击率",
     stats: { attackSpeedPct: 0.45, range: 1, critChance: 0.15 },
   },
   {
@@ -237,7 +237,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["bow", "vest"],
-    description: "+20% 攻速，+30 护甲，+15 AD，+15% 韧性",
+    description: "+20% 攻击速度，+30 护甲，+15 攻击力，+15% 韧性",
     stats: { attackSpeedPct: 0.2, armor: 30, ad: 15, tenacity: 0.15 },
   },
   {
@@ -246,7 +246,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["bow", "cloak"],
-    description: "+25% 攻速，+25 魔抗，普攻附带 26 点真实伤害",
+    description: "+25% 攻击速度，+25 魔法抗性，普攻附带 26 点真实伤害",
     stats: { attackSpeedPct: 0.25, mr: 25 },
     effect: { kind: "bonus_true_hit", damage: 26 },
   },
@@ -256,7 +256,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["bow", "belt"],
-    description: "+25% 攻速，+240 生命，+20 AP",
+    description: "+25% 攻击速度，+240 最大生命值，+20 法术强度",
     stats: { attackSpeedPct: 0.25, maxHp: 240, ap: 20 },
   },
   {
@@ -265,7 +265,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["vest", "vest"],
-    description: "+60 护甲，+120 生命，受击反弹 32 魔法伤害",
+    description: "+60 护甲，+120 最大生命值，受击反弹 32 点魔法伤害",
     stats: { armor: 60, maxHp: 120 },
     effect: { kind: "thorns", damage: 32 },
   },
@@ -275,7 +275,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["vest", "cloak"],
-    description: "+38 护甲，+38 魔抗，+20% 韧性",
+    description: "+38 护甲，+38 魔法抗性，+20% 韧性",
     stats: { armor: 38, mr: 38, tenacity: 0.2 },
   },
   {
@@ -284,7 +284,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["vest", "belt"],
-    description: "+32 护甲，+280 生命，攻击附带灼烧（每秒 22 魔伤，4 秒）",
+    description: "+32 护甲，+280 最大生命值，攻击附带灼烧（每秒 22 点魔法伤害，4 秒）",
     stats: { armor: 32, maxHp: 280 },
     effect: { kind: "burn_on_hit", dps: 22, durationSec: 4 },
   },
@@ -294,7 +294,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["cloak", "cloak"],
-    description: "+65 魔抗，+25% 韧性，-8% 受到伤害",
+    description: "+65 魔法抗性，+25% 韧性，-8% 受到伤害",
     stats: { mr: 65, tenacity: 0.25, damageTakenPct: -0.08 },
   },
   {
@@ -303,7 +303,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["cloak", "belt"],
-    description: "+30 魔抗，+260 生命，+30% 护盾与治疗强度",
+    description: "+30 魔法抗性，+260 最大生命值，+30% 治疗与护盾强度",
     stats: { mr: 30, maxHp: 260, healShieldPower: 0.3 },
   },
   {
@@ -312,7 +312,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "completed",
     cost: 6,
     recipe: ["belt", "belt"],
-    description: "+520 最大生命值，+8% 最大生命加成",
+    description: "+520 最大生命值，+8% 最大生命值加成",
     stats: { maxHp: 520, maxHpPct: 0.08 },
   },
 
@@ -324,7 +324,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     cost: 9,
     recipe: ["spatula", "vest"],
     grantsFaction: "gongan",
-    description: "携带者获得【公安兄弟】阵营羁绊，+25 护甲，+120 生命",
+    description: "携带者获得【公安兄弟】阵营羁绊，+25 护甲，+120 最大生命值",
     stats: { armor: 25, maxHp: 120 },
   },
   {
@@ -334,7 +334,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     cost: 9,
     recipe: ["spatula", "sword"],
     grantsFaction: "uesugi",
-    description: "携带者获得【上杉家族】阵营羁绊，+22 攻击力，+10% 攻速",
+    description: "携带者获得【上杉家族】阵营羁绊，+22 攻击力，+10% 攻击速度",
     stats: { ad: 22, attackSpeedPct: 0.1 },
   },
   {
@@ -344,7 +344,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     cost: 9,
     recipe: ["spatula", "rod"],
     grantsFaction: "rhodes",
-    description: "携带者获得【罗德岛】阵营羁绊，+28 法术强度，+10 初始法力",
+    description: "携带者获得【罗德岛】阵营羁绊，+28 法术强度，+10 初始法力值",
     stats: { ap: 28, startMana: 10 },
   },
   {
@@ -364,7 +364,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     cost: 9,
     recipe: ["spatula", "cloak"],
     grantsFaction: "wol",
-    description: "携带者获得【光之战士】阵营羁绊，+25 法术强度，+30 魔抗",
+    description: "携带者获得【光之战士】阵营羁绊，+25 法术强度，+30 魔法抗性",
     stats: { ap: 25, mr: 30 },
   },
   {
@@ -374,7 +374,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     cost: 9,
     recipe: ["spatula", "belt"],
     grantsFaction: "tarkov",
-    description: "携带者获得【塔科夫】阵营羁绊，+240 生命值，+15% 护甲穿透",
+    description: "携带者获得【塔科夫】阵营羁绊，+240 最大生命值，+15% 护甲穿透",
     stats: { maxHp: 240, armorPenPct: 0.15 },
   },
   {
@@ -383,7 +383,8 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "emblem",
     cost: 9,
     grantsFaction: "free_market",
-    description: "携带者获得【自由市场】阵营羁绊，+200 生命，+25% 攻击速度，+20 双抗",
+    description:
+      "携带者获得【自由市场】阵营羁绊，+200 最大生命值，+25% 攻击速度，+20 护甲与魔法抗性",
     stats: { maxHp: 200, attackSpeedPct: 0.25, armor: 20, mr: 20 },
   },
   {
@@ -413,7 +414,7 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "special",
     cost: 8,
     shopRequiresTrait: "agent",
-    description: "【特工专属】+42 AD，+30% 攻速，+20% 护甲穿透，普攻附带 24 点真实伤害",
+    description: "【特工专属】+42 攻击力，+30% 攻击速度，+20% 护甲穿透，普攻附带 24 点真实伤害",
     stats: { ad: 42, attackSpeedPct: 0.3, armorPenPct: 0.2 },
     effect: { kind: "bonus_true_hit", damage: 24 },
   },
@@ -423,7 +424,8 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "special",
     cost: 8,
     shopRequiresTrait: "agent",
-    description: "【特工专属】+360 生命，+32 AD，+32 AP，+30 护甲/魔抗，开战获 25% 生命护盾",
+    description:
+      "【特工专属】+360 最大生命值，+32 攻击力，+32 法术强度，+30 护甲与魔法抗性，开战获得 25% 最大生命值的护盾值",
     stats: { maxHp: 360, ad: 32, ap: 32, armor: 30, mr: 30 },
     effect: { kind: "start_shield", shieldPctMaxHp: 0.25, durationSec: 12 },
   },
@@ -433,7 +435,8 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "special",
     cost: 8,
     shopRequiresTrait: "agent",
-    description: "【特工专属】+55 AP，+25% 攻速，+25% 法穿，每次施法额外 +18 AP",
+    description:
+      "【特工专属】+55 法术强度，+25% 攻击速度，+25% 法术穿透，每次施法额外 +18 法术强度",
     stats: { ap: 55, attackSpeedPct: 0.25, magicPenPct: 0.25 },
     effect: { kind: "spell_amp_on_cast", apGain: 18 },
   },
@@ -444,7 +447,8 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     cost: 9,
     shopRequiresTrait: "agent",
     grantsFaction: "agent",
-    description: "【特工专属】携带者获得【特工】羁绊，+25 AD，+25 AP，+25% 攻速，+180 生命",
+    description:
+      "【特工专属】携带者获得【特工】羁绊，+25 攻击力，+25 法术强度，+25% 攻击速度，+180 最大生命值",
     stats: { ad: 25, ap: 25, attackSpeedPct: 0.25, maxHp: 180 },
   },
 
@@ -455,7 +459,8 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "signature",
     cost: 6,
     exclusiveUnitId: "mihoyo_traveler",
-    description: "【社管专武】+28 AD、+180 生命、+15% 攻速；同名专武拖拽合并提升 +1~+6 命座",
+    description:
+      "【社管专武】+28 攻击力、+180 最大生命值、+15% 攻击速度；同名专武拖拽合并提升 +1~+6 命座",
     stats: { ad: 28, maxHp: 180, attackSpeedPct: 0.15 },
   },
   {
@@ -464,7 +469,8 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "signature",
     cost: 6,
     exclusiveUnitId: "mihoyo_geo_guard",
-    description: "【岩盾护法专武】+320 生命、+30 双抗、+22 AD，开战获 22% 护盾；可合并至 +6 命",
+    description:
+      "【岩盾护法专武】+320 最大生命值、+30 护甲与魔法抗性、+22 攻击力，开战获得 22% 最大生命值的护盾值；可合并至 +6 命",
     stats: { maxHp: 320, armor: 30, mr: 30, ad: 22 },
     effect: { kind: "start_shield", shieldPctMaxHp: 0.22, durationSec: 10 },
   },
@@ -474,18 +480,20 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "signature",
     cost: 6,
     exclusiveUnitId: "mihoyo_quick_archer",
-    description: "【速射弓手专武】+32 AD、+25% 攻速、+0.8 射程、+15% 暴击；可合并至 +6 命",
+    description:
+      "【速射弓手专武】+32 攻击力、+25% 攻击速度、+0.8 攻击范围、+15% 暴击率；可合并至 +6 命",
     stats: { ad: 32, attackSpeedPct: 0.25, range: 0.8, critChance: 0.15 },
   },
   {
     id: "sig_fangkuairen",
     name: "专武·夜隙",
     kind: "signature",
-    cost: 7,
+    cost: 9,
     exclusiveUnitId: "fangkuairen",
-    description: "【方块人专武】+38 AD、+25 护甲、+35% 暴伤，普攻回血 32；可合并至 +6 命",
-    stats: { ad: 38, armor: 25, critDamage: 0.35 },
-    effect: { kind: "heal_on_attack", flatHeal: 32 },
+    description:
+      "【方块人专武】+55 攻击力、+25% 攻击速度、+25% 暴击率、+40% 暴击伤害，普攻附带 30 点真实伤害；可合并至 +6 命",
+    stats: { ad: 55, attackSpeedPct: 0.25, critChance: 0.25, critDamage: 0.4 },
+    effect: { kind: "bonus_true_hit", damage: 30 },
   },
   {
     id: "sig_xiaolang",
@@ -493,7 +501,8 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "signature",
     cost: 7,
     exclusiveUnitId: "xiaolang",
-    description: "【小浪专武】+36 AD、+30% 攻速、+20% 暴击、+20% 破甲；可合并至 +6 命",
+    description:
+      "【小浪专武】+36 攻击力、+30% 攻击速度、+20% 暴击率、+20% 护甲穿透；可合并至 +6 命",
     stats: { ad: 36, attackSpeedPct: 0.3, critChance: 0.2, armorPenPct: 0.2 },
   },
   {
@@ -502,19 +511,19 @@ export const EQUIPMENT_DEFINITIONS: readonly EquipmentDefinition[] = [
     kind: "signature",
     cost: 8,
     exclusiveUnitId: "kaibao",
-    description: "【凯宝专武】+48 AD、+15% AD、+220 生命、+15% 韧性；可合并至 +6 命",
+    description: "【凯宝专武】+48 攻击力、+15% 攻击力、+220 最大生命值、+15% 韧性；可合并至 +6 命",
     stats: { ad: 48, adPct: 0.15, maxHp: 220, tenacity: 0.15 },
   },
   {
     id: "sig_archon",
     name: "专武·版本答案大剑",
     kind: "signature",
-    cost: 9,
+    cost: 7,
     exclusiveUnitId: "mihoyo_archon",
     description:
-      "【旅行者专武】+55 AD、+25% 攻速、+25% 暴击、+40% 暴伤，普攻附带 30 真伤；可合并至 +6 命",
-    stats: { ad: 55, attackSpeedPct: 0.25, critChance: 0.25, critDamage: 0.4 },
-    effect: { kind: "bonus_true_hit", damage: 30 },
+      "【旅行者专武】+38 攻击力、+25 护甲、+35% 暴击伤害，普攻回复 32 点生命值；可合并至 +6 命",
+    stats: { ad: 38, armor: 25, critDamage: 0.35 },
+    effect: { kind: "heal_on_attack", flatHeal: 32 },
   },
 ] as const;
 
@@ -567,4 +576,45 @@ export function findEquipmentRecipe(idA: string, idB: string): EquipmentDefiniti
   const a = parseEquipmentToken(idA).baseId;
   const b = parseEquipmentToken(idB).baseId;
   return RECIPE_LOOKUP[`${a}+${b}`];
+}
+
+export interface EquipmentRecipeEntry {
+  left: EquipmentDefinition;
+  partner: EquipmentDefinition;
+  result: EquipmentDefinition;
+}
+
+/**
+ * Returns crafting recipes relevant to an equipment token:
+ * - Components (and spatula): all 7 combinations with COMPONENT_IDS.
+ * - Craftable completed / emblem / crown items: their [left] + [partner] = [result] recipe.
+ * - Special / non-craftable emblems / signatures: empty array.
+ */
+export function getEquipmentRecipesForItem(token: string): EquipmentRecipeEntry[] {
+  const { baseId } = parseEquipmentToken(token);
+  const def = EQUIPMENT_MAP[baseId];
+  if (!def) return [];
+
+  if (def.kind === "component") {
+    const entries: EquipmentRecipeEntry[] = [];
+    for (const candidateId of COMPONENT_IDS) {
+      const result = findEquipmentRecipe(baseId, candidateId);
+      const partner = EQUIPMENT_MAP[candidateId];
+      if (result && partner) {
+        entries.push({ left: def, partner, result });
+      }
+    }
+    return entries;
+  }
+
+  if (def.recipe) {
+    const [aId, bId] = def.recipe;
+    const left = EQUIPMENT_MAP[aId];
+    const partner = EQUIPMENT_MAP[bId];
+    if (left && partner) {
+      return [{ left, partner, result: def }];
+    }
+  }
+
+  return [];
 }

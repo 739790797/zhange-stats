@@ -50,6 +50,7 @@ class AutochessSnapshot(Base):
 
     __tablename__ = "autochess_snapshots"
     __table_args__ = (
+        Index("ix_autochess_snapshots_pool_round_power", "pool_version", "round_num", "power_rating"),
         Index("ix_autochess_snapshots_round_power", "round_num", "power_rating"),
         Index("ix_autochess_snapshots_user_id", "user_id"),
         Index("ix_autochess_snapshots_run_id", "run_id"),
@@ -61,6 +62,7 @@ class AutochessSnapshot(Base):
     # 异步 PVP 镜像池生命周期与单局存档解耦（账号注销随 user_id 级联清理）。
     run_id: Mapped[str] = mapped_column(String(64), nullable=False)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    pool_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     round_num: Mapped[int] = mapped_column(Integer, nullable=False)
     power_rating: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     board_json: Mapped[list[dict[str, Any]]] = mapped_column(PortableJSON, nullable=False)

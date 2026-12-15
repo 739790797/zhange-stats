@@ -1,4 +1,15 @@
-import type { ItemRarity, RogueItemDefinition } from "@/features/autochess/engine/types";
+import { getEquipmentDef } from "@/features/autochess/data/equipment";
+import { MAIN_FACTION_IDS } from "@/features/autochess/data/traits";
+import { DeterministicRng } from "@/features/autochess/engine/rng";
+import type {
+  BattleResult,
+  ItemRarity,
+  MainFactionId,
+  MapNodeKind,
+  RogueItemDefinition,
+  ShopNodeOffer,
+  TraitId,
+} from "@/features/autochess/engine/types";
 
 export const RARITY_META: Readonly<Record<ItemRarity, { label: string; color: string }>> = {
   common: { label: "普通", color: "#94a3b8" },
@@ -51,7 +62,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     rarity: "rare",
     trigger: "passive",
     cost: 6,
-    description: "1 费养成棋子（🌱）每回合/击杀永久成长收益翻倍，全体友军 +80 生命",
+    description: "1 费养成棋子（🌱）每回合/击杀永久成长收益翻倍，全体友军 +80 最大生命值",
     runEffect: { growthCatalystBonus: 1 },
     teamStats: { maxHp: 80 },
   },
@@ -61,7 +72,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     rarity: "rare",
     trigger: "passive",
     cost: 6,
-    description: "玩家血量上限 +20 并立刻恢复 20 血；战败扣血固定减免 2 点",
+    description: "玩家最大生命值上限 +20 并立刻恢复 20 点生命值；战败扣血固定减免 2 点",
     runEffect: { maxHpDelta: 20, healHp: 20, lossDamageReduction: 2 },
   },
   {
@@ -97,7 +108,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     rarity: "epic",
     trigger: "passive",
     cost: 8,
-    description: "全体友军 +22 护甲、+22 魔抗、+15% 韧性",
+    description: "全体友军 +22 护甲、+22 魔法抗性、+15% 韧性",
     teamStats: { armor: 22, mr: 22, tenacity: 0.15 },
   },
   {
@@ -116,7 +127,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     rarity: "legendary",
     trigger: "passive",
     cost: 12,
-    description: "每回合额外 +3 金币、利息上限 +3，全体友军 +18 AD / +18 AP",
+    description: "每回合额外 +3 金币、利息上限 +3，全体友军 +18 攻击力、+18 法术强度",
     runEffect: { roundBonusGold: 3, interestCapDelta: 3 },
     teamStats: { ad: 18, ap: 18 },
   },
@@ -322,7 +333,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     rarity: "rare",
     trigger: "consumable",
     cost: 5,
-    description: "【主动使用】仅下一场战斗全体友军 +25% 攻速、+20% 伤害",
+    description: "【主动使用】仅下一场战斗全体友军 +25% 攻击速度、+20% 造成伤害",
     consumableEffect: {
       kind: "next_battle_buff",
       stats: { attackSpeedPct: 0.25, damageDealtPct: 0.2 },
@@ -354,4 +365,342 @@ export function getMilestoneRarityPool(round: number): {
   if (round >= 20) return { label: "史诗 / 传说", allowed: ["epic", "legendary"] };
   if (round >= 15) return { label: "稀有 / 史诗 / 传说", allowed: ["rare", "epic", "legendary"] };
   return { label: "普通 / 稀有 / 史诗", allowed: ["common", "rare", "epic"] };
+}
+
+/**
+ * Strictly the 11 trait-granting relics (8 faction souls + 3 emblem crates) reserved for Boss victories.
+ * The 3 targeted recruit consumables (`recruit_order_*`) remain in the normal pool.
+ */
+export const BOSS_ONLY_TRAIT_ITEM_IDS: ReadonlySet<string> = new Set([
+  "soul_gongan",
+  "soul_uesugi",
+  "soul_agent",
+  "soul_rhodes",
+  "soul_wol",
+  "soul_tarkov",
+  "soul_free_market",
+  "soul_mihoyo",
+  "gongan_secret_warrant",
+  "mihoyo_emblem_pack",
+  "free_market_ipo_crate",
+]);
+
+/** Hard per-run ownership caps preventing infinite snowball relics (e.g. multiple +1 pop passes). */
+export const UNIQUE_RELIC_CAPS: Readonly<Record<string, number>> = {
+  extra_seat_pass: 1,
+};
+
+/** Shop Node uses Scheme A: 4 Common / 3 Rare / 2 Epic / 1 Legendary across 10 tiles. */
+export const SHOP_NODE_RARITY_QUOTA: readonly { rarity: ItemRarity; count: number }[] = [
+  { rarity: "common", count: 4 },
+  { rarity: "rare", count: 3 },
+  { rarity: "epic", count: 2 },
+  { rarity: "legendary", count: 1 },
+] as const;
+
+export function isBossOnlyTraitItem(itemId: string): boolean {
+  return BOSS_ONLY_TRAIT_ITEM_IDS.has(itemId);
+}
+
+export function countOwnedItemCopies(ownedItemIds: readonly string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const id of ownedItemIds) {
+    counts[id] = (counts[id] ?? 0) + 1;
+  }
+  return counts;
+}
+
+export function isItemUnderRunCap(
+  itemId: string,
+  ownedCounts: Readonly<Record<string, number>>,
+): boolean {
+  const cap = UNIQUE_RELIC_CAPS[itemId];
+  if (cap === undefined) return true;
+  return (ownedCounts[itemId] ?? 0) < cap;
+}
+
+export function getRogueItemAffinityFaction(item: RogueItemDefinition): MainFactionId | null {
+  if (
+    item.grantsTraitPoint &&
+    (MAIN_FACTION_IDS as readonly string[]).includes(item.grantsTraitPoint)
+  ) {
+    return item.grantsTraitPoint as MainFactionId;
+  }
+  if (
+    item.consumableEffect?.kind === "targeted_recruit" &&
+    item.consumableEffect.faction !== "any"
+  ) {
+    return item.consumableEffect.faction;
+  }
+  if (item.runEffect?.grantEquipmentId) {
+    const eqFaction = getEquipmentDef(item.runEffect.grantEquipmentId)?.grantsFaction;
+    if (eqFaction && (MAIN_FACTION_IDS as readonly string[]).includes(eqFaction)) {
+      return eqFaction as MainFactionId;
+    }
+  }
+  return null;
+}
+
+export function getRogueItemBoardAffinityMultiplier(
+  item: RogueItemDefinition,
+  boardTraitCounts: Partial<Readonly<Record<TraitId, number>>>,
+  directBoost = 2.5,
+): number {
+  const affinityFaction = getRogueItemAffinityFaction(item);
+  if (affinityFaction && (boardTraitCounts[affinityFaction] ?? 0) >= 2) {
+    return directBoost;
+  }
+  if (
+    item.consumableEffect?.kind === "targeted_recruit" &&
+    item.consumableEffect.faction === "any" &&
+    MAIN_FACTION_IDS.some((f) => (boardTraitCounts[f] ?? 0) >= 3)
+  ) {
+    return 1.5;
+  }
+  return 1;
+}
+
+export function getAvailableRogueItemPool(params: {
+  includeBossOnly: boolean;
+  ownedItemIds?: readonly string[];
+  allowedRarities?: readonly ItemRarity[];
+  ignoreNonPassCaps?: boolean;
+}): RogueItemDefinition[] {
+  const ownedCounts = countOwnedItemCopies(params.ownedItemIds ?? []);
+  return ROGUE_ITEM_DEFINITIONS.filter((it) => {
+    if (!params.includeBossOnly && BOSS_ONLY_TRAIT_ITEM_IDS.has(it.id)) return false;
+    if (params.allowedRarities && !params.allowedRarities.includes(it.rarity)) return false;
+    if (isItemUnderRunCap(it.id, ownedCounts)) return true;
+    return Boolean(params.ignoreNonPassCaps && it.id !== "extra_seat_pass");
+  });
+}
+
+function weightedSampleDistinctItems(
+  pool: readonly RogueItemDefinition[],
+  count: number,
+  getWeight: (item: RogueItemDefinition) => number,
+  rng: DeterministicRng,
+  prepickedIds?: ReadonlySet<string>,
+): RogueItemDefinition[] {
+  const remaining = pool.filter((it) => !prepickedIds?.has(it.id));
+  const picked: RogueItemDefinition[] = [];
+  while (picked.length < count && remaining.length > 0) {
+    const weights = remaining.map((it) => Math.max(0, getWeight(it)));
+    const total = weights.reduce((acc, w) => acc + w, 0);
+    const idx = total > 0 ? rng.weightedIndex(weights) : rng.int(0, remaining.length - 1);
+    picked.push(remaining[idx]);
+    remaining.splice(idx, 1);
+  }
+  return picked;
+}
+
+export function rollPostBattleRogueItemOptions(params: {
+  act: number;
+  nodeKind: MapNodeKind;
+  winner: BattleResult["winner"];
+  ownedItemIds: readonly string[];
+  boardTraitCounts: Partial<Readonly<Record<TraitId, number>>>;
+  rng: DeterministicRng;
+}): { rarityLabel: string; optionItemIds: string[] } {
+  const { act, nodeKind, winner, ownedItemIds, boardTraitCounts, rng } = params;
+  const isBossWin = nodeKind === "boss" && winner === "ally";
+  const isWin = winner === "ally";
+
+  if (isBossWin) {
+    const bossEligible = getAvailableRogueItemPool({
+      includeBossOnly: true,
+      ownedItemIds,
+      allowedRarities: ["epic", "legendary"],
+    }).filter((it) => BOSS_ONLY_TRAIT_ITEM_IDS.has(it.id));
+
+    const guaranteedBossItems = weightedSampleDistinctItems(
+      bossEligible,
+      2,
+      (it) => getRogueItemBoardAffinityMultiplier(it, boardTraitCounts, 3.2),
+      rng,
+    );
+    const chosenIds = new Set(guaranteedBossItems.map((it) => it.id));
+
+    const remainderPool = getAvailableRogueItemPool({
+      includeBossOnly: true,
+      ownedItemIds,
+      allowedRarities: ["rare", "epic", "legendary"],
+    });
+    const extraNeeded = Math.max(0, 3 - guaranteedBossItems.length);
+    const rest = weightedSampleDistinctItems(
+      remainderPool,
+      extraNeeded,
+      (it) => {
+        const rarityW = it.rarity === "legendary" ? 45 : it.rarity === "epic" ? 45 : 10;
+        const bossBoost = BOSS_ONLY_TRAIT_ITEM_IDS.has(it.id) ? 1.8 : 1;
+        return rarityW * bossBoost * getRogueItemBoardAffinityMultiplier(it, boardTraitCounts, 2.8);
+      },
+      rng,
+      chosenIds,
+    );
+
+    const combined = rng.shuffle([...guaranteedBossItems, ...rest]).slice(0, 3);
+    return {
+      rarityLabel: "首领战利品 · 含羁绊遗物",
+      optionItemIds: combined.map((it) => it.id),
+    };
+  }
+
+  let weightsByRarity: Record<ItemRarity, number>;
+  let rarityLabel: string;
+
+  if (isWin) {
+    if (nodeKind === "battle_elite") {
+      if (act <= 1) {
+        weightsByRarity = { common: 18, rare: 50, epic: 28, legendary: 4 };
+        rarityLabel = "精英胜方 · 稀有 / 史诗";
+      } else if (act === 2) {
+        weightsByRarity = { common: 8, rare: 40, epic: 42, legendary: 10 };
+        rarityLabel = "精英胜方 · 高阶战利品";
+      } else {
+        weightsByRarity = { common: 4, rare: 28, epic: 46, legendary: 22 };
+        rarityLabel = "高阶精英 · 史诗 / 传说";
+      }
+    } else if (act <= 1) {
+      weightsByRarity = { common: 45, rare: 45, epic: 10, legendary: 0 };
+      rarityLabel = "胜方奖励 · 普通 / 稀有";
+    } else if (act === 2) {
+      weightsByRarity = { common: 22, rare: 48, epic: 26, legendary: 4 };
+      rarityLabel = "胜方奖励 · 稀有 / 史诗";
+    } else {
+      weightsByRarity = { common: 12, rare: 36, epic: 38, legendary: 14 };
+      rarityLabel = "终章胜方 · 高阶三选一";
+    }
+  } else {
+    if (act <= 1) {
+      weightsByRarity = { common: 85, rare: 15, epic: 0, legendary: 0 };
+      rarityLabel = "失利补给 · 基础常规道具";
+    } else if (act === 2) {
+      weightsByRarity = { common: 70, rare: 30, epic: 0, legendary: 0 };
+      rarityLabel = "失利补给 · 普通 / 稀有";
+    } else {
+      weightsByRarity = { common: 58, rare: 38, epic: 4, legendary: 0 };
+      rarityLabel = "失利补给 · 常规道具";
+    }
+  }
+
+  const allowedRarities = (Object.keys(weightsByRarity) as ItemRarity[]).filter(
+    (r) => weightsByRarity[r] > 0,
+  );
+  let pool = getAvailableRogueItemPool({
+    includeBossOnly: false,
+    ownedItemIds,
+    allowedRarities,
+  });
+  if (pool.length < 3) {
+    pool = getAvailableRogueItemPool({
+      includeBossOnly: false,
+      ownedItemIds,
+      ignoreNonPassCaps: true,
+    });
+  }
+
+  const picked = weightedSampleDistinctItems(
+    pool,
+    3,
+    (it) =>
+      Math.max(1, weightsByRarity[it.rarity]) *
+      getRogueItemBoardAffinityMultiplier(it, boardTraitCounts, 2.2),
+    rng,
+  );
+
+  return {
+    rarityLabel,
+    optionItemIds: picked.map((it) => it.id),
+  };
+}
+
+/** Normal non-boss 3-choice pool used by Campfire Explore action. */
+export function rollExploreRogueItemOptions(params: {
+  act: number;
+  ownedItemIds: readonly string[];
+  boardTraitCounts: Partial<Readonly<Record<TraitId, number>>>;
+  rng: DeterministicRng;
+}): string[] {
+  return rollPostBattleRogueItemOptions({
+    act: params.act,
+    nodeKind: "battle_pvp",
+    winner: "ally",
+    ownedItemIds: params.ownedItemIds,
+    boardTraitCounts: params.boardTraitCounts,
+    rng: params.rng,
+  }).optionItemIds;
+}
+
+/** Generates the 10-slot in-board Shop Node offers strictly following Scheme A: 4 common / 3 rare / 2 epic / 1 legendary. */
+export function rollShopNodeOffers(params: {
+  ownedItemIds: readonly string[];
+  boardTraitCounts: Partial<Readonly<Record<TraitId, number>>>;
+  rng: DeterministicRng;
+}): ShopNodeOffer[] {
+  const { ownedItemIds, boardTraitCounts, rng } = params;
+  const offers: ShopNodeOffer[] = [];
+  const usedIds = new Set<string>();
+  let slot = 0;
+
+  for (const { rarity, count } of SHOP_NODE_RARITY_QUOTA) {
+    let tierPool = getAvailableRogueItemPool({
+      includeBossOnly: false,
+      ownedItemIds,
+      allowedRarities: [rarity],
+    }).filter((it) => !usedIds.has(it.id));
+
+    if (tierPool.length < count) {
+      // If capped legendaries are all owned (e.g. extra_seat_pass owned already and needing >1), allow remaining unowned non-boss legendaries first
+      const fallbackTier = getAvailableRogueItemPool({
+        includeBossOnly: false,
+        ownedItemIds,
+        allowedRarities: [rarity],
+        ignoreNonPassCaps: true,
+      }).filter((it) => !usedIds.has(it.id));
+      tierPool = fallbackTier.length > 0 ? fallbackTier : tierPool;
+    }
+
+    const picked = weightedSampleDistinctItems(
+      tierPool,
+      count,
+      (it) => getRogueItemBoardAffinityMultiplier(it, boardTraitCounts, 2.2),
+      rng,
+      usedIds,
+    );
+
+    for (let i = 0; i < count; i += 1) {
+      let item = picked[i];
+      if (!item) {
+        // Emergency fallback to another non-boss rarity if all items of this rarity were exhausted
+        const backupPool = getAvailableRogueItemPool({
+          includeBossOnly: false,
+          ownedItemIds,
+          ignoreNonPassCaps: true,
+        }).filter((it) => !usedIds.has(it.id));
+        item = backupPool[0];
+      }
+      if (item) {
+        usedIds.add(item.id);
+        offers.push({
+          slot,
+          itemId: item.id,
+          cost: item.cost,
+          rarity: item.rarity,
+          purchased: false,
+        });
+      } else {
+        offers.push({
+          slot,
+          itemId: null,
+          cost: 0,
+          rarity,
+          purchased: true,
+        });
+      }
+      slot += 1;
+    }
+  }
+
+  return offers;
 }

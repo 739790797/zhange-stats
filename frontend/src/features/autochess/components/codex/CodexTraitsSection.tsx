@@ -1,4 +1,5 @@
 import { Glyph } from "../BridgeIcons";
+import { RichStatText } from "../RichStatText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Input, Tag } from "antd";
 import { SearchOutlined } from "@ant-design/icons";
@@ -33,16 +34,16 @@ interface CodexTraitsSectionProps {
 
 const TRAIT_SPECIAL_NOTES: Readonly<Partial<Record<TraitId, string>>> = {
   mihoyo:
-    "米卫兵共有 7 枚棋子，激活 8 羁绊需要【原石纠缠之缘】纹章或【648 大保底凭证】之魂（场上 ≥2 米卫兵时 R10 里程碑三选一额外开放并加权这两件转职/之魂）；激活 2+ 解锁双卡池与下战阵容透视。",
+    "米卫兵共有 7 枚棋子，激活 8 羁绊需要【原石纠缠之缘】纹章或【648 大保底凭证】之魂（仅在各章 Boss 战后战利品三选一出现，场上 ≥2 米卫兵时显著提升这两件转职/之魂的权重）；激活 2+ 解锁双卡池与下战阵容透视。",
   agent:
-    "激活 2 特工后商店棋子格有 22% 概率刷新隐藏特工棋子（单次刷新内同一隐藏卡不重复出现），装备栏首格保底 + 次槽 30% 出特工奇特装备。",
+    "激活 2 特工后，隐藏特工棋子（突击无人机、治疗无人机）与 4 件特工奇特装备仅在装备商店第 1 格固定池均匀轮换刷新（棋子卡池与装备商店第 2~6 格均不刷出；5 费治疗无人机需玩家 ≥ 6 级解锁）。",
   free_market:
     "激活 2/4/6 后在商店解锁股票交易所（做多 / 2~3x 杠杆 / 做空）；若上场降至 <2 则停盘冻结但可平仓变现。",
   uesugi:
-    "继承支持跨代递归叠加（含阵亡者此前继承到的属性）；6 上杉继承比例为 85%，转交装备可突破单卡 3 件装备上限并继承特效与次级属性（不重复叠加已按比例继承的攻防面板）。",
+    "继承支持跨代递归叠加（含阵亡者此前继承到的属性）；6 上杉继承比例为 85%，转交装备可突破单卡 3 件装备上限并继承特效与次级属性（不重复叠加已按比例继承的核心属性）。",
   gongan:
     "监狱放逐为完全离场状态且无视任何韧性减免；若敌方全员均处于入狱状态则会提前释放避免死锁。",
-  wol: "极限技条独立于普通法力条（开局 20，每秒 +2，光战施法 +8，满 100 触发一次全屏极限技）。",
+  wol: "极限技条独立于普通法力值槽（开局 20，每秒 +2，光战施法 +8，满 100 触发一次全屏极限技）。",
   rhodes: "每 5 次全队施法引爆的源石爆发属于无伤害来源环境魔法伤害，不会反向触发反伤。",
   tarkov: "每局采集战利品箱战后按最多 8 个折算金币；单场 ≥4 箱或 8 塔科夫额外保底掉落 1 件散件。",
 };
@@ -152,18 +153,26 @@ export function CodexTraitsSection({
                 </Tag>
               </div>
 
-              <div className={styles.traitDesc}>{tr.description}</div>
+              <div className={styles.traitDesc}>
+                <RichStatText text={tr.description} />
+              </div>
 
               <div className={styles.tierLadder}>
                 {tr.tiers.map((tier) => (
                   <div key={tier.count} className={styles.tierLadderRow}>
                     <span className={styles.tierCountBadge}>{tier.count}</span>
-                    <span>{tier.summary}</span>
+                    <span>
+                      <RichStatText text={tier.summary} />
+                    </span>
                   </div>
                 ))}
               </div>
 
-              {specialNote && <div className={styles.noteBanner}>{specialNote}</div>}
+              {specialNote && (
+                <div className={styles.noteBanner}>
+                  <RichStatText text={specialNote} />
+                </div>
+              )}
 
               <div>
                 <div className={styles.subsectionMiniLabel}>

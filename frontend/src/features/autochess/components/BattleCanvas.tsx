@@ -2,6 +2,8 @@ import { PixelAssetIcon } from "./PixelAssetIcon";
 import { resolveUnitSpriteAsset } from "../engine/assetLoader";
 import { DamageRows } from "./FleetRail";
 import { Glyph, EquipmentMark, TraitMark } from "./BridgeIcons";
+import { RichStatText } from "./RichStatText";
+import { SkillDescription } from "./SkillDescription";
 import s from "./Bridge.module.css";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { Button, Progress, Tooltip, Segmented, Space, Tag } from "antd";
@@ -12,6 +14,7 @@ import {
   DEFAULT_FRIEND_DISPLAY_STRATEGY,
   playAutochessSfx,
   prefersReducedMotion,
+  preloadUnitAnimAssets,
 } from "@/features/autochess/engine/assetLoader";
 import {
   DEATH_BUFFER_SEC,
@@ -31,6 +34,7 @@ import {
   type CombatUnitRuntime,
   type TeamSpecialGaugeState,
 } from "@/features/autochess/engine/combat";
+import { statInfo, statValue } from "../model/statInfo";
 import { computeAttackSpeed } from "@/features/autochess/engine/formulas";
 import type {
   BattleResult,
@@ -165,6 +169,17 @@ export function BattleCanvas({
     hoveredUidRef.current = null;
     setHoveredUnit(null);
 
+    const initialSnapForPreload = simulation.getRenderSnapshot();
+    void preloadUnitAnimAssets(
+      initialSnapForPreload.units.map((u) => ({
+        unitId: u.unitId,
+        role: u.role,
+        spriteKey: u.spriteKey,
+        avatarUrl: u.avatarUrl,
+        strategy: friendDisplayStrategy,
+      })),
+    );
+
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -182,6 +197,7 @@ export function BattleCanvas({
     let acc = 0;
     let postFinishElapsedSec = 0;
     let lastHudUpdate = 0;
+    let lastPositionTick = -1;
 
     const syncSnapshotSignals = (snap: CombatRenderSnapshot) => {
       for (const ev of snap.vfxEvents) {
@@ -199,15 +215,18 @@ export function BattleCanvas({
         playAutochessSfx(snap.winner === "ally" ? "battle_victory" : "battle_defeat");
       }
 
-      const nextMoving = new Set<string>();
-      for (const u of snap.units) {
-        const prev = prevPositionsRef.current.get(u.uid);
-        if (prev && Math.hypot(u.x - prev.x, u.y - prev.y) > 0.008) {
-          nextMoving.add(u.uid);
+      if (snap.tick !== lastPositionTick) {
+        lastPositionTick = snap.tick;
+        const nextMoving = new Set<string>();
+        for (const u of snap.units) {
+          const prev = prevPositionsRef.current.get(u.uid);
+          if (prev && Math.hypot(u.x - prev.x, u.y - prev.y) > 0.008) {
+            nextMoving.add(u.uid);
+          }
+          prevPositionsRef.current.set(u.uid, { x: u.x, y: u.y });
         }
-        prevPositionsRef.current.set(u.uid, { x: u.x, y: u.y });
+        movingUidsRef.current = nextMoving;
       }
-      movingUidsRef.current = nextMoving;
     };
 
     const emitFinishIfDone = () => {
@@ -257,6 +276,7 @@ export function BattleCanvas({
         roundNum,
         roundKind,
         postFinishElapsedSec,
+        renderTimeOffsetSec: snap.finished ? 0 : acc,
         movingUids: movingUidsRef.current,
         hoveredUnitUid: hoveredUidRef.current,
         reducedMotion,
@@ -311,6 +331,7 @@ export function BattleCanvas({
       roundNum,
       roundKind,
       postFinishElapsedSec: 0,
+      renderTimeOffsetSec: 0,
       movingUids: movingUidsRef.current,
       hoveredUnitUid: hoveredUidRef.current,
       reducedMotion,
@@ -375,6 +396,7 @@ export function BattleCanvas({
         roundNum,
         roundKind,
         postFinishElapsedSec: DEATH_BUFFER_SEC,
+        renderTimeOffsetSec: 0,
         movingUids: movingUidsRef.current,
         hoveredUnitUid: hoveredUidRef.current,
         reducedMotion: true,
@@ -479,44 +501,86 @@ export function BattleCanvas({
                 </div>
                 <div className={styles.battleHoverStats}>
                   <span>
-                    <Glyph id="maxHp" color="#ff687d" /> 生命 {Math.round(hoveredUnit.hp)}/
-                    {Math.round(hoveredUnit.maxHp)}
-                    {hoveredUnit.shield > 0 && (
-                      <span>
-                        {" "}
-                        <Glyph id="shield" /> +{Math.round(hoveredUnit.shield)}
-                      </span>
-                    )}
+                    <Glyph id="maxHp" color={statInfo.maxHp[1]} />{" "}
+                    <span style={{ color: statInfo.maxHp[1] }}>生命值</span>{" "}
+                    <b>
+                      {Math.round(hoveredUnit.hp)}/{Math.round(hoveredUnit.maxHp)}
+                      {hoveredUnit.shield > 0 ? ` (+${Math.round(hoveredUnit.shield)})` : ""}
+                    </b>
                   </span>
                   <span>
-                    <Glyph id="maxMana" color="#56d9f4" /> 法力 {Math.floor(hoveredUnit.mana)}/
-                    {Math.round(hoveredUnit.maxMana)}
+                    <Glyph id="maxMana" color={statInfo.maxMana[1]} />{" "}
+                    <span style={{ color: statInfo.maxMana[1] }}>法力值</span>{" "}
+                    <b>
+                      {Math.floor(hoveredUnit.mana)}/{Math.round(hoveredUnit.maxMana)}
+                    </b>
                   </span>
                   <span>
-                    <Glyph id="ad" /> 攻击 {Math.round(hoveredUnit.ad)}
+                    <Glyph id="ad" color={statInfo.ad[1]} />{" "}
+                    <span style={{ color: statInfo.ad[1] }}>{statInfo.ad[0]}</span>{" "}
+                    <b>{Math.round(hoveredUnit.ad)}</b>
                   </span>
                   <span>
-                    <Glyph id="ap" /> 法强 {Math.round(hoveredUnit.ap)}
+                    <Glyph id="ap" color={statInfo.ap[1]} />{" "}
+                    <span style={{ color: statInfo.ap[1] }}>{statInfo.ap[0]}</span>{" "}
+                    <b>{Math.round(hoveredUnit.ap)}</b>
                   </span>
                   <span>
-                    攻速{" "}
-                    {(
-                      computeAttackSpeed(
-                        hoveredUnit.baseAttackSpeed,
-                        hoveredUnit.bonusAttackSpeedPct,
-                      ) * (hud.frenzy ? 2 : 1)
-                    ).toFixed(2)}
+                    <Glyph id="armor" color={statInfo.armor[1]} />{" "}
+                    <span style={{ color: statInfo.armor[1] }}>{statInfo.armor[0]}</span>{" "}
+                    <b>{Math.round(hoveredUnit.armor)}</b>
                   </span>
                   <span>
-                    护甲/魔抗 {Math.round(hoveredUnit.armor)}/{Math.round(hoveredUnit.mr)}
+                    <Glyph id="mr" color={statInfo.mr[1]} />{" "}
+                    <span style={{ color: statInfo.mr[1] }}>{statInfo.mr[0]}</span>{" "}
+                    <b>{Math.round(hoveredUnit.mr)}</b>
                   </span>
-                  <span>已造成 {Math.round(hoveredUnit.damageDealt)}</span>
+                  <span>
+                    <Glyph id="attackSpeed" color={statInfo.attackSpeed[1]} />{" "}
+                    <span style={{ color: statInfo.attackSpeed[1] }}>
+                      {statInfo.attackSpeed[0]}
+                    </span>{" "}
+                    <b>
+                      {(
+                        computeAttackSpeed(
+                          hoveredUnit.baseAttackSpeed,
+                          hoveredUnit.bonusAttackSpeedPct,
+                        ) * (hud.frenzy ? 2 : 1)
+                      ).toFixed(2)}
+                      /s
+                    </b>
+                  </span>
+                  <span>
+                    <Glyph id="range" color={statInfo.range[1]} />{" "}
+                    <span style={{ color: statInfo.range[1] }}>{statInfo.range[0]}</span>{" "}
+                    <b>{Number(hoveredUnit.range.toFixed(2))} 格</b>
+                  </span>
+                  <span>
+                    <Glyph id="lifesteal" color={statInfo.lifesteal[1]} />{" "}
+                    <span style={{ color: statInfo.lifesteal[1] }}>{statInfo.lifesteal[0]}</span>{" "}
+                    <b>{statValue("lifesteal", hoveredUnit.lifesteal)}</b>
+                  </span>
+                  <span>
+                    <Glyph id="omnivamp" color={statInfo.omnivamp[1]} />{" "}
+                    <span style={{ color: statInfo.omnivamp[1] }}>{statInfo.omnivamp[0]}</span>{" "}
+                    <b>{statValue("omnivamp", hoveredUnit.omnivamp)}</b>
+                  </span>
+                  <span>
+                    <Glyph id="report" color={statInfo.damageDealtPct[1]} />{" "}
+                    <span style={{ color: statInfo.damageDealtPct[1] }}>已造成伤害</span>{" "}
+                    <b>{Math.round(hoveredUnit.damageDealt)}</b>
+                  </span>
                 </div>
-                <div className={styles.battleHoverSkill}>
-                  <strong>
-                    <Glyph id={hoveredUnit.skill.kind} /> {hoveredUnit.skill.name}
-                  </strong>
-                  ：{hoveredUnit.skill.summary}
+                <div className={styles.battleHoverSkillRow}>
+                  <div className={styles.battleHoverSkillIcon} aria-hidden="true">
+                    <Glyph id={hoveredUnit.skill.kind} size={18} color="#72e1ff" />
+                  </div>
+                  <div className={styles.battleHoverSkill}>
+                    <strong>{hoveredUnit.skill.name}</strong>
+                    <div>
+                      <SkillDescription skill={hoveredUnit.skill} activeStar={hoveredUnit.star} />
+                    </div>
+                  </div>
                 </div>
                 {hoveredUnit.equipmentIds.length > 0 && (
                   <div className={styles.battleHoverEquipList}>
@@ -628,9 +692,13 @@ export function BattleCanvas({
             {hud.allyGauge && hud.allyGauge.freeMarketTier >= 2 && (
               <Tag color="green">
                 自由市场({hud.allyGauge.freeMarketTier})
-                {hud.allyGauge.freeMarketBadges.length > 0
-                  ? `：${hud.allyGauge.freeMarketBadges.join(" · ")}`
-                  : "：开市交易中"}
+                {hud.allyGauge.freeMarketBadges.length > 0 ? (
+                  <>
+                    ：<RichStatText text={hud.allyGauge.freeMarketBadges.join(" · ")} />
+                  </>
+                ) : (
+                  "：开市交易中"
+                )}
               </Tag>
             )}
           </div>
@@ -639,7 +707,7 @@ export function BattleCanvas({
           <div className={styles.highlightStrip}>
             {hud.highlights.map((line, i) => (
               <span key={`${line}-${i}`} className={styles.highlightChip}>
-                {line}
+                <RichStatText text={line} />
               </span>
             ))}
           </div>

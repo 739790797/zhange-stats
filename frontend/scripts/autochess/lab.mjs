@@ -11,6 +11,7 @@ import {
   getFreeMarketEffectsForRun,
 } from "@/features/autochess/engine/runManager";
 import { createCombatSimulation, simulateBattleToEnd } from "@/features/autochess/engine/combat";
+import { getCurrentMapNode } from "@/features/autochess/engine/mapGenerator";
 import { mixSeed, DeterministicRng } from "@/features/autochess/engine/rng";
 import {
   UNIT_DEFINITIONS,
@@ -295,7 +296,8 @@ function bossSensitivity(seed) {
   for (let i = 0; i < 20; i++)
     for (const f of strategies) {
       simulateRun(seed + i, f, null, "normal", false, (s, input, base) => {
-        if (![15, 20, 40].includes(s.round)) return;
+        const node = s.currentMap ? getCurrentMapNode(s.currentMap) : undefined;
+        if (!node || node.kind !== "boss") return;
         const trials = [1, 1.5, 2, 2.5, 3, 4].map((mult) => {
           const enemyBoard = input.enemyBoard.map((u) => {
             const c = u.customStats;

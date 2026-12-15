@@ -1,0 +1,24 @@
+.skillText {
+  display: inline;
+}
+
+.tierGroup {
+  display: inline;
+  font-variant-numeric: tabular-nums;
+}
+
+.sep {
+  color: #5b7088;
+  margin-inline: 1px;
+}
+
+.activeTier {
+  color: #fde047;
+  font-weight: 700;
+  text-shadow: 0 0 8px rgba(253, 224, 71, 0.25);
+}
+
+.dimTier {
+  color: #6f849c;
+  font-weight: 400;
+}

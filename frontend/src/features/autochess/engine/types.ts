@@ -51,6 +51,79 @@ export type RoundNodeKind =
   | "endless_pvp"
   | "endless_boss";
 
+export type MapNodeKind =
+  | "battle_warmup"
+  | "battle_pvp"
+  | "battle_elite"
+  | "shop"
+  | "campfire"
+  | "boss";
+
+export interface MapNode {
+  id: string;
+  act: number;
+  depth: number;
+  lane: number;
+  kind: MapNodeKind;
+  nextIds: string[];
+  isShortcutToBoss?: boolean;
+}
+
+export interface ActMapState {
+  act: number;
+  maxDepth: number;
+  nodes: MapNode[];
+  currentNodeId: string;
+  visitedNodeIds: string[];
+  pursuerDepth: number;
+  pursuerIntercept?: boolean;
+}
+
+export interface ShopNodeOffer {
+  slot: number;
+  itemId: string | null;
+  cost: number;
+  rarity: ItemRarity;
+  purchased: boolean;
+}
+
+export type RewardEntryKind =
+  | "rogue_item_choice"
+  | "recruit_unit_choice"
+  | "gold_bundle"
+  | "component_grant";
+
+export interface RewardEntry {
+  id: string;
+  kind: RewardEntryKind;
+  title: string;
+  subtitle: string;
+  claimed: boolean;
+  rarityLabel?: string;
+  optionItemIds?: string[];
+  optionUnitIds?: string[];
+  goldAmount?: number;
+  componentCount?: number;
+}
+
+export interface RewardHubState {
+  act: number;
+  stepInMap: number;
+  totalSteps: number;
+  nodeKind: MapNodeKind;
+  battleWinner: BattleResult["winner"];
+  entries: RewardEntry[];
+  activeEntryId: string | null;
+}
+
+export interface CampfireNodeState {
+  mode: "hub" | "explore_pick" | "recruit_pick" | "done";
+  healAmount: number;
+  resolvedAction?: "rest" | "explore" | "recruit";
+  optionItemIds?: string[];
+  optionUnitIds?: string[];
+}
+
 export type GrowthUnitKind =
   | "hp_per_round"
   | "ad_per_kill"
@@ -67,18 +140,27 @@ export type UnitSkillKind =
   | "shadow_strike"
   | "blink_strike"
   | "ally_heal"
-  | "team_barrier";
+  | "team_barrier"
+  | "team_heal_barrier";
 
 export interface UnitSkillSpec {
   kind: UnitSkillKind;
   name: string;
   /** Concise player-facing description (<= 2 sentences for >= 60% of roster). */
   summary: string;
-  /** Primary scaling ratio (AD/AP/maxHp depending on skill kind). */
+  /** Optional template using `{{ratioPct}}`, `{{flat}}`, `{{duration}}` tokens for multi-star inline display. */
+  summaryTemplate?: string;
+  /** Primary scaling ratio (1-star baseline; resolved per star via `ratioByStar` when present). */
   ratio?: number;
+  /** 1★ / 2★ / 3★ scaling ratios. */
+  ratioByStar?: readonly [number, number, number];
   /** Flat bonus or duration in seconds. */
   flat?: number;
+  /** 1★ / 2★ / 3★ flat bonuses. */
+  flatByStar?: readonly [number, number, number];
   durationSec?: number;
+  /** 1★ / 2★ / 3★ durations in seconds. */
+  durationByStar?: readonly [number, number, number];
   radius?: number;
 }
 
@@ -97,6 +179,8 @@ export interface BaseUnitStats {
   magicPenPct: number; // 0..1
   tenacity: number; // 0..1
   healShieldPower: number; // e.g. 0.1 = +10%
+  lifesteal: number; // 0..1 basic attack lifesteal
+  omnivamp: number; // 0..1 all non-thorns damage omnivamp
   range: number; // grid cell units (12 x 5 board)
   moveSpeed: number; // cells per second
   maxMana: number;
@@ -162,6 +246,7 @@ export interface CombatVfxEvent {
   tick: number;
   vfxId: AutochessVfxId;
   sfxKey?: AutochessSfxKey;
+  sourceUid?: string;
   fromX: number;
   fromY: number;
   toX: number;
@@ -244,6 +329,8 @@ export interface StatModifier {
   magicPenPct?: number;
   tenacity?: number;
   healShieldPower?: number;
+  lifesteal?: number;
+  omnivamp?: number;
   range?: number;
   moveSpeedPct?: number;
   damageDealtPct?: number;
@@ -372,7 +459,9 @@ export interface ShopUnitOffer {
 
 export interface ShopEquipmentOffer {
   slot: number;
+  offerKind?: "equipment" | "unit";
   equipmentId: string | null;
+  unitId?: string | null;
   cost: number;
   purchased: boolean;
 }
@@ -387,8 +476,11 @@ export interface ShopItemOffer {
 export interface ThreeColumnShop {
   units: ShopUnitOffer[];
   equipment: ShopEquipmentOffer[];
-  items: ShopItemOffer[];
+  /** Optional legacy V4 compatibility field; V5 runs do not roll/display bottom shop items. */
+  items?: ShopItemOffer[];
   locked: boolean;
+  /** Independent lock for the 6-slot equipment shop; legacy saves backfill from `locked`. */
+  equipmentLocked: boolean;
 }
 
 export interface OwnedRogueItem {
@@ -554,9 +646,21 @@ export interface RunState {
   seed: number;
   rngState: number;
   status: "active" | "cleared_choice" | "finished";
-  phase: "prep" | "battle" | "reward" | "endless_choice" | "game_over";
-  round: number; // 1..20, then 21+ endless
-  stage: number; // 1..4, 5+ endless
+  phase:
+    | "prep"
+    | "battle"
+    | "reward"
+    | "map_choice"
+    | "shop_node"
+    | "campfire"
+    | "endless_choice"
+    | "game_over";
+  round: number; // global progression step (totalSteps: 1..30+ in V5, 1..20+ in V4)
+  stage: number; // current Act (1..3 main story, 4+ endless)
+  act: number;
+  stepInMap: number; // 1..10 within current Act map
+  totalSteps: number; // global step counter matching `round`
+  battlesFought: number; // 1-based combat ordinal used for PVP matchmaking
   cleared: boolean;
   isEndless: boolean;
   hp: number;
@@ -574,6 +678,10 @@ export interface RunState {
   items: OwnedRogueItem[];
   nextBattleBuffs: StatModifier[];
   shop: ThreeColumnShop;
+  currentMap: ActMapState;
+  shopNodeOffers: ShopNodeOffer[];
+  rewardHub: RewardHubState | null;
+  campfireState: CampfireNodeState | null;
   pendingReward: MilestoneChoiceModal | null;
   /** Targeted faction recruit 3-choice modal triggered by roguelike recruit items. */
   pendingRecruit: TargetedRecruitModal | null;

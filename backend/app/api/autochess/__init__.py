@@ -38,10 +38,23 @@ def _raise(exc: AutochessError) -> NoReturn:
     raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
-def _hit_write_limit(request: Request, user: User, bucket: str, *, ip_limit: int = 120, uid_limit: int = 90) -> None:
+def _hit_write_limit(
+    request: Request,
+    user: User,
+    bucket: str,
+    *,
+    ip_limit: int = 120,
+    uid_limit: int = 90,
+    window_sec: int = 60,
+) -> None:
     ip = client_ip(request)
-    platform_limiter.hit(f"autochess-{bucket}:ip:{ip}", limit=ip_limit, window_sec=600)
-    platform_limiter.hit(f"autochess-{bucket}:uid:{user.id}", limit=uid_limit, window_sec=600)
+    try:
+        platform_limiter.hit(f"autochess-{bucket}:ip:{ip}", limit=ip_limit, window_sec=window_sec)
+        platform_limiter.hit(f"autochess-{bucket}:uid:{user.id}", limit=uid_limit, window_sec=window_sec)
+    except HTTPException as exc:
+        if exc.status_code == 429:
+            exc.headers = {"Retry-After": str(window_sec), **(exc.headers or {})}
+        raise
 
 
 @router.post("/runs", response_model=AutochessActiveRunOut)
@@ -51,7 +64,7 @@ def start_run(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
-    _hit_write_limit(request, user, "start", ip_limit=40, uid_limit=30)
+    _hit_write_limit(request, user, "start", ip_limit=60, uid_limit=30, window_sec=60)
     try:
         return autochess_svc.start_run(
             db,
@@ -81,7 +94,7 @@ def save_run_state(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
-    _hit_write_limit(request, user, "state", ip_limit=300, uid_limit=240)
+    _hit_write_limit(request, user, "state", ip_limit=360, uid_limit=180, window_sec=60)
     try:
         return autochess_svc.save_run_state(
             db,
@@ -91,6 +104,7 @@ def save_run_state(
             hp_remaining=body.hp_remaining,
             cleared=body.cleared,
             is_endless=body.is_endless,
+            act=body.act,
             state=body.state,
             expected_revision=body.expected_revision,
             revision=body.revision,
@@ -107,13 +121,15 @@ def match_opponent(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
-    _hit_write_limit(request, user, "match", ip_limit=180, uid_limit=120)
+    _hit_write_limit(request, user, "match", ip_limit=240, uid_limit=120, window_sec=60)
     try:
         return autochess_svc.match_opponent(
             db,
             user,
             run_id=body.run_id,
             round_num=body.round_num,
+            node_kind=body.node_kind,
+            pool_version=body.pool_version,
             action=body.action,
             combat_context=body.combat_context.model_dump(exclude_none=True) if body.combat_context else None,
             battle_save=body.battle_save.model_dump() if body.battle_save else None,
@@ -135,7 +151,7 @@ def finish_run(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict:
-    _hit_write_limit(request, user, "finish", ip_limit=40, uid_limit=30)
+    _hit_write_limit(request, user, "finish", ip_limit=60, uid_limit=30, window_sec=60)
     try:
         return autochess_svc.finish_run(
             db,
@@ -145,6 +161,7 @@ def finish_run(
             hp_remaining=body.hp_remaining,
             cleared=body.cleared,
             is_endless=body.is_endless,
+            act=body.act,
             expected_revision=body.expected_revision,
             final_board=[u.model_dump() for u in body.final_board],
             final_items=body.final_items,

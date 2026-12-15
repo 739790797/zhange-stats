@@ -90,26 +90,26 @@ export const STOCK_DEFINITIONS: readonly StockDefinition[] = [
     maxPrice: 25,
     minChangePct: 0.04,
     maxChangePct: 0.12,
-    statPerGoldLabel: "每 1g 市值 ±12 全队生命（上限 +1800）",
+    statPerGoldLabel: "每 1g 市值 ±12 全队最大生命值（上限 +1800）",
   },
   {
     id: "stock_resist",
     code: "DEF",
     name: "防务公债 ETF",
-    statLabel: "双抗（护甲/魔抗）",
+    statLabel: "护甲与魔法抗性",
     tierLabel: "蓝筹稳健",
     initialPrice: 10,
     minPrice: 5,
     maxPrice: 25,
     minChangePct: 0.04,
     maxChangePct: 0.12,
-    statPerGoldLabel: "每 1g 市值 ±1.0 全队双抗（上限 +90 / 下限 -45）",
+    statPerGoldLabel: "每 1g 市值 ±1.0 全队护甲与魔法抗性（上限 +90 / 下限 -45）",
   },
   {
     id: "stock_ad",
     code: "ATK",
     name: "重工军火期货",
-    statLabel: "攻击力 (AD)",
+    statLabel: "攻击力",
     tierLabel: "主力波段",
     initialPrice: 10,
     minPrice: 4,
@@ -122,14 +122,14 @@ export const STOCK_DEFINITIONS: readonly StockDefinition[] = [
     id: "stock_ap",
     code: "ARC",
     name: "算力科技股",
-    statLabel: "法术强度 (AP)",
+    statLabel: "法术强度",
     tierLabel: "主力波段",
     initialPrice: 10,
     minPrice: 4,
     maxPrice: 30,
     minChangePct: 0.06,
     maxChangePct: 0.16,
-    statPerGoldLabel: "每 1g 市值 ±1.4 全队法强（上限 +140）",
+    statPerGoldLabel: "每 1g 市值 ±1.4 全队法术强度（上限 +140）",
   },
   {
     id: "stock_as",
@@ -142,20 +142,20 @@ export const STOCK_DEFINITIONS: readonly StockDefinition[] = [
     maxPrice: 36,
     minChangePct: 0.08,
     maxChangePct: 0.22,
-    statPerGoldLabel: "每 1g 市值 ±1.0% 全队攻速（上限 +100% / 下限 -45%）",
+    statPerGoldLabel: "每 1g 市值 ±1.0% 全队攻击速度（上限 +100% / 下限 -45%）",
   },
   {
     id: "stock_pen",
     code: "PEN",
     name: "破产清算债券",
-    statLabel: "双穿（物穿/法穿）",
+    statLabel: "护甲穿透与法术穿透",
     tierLabel: "高波妖股",
     initialPrice: 10,
     minPrice: 3,
     maxPrice: 36,
     minChangePct: 0.08,
     maxChangePct: 0.22,
-    statPerGoldLabel: "每 1g 市值 +0.7% 全队双穿（净做空扣全队伤害，最多 -35%）",
+    statPerGoldLabel: "每 1g 市值 +0.7% 全队护甲穿透与法术穿透（净做空扣全队造成伤害，最多 -35%）",
   },
 ] as const;
 
@@ -309,7 +309,7 @@ export function computeFreeMarketTeamEffects(
   );
   if (hpVal !== 0) {
     mod.maxHp = hpVal;
-    badges.push(`生命 ${hpVal > 0 ? `+${hpVal}` : hpVal}`);
+    badges.push(`${hpVal > 0 ? `+${hpVal}` : hpVal} 最大生命值`);
   }
 
   const resVal = clamp(
@@ -320,19 +320,19 @@ export function computeFreeMarketTeamEffects(
   if (resVal !== 0) {
     mod.armor = resVal;
     mod.mr = resVal;
-    badges.push(`双抗 ${resVal > 0 ? `+${resVal}` : resVal}`);
+    badges.push(`${resVal > 0 ? `+${resVal}` : resVal} 护甲与魔法抗性`);
   }
 
   const adVal = clamp(Math.round(netNotionalByStock.stock_ad * rate.ad), caps.adNeg, caps.adPos);
   if (adVal !== 0) {
     mod.ad = adVal;
-    badges.push(`攻击 ${adVal > 0 ? `+${adVal}` : adVal}`);
+    badges.push(`${adVal > 0 ? `+${adVal}` : adVal} 攻击力`);
   }
 
   const apVal = clamp(Math.round(netNotionalByStock.stock_ap * rate.ap), caps.apNeg, caps.apPos);
   if (apVal !== 0) {
     mod.ap = apVal;
-    badges.push(`法强 ${apVal > 0 ? `+${apVal}` : apVal}`);
+    badges.push(`${apVal > 0 ? `+${apVal}` : apVal} 法术强度`);
   }
 
   const asVal = clamp(
@@ -343,7 +343,7 @@ export function computeFreeMarketTeamEffects(
   if (Math.abs(asVal) >= 0.005) {
     mod.attackSpeedPct = asVal;
     const pct = Math.round(asVal * 100);
-    badges.push(`攻速 ${pct > 0 ? `+${pct}%` : `${pct}%`}`);
+    badges.push(`${pct > 0 ? `+${pct}%` : `${pct}%`} 攻击速度`);
   }
 
   const penNotional = netNotionalByStock.stock_pen;
@@ -352,7 +352,7 @@ export function computeFreeMarketTeamEffects(
     if (penVal >= 0.005) {
       mod.armorPenPct = penVal;
       mod.magicPenPct = penVal;
-      badges.push(`双穿 +${Math.round(penVal * 100)}%`);
+      badges.push(`+${Math.round(penVal * 100)}% 护甲穿透与法术穿透`);
     }
   } else if (penNotional < -0.01) {
     // Net shorting Penetration lowers existing pen AND penalizes team damage dealt so shorting is never free
@@ -365,7 +365,7 @@ export function computeFreeMarketTeamEffects(
     mod.armorPenPct = penLoss;
     mod.magicPenPct = penLoss;
     mod.damageDealtPct = dmgPenalty;
-    badges.push(`做空破防 伤害${Math.round(dmgPenalty * 100)}%`);
+    badges.push(`做空破防 ${Math.round(dmgPenalty * 100)}% 造成伤害`);
   }
 
   return {
@@ -547,18 +547,18 @@ export function formatStockOrderStatPreview(
   const prefix = side === "long" ? "+" : "-";
   switch (stockId) {
     case "stock_hp":
-      return `${prefix}${Math.round(notional * rate.maxHp)} 生命`;
+      return `${prefix}${Math.round(notional * rate.maxHp)} 最大生命值`;
     case "stock_resist":
-      return `${prefix}${Math.round(notional * rate.dualResist)} 双抗`;
+      return `${prefix}${Math.round(notional * rate.dualResist)} 护甲与魔法抗性`;
     case "stock_ad":
-      return `${prefix}${Math.round(notional * rate.ad)} 攻击`;
+      return `${prefix}${Math.round(notional * rate.ad)} 攻击力`;
     case "stock_ap":
-      return `${prefix}${Math.round(notional * rate.ap)} 法强`;
+      return `${prefix}${Math.round(notional * rate.ap)} 法术强度`;
     case "stock_as":
-      return `${prefix}${Math.round(notional * rate.attackSpeedPct * 100)}% 攻速`;
+      return `${prefix}${Math.round(notional * rate.attackSpeedPct * 100)}% 攻击速度`;
     case "stock_pen":
       return side === "long"
-        ? `+${Math.round(notional * rate.dualPenPct * 100)}% 双穿`
-        : `伤害 -${Math.round(notional * rate.shortPenDamagePenaltyPerGold * 100)}%`;
+        ? `+${Math.round(notional * rate.dualPenPct * 100)}% 护甲穿透与法术穿透`
+        : `-${Math.round(notional * rate.shortPenDamagePenaltyPerGold * 100)}% 造成伤害`;
   }
 }

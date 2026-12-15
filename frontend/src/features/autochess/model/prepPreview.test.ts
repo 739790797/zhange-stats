@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { MAX_BENCH_SIZE } from "../data/economy";
+import { getUnitDef } from "../data/units";
 import { createEmptyTraitCounts } from "../engine/combat";
-import { createNewRun } from "../engine/runManager";
-import { previewGoods, previewRecruit } from "./prepPreview";
+import { createNewRun, sellUnit } from "../engine/runManager";
+import { computeUnitPreviewStats } from "./codexModel";
+import {
+  computeAttackRangeTiles,
+  computeEffectiveBoardUnitRange,
+  getEffectiveUnitTraitIds,
+  previewGoods,
+  previewRecruit,
+  previewUnitSell,
+} from "./prepPreview";
 import { modifierEntries, statValue } from "./statInfo";
 
 const unit = (uid: string, unitId: string, equipmentIds: string[] = []) => ({
@@ -61,8 +70,168 @@ describe("bridge previews", () => {
     ).toEqual([
       { id: "armor", text: "-4 护甲" },
       { id: "armorPct", text: "+7.5% 护甲" },
-      { id: "magicPenFlat", text: "+10 固法穿" },
+      { id: "magicPenFlat", text: "+10 固定法术穿透" },
       { id: "damageTakenPct", text: "-12% 受到伤害" },
     ]);
+  });
+
+  it("previews unit sell value with auto-unequip count and refunds gear cleanly", () => {
+    const run = createNewRun(456);
+    run.gold = 10;
+    run.equipmentBag = ["sword"];
+    run.board = [
+      {
+        uid: "u_carry",
+        unitId: "mihoyo_archon",
+        star: 2,
+        col: 4,
+        row: 3,
+        constellation: 2,
+        equipmentIds: ["sig_archon+1", "deathblade"],
+      },
+    ];
+    const before = structuredClone(run);
+
+    const preview = previewUnitSell(run, "u_carry");
+    expect(preview).toMatchObject({
+      uid: "u_carry",
+      unitId: "mihoyo_archon",
+      displayName: "旅行者+2",
+      star: 2,
+      cost: 3,
+      sellGold: 8,
+      equipmentIds: ["sig_archon+1", "deathblade"],
+      error: undefined,
+    });
+    expect(run).toEqual(before);
+
+    const sold = sellUnit(run, "u_carry");
+    expect(sold.error).toBeUndefined();
+    expect(sold.state.board).toHaveLength(0);
+    expect(sold.state.gold).toBe(18);
+    expect(sold.state.equipmentBag).toEqual(["sword", "sig_archon+1", "deathblade"]);
+
+    const shopRun = { ...run, phase: "shop_node" as const };
+    expect(previewUnitSell(shopRun, "u_carry")?.error).toBeUndefined();
+    const campfireRun = { ...run, phase: "campfire" as const };
+    expect(previewUnitSell(campfireRun, "u_carry")?.error).toBeUndefined();
+
+    const battleRun = { ...run, phase: "battle" as const };
+    expect(previewUnitSell(battleRun, "u_carry")?.error).toContain("当前阶段无法出售");
+  });
+
+  it("computes effective unit attack range including equipment and sniper synergy", () => {
+    const archer = {
+      uid: "u_archer",
+      unitId: "mihoyo_quick_archer",
+      star: 2 as const,
+      col: 5,
+      row: 3,
+      equipmentIds: ["rapid_firecannon", "sig_quick_archer+2"],
+    };
+    const teammateSniper = {
+      uid: "u_scout",
+      unitId: "agent_scout",
+      star: 1 as const,
+      col: 1,
+      row: 1,
+      equipmentIds: [],
+    };
+    const meleeGuard = {
+      uid: "u_tank",
+      unitId: "gongan_rookie",
+      star: 1 as const,
+      col: 5,
+      row: 2,
+      equipmentIds: [],
+    };
+
+    const rangedWith2Sniper = computeEffectiveBoardUnitRange({
+      unit: archer,
+      board: [archer, teammateSniper, meleeGuard],
+    });
+    // base 4.3 + rapid_firecannon (1.0) + sig_quick_archer (0.8) + 2-sniper (+0.6) = 6.7
+    expect(rangedWith2Sniper).toEqual({
+      baseRange: 4.3,
+      equipRangeBonus: 1.8,
+      sniperRangeBonus: 0.6,
+      teamRangeBonus: 0,
+      effectiveRange: 6.7,
+    });
+
+    const meleeRange = computeEffectiveBoardUnitRange({
+      unit: meleeGuard,
+      board: [archer, teammateSniper, meleeGuard],
+    });
+    expect(meleeRange.sniperRangeBonus).toBe(0);
+    expect(meleeRange.effectiveRange).toBe(1.25);
+
+    const withExtraBuff = computeEffectiveBoardUnitRange({
+      unit: meleeGuard,
+      board: [meleeGuard],
+      extraBuffs: [{ range: 0.75 }],
+    });
+    expect(withExtraBuff.teamRangeBonus).toBe(0.75);
+    expect(withExtraBuff.effectiveRange).toBe(2);
+  });
+
+  it("maps Euclidean 12x5 attack range tiles for both melee and sniper ally/enemy units", () => {
+    // Ally melee unit at frontline c5 r3 (x=4.5, y=2.5) with range 1.25 reaches orthogonal neighbors only
+    const meleeTiles = computeAttackRangeTiles({
+      side: "ally",
+      col: 5,
+      row: 3,
+      range: 1.25,
+    });
+    expect([...meleeTiles.allyCells].sort()).toEqual([
+      "ally:4-3",
+      "ally:5-2",
+      "ally:5-3",
+      "ally:5-4",
+    ]);
+    expect([...meleeTiles.bufferCells]).toEqual(["buf:1-3"]);
+    expect(meleeTiles.enemyCells.size).toBe(0);
+
+    // Ally frontline ranged unit at c5 r3 (x=4.5, y=2.5) with range 3.1 reaches buffer + enemy frontline c5 r3 (x=7.5, dist=3.0)
+    const allyFrontSniper = computeAttackRangeTiles({
+      side: "ally",
+      col: 5,
+      row: 3,
+      range: 3.1,
+    });
+    expect(allyFrontSniper.bufferCells.has("buf:1-3")).toBe(true);
+    expect(allyFrontSniper.bufferCells.has("buf:2-3")).toBe(true);
+    expect(allyFrontSniper.enemyCells.has("enemy:5-3")).toBe(true);
+    expect(allyFrontSniper.enemyCells.has("enemy:4-3")).toBe(false);
+
+    // Enemy frontline unit at enemy col=5 row=3 (x=7.5, y=2.5) mirrors symmetrically across buffer to ally:5-3
+    const enemyFrontSniper = computeAttackRangeTiles({
+      side: "enemy",
+      col: 5,
+      row: 3,
+      range: 3.1,
+    });
+    expect(enemyFrontSniper.bufferCells.has("buf:2-3")).toBe(true);
+    expect(enemyFrontSniper.bufferCells.has("buf:1-3")).toBe(true);
+    expect(enemyFrontSniper.allyCells.has("ally:5-3")).toBe(true);
+    expect(enemyFrontSniper.enemyCells.has("enemy:5-3")).toBe(true);
+    expect(enemyFrontSniper.allyCells.has("ally:4-3")).toBe(false);
+  });
+
+  it("formats lifesteal/omnivamp preview stats and resolves effective unit traits with emblems", () => {
+    expect(statValue("lifesteal", 0.15)).toBe("15%");
+    expect(statValue("omnivamp", 0.125)).toBe("12.5%");
+
+    const def = getUnitDef("dandan")!;
+    const stats = computeUnitPreviewStats(def, 1);
+    expect(stats.lifesteal).toBe(0);
+    expect(stats.omnivamp).toBe(0);
+
+    expect(
+      getEffectiveUnitTraitIds({
+        unitId: "dandan",
+        equipmentIds: ["uesugi_emblem", "gongan_emblem"],
+      }),
+    ).toEqual(["gongan", "guardian", "uesugi"]);
   });
 });

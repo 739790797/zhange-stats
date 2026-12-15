@@ -115,11 +115,28 @@ class RateLimiter:
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
             if len(bucket) >= limit:
+                retry_after = (
+                    max(1, math.ceil(bucket[0] + window_sec - now)) if bucket else max(1, math.ceil(window_sec))
+                )
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail="请求过于频繁，请稍后再试",
+                    headers={"Retry-After": str(retry_after)},
                 )
             bucket.append(now)
+
+    @staticmethod
+    def _redis_retry_after(r: Any, rk: str, now: float, window_sec: float) -> int:
+        zrange_fn = getattr(r, "zrange", None)
+        if callable(zrange_fn):
+            try:
+                oldest = zrange_fn(rk, 0, 0, withscores=True)
+                if oldest:
+                    _member, score = oldest[0]
+                    return max(1, math.ceil(float(score) + window_sec - now))
+            except Exception:  # noqa: BLE001
+                pass
+        return max(1, math.ceil(window_sec))
 
     def _hit_redis(
         self,
@@ -157,9 +174,11 @@ class RateLimiter:
                 return
             clear_log_until_change("rate_limit.redis")
             if not allowed:
+                retry_after = self._redis_retry_after(r, rk, now, window_sec)
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail="请求过于频繁，请稍后再试",
+                    headers={"Retry-After": str(retry_after)},
                 )
             return
 
@@ -189,6 +208,7 @@ class RateLimiter:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="请求过于频繁，请稍后再试",
+                headers={"Retry-After": str(self._redis_retry_after(r, rk, now, window_sec))},
             )
 
 

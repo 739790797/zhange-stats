@@ -1,13 +1,15 @@
 /** Seeded offline operators: only use the same public run transitions as the UI. */
 import * as run from "@/features/autochess/engine/runManager";
 import { computeBoardTraitCounts, simulateBattleToEnd } from "@/features/autochess/engine/combat";
+import {
+  getCurrentMapNode,
+  getMapNodeById,
+  getSelectableNextNodeIds,
+  isShortcutEdge,
+} from "@/features/autochess/engine/mapGenerator";
 import { DeterministicRng, mixSeed } from "@/features/autochess/engine/rng";
 import { battleInput } from "@/features/autochess/model/runSnapshot";
-import {
-  getRoundNodeKind,
-  isPveRound,
-  calculateScoreBreakdown,
-} from "@/features/autochess/data/economy";
+import { calculateScoreBreakdown } from "@/features/autochess/data/economy";
 import {
   MAIN_FACTION_IDS,
   TRAIT_DEFINITIONS,
@@ -16,7 +18,7 @@ import {
 import { UNIT_MAP } from "@/features/autochess/data/units";
 import { getEquipmentDef } from "@/features/autochess/data/equipment";
 import { getRogueItemDef } from "@/features/autochess/data/items";
-import { buildPveOpponentForRound } from "@/features/autochess/data/pveWaves";
+import { buildPveOpponentForNode } from "@/features/autochess/data/pveWaves";
 
 export const strategies = [...MAIN_FACTION_IDS, "flex"];
 const preferred = (id, f) => UNIT_MAP[id].factions.includes(f);
@@ -174,19 +176,20 @@ function consume(s, f) {
 }
 function prepare(state, f, style, stats) {
   let s = state;
+  const step = s.totalSteps ?? s.round;
   const reserve =
-    s.hp < 35 || s.round >= 18
+    s.hp < 35 || step >= 26
       ? 0
       : style === "save"
-        ? Math.min(50, s.round * 4)
+        ? Math.min(50, step * 3)
         : style === "roll"
           ? 0
-          : Math.min(24, Math.max(0, (s.round - 2) * 2));
+          : Math.min(24, Math.max(0, (step - 2) * 2));
   const levelGoal = Math.min(
     9,
-    3 + Math.floor(s.round / (style === "level" ? 1.7 : style === "roll" ? 4 : 2.6)),
+    3 + Math.floor(step / (style === "level" ? 2.1 : style === "roll" ? 5 : 3.2)),
   );
-  const maxRolls = s.freeRefreshesLeft + (style === "roll" ? 4 : s.round >= 14 ? 2 : 1);
+  const maxRolls = s.freeRefreshesLeft + (style === "roll" ? 4 : step >= 18 ? 2 : 1);
   for (let k = 0; k <= Math.min(10, maxRolls); k++) {
     if (k > 0) {
       if (!s.freeRefreshesLeft && s.gold < reserve + 6) break;
@@ -195,15 +198,19 @@ function prepare(state, f, style, stats) {
       s = rolled.state;
       stats.rolls++;
     }
-    for (const offer of s.shop.items) {
-      if (["quick_cash_bag", "red_envelope"].includes(offer.itemId))
-        s = run.buyShopItem(s, offer.slot).state;
+    if (s.phase === "shop_node") {
+      for (const offer of s.shopNodeOffers) {
+        if (!offer.purchased && ["quick_cash_bag", "red_envelope"].includes(offer.itemId ?? "")) {
+          const bought = run.buyShopNodeItem(s, offer.slot);
+          if (!bought.error) s = bought.state;
+        }
+      }
     }
     s = consume(s, f);
     const copies = (id) => [...s.board, ...s.bench].filter((x) => x.unitId === id).length;
     const priority = (o) => o.cost + (preferred(o.unitId, f) ? 5 : 0) + copies(o.unitId) * 3;
     for (const offer of s.shop.units
-      .filter((o) => o.unitId)
+      .filter((o) => !o.purchased && o.unitId)
       .sort((a, b) => priority(b) - priority(a))) {
       const id = offer.unitId;
       const full = s.board.length + s.bench.length >= run.getEffectiveMaxPopulation(s);
@@ -214,35 +221,43 @@ function prepare(state, f, style, stats) {
         if (unitScore(drop, f) < priority(offer) && drop.unitId !== id)
           s = run.sellUnit(s, drop.uid).state;
       }
-      s = run.buyShopUnit(s, offer.slot).state;
+      const res = run.buyShopUnit(s, offer.slot);
+      if (!res.error) s = res.state;
     }
     s = form(s, f);
     if (k === 0)
       for (let j = 0; j < 4 && s.level < levelGoal && s.gold >= reserve + 4; j++)
         s = run.buyXp(s).state;
-    const goods = [...s.shop.items]
-      .filter((o) => !o.purchased && o.itemId)
-      .sort((a, b) => itemValue(b.itemId, f) - itemValue(a.itemId, f));
-    for (const o of goods.slice(0, style === "items" ? 2 : 1)) {
-      if (itemValue(o.itemId, f) >= (style === "items" ? 2 : 8) && s.gold >= reserve + o.cost)
-        s = run.buyShopItem(s, o.slot).state;
+    if (s.phase === "shop_node") {
+      const goods = [...s.shopNodeOffers]
+        .filter((o) => !o.purchased && o.itemId)
+        .sort((a, b) => itemValue(b.itemId, f) - itemValue(a.itemId, f));
+      for (const o of goods.slice(0, style === "items" ? 3 : 2)) {
+        if (itemValue(o.itemId, f) >= (style === "items" ? 2 : 6) && s.gold >= reserve + o.cost) {
+          const bought = run.buyShopNodeItem(s, o.slot);
+          if (!bought.error) s = bought.state;
+        }
+      }
     }
     s = consume(s, f);
-    if (k === 0 && s.gold >= reserve + 5) s = run.buyShopEquipment(s, 0).state;
+    if (k === 0 && s.gold >= reserve + 5) {
+      const eqRes = run.buyShopEquipment(s, 0);
+      if (!eqRes.error) s = eqRes.state;
+    }
   }
   s = form(s, f);
   if (f === "free_market" && s.gold >= 5 && run.getFreeMarketTier(s) >= 2) {
     const leverage = run.getFreeMarketTier(s) >= 4 ? 3 : 1;
     s = run.openFreeMarketPosition(
       s,
-      ["stock_hp", "stock_ad", "stock_as", "stock_resist"][s.round % 4],
+      ["stock_hp", "stock_ad", "stock_as", "stock_resist"][step % 4],
       "long",
       leverage,
       5,
     ).state;
   }
   if (f === "mihoyo") {
-    const pool = s.round % 2 ? "unit" : "weapon";
+    const pool = step % 2 ? "unit" : "weapon";
     const tenCost = pool === "unit" ? run.MIHOYO_UNIT_TEN_COST : run.MIHOYO_WEAPON_TEN_COST;
     s = run.pullMihoyoGacha(s, pool, s.gold >= tenCost + 6 ? 10 : 1).state;
     for (let i = s.mihoyoShardBag.length - 1; i >= 0; i--) {
@@ -251,6 +266,63 @@ function prepare(state, f, style, stats) {
     }
   }
   return equip(s, f);
+}
+
+function resolveRewardHubBot(state, f) {
+  let s = state;
+  for (let guard = 0; guard < 12 && s.phase === "reward" && s.rewardHub; guard++) {
+    const nextEntry = s.rewardHub.entries.find((e) => !e.claimed);
+    if (!nextEntry) {
+      s = run.skipAllRewards(s).state;
+      break;
+    }
+    if (nextEntry.kind === "component_grant" || nextEntry.kind === "gold_bundle") {
+      s = run.clickRewardEntry(s, nextEntry.id).state;
+    } else if (nextEntry.kind === "rogue_item_choice" && nextEntry.optionItemIds?.length) {
+      s = run.clickRewardEntry(s, nextEntry.id).state;
+      const best = [...nextEntry.optionItemIds].sort(
+        (a, b) => itemValue(b, f) - itemValue(a, f),
+      )[0];
+      s = run.pickRewardOption(s, best, nextEntry.id).state;
+    } else if (nextEntry.kind === "recruit_unit_choice" && nextEntry.optionUnitIds?.length) {
+      s = run.clickRewardEntry(s, nextEntry.id).state;
+      const pick = [...nextEntry.optionUnitIds].sort(
+        (a, b) =>
+          Number(preferred(b, f)) - Number(preferred(a, f)) ||
+          (UNIT_MAP[b]?.cost ?? 0) - (UNIT_MAP[a]?.cost ?? 0),
+      )[0];
+      const res = run.pickRewardOption(s, pick, nextEntry.id);
+      s = res.error ? run.skipAllRewards(s).state : res.state;
+    } else {
+      s = run.skipAllRewards(s).state;
+      break;
+    }
+  }
+  if (s.phase === "endless_choice") {
+    s = run.enterEndlessMode(s);
+  }
+  return s;
+}
+
+function chooseNextMapNodeBot(s) {
+  const { selectableIds } = getSelectableNextNodeIds(s.currentMap);
+  const current = getCurrentMapNode(s.currentMap);
+  const candidates = selectableIds.map((id) => getMapNodeById(s.currentMap, id)).filter(Boolean);
+  candidates.sort((a, b) => {
+    const score = (node) => {
+      let sc = 0;
+      if (current && isShortcutEdge(current, node)) {
+        sc += s.hp >= 65 && s.board.length >= 6 ? 25 : -40;
+      }
+      if (node.kind === "campfire") sc += s.hp < 60 ? 80 : 12;
+      if (node.kind === "shop") sc += s.gold >= 10 ? 55 : 5;
+      if (node.kind === "battle_elite") sc += s.hp >= 65 ? 20 : -15;
+      if (node.kind === "battle_pvp") sc += 25;
+      return sc;
+    };
+    return score(b) - score(a);
+  });
+  return candidates[0]?.id ?? selectableIds[0];
 }
 
 export function simulateRun(seed, f, pool, style = "normal", collect = false, observe = null) {
@@ -265,14 +337,66 @@ export function simulateRun(seed, f, pool, style = "normal", collect = false, ob
     rounds: [],
     mirrors: [],
   };
-  for (let attempt = 0; attempt < 60 && s.round <= 40 && s.hp > 0; attempt++) {
-    const n = s.round,
-      battleSeed = mixSeed(seed, n, "battle");
-    const eligible = !isPveRound(getRoundNodeKind(n));
+  for (let attempt = 0; attempt < 180 && s.hp > 0 && s.act <= 4; attempt++) {
+    if (s.phase === "game_over" || s.status === "finished") break;
+    if (s.phase === "endless_choice") {
+      s = run.enterEndlessMode(s);
+      continue;
+    }
+    if (s.phase === "reward") {
+      s = resolveRewardHubBot(s, f);
+      continue;
+    }
+    if (s.phase === "map_choice") {
+      const nextId = chooseNextMapNodeBot(s);
+      if (!nextId) break;
+      s = run.enterMapNode(s, nextId).state;
+      continue;
+    }
+    if (s.phase === "shop_node") {
+      s = prepare(s, f, style, stats);
+      s = run.leaveShopNode(s).state;
+      continue;
+    }
+    if (s.phase === "campfire") {
+      s = prepare(s, f, style, stats);
+      const action =
+        s.hp < 60 ? "rest" : s.bench.length < 7 && s.level >= 5 ? "recruit" : "explore";
+      s = run.chooseCampfireAction(s, action).state;
+      if (s.phase === "campfire" && s.campfireState) {
+        if (s.campfireState.mode === "explore_pick" && s.campfireState.optionItemIds?.length) {
+          const best = [...s.campfireState.optionItemIds].sort(
+            (a, b) => itemValue(b, f) - itemValue(a, f),
+          )[0];
+          s = run.pickCampfireOption(s, best).state;
+        } else if (
+          s.campfireState.mode === "recruit_pick" &&
+          s.campfireState.optionUnitIds?.length
+        ) {
+          const pick = [...s.campfireState.optionUnitIds].sort(
+            (a, b) =>
+              Number(preferred(b, f)) - Number(preferred(a, f)) ||
+              (UNIT_MAP[b]?.cost ?? 0) - (UNIT_MAP[a]?.cost ?? 0),
+          )[0];
+          const r = run.pickCampfireOption(s, pick);
+          s = r.error ? run.skipCampfirePicker(s).state : r.state;
+        } else {
+          s = run.skipCampfirePicker(s).state;
+        }
+      }
+      continue;
+    }
+
+    const n = s.totalSteps ?? s.round;
+    const bOrd = s.battlesFought ?? n;
+    const battleSeed = mixSeed(seed, n, bOrd, "battle");
+    const currentNode = getCurrentMapNode(s.currentMap);
+    const nodeKind = currentNode?.kind ?? "battle_pvp";
+    const eligible = nodeKind === "battle_pvp";
     let opponent;
-    if (pool && eligible && pool[n]?.length) {
+    if (pool && eligible && pool[bOrd]?.length) {
       const targetPower = s.entryPower;
-      const sorted = [...pool[n]].sort(
+      const sorted = [...pool[bOrd]].sort(
         (a, b) =>
           Math.abs(a.powerRating - targetPower) - Math.abs(b.powerRating - targetPower) ||
           b.snapshotId - a.snapshotId,
@@ -291,9 +415,18 @@ export function simulateRun(seed, f, pool, style = "normal", collect = false, ob
         const d = Math.abs(c.powerRating - targetPower) / scale;
         return 1 / (1 + d * d);
       });
-      const pickRng = new DeterministicRng(mixSeed(seed, n, "opponent"));
+      const pickRng = new DeterministicRng(mixSeed(seed, bOrd, "opponent"));
       opponent = candidates[pickRng.weightedIndex(weights)];
-    } else opponent = buildPveOpponentForRound(n, battleSeed);
+    } else {
+      opponent = buildPveOpponentForNode({
+        act: s.act,
+        stepInMap: s.stepInMap,
+        totalSteps: n,
+        battlesFought: bOrd,
+        nodeKind,
+        seed: battleSeed,
+      });
+    }
     s = prepare(s, f, style, stats);
     if (!s.board.length || s.pendingRecruit || s.phase !== "prep")
       throw Error(`Invalid operator state: ${seed} R${n}`);
@@ -305,7 +438,7 @@ export function simulateRun(seed, f, pool, style = "normal", collect = false, ob
       stats.mirrors.push({
         source: "pvp",
         opponentName: f,
-        roundNum: n,
+        roundNum: bOrd,
         powerRating: power,
         board: s.board,
         itemIds: ids,
@@ -324,6 +457,9 @@ export function simulateRun(seed, f, pool, style = "normal", collect = false, ob
     const { state: next, summary } = run.resolveRoundAfterBattle(s, result, opponent);
     stats.rounds.push({
       n,
+      battleNum: bOrd,
+      act: s.act,
+      nodeKind,
       w: result.winner,
       mirror: opponent.source === "pvp",
       hp: next.hp,
@@ -339,24 +475,20 @@ export function simulateRun(seed, f, pool, style = "normal", collect = false, ob
       stars: s.board.map((u) => u.star),
       retry: summary.retryingR20,
     });
-    s = next;
-    if (s.pendingReward) {
-      const best = [...s.pendingReward.optionItemIds].sort(
-        (a, b) => itemValue(b, f) - itemValue(a, f),
-      )[0];
-      s = run.chooseMilestoneReward(s, best).state;
-      if (s.phase === "endless_choice") s = run.enterEndlessMode(s);
-    }
-    if (n === 40) break;
+    s = resolveRewardHubBot(next, f);
   }
   const last = stats.rounds.at(-1);
   return {
     ...stats,
     cleared: s.cleared,
-    round: last.n,
+    round: last?.n ?? s.totalSteps,
     hp: s.hp,
-    capped: stats.rounds.length === 60 && s.hp > 0,
-    score: calculateScoreBreakdown({ cleared: s.cleared, roundReached: last.n, hpRemaining: s.hp })
-      .total,
+    capped: stats.rounds.length >= 40 && s.hp > 0,
+    score: calculateScoreBreakdown({
+      cleared: s.cleared,
+      roundReached: last?.n ?? s.totalSteps,
+      hpRemaining: s.hp,
+      act: s.act,
+    }).total,
   };
 }

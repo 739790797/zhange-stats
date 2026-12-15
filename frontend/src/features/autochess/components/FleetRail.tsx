@@ -1,24 +1,36 @@
 import { useState, type ReactNode } from "react";
 import { Tooltip, Segmented } from "antd";
-import { TRAIT_CATEGORY_LABELS, TRAIT_DEFINITIONS, getActiveTraitTier } from "../data/traits";
+import { TRAIT_DEFINITIONS, getActiveTraitTier } from "../data/traits";
 import { getRogueItemDef, RARITY_META } from "../data/items";
 import { resolveRogueItemIconAsset } from "../engine/assetLoader";
-import type { RunState, TraitCategory, TraitId } from "../engine/types";
-import { Glyph, Modifiers, TraitMark } from "./BridgeIcons";
+import type { FriendDisplayStrategy, RunState, TraitCategory, TraitId } from "../engine/types";
+import { Glyph, Modifiers, TraitMark, TraitTooltipContent } from "./BridgeIcons";
 import { PixelAssetIcon } from "./PixelAssetIcon";
+import { RichStatText } from "./RichStatText";
 import s from "./Bridge.module.css";
 
 type Filter = "active" | TraitCategory;
 export function FleetRail({
   run,
   counts,
+  strategy = "pixel_hero",
+  ownedUnitIds,
+  hoveredTraitIds = [],
+  onHoverTraits,
   children,
 }: {
   run: RunState;
   counts: Record<TraitId, number>;
+  strategy?: FriendDisplayStrategy;
+  ownedUnitIds?: ReadonlySet<string>;
+  hoveredTraitIds?: readonly TraitId[];
+  onHoverTraits?: (traits: readonly TraitId[]) => void;
   children?: ReactNode;
 }) {
   const [filter, setFilter] = useState<Filter>("active");
+  const resolvedOwnedUnitIds =
+    ownedUnitIds ?? new Set([...run.board, ...run.bench].map((u) => u.unitId));
+  const hoveredSet = new Set(hoveredTraitIds);
   const passives = run.items.filter(
     (i) => !i.consumed && getRogueItemDef(i.itemId)?.trigger === "passive",
   );
@@ -29,10 +41,56 @@ export function FleetRail({
     return { tr, n, tier, next, gap: next ? next - n : 0 };
   });
   const active = roster.filter((t) => t.n > 0);
+  const previewUnfielded =
+    filter === "active" ? roster.filter((t) => t.n === 0 && hoveredSet.has(t.tr.id)) : [];
   const list = (filter === "active" ? active : roster.filter((t) => t.tr.category === filter)).sort(
     (a, b) => Number(!!b.tier) - Number(!!a.tier) || a.gap - b.gap || b.n - a.n,
   );
   const last = run.lastBattle;
+  const renderTraitRow = ({ tr, n, tier, next }: (typeof roster)[number]) => (
+    <Tooltip
+      zIndex={980}
+      key={tr.id}
+      placement="right"
+      rootClassName={s.traitTipOverlay}
+      trigger={["hover", "focus", "click"]}
+      title={
+        <TraitTooltipContent
+          trait={tr}
+          activeCount={n}
+          strategy={strategy}
+          ownedUnitIds={resolvedOwnedUnitIds}
+        />
+      }
+    >
+      <button
+        type="button"
+        className={`${s.trait} ${s.infoTrigger}`}
+        data-trait-id={tr.id}
+        data-lit={!!tier}
+        data-hover-lit={hoveredSet.has(tr.id)}
+        aria-label={`${tr.name} ${n} 人，查看阶层与棋子详情`}
+        onMouseEnter={() => onHoverTraits?.([tr.id])}
+        onMouseLeave={() => onHoverTraits?.([])}
+      >
+        <TraitMark id={tr.id} size={30} />
+        <span>
+          <b>{tr.name}</b>
+          <span className={s.tiers}>
+            {tr.tiers.map((t) => (
+              <span data-lit={n >= t.count} key={t.count}>
+                {t.count}
+              </span>
+            ))}
+          </span>
+        </span>
+        <strong>
+          {n}
+          {next ? <small> / {next}</small> : <Glyph id="star" size={12} />}
+        </strong>
+      </button>
+    </Tooltip>
+  );
   return (
     <aside className={s.left} aria-label="阵容情报">
       <section className={s.traits}>
@@ -53,53 +111,18 @@ export function FleetRail({
           }))}
         />
         <div className={s.traitList}>
-          {list.length === 0 ? (
+          {list.length === 0 && previewUnfielded.length === 0 ? (
             <p>部署棋子后查看羁绊进度</p>
           ) : (
-            list.map(({ tr, n, tier, next }) => (
-              <Tooltip
-                zIndex={980}
-                key={tr.id}
-                placement="right"
-                trigger={["hover", "focus", "click"]}
-                title={
-                  <div>
-                    <strong>
-                      {tr.name} · {TRAIT_CATEGORY_LABELS[tr.category]}
-                    </strong>
-                    <p>{tr.description}</p>
-                    {tr.tiers.map((t) => (
-                      <p key={t.count} style={{ color: n >= t.count ? "#ffc65c" : "#bed1e8" }}>
-                        {t.count} 人 · {t.summary}
-                      </p>
-                    ))}
-                  </div>
-                }
-              >
-                <button
-                  type="button"
-                  className={`${s.trait} ${s.infoTrigger}`}
-                  data-lit={!!tier}
-                  aria-label={`${tr.name} ${n} 人，查看阶层详情`}
-                >
-                  <TraitMark id={tr.id} size={30} />
-                  <span>
-                    <b>{tr.name}</b>
-                    <span className={s.tiers}>
-                      {tr.tiers.map((t) => (
-                        <span data-lit={n >= t.count} key={t.count}>
-                          {t.count}
-                        </span>
-                      ))}
-                    </span>
-                  </span>
-                  <strong>
-                    {n}
-                    {next ? <small> / {next}</small> : <Glyph id="star" size={12} />}
-                  </strong>
-                </button>
-              </Tooltip>
-            ))
+            <>
+              {list.map(renderTraitRow)}
+              {previewUnfielded.length > 0 && (
+                <>
+                  <small className={s.traitPreviewHeading}>关联未上场羁绊</small>
+                  {previewUnfielded.map(renderTraitRow)}
+                </>
+              )}
+            </>
           )}
         </div>
       </section>
@@ -119,7 +142,9 @@ export function FleetRail({
                 title={
                   <>
                     <b>{def.name}</b>
-                    <p>{def.description}</p>
+                    <p>
+                      <RichStatText text={def.description} />
+                    </p>
                   </>
                 }
               >

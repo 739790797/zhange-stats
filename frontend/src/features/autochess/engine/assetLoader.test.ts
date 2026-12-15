@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { EQUIPMENT_DEFINITIONS } from "@/features/autochess/data/equipment";
 import { STOCK_DEFINITIONS } from "@/features/autochess/data/freeMarket";
 import { ROGUE_ITEM_DEFINITIONS } from "@/features/autochess/data/items";
-import { buildPveOpponentForRound } from "@/features/autochess/data/pveWaves";
+import {
+  buildPveOpponentForNode,
+  buildPveOpponentForRound,
+} from "@/features/autochess/data/pveWaves";
 import { ALL_TRAIT_IDS, ROLE_META } from "@/features/autochess/data/traits";
 import { UNIT_DEFINITIONS } from "@/features/autochess/data/units";
 import {
@@ -14,12 +17,16 @@ import {
   getTileAssetUrl,
   getVfxAssetSpec,
   playAutochessSfx,
+  preloadAutochessAssets,
+  preloadUnitAnimAssets,
   resolveEquipmentDotSpec,
   resolveEquipmentIconAsset,
+  resolveMerchantSpriteAsset,
   resolveRogueItemIconAsset,
   resolveRoleIconAsset,
   resolveStockIconAsset,
   resolveTraitIconAsset,
+  resolveUnitAnimAsset,
   resolveUnitSpriteAsset,
   subscribeAutochessSfx,
 } from "@/features/autochess/engine/assetLoader";
@@ -105,6 +112,7 @@ describe("assetLoader manifest coverage and resolution rules", () => {
     for (const u of nonFriendUnits) {
       const sprite = resolveUnitSpriteAsset({ unitId: u.id });
       expect(getManifestAssetEntry(sprite.assetKey)).toBeDefined();
+      expect(sprite.isPlaceholder, `Unit ${u.id} fell back to placeholder`).toBe(false);
       expect(sprite.url, `Unit ${u.id} failed to resolve sprite URL`).toBeTruthy();
     }
 
@@ -117,6 +125,37 @@ describe("assetLoader manifest coverage and resolution rules", () => {
           spriteKey: mob.spriteKey,
         });
         expect(sprite.url, `PVE R${round} mob ${mob.uid} missing URL`).toBeTruthy();
+        expect(sprite.isPlaceholder, `PVE R${round} mob ${mob.uid} fell back to placeholder`).toBe(
+          false,
+        );
+        if (!mob.spriteKey?.startsWith("pve_")) {
+          expect(sprite.assetKey).toBe(`unit:pigeon_mob_${mob.customRole}`);
+        }
+      }
+    }
+
+    for (const [act, nodeKind] of [
+      [1, "battle_warmup"],
+      [2, "battle_elite"],
+      [3, "battle_elite"],
+      [4, "battle_elite"],
+    ] as const) {
+      const opp = buildPveOpponentForNode({
+        act,
+        stepInMap: 1,
+        totalSteps: 5,
+        battlesFought: act * 3,
+        nodeKind,
+        seed: 42 + act,
+      });
+      for (const mob of opp.board) {
+        const sprite = resolveUnitSpriteAsset({
+          unitId: mob.unitId,
+          role: mob.customRole,
+          spriteKey: mob.spriteKey,
+        });
+        expect(sprite.url, `Act ${act} ${nodeKind} mob ${mob.uid} missing URL`).toBeTruthy();
+        expect(sprite.isPlaceholder).toBe(false);
       }
     }
 
@@ -221,6 +260,285 @@ describe("assetLoader manifest coverage and resolution rules", () => {
     const upgraded = resolveEquipmentIconAsset("sig_fangkuairen+6");
     expect(upgraded).toEqual({ ...base, badgeText: "+6" });
     expect(resolveEquipmentDotSpec("sig_fangkuairen+6").label).toBe("专武·夜隙+6");
+  });
+
+  it("resolves the dedicated merchant NPC pixel sprite asset", () => {
+    const merchant = resolveMerchantSpriteAsset();
+    expect(merchant.assetKey).toBe("npc:merchant");
+    expect(merchant.url).toBeTruthy();
+    expect(merchant.isPlaceholder).toBe(false);
+    expect(merchant.width).toBe(128);
+    expect(merchant.height).toBe(128);
+  });
+
+  it("resolves multi-frame unit animation strips while keeping static 108x108 unit icons intact", () => {
+    const expectedAnimated: Array<{
+      id: string;
+      archetype?: string;
+      anchorMode: string;
+      castMotion?: string;
+      hoverBobPx: number;
+      hasMuzzle: boolean;
+      frames?: number;
+      width?: number;
+      clips?: readonly string[];
+    }> = [
+      {
+        id: "uesugi_apprentice",
+        anchorMode: "ground",
+        hoverBobPx: 0,
+        hasMuzzle: false,
+      },
+      {
+        id: "gongan_rookie",
+        archetype: "shield",
+        anchorMode: "ground",
+        castMotion: "none",
+        hoverBobPx: 0,
+        hasMuzzle: false,
+      },
+      {
+        id: "tarkov_scav",
+        archetype: "rapid_volley",
+        anchorMode: "ground",
+        castMotion: "recoil",
+        hoverBobPx: 0,
+        hasMuzzle: true,
+      },
+      {
+        id: "wol_blm_novice",
+        archetype: "mage",
+        anchorMode: "ground",
+        castMotion: "channel",
+        hoverBobPx: 0,
+        hasMuzzle: true,
+      },
+      {
+        id: "fangkuairen",
+        archetype: "assassin",
+        anchorMode: "ground",
+        castMotion: "lunge",
+        hoverBobPx: 0,
+        hasMuzzle: false,
+      },
+      {
+        id: "shd_drone",
+        archetype: "hover_drone",
+        anchorMode: "hover",
+        castMotion: "recoil",
+        hoverBobPx: 4,
+        hasMuzzle: true,
+      },
+      {
+        id: "tarkov_lab_god",
+        archetype: "melee",
+        anchorMode: "ground",
+        castMotion: "lunge",
+        hoverBobPx: 0,
+        hasMuzzle: false,
+      },
+      {
+        id: "market_tycoon",
+        archetype: "shield",
+        anchorMode: "ground",
+        castMotion: "none",
+        hoverBobPx: 0,
+        hasMuzzle: false,
+      },
+      {
+        id: "wulaoban",
+        archetype: "ranged",
+        anchorMode: "ground",
+        castMotion: "recoil",
+        hoverBobPx: 0,
+        hasMuzzle: true,
+      },
+      {
+        id: "kk",
+        archetype: "rapid_volley",
+        anchorMode: "ground",
+        castMotion: "recoil",
+        hoverBobPx: 0,
+        hasMuzzle: true,
+      },
+      {
+        id: "boom",
+        archetype: "mage",
+        anchorMode: "ground",
+        castMotion: "channel",
+        hoverBobPx: 0,
+        hasMuzzle: true,
+      },
+      {
+        id: "juzhang",
+        archetype: "healer",
+        anchorMode: "ground",
+        castMotion: "channel",
+        hoverBobPx: 0,
+        hasMuzzle: true,
+      },
+      {
+        id: "tangzijie",
+        archetype: "healer",
+        anchorMode: "ground",
+        castMotion: "channel",
+        hoverBobPx: 0,
+        hasMuzzle: true,
+      },
+      {
+        id: "shd_hunter",
+        archetype: "healer",
+        anchorMode: "hover",
+        castMotion: "channel",
+        hoverBobPx: 4,
+        hasMuzzle: false,
+      },
+      {
+        id: "mecha_turret",
+        archetype: "turret",
+        anchorMode: "turret",
+        castMotion: "recoil",
+        hoverBobPx: 0,
+        hasMuzzle: true,
+        frames: 12,
+        width: 1728,
+        clips: ["idle", "attack", "cast", "hit"],
+      },
+    ];
+
+    for (const spec of expectedAnimated) {
+      const anim = resolveUnitAnimAsset({ unitId: spec.id });
+      expect(anim, `Missing unit_anim for ${spec.id}`).not.toBeNull();
+      expect(anim!.assetKey).toBe(`unit_anim:${spec.id}`);
+      expect(anim!.url).toBeTruthy();
+      expect(anim!.width).toBe(spec.width ?? 2304);
+      expect(anim!.height).toBe(128);
+      expect(anim!.frames).toBe(spec.frames ?? 16);
+      expect(anim!.frameWidth).toBe(144);
+      expect(anim!.frameHeight).toBe(128);
+      expect(anim!.refBoxSize).toBe(108);
+      expect(Object.keys(anim!.clips)).toEqual(
+        spec.clips ?? ["idle", "move", "attack", "cast", "hit"],
+      );
+      expect(anim!.anchorMode).toBe(spec.anchorMode);
+      expect(anim!.hoverBobPx).toBe(spec.hoverBobPx);
+      if (spec.archetype) expect(anim!.archetype).toBe(spec.archetype);
+      if (spec.castMotion) expect(anim!.castMotion).toBe(spec.castMotion);
+      if (spec.hasMuzzle) {
+        expect(anim!.muzzleAnchor).toHaveLength(2);
+      } else {
+        expect(anim!.muzzleAnchor).toBeUndefined();
+      }
+
+      // Static unit asset must keep 108x108 contract for shop cards, HUD, and tests
+      const staticSprite = resolveUnitSpriteAsset({ unitId: spec.id });
+      expect(staticSprite.assetKey).toBe(`unit:${spec.id}`);
+      expect(staticSprite.width).toBe(108);
+      expect(staticSprite.height).toBe(108);
+    }
+
+    const anim = resolveUnitAnimAsset({ unitId: "uesugi_apprentice" })!;
+    expect(anim.anchorMode).toBe("ground");
+    expect(anim.hoverBobPx).toBe(0);
+
+    // Every roster unit (62) + mecha_turret (63 total) resolves multi-frame unit_anim + 108x108 static sprite
+    const allAnimIds = [...UNIT_DEFINITIONS.map((u) => u.id), "mecha_turret"];
+    expect(allAnimIds).toHaveLength(63);
+    for (const unitId of allAnimIds) {
+      const resolved = resolveUnitAnimAsset({ unitId });
+      expect(resolved, `Missing unit_anim for ${unitId}`).not.toBeNull();
+      expect(resolved!.assetKey).toBe(`unit_anim:${unitId}`);
+      expect(resolved!.url).toBeTruthy();
+      expect(resolved!.frameWidth).toBe(144);
+      expect(resolved!.frameHeight).toBe(128);
+      expect(resolved!.height).toBe(128);
+      expect(resolved!.width).toBe(resolved!.frames * 144);
+      expect(resolved!.refBoxSize).toBe(108);
+      expect(["ground", "hover", "turret"]).toContain(resolved!.anchorMode);
+      expect(resolved!.clips.idle).toBeDefined();
+      expect(resolved!.clips.attack).toBeDefined();
+      expect(resolved!.clips.cast).toBeDefined();
+      expect(resolved!.clips.hit).toBeDefined();
+      if (unitId === "mecha_turret") {
+        expect(resolved!.frames).toBe(12);
+        expect(resolved!.width).toBe(1728);
+      } else {
+        expect(resolved!.frames).toBe(16);
+        expect(resolved!.width).toBe(2304);
+        expect(resolved!.clips.move).toBeDefined();
+      }
+      const staticIcon = resolveUnitSpriteAsset({ unitId });
+      expect(staticIcon.width).toBe(108);
+      expect(staticIcon.height).toBe(108);
+    }
+
+    // Unknown units without unit_anim return null cleanly
+    expect(resolveUnitAnimAsset({ unitId: "nonexistent_unit_id" })).toBeNull();
+
+    // Friend strategies mannequin/avatar must suppress sprite anim fallback
+    for (const friendId of ["uesugi_apprentice", "wulaoban", "tangzijie"] as const) {
+      expect(
+        resolveUnitAnimAsset({
+          unitId: friendId,
+          isFriendUnit: true,
+          strategy: "pixel_mannequin",
+        }),
+      ).toBeNull();
+      expect(
+        resolveUnitAnimAsset({
+          unitId: friendId,
+          isFriendUnit: true,
+          avatarUrl: "https://example.com/a.png",
+          strategy: "avatar",
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it("defers unit_anim strip loading until preloadUnitAnimAssets targets specific fighters", async () => {
+    const requestedSrcs: string[] = [];
+    vi.stubGlobal(
+      "Image",
+      class MockPreloadImage {
+        complete = true;
+        naturalWidth = 108;
+        decoding = "async";
+        private _src = "";
+        addEventListener = vi.fn();
+        removeEventListener = vi.fn();
+        get src() {
+          return this._src;
+        }
+        set src(value: string) {
+          this._src = value;
+          requestedSrcs.push(value);
+        }
+      },
+    );
+    try {
+      await preloadAutochessAssets();
+      const samuraiUrl = resolveUnitAnimAsset({ unitId: "uesugi_apprentice" })!.url!;
+      const droneUrl = resolveUnitAnimAsset({ unitId: "shd_drone" })!.url!;
+      const hunterUrl = resolveUnitAnimAsset({ unitId: "shd_hunter" })!.url!;
+      const turretUrl = resolveUnitAnimAsset({ unitId: "mecha_turret" })!.url!;
+      expect(requestedSrcs.length).toBeGreaterThan(20);
+      expect(requestedSrcs).not.toContain(samuraiUrl);
+      expect(requestedSrcs).not.toContain(droneUrl);
+      expect(requestedSrcs).not.toContain(hunterUrl);
+      expect(requestedSrcs).not.toContain(turretUrl);
+
+      requestedSrcs.length = 0;
+      await preloadUnitAnimAssets([
+        "uesugi_apprentice",
+        "shd_drone",
+        "shd_hunter",
+        "mecha_turret",
+        "nonexistent_unit_id",
+      ]);
+      expect(requestedSrcs).toEqual([samuraiUrl, droneUrl, hunterUrl, turretUrl]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("dispatches SFX hooks safely and supports unsubscribe", () => {

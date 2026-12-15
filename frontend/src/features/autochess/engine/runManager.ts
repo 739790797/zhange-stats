@@ -7,6 +7,7 @@ import {
   INITIAL_PLAYER_HP,
   LOSS_ROUND_GOLD,
   MAIN_STORY_FINAL_ROUND,
+  MAIN_STORY_TOTAL_ACTS,
   MAX_BENCH_SIZE,
   PASSIVE_XP_PER_ROUND,
   POOL_COPIES_BY_COST,
@@ -40,11 +41,12 @@ import {
   settleFreeMarketAfterBattle,
 } from "@/features/autochess/data/freeMarket";
 import {
-  ROGUE_ITEM_DEFINITIONS,
-  getMilestoneRarityPool,
   getRogueItemDef,
+  rollExploreRogueItemOptions,
+  rollPostBattleRogueItemOptions,
+  rollShopNodeOffers,
 } from "@/features/autochess/data/items";
-import { getMilestoneBonusGold } from "@/features/autochess/data/pveWaves";
+import { getNodeBonusGold } from "@/features/autochess/data/pveWaves";
 import {
   ALL_TRAIT_IDS,
   MAIN_FACTION_IDS,
@@ -60,6 +62,15 @@ import {
 } from "@/features/autochess/data/units";
 import { computeBoardTraitCounts } from "@/features/autochess/engine/combat";
 import {
+  computeNextPursuerDepth,
+  generateActMap,
+  getCurrentMapNode,
+  getMapNodeById,
+  getSelectableNextNodeIds,
+  isCombatMapNode,
+  nudgePursuerOnDefeat,
+} from "@/features/autochess/engine/mapGenerator";
+import {
   computeTeamPowerRating,
   describePowerMatchup,
   estimateMatchmakingEntryPower,
@@ -69,7 +80,7 @@ import {
   type TeamCombatPowerEvaluation,
   type UnitPowerAssessment,
 } from "@/features/autochess/engine/powerRating";
-import { DeterministicRng } from "@/features/autochess/engine/rng";
+import { DeterministicRng, mixSeed } from "@/features/autochess/engine/rng";
 
 export {
   computeTeamPowerRating,
@@ -84,18 +95,21 @@ export type {
   UnitPowerAssessment,
 };
 import type {
+  ActMapState,
   BattleResult,
   BenchUnitInstance,
   BoardUnitInstance,
   CombatContext,
   FreeMarketState,
-  ItemRarity,
   MainFactionId,
+  MapNode,
+  MapNodeKind,
   MihoyoGachaState,
   OpponentSnapshotPayload,
+  RewardEntry,
+  RewardHubState,
   RunState,
   ShopEquipmentOffer,
-  ShopItemOffer,
   ShopUnitOffer,
   StockId,
   StockLeverage,
@@ -107,7 +121,11 @@ import type {
   UnitStar,
 } from "@/features/autochess/engine/types";
 
-export const RUN_STATE_VERSION = 4;
+export const RUN_STATE_VERSION = 5;
+
+export function isPrepManagementPhase(phase: RunState["phase"]): boolean {
+  return phase === "prep" || phase === "shop_node" || phase === "campfire";
+}
 
 export const MIHOYO_UNIT_SINGLE_COST = 2;
 export const MIHOYO_UNIT_TEN_COST = 12;
@@ -181,7 +199,203 @@ function normalizeFreeMarketState(raw?: Partial<FreeMarketState> | null): FreeMa
   };
 }
 
-/** Backfills V4 fields & migrates legacy Endfield IDs safely when resuming an older saved RunState. */
+function findDagPathToNode(
+  nodes: readonly MapNode[],
+  startId: string | undefined,
+  targetId: string,
+): string[] {
+  if (!startId) return [targetId];
+  if (startId === targetId) return [startId];
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const parent = new Map<string, string | null>([[startId, null]]);
+  const queue: string[] = [startId];
+  for (let head = 0; head < queue.length; head += 1) {
+    const curId = queue[head];
+    if (curId === targetId) {
+      const path: string[] = [];
+      let cursor: string | null | undefined = targetId;
+      while (cursor) {
+        path.push(cursor);
+        cursor = parent.get(cursor);
+      }
+      path.reverse();
+      return path;
+    }
+    const cur = byId.get(curId);
+    if (!cur) continue;
+    for (const nxtId of cur.nextIds) {
+      if (!parent.has(nxtId)) {
+        parent.set(nxtId, curId);
+        queue.push(nxtId);
+      }
+    }
+  }
+  return [targetId];
+}
+
+function normalizeActMap(raw: RunState, mapItemId: (id: string) => string): ActMapState {
+  const act =
+    typeof raw.act === "number" && raw.act >= 1
+      ? Math.floor(raw.act)
+      : raw.isEndless
+        ? Math.max(4, raw.stage ?? 4)
+        : Math.max(1, Math.min(3, raw.stage ?? 1));
+  if (
+    raw.currentMap &&
+    Array.isArray(raw.currentMap.nodes) &&
+    raw.currentMap.nodes.length > 0 &&
+    raw.currentMap.currentNodeId
+  ) {
+    const clonedNodes = raw.currentMap.nodes.map((n) => ({ ...n, nextIds: [...n.nextIds] }));
+    const needsCombatNode =
+      raw.phase === "prep" || raw.phase === "battle" || raw.phase === "reward";
+    let currentNodeId = raw.currentMap.currentNodeId;
+    let current = clonedNodes.find((n) => n.id === currentNodeId);
+    if (!current) {
+      current =
+        (needsCombatNode ? clonedNodes.find((n) => isCombatMapNode(n.kind)) : undefined) ??
+        clonedNodes[0];
+      currentNodeId = current.id;
+    }
+    const maxDepth = raw.currentMap.maxDepth ?? 10;
+    const mapAct = raw.currentMap.act ?? act;
+    if (needsCombatNode && !isCombatMapNode(current.kind)) {
+      current.kind =
+        current.depth >= maxDepth
+          ? "boss"
+          : current.depth === 1 && mapAct === 1
+            ? "battle_warmup"
+            : "battle_pvp";
+    }
+    const visitedNodeIds =
+      Array.isArray(raw.currentMap.visitedNodeIds) && raw.currentMap.visitedNodeIds.length > 0
+        ? [...raw.currentMap.visitedNodeIds]
+        : [currentNodeId];
+    if (!visitedNodeIds.includes(currentNodeId)) {
+      visitedNodeIds.push(currentNodeId);
+    }
+    return {
+      act: mapAct,
+      maxDepth,
+      nodes: clonedNodes,
+      currentNodeId,
+      visitedNodeIds,
+      pursuerDepth:
+        typeof raw.currentMap.pursuerDepth === "number" ? raw.currentMap.pursuerDepth : 0,
+      pursuerIntercept: Boolean(raw.currentMap.pursuerIntercept),
+    };
+  }
+  const generated = generateActMap(raw.seed || 1, act);
+  const targetDepth = Math.max(
+    1,
+    Math.min(generated.maxDepth, raw.stepInMap ?? ((raw.round - 1) % 10) + 1),
+  );
+  const depthNodes = generated.nodes.filter((n) => n.depth === targetDepth);
+  const wantShop = raw.phase === "shop_node";
+  const wantCampfire = raw.phase === "campfire";
+  const targetNode =
+    (wantShop
+      ? depthNodes.find((n) => n.kind === "shop")
+      : wantCampfire
+        ? depthNodes.find((n) => n.kind === "campfire")
+        : depthNodes.find((n) => isCombatMapNode(n.kind))) ??
+    depthNodes.find((n) => n.lane === 1) ??
+    depthNodes[0] ??
+    generated.nodes[0];
+
+  if (targetNode) {
+    if (!wantShop && !wantCampfire && !isCombatMapNode(targetNode.kind)) {
+      targetNode.kind =
+        targetNode.depth >= generated.maxDepth
+          ? "boss"
+          : targetNode.depth === 1 && act === 1
+            ? "battle_warmup"
+            : "battle_pvp";
+    } else if (wantShop && targetNode.kind !== "shop") {
+      targetNode.kind = "shop";
+    } else if (wantCampfire && targetNode.kind !== "campfire") {
+      targetNode.kind = "campfire";
+    }
+  }
+  const visited = findDagPathToNode(generated.nodes, generated.nodes[0]?.id, targetNode.id);
+  void mapItemId;
+  return {
+    ...generated,
+    currentNodeId: targetNode.id,
+    visitedNodeIds: visited,
+    pursuerDepth: Math.max(0, targetNode.depth - 2),
+  };
+}
+
+function normalizeShopEquipment(
+  raw: RunState,
+  mapEqId: (id: string) => string,
+  mapUnitId: (id: string) => string,
+  act: number,
+  stepInMap: number,
+  totalSteps: number,
+  board: readonly BoardUnitInstance[],
+  items: readonly RunState["items"][number][],
+  pool: Record<string, number>,
+): ShopEquipmentOffer[] {
+  const mapped: ShopEquipmentOffer[] = (raw.shop?.equipment ?? []).slice(0, 6).map((o, idx) => {
+    const mappedUnitId = o.unitId ? mapUnitId(o.unitId) : null;
+    const mappedEqId = o.equipmentId ? mapEqId(o.equipmentId) : null;
+    const isUnitOffer = o.offerKind === "unit" || (!mappedEqId && Boolean(mappedUnitId));
+    return {
+      slot: idx,
+      offerKind: isUnitOffer ? "unit" : "equipment",
+      equipmentId: isUnitOffer ? null : mappedEqId,
+      unitId: isUnitOffer ? mappedUnitId : null,
+      cost: typeof o.cost === "number" ? o.cost : 3,
+      purchased: Boolean(o.purchased),
+    };
+  });
+  if (mapped.length >= 6) return mapped;
+
+  const activeItemIds = items.filter((i) => !i.consumed).map((i) => i.itemId);
+  const activeTraits = getActiveShopTraits(board, activeItemIds);
+  const rng = new DeterministicRng(
+    mixSeed(raw.rngState || raw.seed || 1, act, stepInMap, totalSteps, "norm_eq"),
+  );
+  const rolled = rollShopEquipment(
+    { level: raw.level ?? 1, pool, totalSteps, round: raw.round ?? totalSteps },
+    activeTraits,
+    rng,
+  );
+  const basicComponents = COMPONENT_IDS.filter((id) => id !== "spatula");
+  let spatulaCount = mapped.filter((o) => o.equipmentId === "spatula").length;
+
+  for (let slot = mapped.length; slot < 6; slot += 1) {
+    const candidate = rolled[slot];
+    if (slot === 0 && candidate && (candidate.offerKind === "unit" || candidate.equipmentId)) {
+      mapped.push(candidate);
+      if (candidate.equipmentId === "spatula") spatulaCount += 1;
+      continue;
+    }
+    let eqId = candidate?.equipmentId ?? rng.pick(basicComponents);
+    if (getEquipmentDef(eqId)?.shopRequiresTrait) {
+      eqId = rng.pick(basicComponents);
+    } else if (eqId === "spatula" && spatulaCount >= 1) {
+      eqId = rng.pick(basicComponents);
+    }
+    if (eqId === "spatula") {
+      spatulaCount += 1;
+    }
+    const def = getEquipmentDef(eqId);
+    mapped.push({
+      slot,
+      offerKind: "equipment",
+      equipmentId: eqId,
+      unitId: null,
+      cost: def?.cost ?? 3,
+      purchased: false,
+    });
+  }
+  return mapped;
+}
+
+/** Backfills V5 fields & migrates legacy Endfield / V4 saves safely when resuming an older saved RunState. */
 export function normalizeRunState(raw: RunState): RunState {
   const pool: Record<string, number> = { ...raw.pool };
   for (const [oldId, newId] of Object.entries(LEGACY_UNIT_ID_MAP)) {
@@ -199,38 +413,134 @@ export function normalizeRunState(raw: RunState): RunState {
   const mapEqId = (id: string) => LEGACY_EQUIP_ID_MAP[id] ?? id;
   const mapItemId = (id: string) => LEGACY_ITEM_ID_MAP[id] ?? id;
 
+  const currentMap = normalizeActMap(raw, mapItemId);
+  const currentNode = getCurrentMapNode(currentMap);
+  const act = typeof raw.act === "number" && raw.act >= 1 ? raw.act : currentMap.act;
+  const stepInMap =
+    typeof raw.stepInMap === "number" && raw.stepInMap >= 1
+      ? raw.stepInMap
+      : (currentNode?.depth ?? 1);
+  const totalSteps =
+    typeof raw.totalSteps === "number" && raw.totalSteps >= 1
+      ? raw.totalSteps
+      : Math.max(1, raw.round ?? 1);
+  const battlesFought =
+    typeof raw.battlesFought === "number" && raw.battlesFought >= 1
+      ? raw.battlesFought
+      : totalSteps;
+
+  let rewardHub: RewardHubState | null = raw.rewardHub
+    ? {
+        ...raw.rewardHub,
+        entries: raw.rewardHub.entries.map((entry) => ({
+          ...entry,
+          optionItemIds: entry.optionItemIds?.map(mapItemId),
+          optionUnitIds: entry.optionUnitIds?.map(mapUnitId),
+        })),
+      }
+    : null;
+
+  if (!rewardHub && raw.phase === "reward" && raw.pendingReward) {
+    rewardHub = {
+      act,
+      stepInMap,
+      totalSteps,
+      nodeKind: currentNode?.kind ?? "boss",
+      battleWinner: raw.lastBattle?.winner ?? "ally",
+      entries: [
+        {
+          id: "rew_item",
+          kind: "rogue_item_choice",
+          title: "选择一个道具",
+          subtitle: `战利品道具三选一（${raw.pendingReward.rarityLabel}）`,
+          claimed: false,
+          rarityLabel: raw.pendingReward.rarityLabel,
+          optionItemIds: raw.pendingReward.optionItemIds.map(mapItemId),
+        },
+      ],
+      activeEntryId: "rew_item",
+    };
+  }
+
+  const rawLockRound = raw.roundLock?.opponent.roundNum;
+  const keepRoundLock =
+    raw.roundLock &&
+    (rawLockRound === battlesFought || rawLockRound === totalSteps || rawLockRound === raw.round);
+
+  const normalizedBoard = raw.board.map((u) => ({
+    ...u,
+    unitId: mapUnitId(u.unitId),
+    equipmentIds: u.equipmentIds.map(mapEqId),
+  }));
+  const normalizedBench = raw.bench.map((u) => ({
+    ...u,
+    unitId: mapUnitId(u.unitId),
+    equipmentIds: u.equipmentIds.map(mapEqId),
+  }));
+  const normalizedItems = raw.items.map((it) => ({ ...it, itemId: mapItemId(it.itemId) }));
+  const normalizedEquipmentShop = normalizeShopEquipment(
+    raw,
+    mapEqId,
+    mapUnitId,
+    act,
+    stepInMap,
+    totalSteps,
+    normalizedBoard,
+    normalizedItems,
+    pool,
+  );
+
   const normalized: RunState = {
     ...raw,
     version: RUN_STATE_VERSION,
+    round: totalSteps,
+    stage: act,
+    act,
+    stepInMap,
+    totalSteps,
+    battlesFought,
     pool,
-    board: raw.board.map((u) => ({
-      ...u,
-      unitId: mapUnitId(u.unitId),
-      equipmentIds: u.equipmentIds.map(mapEqId),
-    })),
-    bench: raw.bench.map((u) => ({
-      ...u,
-      unitId: mapUnitId(u.unitId),
-      equipmentIds: u.equipmentIds.map(mapEqId),
-    })),
+    board: normalizedBoard,
+    bench: normalizedBench,
     equipmentBag: raw.equipmentBag.map(mapEqId),
-    items: raw.items.map((it) => ({ ...it, itemId: mapItemId(it.itemId) })),
+    items: normalizedItems,
     shop: {
-      ...raw.shop,
+      locked: Boolean(raw.shop.locked),
+      equipmentLocked:
+        typeof raw.shop.equipmentLocked === "boolean"
+          ? raw.shop.equipmentLocked
+          : Boolean(raw.shop.locked),
       units: raw.shop.units.map((o) => ({
         ...o,
         unitId: o.unitId ? mapUnitId(o.unitId) : null,
       })),
-      equipment: raw.shop.equipment.map((o) => ({
-        ...o,
-        equipmentId: o.equipmentId ? mapEqId(o.equipmentId) : null,
-      })),
-      items: raw.shop.items.map((o) => ({
-        ...o,
-        itemId: o.itemId ? mapItemId(o.itemId) : null,
-      })),
+      equipment: normalizedEquipmentShop,
+      ...(Array.isArray(raw.shop.items)
+        ? {
+            items: raw.shop.items.map((o) => ({
+              ...o,
+              itemId: o.itemId ? mapItemId(o.itemId) : null,
+            })),
+          }
+        : {}),
     },
+    currentMap,
+    shopNodeOffers: Array.isArray(raw.shopNodeOffers)
+      ? raw.shopNodeOffers.map((o) => ({
+          ...o,
+          itemId: o.itemId ? mapItemId(o.itemId) : null,
+        }))
+      : [],
+    rewardHub,
+    campfireState: raw.campfireState
+      ? {
+          ...raw.campfireState,
+          optionItemIds: raw.campfireState.optionItemIds?.map(mapItemId),
+          optionUnitIds: raw.campfireState.optionUnitIds?.map(mapUnitId),
+        }
+      : null,
     rules: { ...DEFAULT_RUN_RULES, ...raw.rules },
+    pendingReward: raw.pendingReward ?? null,
     pendingRecruit: raw.pendingRecruit ?? null,
     mihoyoGacha: raw.mihoyoGacha
       ? { ...createDefaultMihoyoGacha(), ...raw.mihoyoGacha }
@@ -239,12 +549,13 @@ export function normalizeRunState(raw: RunState): RunState {
     mihoyoShardBag: Array.isArray(raw.mihoyoShardBag) ? [...raw.mihoyoShardBag] : [],
     mihoyoVersionAnswerUid: raw.mihoyoVersionAnswerUid ?? null,
     // Pre-V4 client-only scouting did not persist a matching seed.
-    phase: raw.phase === "battle" && !raw.roundLock ? "prep" : raw.phase,
-    roundLock: raw.roundLock?.opponent.roundNum === raw.round ? raw.roundLock : null,
+    phase: raw.phase === "battle" && !keepRoundLock ? "prep" : raw.phase,
+    roundLock: keepRoundLock ? raw.roundLock : null,
     entryPower: raw.entryPower ?? 0,
     pendingResults: raw.pendingResults ?? [],
     nextBattleBuffs: raw.nextBattleBuffs ?? [],
   };
+  syncAgentSlotZeroOfferMut(normalized);
   if (raw.entryPower == null) {
     normalized.entryPower = estimateMatchmakingEntryPower(normalized, combatContext(normalized));
   }
@@ -267,10 +578,38 @@ function cloneState(state: RunState): RunState {
     nextBattleBuffs: state.nextBattleBuffs.map((m) => ({ ...m })),
     shop: {
       locked: state.shop.locked,
+      equipmentLocked: state.shop.equipmentLocked,
       units: state.shop.units.map((u) => ({ ...u })),
       equipment: state.shop.equipment.map((e) => ({ ...e })),
-      items: state.shop.items.map((i) => ({ ...i })),
+      ...(state.shop.items ? { items: state.shop.items.map((i) => ({ ...i })) } : {}),
     },
+    currentMap: {
+      ...state.currentMap,
+      nodes: state.currentMap.nodes.map((n) => ({ ...n, nextIds: [...n.nextIds] })),
+      visitedNodeIds: [...state.currentMap.visitedNodeIds],
+    },
+    shopNodeOffers: (state.shopNodeOffers ?? []).map((o) => ({ ...o })),
+    rewardHub: state.rewardHub
+      ? {
+          ...state.rewardHub,
+          entries: state.rewardHub.entries.map((entry) => ({
+            ...entry,
+            ...(entry.optionItemIds ? { optionItemIds: [...entry.optionItemIds] } : {}),
+            ...(entry.optionUnitIds ? { optionUnitIds: [...entry.optionUnitIds] } : {}),
+          })),
+        }
+      : null,
+    campfireState: state.campfireState
+      ? {
+          ...state.campfireState,
+          ...(state.campfireState.optionItemIds
+            ? { optionItemIds: [...state.campfireState.optionItemIds] }
+            : {}),
+          ...(state.campfireState.optionUnitIds
+            ? { optionUnitIds: [...state.campfireState.optionUnitIds] }
+            : {}),
+        }
+      : null,
     pendingReward: state.pendingReward
       ? { ...state.pendingReward, optionItemIds: [...state.pendingReward.optionItemIds] }
       : null,
@@ -337,6 +676,17 @@ function returnUnboughtShopUnitsToPool(pool: Record<string, number>, shop: Three
   }
 }
 
+function returnUnboughtShopEquipmentDronesToPool(
+  pool: Record<string, number>,
+  shop: ThreeColumnShop,
+): void {
+  for (const offer of shop.equipment) {
+    if (!offer.purchased && offer.unitId && (offer.offerKind === "unit" || !offer.equipmentId)) {
+      pool[offer.unitId] = (pool[offer.unitId] ?? 0) + 1;
+    }
+  }
+}
+
 function getActiveShopTraits(
   board: readonly BoardUnitInstance[],
   activeItemIds?: readonly string[],
@@ -354,18 +704,14 @@ function getActiveShopTraits(
 function drawUnitFromPool(
   pool: Record<string, number>,
   level: number,
-  activeTraits: ReadonlySet<TraitId>,
   rng: DeterministicRng,
-  excludedHiddenIds?: ReadonlySet<string>,
 ): string | null {
   const odds = getLevelConfig(level).shopOdds;
   const costIndex = rng.weightedIndex(odds);
   const preferredCost = (costIndex + 1) as UnitCost;
 
   const isEligible = (u: (typeof UNIT_DEFINITIONS)[number]): boolean =>
-    (pool[u.id] ?? 0) > 0 &&
-    (!u.shopRequiresTrait ||
-      (activeTraits.has(u.shopRequiresTrait) && !excludedHiddenIds?.has(u.id)));
+    !u.shopRequiresTrait && (pool[u.id] ?? 0) > 0;
 
   const tryPickByCost = (cost: UnitCost): string | null => {
     const candidates = UNIT_DEFINITIONS.filter((u) => u.cost === cost && isEligible(u));
@@ -375,22 +721,6 @@ function drawUnitFromPool(
     pool[picked.id] -= 1;
     return picked.id;
   };
-
-  if (activeTraits.has("agent") && rng.next() < 0.22) {
-    const specialCandidates = UNIT_DEFINITIONS.filter(
-      (u) =>
-        u.shopRequiresTrait === "agent" &&
-        !excludedHiddenIds?.has(u.id) &&
-        (pool[u.id] ?? 0) > 0 &&
-        (u.cost <= 3 || level >= 6),
-    );
-    if (specialCandidates.length > 0) {
-      const weights = specialCandidates.map((u) => pool[u.id] ?? 0);
-      const picked = specialCandidates[rng.weightedIndex(weights)];
-      pool[picked.id] -= 1;
-      return picked.id;
-    }
-  }
 
   const direct = tryPickByCost(preferredCost);
   if (direct) return direct;
@@ -402,141 +732,11 @@ function drawUnitFromPool(
   return null;
 }
 
-function rollShopEquipment(
-  round: number,
-  activeTraits: ReadonlySet<TraitId>,
-  rng: DeterministicRng,
-): ShopEquipmentOffer[] {
-  const offers: ShopEquipmentOffer[] = [];
-  const basicComponents = COMPONENT_IDS.filter((id) => id !== "spatula");
-  const spatulaChance = round >= 6 ? 0.14 : 0.05;
-  const specialPool = EQUIPMENT_DEFINITIONS.filter(
-    (eq) => eq.shopRequiresTrait && activeTraits.has(eq.shopRequiresTrait),
-  );
-  const chosenSpecial = new Set<string>();
-
-  for (let slot = 0; slot < 3; slot += 1) {
-    let eqId: string;
-    if (specialPool.length > 0 && (slot === 0 || rng.next() < 0.3)) {
-      const availableSpecial = specialPool.filter((s) => !chosenSpecial.has(s.id));
-      const picked = rng.pick(availableSpecial.length > 0 ? availableSpecial : specialPool);
-      chosenSpecial.add(picked.id);
-      eqId = picked.id;
-    } else {
-      eqId = rng.next() < spatulaChance ? "spatula" : rng.pick(basicComponents);
-    }
-    const def = getEquipmentDef(eqId);
-    offers.push({
-      slot,
-      equipmentId: eqId,
-      cost: def?.cost ?? 3,
-      purchased: false,
-    });
-  }
-  return offers;
-}
-
-function getItemAffinityFaction(
-  item: (typeof ROGUE_ITEM_DEFINITIONS)[number],
-): MainFactionId | null {
-  if (
-    item.grantsTraitPoint &&
-    (MAIN_FACTION_IDS as readonly string[]).includes(item.grantsTraitPoint)
-  ) {
-    return item.grantsTraitPoint as MainFactionId;
-  }
-  if (
-    item.consumableEffect?.kind === "targeted_recruit" &&
-    item.consumableEffect.faction !== "any"
-  ) {
-    return item.consumableEffect.faction;
-  }
-  if (item.runEffect?.grantEquipmentId) {
-    const eqFaction = getEquipmentDef(item.runEffect.grantEquipmentId)?.grantsFaction;
-    if (eqFaction && (MAIN_FACTION_IDS as readonly string[]).includes(eqFaction)) {
-      return eqFaction as MainFactionId;
-    }
-  }
-  return null;
-}
-
-function getItemBoardAffinityMultiplier(
-  item: (typeof ROGUE_ITEM_DEFINITIONS)[number],
-  boardTraitCounts: Readonly<Record<TraitId, number>>,
-  directBoost = 2.5,
-): number {
-  const affinityFaction = getItemAffinityFaction(item);
-  if (affinityFaction && (boardTraitCounts[affinityFaction] ?? 0) >= 2) {
-    return directBoost;
-  }
-  if (
-    item.consumableEffect?.kind === "targeted_recruit" &&
-    item.consumableEffect.faction === "any" &&
-    MAIN_FACTION_IDS.some((f) => (boardTraitCounts[f] ?? 0) >= 3)
-  ) {
-    return 1.5;
-  }
-  return 1;
-}
-
-function rollShopItems(
-  round: number,
-  boardTraitCounts: Readonly<Record<TraitId, number>>,
-  rng: DeterministicRng,
-): ShopItemOffer[] {
-  const weightsByRarity: Record<ItemRarity, number> =
-    round <= 4
-      ? { common: 65, rare: 30, epic: 5, legendary: 0 }
-      : round <= 10
-        ? { common: 38, rare: 42, epic: 18, legendary: 2 }
-        : round <= 15
-          ? { common: 20, rare: 38, epic: 32, legendary: 10 }
-          : { common: 12, rare: 28, epic: 40, legendary: 20 };
-
-  const chosenIds = new Set<string>();
-  const offers: ShopItemOffer[] = [];
-
-  for (let slot = 0; slot < 3; slot += 1) {
-    const pool = ROGUE_ITEM_DEFINITIONS.filter(
-      (it) => !chosenIds.has(it.id) && weightsByRarity[it.rarity] > 0,
-    );
-    if (pool.length === 0) {
-      offers.push({
-        slot,
-        itemId: null,
-        cost: 0,
-        purchased: true,
-      });
-      continue;
-    }
-    const weights = pool.map(
-      (it) =>
-        weightsByRarity[it.rarity] * getItemBoardAffinityMultiplier(it, boardTraitCounts, 2.5),
-    );
-    const picked = pool[rng.weightedIndex(weights)];
-    chosenIds.add(picked.id);
-    offers.push({
-      slot,
-      itemId: picked.id,
-      cost: picked.cost,
-      purchased: false,
-    });
-  }
-  return offers;
-}
-
-function rollThreeColumnShop(state: RunState, rng: DeterministicRng): ThreeColumnShop {
-  const activeItemIds = getActiveItemIds(state);
-  const boardTraitCounts = computeBoardTraitCounts(state.board, activeItemIds);
-  const activeTraits = getActiveShopTraits(state.board, activeItemIds);
+function rollShopUnits(state: RunState, rng: DeterministicRng): ShopUnitOffer[] {
   const units: ShopUnitOffer[] = [];
-  const shownHiddenIds = new Set<string>();
   for (let slot = 0; slot < 5; slot += 1) {
-    const unitId = drawUnitFromPool(state.pool, state.level, activeTraits, rng, shownHiddenIds);
+    const unitId = drawUnitFromPool(state.pool, state.level, rng);
     const def = unitId ? getUnitDef(unitId) : undefined;
-    if (unitId && def?.shopRequiresTrait) {
-      shownHiddenIds.add(unitId);
-    }
     units.push({
       slot,
       unitId,
@@ -544,11 +744,165 @@ function rollThreeColumnShop(state: RunState, rng: DeterministicRng): ThreeColum
       purchased: unitId === null,
     });
   }
+  return units;
+}
+
+type AgentSlotZeroCandidate =
+  | { offerKind: "equipment"; equipmentId: string; cost: number }
+  | { offerKind: "unit"; unitId: string; cost: number };
+
+function getAgentSlotZeroCandidates(
+  pool: Readonly<Record<string, number>>,
+  level: number,
+): AgentSlotZeroCandidate[] {
+  const equipCandidates: AgentSlotZeroCandidate[] = EQUIPMENT_DEFINITIONS.filter(
+    (eq) => eq.shopRequiresTrait === "agent",
+  ).map((eq) => ({
+    offerKind: "equipment",
+    equipmentId: eq.id,
+    cost: eq.cost,
+  }));
+
+  const unitCandidates: AgentSlotZeroCandidate[] = UNIT_DEFINITIONS.filter(
+    (u) => u.shopRequiresTrait === "agent" && (pool[u.id] ?? 0) > 0 && (u.cost <= 3 || level >= 6),
+  ).map((u) => ({
+    offerKind: "unit",
+    unitId: u.id,
+    cost: u.cost,
+  }));
+
+  return [...equipCandidates, ...unitCandidates];
+}
+
+function buildAgentSlotZeroOffer(
+  pool: Record<string, number>,
+  candidate: AgentSlotZeroCandidate,
+): ShopEquipmentOffer {
+  if (candidate.offerKind === "unit") {
+    pool[candidate.unitId] = Math.max(0, (pool[candidate.unitId] ?? 0) - 1);
+    return {
+      slot: 0,
+      offerKind: "unit",
+      equipmentId: null,
+      unitId: candidate.unitId,
+      cost: candidate.cost,
+      purchased: false,
+    };
+  }
   return {
-    units,
-    equipment: rollShopEquipment(state.round, activeTraits, rng),
-    items: rollShopItems(state.round, boardTraitCounts, rng),
+    slot: 0,
+    offerKind: "equipment",
+    equipmentId: candidate.equipmentId,
+    unitId: null,
+    cost: candidate.cost,
+    purchased: false,
+  };
+}
+
+function isAgentSlotZeroExclusiveOffer(offer: ShopEquipmentOffer | undefined): boolean {
+  if (!offer) return false;
+  if (offer.offerKind === "unit" || (!offer.equipmentId && offer.unitId)) {
+    return Boolean(offer.unitId && getUnitDef(offer.unitId)?.shopRequiresTrait === "agent");
+  }
+  return Boolean(
+    offer.equipmentId && getEquipmentDef(offer.equipmentId)?.shopRequiresTrait === "agent",
+  );
+}
+
+function rollShopEquipment(
+  state: Pick<RunState, "level" | "pool" | "totalSteps" | "round">,
+  activeTraits: ReadonlySet<TraitId>,
+  rng: DeterministicRng,
+): ShopEquipmentOffer[] {
+  const offers: ShopEquipmentOffer[] = [];
+  const basicComponents = COMPONENT_IDS.filter((id) => id !== "spatula");
+  const progressionStep = state.totalSteps ?? state.round;
+  const spatulaChance = progressionStep >= 6 ? 0.14 : 0.05;
+  const agentCandidates = activeTraits.has("agent")
+    ? getAgentSlotZeroCandidates(state.pool, state.level)
+    : [];
+  let spatulaCount = 0;
+
+  for (let slot = 0; slot < 6; slot += 1) {
+    if (slot === 0 && agentCandidates.length > 0) {
+      const picked = rng.pick(agentCandidates);
+      offers.push(buildAgentSlotZeroOffer(state.pool, picked));
+      continue;
+    }
+
+    let eqId: string;
+    if (spatulaCount < 1 && rng.next() < spatulaChance) {
+      spatulaCount += 1;
+      eqId = "spatula";
+    } else {
+      eqId = rng.pick(basicComponents);
+    }
+    const def = getEquipmentDef(eqId);
+    offers.push({
+      slot,
+      offerKind: "equipment",
+      equipmentId: eqId,
+      unitId: null,
+      cost: def?.cost ?? 3,
+      purchased: false,
+    });
+  }
+  return offers;
+}
+
+/**
+ * Ensures equipment shop Slot 0 carries an Agent-exclusive item or Agent hidden drone whenever
+ * the Agent trait is active, the equipment shop is unlocked, and Slot 0 has not already been purchased.
+ * Uses a local deterministic RNG so mid-turn activations never disturb main run RNG streams.
+ */
+function syncAgentSlotZeroOfferMut(state: RunState): void {
+  if (state.shop.equipmentLocked) return;
+  const slot0 = state.shop.equipment[0];
+  if (!slot0 || slot0.purchased) return;
+  const activeTraits = getActiveShopTraits(state.board, getActiveItemIds(state));
+  if (!activeTraits.has("agent")) return;
+  if (isAgentSlotZeroExclusiveOffer(slot0)) return;
+
+  const candidates = getAgentSlotZeroCandidates(state.pool, state.level);
+  if (candidates.length === 0) return;
+
+  const localRng = new DeterministicRng(
+    mixSeed(
+      state.rngState || state.seed || 1,
+      state.totalSteps ?? state.round,
+      state.board.length,
+      "agent_slot0",
+    ),
+  );
+  const picked = localRng.pick(candidates);
+  state.shop.equipment[0] = buildAgentSlotZeroOffer(state.pool, picked);
+}
+
+function advanceShopForNewRoundMut(next: RunState, rng: DeterministicRng): void {
+  const activeTraits = getActiveShopTraits(next.board, getActiveItemIds(next));
+  if (!next.shop.locked) {
+    returnUnboughtShopUnitsToPool(next.pool, next.shop);
+    next.shop.units = rollShopUnits(next, rng);
+  } else {
+    next.shop.locked = false;
+  }
+
+  if (!next.shop.equipmentLocked) {
+    returnUnboughtShopEquipmentDronesToPool(next.pool, next.shop);
+    next.shop.equipment = rollShopEquipment(next, activeTraits, rng);
+  } else {
+    next.shop.equipmentLocked = false;
+  }
+}
+
+function rollThreeColumnShop(state: RunState, rng: DeterministicRng): ThreeColumnShop {
+  const activeItemIds = getActiveItemIds(state);
+  const activeTraits = getActiveShopTraits(state.board, activeItemIds);
+  return {
+    units: rollShopUnits(state, rng),
+    equipment: rollShopEquipment(state, activeTraits, rng),
     locked: false,
+    equipmentLocked: false,
   };
 }
 
@@ -670,6 +1024,7 @@ function applyItemOnAcquireMut(state: RunState, itemId: string, rng: Determinist
   if (eff.openTargetedRecruitFaction) {
     openTargetedRecruitMut(state, eff.openTargetedRecruitFaction, rng);
   }
+  syncAgentSlotZeroOfferMut(state);
 }
 
 /** Merges any duplicate signature weapons inside an equipment list automatically. */
@@ -846,6 +1201,7 @@ export function createNewRun(seed: number, runId: string | null = null): RunStat
       equipmentIds: [],
     },
   ];
+  const initialMap = generateActMap(seed, 1);
 
   const baseState: RunState = {
     version: RUN_STATE_VERSION,
@@ -856,6 +1212,10 @@ export function createNewRun(seed: number, runId: string | null = null): RunStat
     phase: "prep",
     round: 1,
     stage: 1,
+    act: 1,
+    stepInMap: 1,
+    totalSteps: 1,
+    battlesFought: 1,
     cleared: false,
     isEndless: false,
     hp: INITIAL_PLAYER_HP,
@@ -872,7 +1232,11 @@ export function createNewRun(seed: number, runId: string | null = null): RunStat
     equipmentBag: [rng.pick(["sword", "rod", "bow", "vest", "cloak", "belt"])],
     items: [],
     nextBattleBuffs: [],
-    shop: { units: [], equipment: [], items: [], locked: false },
+    shop: { units: [], equipment: [], locked: false, equipmentLocked: false },
+    currentMap: initialMap,
+    shopNodeOffers: [],
+    rewardHub: null,
+    campfireState: null,
     pendingReward: null,
     pendingRecruit: null,
     mihoyoGacha: createDefaultMihoyoGacha(),
@@ -896,7 +1260,10 @@ export function createNewRun(seed: number, runId: string | null = null): RunStat
 }
 
 export function refreshShop(state: RunState): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段刷新商店" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法刷新商店" };
+  if (state.shop.locked && state.shop.equipmentLocked) {
+    return { state, error: "棋子商店与装备商店已全部锁定" };
+  }
   const useFree = state.freeRefreshesLeft > 0;
   const cost = useFree ? 0 : state.rules.shopRefreshCost;
   if (state.gold < cost) return { state, error: "金币不足，无法刷新商店" };
@@ -909,21 +1276,32 @@ export function refreshShop(state: RunState): { state: RunState; error?: string 
     next.gold -= cost;
   }
 
-  returnUnboughtShopUnitsToPool(next.pool, next.shop);
-  next.shop = rollThreeColumnShop(next, rng);
+  const activeTraits = getActiveShopTraits(next.board, getActiveItemIds(next));
+  if (!next.shop.locked) {
+    returnUnboughtShopUnitsToPool(next.pool, next.shop);
+    next.shop.units = rollShopUnits(next, rng);
+  }
+  if (!next.shop.equipmentLocked) {
+    returnUnboughtShopEquipmentDronesToPool(next.pool, next.shop);
+    next.shop.equipment = rollShopEquipment(next, activeTraits, rng);
+  }
   next.rngState = rng.getState();
   return { state: next };
 }
 
-export function toggleShopLock(state: RunState): RunState {
-  if (state.phase !== "prep") return state;
+export function toggleShopLock(state: RunState, target: "units" | "equipment" = "units"): RunState {
+  if (!isPrepManagementPhase(state.phase)) return state;
   const next = cloneState(state);
-  next.shop.locked = !next.shop.locked;
+  if (target === "equipment") {
+    next.shop.equipmentLocked = !next.shop.equipmentLocked;
+  } else {
+    next.shop.locked = !next.shop.locked;
+  }
   return next;
 }
 
 export function buyXp(state: RunState): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段购买经验" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法购买经验" };
   if (state.level >= 10) return { state, error: "已达到最高等级" };
   if (state.gold < state.rules.xpBuyCost) return { state, error: "金币不足" };
 
@@ -941,7 +1319,7 @@ function canAddRecruit(state: RunState, unitId: string): boolean {
 }
 
 export function buyShopUnit(state: RunState, slot: number): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段购买棋子" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法购买棋子" };
   const offer = state.shop.units[slot];
   if (!offer || offer.purchased || !offer.unitId) return { state, error: "该槽位无棋子可买" };
   if (state.gold < offer.cost) return { state, error: "金币不足" };
@@ -970,10 +1348,35 @@ export function buyShopUnit(state: RunState, slot: number): { state: RunState; e
 export function buyShopEquipment(
   state: RunState,
   slot: number,
-): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段购买装备" };
+): { state: RunState; purchasedUnitId?: string; error?: string } {
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法购买装备" };
   const offer = state.shop.equipment[slot];
-  if (!offer || offer.purchased || !offer.equipmentId) return { state, error: "该槽位无装备可买" };
+  if (!offer || offer.purchased) return { state, error: "该槽位无装备可买" };
+
+  if (offer.offerKind === "unit" || (!offer.equipmentId && offer.unitId)) {
+    const unitId = offer.unitId;
+    if (!unitId || !getUnitDef(unitId)) return { state, error: "该槽位无棋子可买" };
+    if (state.gold < offer.cost) return { state, error: "金币不足" };
+    if (!canAddRecruit(state, unitId)) {
+      return { state, error: "备战席已满" };
+    }
+
+    const next = cloneState(state);
+    const rng = new DeterministicRng(next.rngState);
+    next.gold -= offer.cost;
+    next.shop.equipment[slot].purchased = true;
+    next.bench.push({
+      uid: nextUid(rng, "u"),
+      unitId,
+      star: 1,
+      equipmentIds: [],
+    });
+    resolveAutoMergesMut(next);
+    next.rngState = rng.getState();
+    return { state: next, purchasedUnitId: unitId };
+  }
+
+  if (!offer.equipmentId) return { state, error: "该槽位无装备可买" };
   if (state.gold < offer.cost) return { state, error: "金币不足" };
 
   const next = cloneState(state);
@@ -983,18 +1386,234 @@ export function buyShopEquipment(
   return { state: next };
 }
 
-export function buyShopItem(state: RunState, slot: number): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段购买道具" };
-  const offer = state.shop.items[slot];
-  if (!offer || offer.purchased || !offer.itemId) return { state, error: "该槽位无道具可买" };
+/** Pure shop-node reroll hook reserved for future reroll consumables/relics. */
+export function refreshShopNodeOffersMut(state: RunState, rng: DeterministicRng): void {
+  const ownedItemIds = state.items.map((i) => i.itemId);
+  const activeTraits = computeBoardTraitCounts(state.board, getActiveItemIds(state));
+  state.shopNodeOffers = rollShopNodeOffers({
+    ownedItemIds,
+    boardTraitCounts: activeTraits,
+    rng,
+  });
+}
+
+export function buyShopNodeItem(
+  state: RunState,
+  slot: number,
+): { state: RunState; error?: string } {
+  if (state.phase !== "shop_node") return { state, error: "只能在神秘商店节点购买货架道具" };
+  const idx = state.shopNodeOffers.findIndex((o) => o.slot === slot);
+  const offer = idx >= 0 ? state.shopNodeOffers[idx] : undefined;
+  if (!offer || offer.purchased || !offer.itemId) return { state, error: "该道具已售罄" };
   if (state.gold < offer.cost) return { state, error: "金币不足" };
 
   const next = cloneState(state);
   const rng = new DeterministicRng(next.rngState);
   next.gold -= offer.cost;
-  next.shop.items[slot].purchased = true;
+  next.shopNodeOffers[idx].purchased = true;
   applyItemOnAcquireMut(next, offer.itemId, rng);
+  next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
   next.rngState = rng.getState();
+  return { state: next };
+}
+
+/**
+ * Shared non-combat settlement used when leaving `shop_node` or finishing `campfire`:
+ * - 0 combat gold (no base income, win/loss, streak, interest, roundBonusGold, Tarkov/Gacha/Free Market, and no tarkov_hatchet battle counter)
+ * - +PASSIVE_XP_PER_ROUND (+2 XP)
+ * - ONLY per-round growth traits (`hp_per_round`, `ad_per_round`) advance
+ * - Respects shop lock / refreshes bottom shop and advances to `map_choice`
+ */
+export function settleNonCombatNodeAndAdvanceMut(next: RunState, rng: DeterministicRng): void {
+  addXpMut(next, PASSIVE_XP_PER_ROUND);
+
+  const catalystMult = 1 + (next.rules.growthCatalystLevel ?? 0);
+  for (const u of next.board) {
+    const def = getUnitDef(u.unitId);
+    if (!def?.growthKind) continue;
+    if (def.growthKind === "hp_per_round" || def.growthKind === "ad_per_round") {
+      u.growthStacks = (u.growthStacks ?? 0) + catalystMult;
+    }
+  }
+
+  next.freeRefreshesLeft = next.rules.freeRefreshPerRound;
+  advanceShopForNewRoundMut(next, rng);
+
+  next.shopNodeOffers = [];
+  next.campfireState = null;
+  next.rewardHub = null;
+  next.pendingReward = null;
+  next.roundLock = null;
+  next.phase = "map_choice";
+  next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
+  next.rngState = rng.getState();
+}
+
+export function leaveShopNode(state: RunState): { state: RunState; error?: string } {
+  if (state.phase !== "shop_node") return { state, error: "当前不在神秘商店节点" };
+  if (state.pendingRecruit) return { state, error: "请先完成当前的定向招募" };
+
+  const next = cloneState(state);
+  const rng = new DeterministicRng(next.rngState);
+  settleNonCombatNodeAndAdvanceMut(next, rng);
+  return { state: next };
+}
+
+function pickWeightedDistinctUnitsFromPool(
+  state: RunState,
+  count: number,
+  rng: DeterministicRng,
+): string[] {
+  const odds = getLevelConfig(state.level).shopOdds;
+  const picked: string[] = [];
+  const chosenSet = new Set<string>();
+
+  for (let i = 0; i < count; i += 1) {
+    const preferredCost = (rng.weightedIndex(odds) + 1) as UnitCost;
+    const isEligible = (u: (typeof UNIT_DEFINITIONS)[number]) =>
+      !u.shopRequiresTrait && !chosenSet.has(u.id) && (state.pool[u.id] ?? 0) > 0;
+
+    let candidates = UNIT_DEFINITIONS.filter((u) => u.cost === preferredCost && isEligible(u));
+    if (candidates.length === 0) {
+      candidates = UNIT_DEFINITIONS.filter(isEligible).sort(
+        (a, b) => Math.abs(a.cost - preferredCost) - Math.abs(b.cost - preferredCost),
+      );
+      if (candidates.length > 0) {
+        const bestDist = Math.abs(candidates[0].cost - preferredCost);
+        candidates = candidates.filter((u) => Math.abs(u.cost - preferredCost) === bestDist);
+      }
+    }
+    if (candidates.length === 0) break;
+
+    const weights = candidates.map((u) => Math.max(1, state.pool[u.id] ?? 0));
+    const unit = candidates[rng.weightedIndex(weights)];
+    chosenSet.add(unit.id);
+    picked.push(unit.id);
+  }
+  return picked;
+}
+
+export function chooseCampfireAction(
+  state: RunState,
+  action: "rest" | "explore" | "recruit",
+): { state: RunState; error?: string } {
+  if (state.phase !== "campfire" || !state.campfireState) {
+    return { state, error: "当前不在营火休整节点" };
+  }
+  if (state.campfireState.mode !== "hub") {
+    return { state, error: "营火行动已选择，请完成或跳过当前选择" };
+  }
+  if (state.pendingRecruit) {
+    return { state, error: "请先完成当前的定向招募" };
+  }
+
+  const next = cloneState(state);
+  const rng = new DeterministicRng(next.rngState);
+
+  if (action === "rest") {
+    const heal = Math.max(18, next.campfireState!.healAmount);
+    next.hp = Math.min(next.rules.maxHp, next.hp + heal);
+    settleNonCombatNodeAndAdvanceMut(next, rng);
+    return { state: next };
+  }
+
+  if (action === "explore") {
+    const activeTraits = computeBoardTraitCounts(next.board, getActiveItemIds(next));
+    const optionItemIds = rollExploreRogueItemOptions({
+      act: next.act,
+      ownedItemIds: next.items.map((i) => i.itemId),
+      boardTraitCounts: activeTraits,
+      rng,
+    });
+    if (optionItemIds.length === 0) {
+      settleNonCombatNodeAndAdvanceMut(next, rng);
+      return { state: next };
+    }
+    next.campfireState = {
+      ...next.campfireState!,
+      mode: "explore_pick",
+      resolvedAction: "explore",
+      optionItemIds,
+    };
+    next.rngState = rng.getState();
+    return { state: next };
+  }
+
+  const optionUnitIds = pickWeightedDistinctUnitsFromPool(next, 3, rng);
+  if (optionUnitIds.length === 0) {
+    settleNonCombatNodeAndAdvanceMut(next, rng);
+    return { state: next };
+  }
+  next.campfireState = {
+    ...next.campfireState!,
+    mode: "recruit_pick",
+    resolvedAction: "recruit",
+    optionUnitIds,
+  };
+  next.rngState = rng.getState();
+  return { state: next };
+}
+
+export function pickCampfireOption(
+  state: RunState,
+  optionId: string,
+): { state: RunState; error?: string } {
+  if (state.phase !== "campfire" || !state.campfireState) {
+    return { state, error: "当前不在营火休整节点" };
+  }
+  const cf = state.campfireState;
+
+  if (cf.mode === "explore_pick") {
+    if (!cf.optionItemIds?.includes(optionId)) {
+      return { state, error: "无效的探索道具选项" };
+    }
+    const next = cloneState(state);
+    const rng = new DeterministicRng(next.rngState);
+    applyItemOnAcquireMut(next, optionId, rng);
+    settleNonCombatNodeAndAdvanceMut(next, rng);
+    return { state: next };
+  }
+
+  if (cf.mode === "recruit_pick") {
+    if (!cf.optionUnitIds?.includes(optionId)) {
+      return { state, error: "无效的营火招募选项" };
+    }
+    if (!getUnitDef(optionId) || (state.pool[optionId] ?? 0) <= 0) {
+      return { state, error: "牌库中已无该棋子" };
+    }
+    if (!canAddRecruit(state, optionId)) {
+      return { state, error: "备战席已满，请先出售 1 个备战棋子或选择跳过" };
+    }
+    const next = cloneState(state);
+    const rng = new DeterministicRng(next.rngState);
+    next.pool[optionId] -= 1;
+    next.bench.push({
+      uid: nextUid(rng, "u"),
+      unitId: optionId,
+      star: 1,
+      equipmentIds: [],
+    });
+    resolveAutoMergesMut(next);
+    settleNonCombatNodeAndAdvanceMut(next, rng);
+    return { state: next };
+  }
+
+  return { state, error: "当前营火状态无待选选项" };
+}
+
+export function skipCampfirePicker(state: RunState): { state: RunState; error?: string } {
+  if (state.phase !== "campfire" || !state.campfireState) {
+    return { state, error: "当前不在营火休整节点" };
+  }
+  if (state.campfireState.mode !== "explore_pick" && state.campfireState.mode !== "recruit_pick") {
+    return { state, error: "请先选择休息、探索或招募" };
+  }
+  if (state.pendingRecruit) {
+    return { state, error: "请先完成当前的定向招募" };
+  }
+  const next = cloneState(state);
+  const rng = new DeterministicRng(next.rngState);
+  settleNonCombatNodeAndAdvanceMut(next, rng);
   return { state: next };
 }
 
@@ -1002,7 +1621,7 @@ export function activateConsumableItem(
   state: RunState,
   ownedUid: string,
 ): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段使用消耗品" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法使用消耗品" };
   const idx = state.items.findIndex((i) => i.uid === ownedUid && !i.consumed);
   if (idx < 0) return { state, error: "未找到可用道具" };
   const def = getRogueItemDef(state.items[idx].itemId);
@@ -1060,7 +1679,7 @@ export function isRecruitBlocked(state: RunState): boolean {
 /** Only unblock impossible saves; a playable selection must not be rerolled for free. */
 export function cancelBlockedRecruit(state: RunState): RunState {
   const pending = state.pendingRecruit;
-  if (state.phase !== "prep" || !pending || !isRecruitBlocked(state)) return state;
+  if (!isPrepManagementPhase(state.phase) || !pending || !isRecruitBlocked(state)) return state;
   const next = cloneState(state);
   // Old saves had no source UID. Restore at most one consumed ticket for this faction.
   const ticket = [...next.items].reverse().find((item) => {
@@ -1080,7 +1699,7 @@ export function chooseTargetedRecruit(
   state: RunState,
   unitId: string,
 ): { state: RunState; error?: string } {
-  if (state.phase !== "prep" || !state.pendingRecruit) {
+  if (!isPrepManagementPhase(state.phase) || !state.pendingRecruit) {
     return { state, error: "当前没有待选择的定向招募" };
   }
   if (!state.pendingRecruit.optionUnitIds.includes(unitId)) {
@@ -1123,8 +1742,8 @@ export function pullMihoyoGacha(
   banner: "unit" | "weapon",
   count: 1 | 10,
 ): MihoyoGachaPullResult {
-  if (state.phase !== "prep") {
-    return { state, hits: [], pityTriggered: false, summary: "", error: "只能在备战阶段抽卡" };
+  if (!isPrepManagementPhase(state.phase)) {
+    return { state, hits: [], pityTriggered: false, summary: "", error: "当前阶段无法抽卡" };
   }
   const traits = computeBoardTraitCounts(state.board, getActiveItemIds(state));
   const mihoyoTier = getActiveTraitTier("mihoyo", traits.mihoyo);
@@ -1246,7 +1865,7 @@ export function mergeMihoyoUnits(
   sourceUid: string,
   targetUid: string,
 ): { state: RunState; newConstellation?: number; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段合并命座" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法合并命座" };
   if (sourceUid === targetUid) return { state, error: "不能与自身合并" };
 
   const next = cloneState(state);
@@ -1296,7 +1915,7 @@ export function applyMihoyoShard(
   shardIndex: number,
   targetUid: string,
 ): { state: RunState; newConstellation?: number; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段使用命座" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法使用命座" };
   if (shardIndex < 0 || shardIndex >= state.mihoyoShardBag.length) {
     return { state, error: "无效的命座索引" };
   }
@@ -1323,7 +1942,7 @@ export function sellMihoyoShard(
   state: RunState,
   shardIndex: number,
 ): { state: RunState; goldGained?: number; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段分解命座" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法分解命座" };
   if (shardIndex < 0 || shardIndex >= state.mihoyoShardBag.length) {
     return { state, error: "无效的命座索引" };
   }
@@ -1337,7 +1956,7 @@ export function setMihoyoVersionAnswer(
   state: RunState,
   boardUid: string,
 ): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段指定版本答案" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法指定版本答案" };
   const target = state.board.find((u) => u.uid === boardUid);
   if (!target) return { state, error: "只能指定场上的米卫兵棋子为版本答案" };
   if (!isMihoyoUnit(target.unitId)) return { state, error: "该棋子不是米卫兵" };
@@ -1347,7 +1966,7 @@ export function setMihoyoVersionAnswer(
 }
 
 export function sellUnit(state: RunState, uid: string): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段出售棋子" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法出售棋子" };
   const next = cloneState(state);
 
   const boardIdx = next.board.findIndex((u) => u.uid === uid);
@@ -1382,7 +2001,7 @@ export function placeBenchUnitOnBoard(
   col: number,
   row: number,
 ): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段调整站位" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法调整站位" };
   if (col < 1 || col > 5 || row < 1 || row > 5) return { state, error: "站位超出己方 5×5 备战区" };
 
   const next = cloneState(state);
@@ -1422,6 +2041,7 @@ export function placeBenchUnitOnBoard(
     constellation: fromBench.constellation,
     growthStacks: fromBench.growthStacks,
   });
+  syncAgentSlotZeroOfferMut(next);
   return { state: next };
 }
 
@@ -1431,7 +2051,7 @@ export function moveBoardUnit(
   col: number,
   row: number,
 ): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段调整站位" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法调整站位" };
   if (col < 1 || col > 5 || row < 1 || row > 5) return { state, error: "站位超出己方 5×5 备战区" };
 
   const next = cloneState(state);
@@ -1454,7 +2074,7 @@ export function moveBoardUnitToBench(
   state: RunState,
   boardUid: string,
 ): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "只能在备战阶段调整站位" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法调整站位" };
   if (state.bench.length >= MAX_BENCH_SIZE) return { state, error: "备战席已满" };
 
   const next = cloneState(state);
@@ -1487,7 +2107,7 @@ export function equipItemToUnit(
   bagIndex: number,
   unitUid: string,
 ): { state: RunState; combinedName?: string; error?: string } {
-  if (state.phase !== "prep") return { state, error: "战斗阶段禁止穿戴或合成装备" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段禁止穿戴或合成装备" };
   if (bagIndex < 0 || bagIndex >= state.equipmentBag.length)
     return { state, error: "装备背包索引无效" };
 
@@ -1534,6 +2154,7 @@ export function equipItemToUnit(
       const combined = findEquipmentRecipe(target.equipmentIds[existingCompIdx], eqToken)!;
       target.equipmentIds[existingCompIdx] = combined.id;
       next.equipmentBag.splice(bagIndex, 1);
+      syncAgentSlotZeroOfferMut(next);
       return { state: next, combinedName: combined.name };
     }
   }
@@ -1544,16 +2165,17 @@ export function equipItemToUnit(
 
   target.equipmentIds.push(eqToken);
   next.equipmentBag.splice(bagIndex, 1);
+  syncAgentSlotZeroOfferMut(next);
   return { state: next };
 }
 
-/** Lossless equipment removal during prep phase. */
+/** Lossless equipment removal during prep / node management phase. */
 export function unequipItemFromUnit(
   state: RunState,
   unitUid: string,
   equipIndex: number,
 ): { state: RunState; error?: string } {
-  if (state.phase !== "prep") return { state, error: "战斗阶段禁止卸下装备" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段禁止卸下装备" };
   const next = cloneState(state);
   const target =
     next.board.find((u) => u.uid === unitUid) ?? next.bench.find((u) => u.uid === unitUid);
@@ -1577,7 +2199,7 @@ export function combineBagComponents(
   indexA: number,
   indexB: number,
 ): { state: RunState; combinedName?: string; error?: string } {
-  if (state.phase !== "prep") return { state, error: "战斗阶段禁止合成装备" };
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段禁止合成装备" };
   if (
     indexA === indexB ||
     indexA < 0 ||
@@ -1621,37 +2243,6 @@ export function combineBagComponents(
   next.equipmentBag.splice(lo, 1);
   next.equipmentBag.push(recipe.id);
   return { state: next, combinedName: recipe.name };
-}
-
-function rollMilestoneRewardOptions(
-  round: number,
-  boardTraitCounts: Readonly<Record<TraitId, number>>,
-  rng: DeterministicRng,
-): { rarityLabel: string; optionItemIds: string[] } {
-  const { label, allowed } = getMilestoneRarityPool(round);
-  const allowMihoyoR10Transfer = round === 10 && (boardTraitCounts.mihoyo ?? 0) >= 2;
-  const remaining = ROGUE_ITEM_DEFINITIONS.filter(
-    (item) =>
-      allowed.includes(item.rarity) ||
-      (allowMihoyoR10Transfer && (item.id === "mihoyo_emblem_pack" || item.id === "soul_mihoyo")),
-  );
-  const optionItemIds: string[] = [];
-  while (optionItemIds.length < 3 && remaining.length > 0) {
-    const weights = remaining.map((it) => {
-      const base = getItemBoardAffinityMultiplier(it, boardTraitCounts, 2.2);
-      if (allowMihoyoR10Transfer && (it.id === "mihoyo_emblem_pack" || it.id === "soul_mihoyo")) {
-        return base * 2.5;
-      }
-      return base;
-    });
-    const idx = rng.weightedIndex(weights);
-    optionItemIds.push(remaining[idx].id);
-    remaining.splice(idx, 1);
-  }
-  return {
-    rarityLabel: label,
-    optionItemIds,
-  };
 }
 
 export interface RoundSettlementSummary {
@@ -1710,8 +2301,8 @@ export function openFreeMarketPosition(
   leverage: StockLeverage,
   margin: number,
 ): { state: RunState; position?: StockPosition; error?: string } {
-  if (state.phase !== "prep") {
-    return { state, error: "只能在备战阶段交易股票" };
+  if (!isPrepManagementPhase(state.phase)) {
+    return { state, error: "当前阶段无法交易股票" };
   }
   const tier = getFreeMarketTier(state);
   if (tier < 2) {
@@ -1749,7 +2340,7 @@ export function openFreeMarketPosition(
     margin: cleanMargin,
     entryPrice,
     shares,
-    openedRound: next.round,
+    openedRound: next.totalSteps ?? next.round,
   };
 
   next.gold -= cleanMargin;
@@ -1762,8 +2353,8 @@ export function closeFreeMarketPosition(
   state: RunState,
   positionUid: string,
 ): { state: RunState; returnedGold?: number; pnl?: number; error?: string } {
-  if (state.phase !== "prep") {
-    return { state, error: "只能在备战阶段平仓" };
+  if (!isPrepManagementPhase(state.phase)) {
+    return { state, error: "当前阶段无法平仓" };
   }
   const idx = state.freeMarket.positions.findIndex((p) => p.uid === positionUid);
   if (idx < 0) {
@@ -1789,8 +2380,8 @@ export function closeAllFreeMarketPositions(state: RunState): {
   closedCount?: number;
   error?: string;
 } {
-  if (state.phase !== "prep") {
-    return { state, error: "只能在备战阶段一键平仓" };
+  if (!isPrepManagementPhase(state.phase)) {
+    return { state, error: "当前阶段无法一键平仓" };
   }
   if (state.freeMarket.positions.length === 0) {
     return { state, error: "当前持仓账户为空" };
@@ -1837,7 +2428,7 @@ export function countMihoyoSixConstellationSources(board: readonly BoardUnitInst
 
 /**
  * Settles battle outcome, HP loss, streaks, economy (+6 Mihoyo +60% win gold, Tarkov loot, 1c growth, Gacha proc),
- * XP, milestone rewards, R20 clear/retry, and shop roll.
+ * XP, StS2-style post-battle reward hub, Boss retry protection, and shop roll.
  */
 export function resolveRoundAfterBattle(
   state: RunState,
@@ -1846,6 +2437,11 @@ export function resolveRoundAfterBattle(
 ): { state: RunState; summary: RoundSettlementSummary } {
   const next = cloneState(state);
   const rng = new DeterministicRng(next.rngState);
+
+  const currentNode = getCurrentMapNode(next.currentMap);
+  const nodeKind: MapNodeKind =
+    currentNode?.kind ?? (next.round === MAIN_STORY_FINAL_ROUND ? "boss" : "battle_pvp");
+  const isBossRetryableLoss = nodeKind === "boss" && !next.isEndless && result.winner !== "ally";
 
   next.lastBattle = result;
   next.lastCombatContext = combatContext(state);
@@ -1856,12 +2452,14 @@ export function resolveRoundAfterBattle(
   if (state.runId && opponent.source === "pvp") {
     next.pendingResults = [
       ...state.pendingResults,
-      { round_num: state.round, winner: result.winner },
+      { round_num: next.battlesFought, winner: result.winner },
     ];
   }
-  if (state.round !== MAIN_STORY_FINAL_ROUND || result.winner === "ally") next.roundLock = null;
+  if (!isBossRetryableLoss) {
+    next.roundLock = null;
+  }
 
-  const stage = getStageForRound(next.round);
+  const stageForDamage = next.act || getStageForRound(next.round);
   const activeTraits = computeBoardTraitCounts(next.board, getActiveItemIds(next));
   let hpDelta = 0;
   let milestoneGold = 0;
@@ -1874,7 +2472,7 @@ export function resolveRoundAfterBattle(
     next.winStreak += 1;
     next.lossStreak = 0;
     resultGold = WIN_ROUND_GOLD;
-    milestoneGold = getMilestoneBonusGold(next.round);
+    milestoneGold = getNodeBonusGold(next.act, nodeKind);
   } else if (result.winner === "enemy") {
     next.totalLosses += 1;
     next.lossStreak += 1;
@@ -1882,7 +2480,7 @@ export function resolveRoundAfterBattle(
     resultGold = LOSS_ROUND_GOLD;
 
     const rawDamage =
-      getStageBaseLossDamage(stage) +
+      getStageBaseLossDamage(stageForDamage) +
       result.enemySurvivors +
       Math.floor(result.enemySurvivorStars * 0.5) -
       next.rules.lossDamageFlatReduction;
@@ -1900,7 +2498,7 @@ export function resolveRoundAfterBattle(
     result.winner === "ally"
       ? Math.max(
           1,
-          getStageBaseLossDamage(stage) +
+          getStageBaseLossDamage(stageForDamage) +
             result.allySurvivors +
             Math.floor(result.allySurvivorStars * 0.5),
         )
@@ -1914,7 +2512,7 @@ export function resolveRoundAfterBattle(
   });
   next.freeMarket = marketReport.nextMarket;
 
-  // 1-cost growth units permanent progression
+  // 1-cost growth units permanent progression (all 4 advance on actual combat rounds)
   const catalystMult = 1 + (next.rules.growthCatalystLevel ?? 0);
   let growthGold = 0;
   for (const u of next.board) {
@@ -2012,48 +2610,76 @@ export function resolveRoundAfterBattle(
     next.hp = 0;
     next.phase = "game_over";
     next.status = "finished";
+    next.roundLock = null;
     next.rngState = rng.getState();
     return { state: next, summary };
   }
 
-  const isRewardRound =
-    result.winner === "ally" &&
-    (next.round === 10 ||
-      next.round === 15 ||
-      next.round === MAIN_STORY_FINAL_ROUND ||
-      (next.round > 20 && next.round % 5 === 0));
-
-  if (next.round === MAIN_STORY_FINAL_ROUND && result.winner !== "ally") {
+  if (isBossRetryableLoss) {
+    // Boss retry protection: stay on Boss node in prep phase with locked opponent and 0 rewards
     retryingR20 = true;
     next.phase = "prep";
-  } else if (isRewardRound) {
-    if (next.round === MAIN_STORY_FINAL_ROUND) {
+    next.rewardHub = null;
+    next.pendingReward = null;
+  } else {
+    if (nodeKind !== "boss" && result.winner === "enemy") {
+      next.currentMap = nudgePursuerOnDefeat(next.currentMap);
+    }
+    if (
+      nodeKind === "boss" &&
+      !next.isEndless &&
+      next.act >= MAIN_STORY_TOTAL_ACTS &&
+      result.winner === "ally"
+    ) {
       next.cleared = true;
     }
-    const { rarityLabel, optionItemIds } = rollMilestoneRewardOptions(
-      next.round,
-      activeTraits,
+
+    const itemRoll = rollPostBattleRogueItemOptions({
+      act: next.act,
+      nodeKind,
+      winner: result.winner,
+      ownedItemIds: next.items.map((i) => i.itemId),
+      boardTraitCounts: activeTraits,
       rng,
-    );
-    next.pendingReward = {
-      round: next.round,
-      rarityLabel,
-      optionItemIds,
+    });
+    const entries: RewardEntry[] = [
+      {
+        id: "rew_rogue_item",
+        kind: "rogue_item_choice",
+        title: "选择一个道具",
+        subtitle: `${itemRoll.rarityLabel}（三选一）`,
+        claimed: false,
+        rarityLabel: itemRoll.rarityLabel,
+        optionItemIds: itemRoll.optionItemIds,
+      },
+    ];
+    if (result.winner === "ally" && (nodeKind === "battle_elite" || nodeKind === "boss")) {
+      entries.push({
+        id: "rew_bonus_component",
+        kind: "component_grant",
+        title:
+          nodeKind === "boss" ? "首领战利品 · 随机基础散件 ×1" : "精英战利品 · 随机基础散件 ×1",
+        subtitle: "点击直接领取 1 件基础散件至装备背包",
+        claimed: false,
+        componentCount: 1,
+      });
+    }
+
+    next.rewardHub = {
+      act: next.act,
+      stepInMap: next.stepInMap,
+      totalSteps: next.totalSteps,
+      nodeKind,
+      battleWinner: result.winner,
+      entries,
+      activeEntryId: null,
     };
+    next.pendingReward = null;
     next.phase = "reward";
     openedRewardModal = true;
-  } else {
-    next.round += 1;
-    next.stage = getStageForRound(next.round);
-    next.phase = "prep";
   }
 
-  if (!next.shop.locked) {
-    returnUnboughtShopUnitsToPool(next.pool, next.shop);
-    next.shop = rollThreeColumnShop(next, rng);
-  } else {
-    next.shop.locked = false;
-  }
+  advanceShopForNewRoundMut(next, rng);
 
   next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
   next.rngState = rng.getState();
@@ -2063,31 +2689,209 @@ export function resolveRoundAfterBattle(
   return { state: next, summary };
 }
 
-export function chooseMilestoneReward(
-  state: RunState,
-  itemId: string,
-): { state: RunState; error?: string } {
-  if (state.phase !== "reward" || !state.pendingReward) {
-    return { state, error: "当前没有待领取的里程碑奖励" };
+function finalizeRewardAndAdvanceMut(next: RunState, rng: DeterministicRng): void {
+  const hubNodeKind =
+    next.rewardHub?.nodeKind ?? getCurrentMapNode(next.currentMap)?.kind ?? "battle_pvp";
+  next.rewardHub = null;
+  next.pendingReward = null;
+
+  if (hubNodeKind === "boss" && next.act >= MAIN_STORY_TOTAL_ACTS && !next.isEndless) {
+    next.cleared = true;
+    next.status = "cleared_choice";
+    next.phase = "endless_choice";
+  } else if (hubNodeKind === "boss") {
+    next.act += 1;
+    next.stage = next.act;
+    next.stepInMap = 1;
+    next.totalSteps += 1;
+    next.round = next.totalSteps;
+    next.battlesFought += 1;
+    next.currentMap = generateActMap(next.seed, next.act);
+    next.phase = "prep";
+  } else {
+    next.phase = "map_choice";
   }
-  if (!state.pendingReward.optionItemIds.includes(itemId)) {
-    return { state, error: "无效的奖励选项" };
+
+  next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
+  next.rngState = rng.getState();
+}
+
+export function clickRewardEntry(
+  state: RunState,
+  entryId: string,
+): { state: RunState; error?: string } {
+  if (state.phase !== "reward" || !state.rewardHub) {
+    return { state, error: "当前不在战后奖励阶段" };
+  }
+  const idx = state.rewardHub.entries.findIndex((e) => e.id === entryId);
+  const entry = idx >= 0 ? state.rewardHub.entries[idx] : undefined;
+  if (!entry || entry.claimed) {
+    return { state, error: "该奖励已领取或不可用" };
   }
 
   const next = cloneState(state);
   const rng = new DeterministicRng(next.rngState);
-  const rewardRound = next.pendingReward!.round;
+  const target = next.rewardHub!.entries[idx];
 
-  applyItemOnAcquireMut(next, itemId, rng);
+  if (target.kind === "rogue_item_choice" || target.kind === "recruit_unit_choice") {
+    next.rewardHub!.activeEntryId = target.id;
+    return { state: next };
+  }
+
+  if (target.kind === "component_grant") {
+    grantRandomComponentsMut(next, Math.max(1, target.componentCount ?? 1), rng);
+    target.claimed = true;
+  } else if (target.kind === "gold_bundle") {
+    next.gold += Math.max(0, target.goldAmount ?? 0);
+    target.claimed = true;
+  }
+
+  if (next.rewardHub!.entries.every((e) => e.claimed)) {
+    finalizeRewardAndAdvanceMut(next, rng);
+  } else {
+    next.rewardHub!.activeEntryId = null;
+    next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
+    next.rngState = rng.getState();
+  }
+  return { state: next };
+}
+
+export function closeActiveRewardEntry(state: RunState): RunState {
+  if (state.phase !== "reward" || !state.rewardHub?.activeEntryId) return state;
+  const next = cloneState(state);
+  next.rewardHub!.activeEntryId = null;
+  return next;
+}
+
+export function pickRewardOption(
+  state: RunState,
+  optionId: string,
+  entryId?: string,
+): { state: RunState; error?: string } {
+  if (state.phase !== "reward" || !state.rewardHub) {
+    return { state, error: "当前不在战后奖励阶段" };
+  }
+
+  const entries = state.rewardHub.entries;
+  const targetId =
+    entryId ??
+    state.rewardHub.activeEntryId ??
+    entries.find(
+      (e) => !e.claimed && (e.kind === "rogue_item_choice" || e.kind === "recruit_unit_choice"),
+    )?.id;
+  const idx = targetId ? entries.findIndex((e) => e.id === targetId) : -1;
+  const entry = idx >= 0 ? entries[idx] : undefined;
+  if (!entry || entry.claimed) {
+    return { state, error: "当前没有待领取的三选一奖励" };
+  }
+
+  const next = cloneState(state);
+  const rng = new DeterministicRng(next.rngState);
+  const nextEntry = next.rewardHub!.entries[idx];
+
+  if (nextEntry.kind === "rogue_item_choice") {
+    if (!nextEntry.optionItemIds?.includes(optionId)) {
+      return { state, error: "无效的道具奖励选项" };
+    }
+    applyItemOnAcquireMut(next, optionId, rng);
+    nextEntry.claimed = true;
+    next.rewardHub!.activeEntryId = null;
+  } else if (nextEntry.kind === "recruit_unit_choice") {
+    if (!nextEntry.optionUnitIds?.includes(optionId)) {
+      return { state, error: "无效的棋子招募选项" };
+    }
+    if (!getUnitDef(optionId) || (state.pool[optionId] ?? 0) <= 0) {
+      return { state, error: "牌库中已无该棋子" };
+    }
+    if (!canAddRecruit(state, optionId)) {
+      return { state, error: "备战席已满，请先放弃该奖励或腾出空位" };
+    }
+    next.pool[optionId] -= 1;
+    next.bench.push({
+      uid: nextUid(rng, "u"),
+      unitId: optionId,
+      star: 1,
+      equipmentIds: [],
+    });
+    resolveAutoMergesMut(next);
+    nextEntry.claimed = true;
+    next.rewardHub!.activeEntryId = null;
+  } else {
+    return { state, error: "该奖励条目无需三选一" };
+  }
+
+  if (next.rewardHub!.entries.every((e) => e.claimed)) {
+    finalizeRewardAndAdvanceMut(next, rng);
+  } else {
+    next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
+    next.rngState = rng.getState();
+  }
+  return { state: next };
+}
+
+export function skipAllRewards(state: RunState): { state: RunState; error?: string } {
+  if (state.phase !== "reward") {
+    return { state, error: "当前不在战后奖励阶段" };
+  }
+  const next = cloneState(state);
+  const rng = new DeterministicRng(next.rngState);
+  finalizeRewardAndAdvanceMut(next, rng);
+  return { state: next };
+}
+
+export function enterMapNode(
+  state: RunState,
+  nextNodeId: string,
+): { state: RunState; error?: string } {
+  if (state.phase !== "map_choice") {
+    return { state, error: "当前不在路线选择阶段" };
+  }
+  const selection = getSelectableNextNodeIds(state.currentMap);
+  if (!selection.selectableIds.includes(nextNodeId)) {
+    return { state, error: "该路线节点当前不可前往" };
+  }
+  const target = getMapNodeById(state.currentMap, nextNodeId);
+  if (!target) {
+    return { state, error: "目标地图节点不存在" };
+  }
+
+  const next = cloneState(state);
+  const rng = new DeterministicRng(next.rngState);
+  const nextPursuerDepth = computeNextPursuerDepth({
+    prevPursuerDepth: next.currentMap.pursuerDepth,
+    enteredDepth: target.depth,
+    maxDepth: next.currentMap.maxDepth,
+  });
+
+  next.currentMap = {
+    ...next.currentMap,
+    currentNodeId: target.id,
+    visitedNodeIds: [...next.currentMap.visitedNodeIds, target.id],
+    pursuerDepth: nextPursuerDepth,
+    pursuerIntercept: selection.pursuerIntercept,
+  };
+  next.stepInMap = target.depth;
+  next.totalSteps += 1;
+  next.round = next.totalSteps;
+  next.roundLock = null;
+  next.rewardHub = null;
   next.pendingReward = null;
 
-  if (rewardRound === MAIN_STORY_FINAL_ROUND && !next.isEndless) {
-    next.cleared = true;
-    next.status = "cleared_choice";
-    next.phase = "endless_choice";
-  } else {
-    next.round += 1;
-    next.stage = getStageForRound(next.round);
+  if (target.kind === "shop") {
+    refreshShopNodeOffersMut(next, rng);
+    next.campfireState = null;
+    next.phase = "shop_node";
+  } else if (target.kind === "campfire") {
+    next.shopNodeOffers = [];
+    next.campfireState = {
+      mode: "hub",
+      healAmount: Math.max(18, Math.round(next.rules.maxHp * 0.3)),
+    };
+    next.phase = "campfire";
+  } else if (isCombatMapNode(target.kind)) {
+    next.battlesFought += 1;
+    next.shopNodeOffers = [];
+    next.campfireState = null;
     next.phase = "prep";
   }
 
@@ -2102,8 +2906,18 @@ export function enterEndlessMode(state: RunState): RunState {
   next.cleared = true;
   next.isEndless = true;
   next.status = "active";
-  next.round = MAIN_STORY_FINAL_ROUND + 1;
-  next.stage = getStageForRound(next.round);
+  next.act = MAIN_STORY_TOTAL_ACTS + 1;
+  next.stage = next.act;
+  next.stepInMap = 1;
+  next.totalSteps += 1;
+  next.round = next.totalSteps;
+  next.battlesFought += 1;
+  next.currentMap = generateActMap(next.seed, next.act);
+  next.shopNodeOffers = [];
+  next.rewardHub = null;
+  next.campfireState = null;
+  next.pendingReward = null;
+  next.roundLock = null;
   next.phase = "prep";
   next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
   return next;

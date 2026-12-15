@@ -1,4 +1,5 @@
 import { Glyph, type GlyphId } from "../BridgeIcons";
+import { RichStatText } from "../RichStatText";
 import { statInfo, type StatId } from "../../model/statInfo";
 import { useMemo, useState } from "react";
 import { Tag } from "antd";
@@ -98,6 +99,7 @@ const systemLegend = {
   blink_strike: "瞬移突袭",
   ally_heal: "友军治疗",
   team_barrier: "团队护盾",
+  team_heal_barrier: "全队疗盾",
   pve_warmup: "PVE 试炼",
   pvp: "PVP 镜像",
   pve_elite: "精英试炼",
@@ -162,7 +164,7 @@ export function CodexMechanicsSection({
               ["combat", "1. 战场与战斗结算"],
               ["damage", "2. 伤害抗性与韧性"],
               ["economy", "3. 牌库概率与经济"],
-              ["progression", "4. Boss 路线与计分"],
+              ["progression", "4. 3 大地图路线与计分"],
               ["specials", "5. 特色体系机制"],
             ] as const
           ).map(([key, label]) => (
@@ -253,12 +255,16 @@ export function CodexMechanicsSection({
                   </li>
                   <li>
                     <strong>同 Tick 触发优先级</strong>：① 靠近中线列优先（Col 5 → Col 1）；②
-                    同列从上到下（Row 1 → Row 5）；③ 有效攻速/移速高者优先；④ 种子决胜。
+                    同列从上到下（Row 1 → Row 5）；③ 有效
+                    <RichStatText text="攻击速度 / 移动速度" />
+                    高者优先；④ 种子决胜。
                   </li>
                   <li>
                     <strong>刺客开局突进与站位</strong>：开战前 3 秒（60
-                    Tick）内，刺客优先索敌敌方初始列（initCol）最靠后的目标；常规刺客初始法力为
-                    55（方块人 80），推荐部署在中排 Col 3 避免开局被前排集火秒杀。
+                    Tick）内，刺客优先索敌敌方初始列（initCol）最靠后的目标；常规刺客拥有{" "}
+                    <RichStatText text="55 初始法力值" />
+                    （方块人为 <RichStatText text="80 初始法力值" />
+                    ），推荐部署在中排 Col 3 避免开局被前排集火秒杀。
                   </li>
                 </ul>
               </div>
@@ -268,21 +274,30 @@ export function CodexMechanicsSection({
                 <ul className={styles.mechList}>
                   <li>
                     <strong>普攻伤害属性</strong>：<strong>法师 / 辅助</strong> 普攻为{" "}
-                    <strong>0.35 AD + 0.85 AP 魔法伤害</strong>；其余 4 定位普攻为{" "}
-                    <strong>1.0 AD 物理伤害</strong>。
+                    <strong>
+                      <RichStatText text="0.35 攻击力 + 0.85 法术强度的魔法伤害" />
+                    </strong>
+                    ；其余 4 定位普攻为{" "}
+                    <strong>
+                      <RichStatText text="1.0 攻击力的物理伤害" />
+                    </strong>
+                    。
                   </li>
                   <li>
                     <strong>受击回蓝归属</strong>：仅 <strong>坦克 / 战士</strong> 默认自带{" "}
-                    <code>+8</code>{" "}
-                    受击回蓝；射手/法师/刺客/辅助默认仅靠普攻（+10/次）或罗德岛等羁绊回蓝。
+                    <RichStatText text="+8 受击回蓝" />
+                    ；射手/法师/刺客/辅助默认仅靠普攻（
+                    <RichStatText text="+10 攻击回蓝" />
+                    /次）或罗德岛等羁绊回蓝。
                   </li>
                   <li>
                     <strong>
                       {NORMAL_DURATION_SEC} 秒常规 / {MAX_DURATION_SEC} 秒判平
                     </strong>
                     ：超过 <strong>{NORMAL_DURATION_SEC} 秒</strong> 进入 <strong>狂暴模式</strong>
-                    （全员伤害与攻速翻倍，治疗与护盾效率降至 25%）；持续 {FRENZY_DURATION_SEC}{" "}
-                    秒仍未分胜负则判<strong>平局</strong>（玩家不扣血、不断连胜/连败）。
+                    （<RichStatText text="全员造成伤害与攻击速度翻倍，治疗与护盾强度降至 25%" />
+                    ）；持续 {FRENZY_DURATION_SEC} 秒仍未分胜负则判<strong>平局</strong>
+                    （玩家不扣血、不断连胜/连败）。
                   </li>
                 </ul>
               </div>
@@ -295,18 +310,26 @@ export function CodexMechanicsSection({
           <section className={styles.mechCard}>
             <div className={styles.mechTitle}>
               <Glyph id="physical" color="#56d9f4" size={22} />
-              二、伤害管线、双抗穿透顺序与韧性机制
+              二、伤害管线、护甲与魔法抗性穿透及韧性机制
             </div>
             <div className={styles.mechGrid2}>
               <div className={styles.mechSubBox}>
                 <div className={styles.mechSubTitle}>LOL 式穿透与伤害结算顺序</div>
                 <div className={styles.formulaBlock}>
                   <div>
-                    暴击倍率：基础 {Math.round(BASE_CRIT_DAMAGE * 100)}%（真实伤害跳过双抗）
+                    <RichStatText
+                      text={`暴击倍率：基础 ${Math.round(BASE_CRIT_DAMAGE * 100)}% 暴击伤害（真实伤害跳过护甲与魔法抗性）`}
+                    />
                   </div>
-                  <div>① 双抗削减（Shred）：可降为负抗（先固定再百分比）</div>
-                  <div>② 百分比穿透：仅在抗性 &gt; 0 时削减</div>
-                  <div>③ 固定穿透：穿透至最低 0（不能穿成负抗）</div>
+                  <div>
+                    <RichStatText text="① 护甲与魔法抗性削减（Shred）：可降为负抗（先固定再百分比）" />
+                  </div>
+                  <div>
+                    <RichStatText text="② 百分比护甲穿透与法术穿透：仅在抗性 > 0 时削减" />
+                  </div>
+                  <div>
+                    <RichStatText text="③ 固定护甲穿透与固定法术穿透：穿透至最低 0（不能穿成负抗）" />
+                  </div>
                   <div>④ 伤害倍率：R ≥ 0 → 100/(100+R)；R &lt; 0 → 2 - 100/(100-R)</div>
                 </div>
                 <ul className={styles.mechList}>
@@ -320,8 +343,14 @@ export function CodexMechanicsSection({
                 <div className={styles.mechSubTitle}>控制与韧性豁免规则</div>
                 <div className={styles.formulaBlock}>
                   <div>常规控制（晕眩 / 禁锢 / 减速 / 沉默）：</div>
-                  <div>实际时长 = max(0.1秒, 原时长 × (1 - min(1, 韧性)))</div>
-                  <div>豁免控制：放逐（公安兄弟监狱）/ 击飞 → 100% 无视韧性</div>
+                  <div>
+                    实际时长 = max(0.1秒, 原时长 × (1 - min(1, <RichStatText text="韧性" />
+                    )))
+                  </div>
+                  <div>
+                    豁免控制：放逐（公安兄弟监狱）/ 击飞 → 100% 无视
+                    <RichStatText text="韧性" />
+                  </div>
                 </div>
                 <ul className={styles.mechList}>
                   <li>
@@ -401,9 +430,15 @@ export function CodexMechanicsSection({
                   </li>
                   <li>
                     <strong>3 合 1 自动升星</strong>：1★(1倍) → 2★(3张，
-                    <strong>1.8× 生命/攻击/法强</strong>) → 3★(9张，
-                    <strong>3.2× 生命/攻击/法强</strong>)；备战席共{" "}
-                    <strong>{MAX_BENCH_SIZE} 格</strong>，凑够 3 枚时即使满席也可直接购买触发合成。
+                    <strong>
+                      <RichStatText text="1.8× 最大生命值 / 攻击力 / 法术强度" />
+                    </strong>
+                    ) → 3★(9张，
+                    <strong>
+                      <RichStatText text="3.2× 最大生命值 / 攻击力 / 法术强度" />
+                    </strong>
+                    )；备战席共 <strong>{MAX_BENCH_SIZE} 格</strong>，凑够 3
+                    枚时即使满席也可直接购买触发合成。
                   </li>
                   <li>
                     <strong>卖价公式</strong>：1★ 原价，2★ 为 <code>3×费用 - 1</code>，3★ 为{" "}
@@ -418,17 +453,23 @@ export function CodexMechanicsSection({
                   <li>
                     开局{" "}
                     <strong>
-                      {INITIAL_PLAYER_HP} 血 / {INITIAL_GOLD} 金 / Lv.{INITIAL_LEVEL}
+                      <RichStatText text={`${INITIAL_PLAYER_HP} 生命值`} /> / {INITIAL_GOLD} 金 /
+                      Lv.
+                      {INITIAL_LEVEL}
                     </strong>
-                    ，商店刷新 2 金、买经验 4 金 (+4 XP)，每回合结束自然{" "}
-                    <strong>+{PASSIVE_XP_PER_ROUND} XP</strong>。
+                    ，底栏含 <strong>6 栏位装备商店</strong>
+                    （移除底部道具商店，支持棋子与装备独立锁定）；商店刷新 2 金、买经验 4 金 (+4
+                    XP)，每次战斗与商店/营火节点结束固定 <strong>+{PASSIVE_XP_PER_ROUND} XP</strong>
+                    。
                   </li>
                   <li>
-                    <strong>每回合结算金币</strong>：基础 <strong>{BASE_ROUND_INCOME} 金</strong> +{" "}
-                    胜场 <strong>+{WIN_ROUND_GOLD}</strong> / 负·平{" "}
-                    <strong>+{LOSS_ROUND_GOLD}</strong> + 连胜/连败（3连 +{getStreakBonus(3)} / 4连
-                    +{getStreakBonus(4)} / 5+连 +{getStreakBonus(5)}）+ <strong>利息</strong>（每 10
-                    金 +1，默认上限 +5，可被遗物提高）。
+                    <strong>战斗与非战斗节点收益</strong>：战斗节点结算基础{" "}
+                    <strong>{BASE_ROUND_INCOME} 金</strong> + 胜场{" "}
+                    <strong>+{WIN_ROUND_GOLD}</strong> / 负·平 <strong>+{LOSS_ROUND_GOLD}</strong> +
+                    连胜/连败（3连 +{getStreakBonus(3)} / 4连 +{getStreakBonus(4)} / 5+连 +
+                    {getStreakBonus(5)}）+ <strong>利息</strong>（每 10 金 +1，默认上限 +5）；
+                    <strong>商店节点与营火节点不结算战斗金币</strong>，仅发放 +2 XP
+                    并触发「每回合」永久成长。
                   </li>
                   <li>
                     <strong>战败扣血公式</strong>：{" "}
@@ -448,7 +489,7 @@ export function CodexMechanicsSection({
           <section className={styles.mechCard}>
             <div className={styles.mechTitle}>
               <Glyph id="score" color="#56d9f4" size={22} />
-              四、20 回合路线、固定 Boss 阵容与积分算法
+              四、3 大地图路线（Act 1~3 × 10 步）、商店/营火与积分算法
             </div>
 
             <div className={styles.pveNodeGrid}>
@@ -465,7 +506,7 @@ export function CodexMechanicsSection({
                   </div>
                   <span className={styles.statName}>
                     战力评估 {payload.powerRating}
-                    {rarityLabel ? ` · 道具三选一（${rarityLabel}）` : " · 纯金币节点"}
+                    {rarityLabel ? ` · 战后道具三选一（${rarityLabel}）` : " · 战后道具三选一"}
                   </span>
                   <div className={styles.memberStrip}>
                     {payload.board.slice(0, 4).map((mob) => {
@@ -499,26 +540,36 @@ export function CodexMechanicsSection({
 
             <div className={styles.mechGrid2}>
               <div className={styles.mechSubBox}>
-                <div className={styles.mechSubTitle}>
-                  主线 {MAIN_STORY_FINAL_ROUND} 回合与无尽模式
-                </div>
+                <div className={styles.mechSubTitle}>主线 3 大地图（共 30 步）与无尽模式</div>
                 <ul className={styles.mechList}>
                   <li>
-                    <strong>战力评估与自适应匹配</strong>
-                    ：基于确定性 EHP × EDPS
-                    战斗物理模型评估阵容战力（涵盖棋子星级/命座/成长、装备、20
-                    羁绊机制、遗物与股市仓位及站位系数）；进入备战时按入场估战从同回合 ±12%
-                    紧带（不足扩至 ±25% 宽带或最近 3
-                    份）优先异玩家镜像中按距离反比加权抽选并锁定，刷新与调阵不改变对手与种子。
+                    <strong>10 步分支路线图（每章 Act）</strong>：常规路径含{" "}
+                    <strong>8~9 场战斗（每章固定 2~3 处精英试炼）</strong>、
+                    <strong>1~2 个神秘商店</strong>与 <strong>0~2 处营火休整</strong>
+                    ；后半程开放金色虚线「提前直冲 Boss 近路」。红色虚线为慢速推进的追兵防线（步 2
+                    后保持缓冲并永不锁死）。
                   </li>
                   <li>
-                    <strong>R20 挑战保护</strong>：若第 {MAIN_STORY_FINAL_ROUND}{" "}
-                    回合战败但玩家血量未归零，下回合仍保留在第 20 回合继续整备挑战。
+                    <strong>战后奖励清单与 Boss 专属道具</strong>：每次战斗结束后弹出堆栈式奖励清单
+                    （包含道具三选一，胜场总价值更高；
+                    <strong>8 个羁绊之魂 + 3 个转职礼盒共 11 件羁绊道具仅在 Boss 战利品出现</strong>
+                    ），可逐项领取或随时点击「放弃」。
                   </li>
                   <li>
-                    击败 R20 终极鸽王后可自由选择<strong>直接荣耀结算上榜</strong>
-                    ，或保持通关资格进入<strong>无尽模式（R21+，每 5 回合挑战无尽 Boss）</strong>
-                    随时撤离结算。
+                    <strong>神秘商店与营火节点</strong>：商店节点在右侧 5×5 左两排摆满 10 件道具（
+                    <strong>4 普通 / 3 稀有 / 2 史诗 / 1 传说</strong>
+                    ，购后售罄不刷新，不结算战斗金币）；营火可选休息（回复{" "}
+                    <code>
+                      max(18, <RichStatText text="30% 最大生命值" />)
+                    </code>
+                    ）、探索（普通道具三选一）或招募（棋子三选一）。
+                  </li>
+                  <li>
+                    <strong>战力评估 & Boss 重战保护</strong>：异步 PVP 节点按
+                    <RichStatText text="有效生命值 × 有效造成伤害" />
+                    战力评估在同战次 ±12%/±25% 自适应战力带匹配；各章 Boss 战败若未阵亡将留在当前
+                    Boss 节点保留锁定对手与 0 奖励重战；击败 Act 3
+                    终极鸽王后可荣耀结算或进无尽模式（<strong>Act 4+</strong>）。
                   </li>
                 </ul>
               </div>
@@ -527,15 +578,20 @@ export function CodexMechanicsSection({
                 <div className={styles.mechSubTitle}>站内排行榜权威计分公式</div>
                 <div className={styles.formulaBlock}>
                   <div>
-                    综合积分 = 通关奖励 ({SCORE_CLEARED_BONUS} 分，需 R{MAIN_STORY_FINAL_ROUND}{" "}
-                    胜利通关)
+                    综合积分 = 通关奖励 ({SCORE_CLEARED_BONUS} 分，击败 Act 3 终极 Boss 或达到 R
+                    {MAIN_STORY_FINAL_ROUND}+ 胜利通关)
                   </div>
-                  <div>+ 存活回合分 ({SCORE_PER_ROUND} × min(最高回合, 200))</div>
-                  <div>+ 剩余血量分 ({SCORE_PER_HP} × min(剩余血量, 500))</div>
+                  <div>+ 存活步数分 ({SCORE_PER_ROUND} × min(累计步数, 200))</div>
+                  <div>
+                    <RichStatText
+                      text={`+ 剩余生命值分 (${SCORE_PER_HP} × min(剩余生命值, 500))`}
+                    />
+                  </div>
                 </div>
                 <ul className={styles.mechList}>
                   <li>
-                    最终积分由后端复算核验并写入排行榜（离线试玩模式不上榜）。计分上限不影响游戏内无限成长进度。
+                    通过近路提前挑战并击败 Act 3 Boss 同样可完整获得 {SCORE_CLEARED_BONUS}{" "}
+                    分通关奖励；最终积分由后端复算核验并写入排行榜（离线试玩不上榜）。
                   </li>
                 </ul>
               </div>
@@ -578,8 +634,9 @@ export function CodexMechanicsSection({
                   </li>
                   <li>
                     同名米卫兵棋子或同名专武可拖拽合并提升 <strong>+1 ~ +6 命座</strong>（独立于 1~3
-                    星之外）：{CONSTELLATION_TIER_LABELS.join("；")}（+6 命经济增幅按场上拥有 +6
-                    命的单位与专武总数叠加）。
+                    星之外）：
+                    <RichStatText text={CONSTELLATION_TIER_LABELS.join("；")} />
+                    （+6 命经济增幅按场上拥有 +6 命的单位与专武总数叠加）。
                   </li>
                 </ul>
               </div>
@@ -623,10 +680,12 @@ export function CodexMechanicsSection({
                 </div>
                 <ul className={styles.mechList}>
                   <li>
-                    <strong>特工隐藏商店</strong>：激活 2 特工后，商店棋子格有 <strong>22%</strong>{" "}
-                    概率刷新特工隐藏卡（单次刷新内同一隐藏卡不重复出现；5费「治疗无人机」需 Lv.6+
-                    才可出现，定位为 {ROLE_META.assassin.label} 处决核心）；商店装备首格必出 + 次槽
-                    30% 出特工奇特装备。
+                    <strong>特工隐藏商店</strong>：激活 2
+                    特工后，突击无人机与治疗无人机不再进入棋子商店与营火/定向卡池，而是与 4
+                    件特工专属装备一起
+                    <strong>仅在装备商店第 1 格专属池均匀刷新（未锁定时生效）</strong>；5
+                    费「治疗无人机」需 Lv.6+ 才可加入首格专属池（定位为 {ROLE_META.support.label}{" "}
+                    全队疗盾核心），装备商店第 2~6 格仅刷新普通散件与至多 1 枚金铲铲。
                   </li>
                 </ul>
               </div>
@@ -664,7 +723,9 @@ export function CodexMechanicsSection({
                           ±{Math.round(stk.minChangePct * 100)}% ~ ±
                           {Math.round(stk.maxChangePct * 100)}%
                         </td>
-                        <td>{stk.statPerGoldLabel}</td>
+                        <td>
+                          <RichStatText text={stk.statPerGoldLabel} />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -686,8 +747,9 @@ export function CodexMechanicsSection({
                 </li>
                 <li>
                   <strong>停盘冻结与防锁死地板</strong>：自由市场羁绊跌破 2
-                  时立即停盘（停止涨跌与属性加减，但可随时平仓变现）；即使满仓做空，战斗全队属性仍保有安全下限（生命
-                  ≥35%、AD/AP ≥30%、双抗 ≥-45、伤害减成至多 -50%）。
+                  时立即停盘（停止涨跌与属性加减，但可随时平仓变现）；即使满仓做空，战斗全队属性仍保有安全下限（
+                  <RichStatText text="最大生命值 ≥35%、攻击力与法术强度 ≥30%、护甲与魔法抗性 ≥-45、造成伤害减成至多 -50%" />
+                  ）。
                 </li>
               </ul>
             </div>

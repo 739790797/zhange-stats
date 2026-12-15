@@ -6197,6 +6197,8 @@ export interface components {
         };
         /** AutochessFinishRunIn */
         AutochessFinishRunIn: {
+            /** Act */
+            act?: number | null;
             /**
              * Cleared
              * @default false
@@ -6275,6 +6277,13 @@ export interface components {
             last_battle_winner?: ("ally" | "enemy" | "draw") | null;
             /** Last Snapshot Id */
             last_snapshot_id?: number | null;
+            /** Node Kind */
+            node_kind?: ("battle_warmup" | "battle_pvp" | "battle_elite" | "boss" | "shop" | "campfire" | "endless_pvp") | null;
+            /**
+             * Pool Version
+             * @default 1
+             */
+            pool_version: number;
             /** Power Rating */
             power_rating: number;
             /** Round Num */
@@ -6407,6 +6416,8 @@ export interface components {
         };
         /** AutochessSaveStateIn */
         AutochessSaveStateIn: {
+            /** Act */
+            act?: number | null;
             /**
              * Cleared
              * @default false

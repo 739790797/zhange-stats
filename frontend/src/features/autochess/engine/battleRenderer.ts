@@ -5,14 +5,20 @@ import {
   getTileAssetUrl,
   getVfxAssetSpec,
   resolveEquipmentDotSpec,
+  resolveUnitAnimAsset,
   resolveUnitSpriteAsset,
+  type ResolvedUnitAnim,
+  type ResolvedUnitSprite,
   type ResolvedVfxSpec,
+  type UnitAnimClipName,
+  type UnitAnimClipSpec,
 } from "@/features/autochess/engine/assetLoader";
 import {
   ARENA_COLS,
   ARENA_LOGICAL_HEIGHT,
   ARENA_LOGICAL_WIDTH,
   ARENA_ROWS,
+  ARENA_TILE_SIZE,
   UNIT_BASE_DRAW_SIZE,
   UNIT_CHEST_HEIGHT_RATIO,
   getTileLogicalRect,
@@ -30,6 +36,7 @@ import {
   type CombatRenderSnapshot,
   type CombatUnitRuntime,
 } from "@/features/autochess/engine/combat";
+import { computeAttackSpeed } from "@/features/autochess/engine/formulas";
 import type { FriendDisplayStrategy, RoundNodeKind } from "@/features/autochess/engine/types";
 
 export const DEATH_BUFFER_SEC = 0.45;
@@ -42,9 +49,17 @@ export interface RenderFrameContext {
   roundNum?: number;
   roundKind?: RoundNodeKind;
   postFinishElapsedSec: number;
+  /** Sub-tick frame accumulator from rAF loop [0, DT) for smooth 60fps animation & VFX */
+  renderTimeOffsetSec?: number;
   movingUids: ReadonlySet<string>;
   hoveredUnitUid?: string | null;
   reducedMotion: boolean;
+}
+
+export interface UnitAnimFrameSelection {
+  clipName: UnitAnimClipName;
+  frameIndex: number;
+  clipProgress: number;
 }
 
 interface PreparedUnitRender {
@@ -60,6 +75,11 @@ interface PreparedUnitRender {
   alpha: number;
   scaleY: number;
   rotRad: number;
+  resolvedSprite: ResolvedUnitSprite;
+  spriteImg: HTMLImageElement | null;
+  resolvedAnim: ResolvedUnitAnim | null;
+  animImg: HTMLImageElement | null;
+  animFrame: UnitAnimFrameSelection | null;
 }
 
 interface DepthRenderable {
@@ -71,6 +91,149 @@ interface DepthRenderable {
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
+}
+
+function sampleAnimClipFrame(
+  clip: UnitAnimClipSpec,
+  elapsedSec: number,
+  fpsOverride?: number,
+): { frameIndex: number; clipProgress: number } {
+  const count = Math.max(1, clip.frameCount);
+  const fps = Math.max(1, fpsOverride ?? clip.fps);
+  if (clip.loop) {
+    const step = Math.max(0, elapsedSec) * fps;
+    const raw = Math.floor(step) % count;
+    return {
+      frameIndex: clip.startFrame + raw,
+      clipProgress: (step % count) / count,
+    };
+  }
+  const duration = count / fps;
+  const progress = clamp01(Math.max(0, elapsedSec) / Math.max(0.001, duration));
+  const raw = Math.min(count - 1, Math.floor(Math.max(0, elapsedSec) * fps));
+  return {
+    frameIndex: clip.startFrame + raw,
+    clipProgress: progress,
+  };
+}
+
+export function resolveUnitAnimFrame(params: {
+  u: CombatUnitRuntime;
+  anim: ResolvedUnitAnim;
+  tick: number;
+  timeSec: number;
+  subStepSec: number;
+  isMoving: boolean;
+  frenzy?: boolean;
+  reducedMotion: boolean;
+}): UnitAnimFrameSelection {
+  const { u, anim, tick, timeSec, subStepSec, isMoving, frenzy, reducedMotion } = params;
+  const clips = anim.clips;
+  const clampIdx = (idx: number) => Math.max(0, Math.min(anim.frames - 1, idx));
+
+  if (reducedMotion) {
+    const idleClip = clips.idle ?? Object.values(clips)[0];
+    return {
+      clipName: "idle",
+      frameIndex: clampIdx(idleClip?.startFrame ?? 0),
+      clipProgress: 0,
+    };
+  }
+
+  if (!u.alive) {
+    if (clips.death && u.deathTick >= 0) {
+      const ageSec = Math.max(0, (tick - u.deathTick) * DT + subStepSec);
+      const s = sampleAnimClipFrame(clips.death, ageSec);
+      return {
+        clipName: "death",
+        frameIndex: clampIdx(s.frameIndex),
+        clipProgress: s.clipProgress,
+      };
+    }
+    if (clips.hit) {
+      return {
+        clipName: "hit",
+        frameIndex: clampIdx(clips.hit.startFrame),
+        clipProgress: 0,
+      };
+    }
+    const idleClip = clips.idle ?? Object.values(clips)[0];
+    return {
+      clipName: "idle",
+      frameIndex: clampIdx(idleClip?.startFrame ?? 0),
+      clipProgress: 0,
+    };
+  }
+
+  const castClip = clips.cast;
+  const atkClip = clips.attack;
+  const castDurationSec = castClip ? castClip.frameCount / Math.max(1, castClip.fps) : 0;
+  const castAgeSec =
+    u.lastCastTick >= 0 ? (tick - u.lastCastTick) * DT + subStepSec : Number.POSITIVE_INFINITY;
+  const castActive = Boolean(castClip && castAgeSec >= 0 && castAgeSec < castDurationSec);
+
+  const atkSpeed = computeAttackSpeed(u.baseAttackSpeed, u.bonusAttackSpeedPct) * (frenzy ? 2 : 1);
+  const atkFps = atkClip
+    ? Math.min(
+        atkClip.fps * 2.2,
+        Math.max(atkClip.fps, atkSpeed * Math.max(1, atkClip.frameCount) * 1.15),
+      )
+    : 12;
+  const atkDurationSec = atkClip ? atkClip.frameCount / Math.max(1, atkFps) : 0;
+  const atkAgeSec =
+    u.lastAttackTick >= 0 ? (tick - u.lastAttackTick) * DT + subStepSec : Number.POSITIVE_INFINITY;
+  const atkActive = Boolean(atkClip && atkAgeSec >= 0 && atkAgeSec < atkDurationSec);
+
+  if (castActive && (!atkActive || u.lastCastTick >= u.lastAttackTick) && castClip) {
+    const s = sampleAnimClipFrame(castClip, castAgeSec);
+    return {
+      clipName: "cast",
+      frameIndex: clampIdx(s.frameIndex),
+      clipProgress: s.clipProgress,
+    };
+  }
+
+  if (atkActive && atkClip) {
+    const s = sampleAnimClipFrame(atkClip, atkAgeSec, atkFps);
+    return {
+      clipName: "attack",
+      frameIndex: clampIdx(s.frameIndex),
+      clipProgress: s.clipProgress,
+    };
+  }
+
+  const hitClip = clips.hit;
+  const hitDurationSec = hitClip ? hitClip.frameCount / Math.max(1, hitClip.fps) : 0;
+  const hitAgeSec =
+    u.lastHitTick >= 0 ? (tick - u.lastHitTick) * DT + subStepSec : Number.POSITIVE_INFINITY;
+  if (hitClip && hitAgeSec >= 0 && hitAgeSec < hitDurationSec) {
+    const s = sampleAnimClipFrame(hitClip, hitAgeSec);
+    return {
+      clipName: "hit",
+      frameIndex: clampIdx(s.frameIndex),
+      clipProgress: s.clipProgress,
+    };
+  }
+
+  if (isMoving && u.rootTimer <= 0 && u.banishTimer <= 0 && clips.move) {
+    const s = sampleAnimClipFrame(clips.move, timeSec + u.tieRank * 0.09);
+    return {
+      clipName: "move",
+      frameIndex: clampIdx(s.frameIndex),
+      clipProgress: s.clipProgress,
+    };
+  }
+
+  const idleClip = clips.idle ?? Object.values(clips)[0];
+  if (idleClip) {
+    const s = sampleAnimClipFrame(idleClip, timeSec + u.tieRank * 0.17);
+    return {
+      clipName: "idle",
+      frameIndex: clampIdx(s.frameIndex),
+      clipProgress: s.clipProgress,
+    };
+  }
+  return { clipName: "idle", frameIndex: 0, clipProgress: 0 };
 }
 
 function isBossRoundKind(kind: RoundNodeKind | undefined): boolean {
@@ -125,6 +288,151 @@ function drawUnitShape(
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
+  }
+}
+
+function drawFivePointStarPath(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerR: number,
+  innerR: number,
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i += 1) {
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+    const radius = i % 2 === 0 ? outerR : innerR;
+    const px = cx + Math.cos(angle) * radius;
+    const py = cy + Math.sin(angle) * radius;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+function drawUnitHealthBar(
+  ctx: CanvasRenderingContext2D,
+  u: CombatUnitRuntime,
+  barX: number,
+  barY: number,
+  barW: number,
+): void {
+  const starTier = u.star >= 3 ? 3 : u.star === 2 ? 2 : 1;
+
+  if (starTier === 3) {
+    // Soft outer gold halo (no shadowBlur for crisp 60fps Canvas rendering)
+    ctx.fillStyle = "rgba(251, 191, 36, 0.34)";
+    ctx.beginPath();
+    ctx.roundRect(barX - 4, barY - 4, barW + 8, 18, 3);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(20, 12, 4, 0.96)";
+    ctx.beginPath();
+    ctx.roundRect(barX - 3, barY - 3, barW + 6, 16, 2.5);
+    ctx.fill();
+
+    const goldGrad = ctx.createLinearGradient(0, barY - 2, 0, barY + 12);
+    goldGrad.addColorStop(0, "#fef08a");
+    goldGrad.addColorStop(0.32, "#facc15");
+    goldGrad.addColorStop(0.68, "#f59e0b");
+    goldGrad.addColorStop(1, "#b45309");
+    ctx.fillStyle = goldGrad;
+    ctx.beginPath();
+    ctx.roundRect(barX - 2, barY - 2, barW + 4, 14, 2);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(254, 249, 195, 0.9)";
+    ctx.fillRect(barX - 1, barY - 2, barW + 2, 1);
+
+    ctx.fillStyle = "rgba(9, 14, 26, 0.96)";
+    ctx.fillRect(barX, barY, barW, 10);
+  } else if (starTier === 2) {
+    ctx.fillStyle = "rgba(9, 14, 26, 0.95)";
+    ctx.beginPath();
+    ctx.roundRect(barX - 3, barY - 3, barW + 6, 16, 2.5);
+    ctx.fill();
+
+    const silverGrad = ctx.createLinearGradient(0, barY - 2, 0, barY + 12);
+    silverGrad.addColorStop(0, "#f8fafc");
+    silverGrad.addColorStop(0.35, "#cbd5e1");
+    silverGrad.addColorStop(0.7, "#94a3b8");
+    silverGrad.addColorStop(1, "#64748b");
+    ctx.fillStyle = silverGrad;
+    ctx.beginPath();
+    ctx.roundRect(barX - 2, barY - 2, barW + 4, 14, 2);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
+    ctx.fillRect(barX - 1, barY - 2, barW + 2, 1);
+
+    ctx.fillStyle = "rgba(9, 14, 26, 0.96)";
+    ctx.fillRect(barX, barY, barW, 10);
+  } else {
+    ctx.fillStyle = "rgba(9, 14, 26, 0.94)";
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, 11);
+  }
+
+  const hpRatio = clamp01(u.hp / Math.max(1, u.maxHp));
+  ctx.fillStyle = u.side === "ally" ? "#22c55e" : "#ef4444";
+  ctx.fillRect(barX, barY, Math.round(barW * hpRatio), 6);
+
+  if (u.shield > 0) {
+    const shieldRatio = clamp01(u.shield / Math.max(1, u.maxHp));
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(barX, barY, Math.round(barW * shieldRatio), 2.5);
+  }
+
+  ctx.fillStyle = "rgba(9, 14, 26, 0.72)";
+  for (let s = 1; s <= 3; s += 1) {
+    ctx.fillRect(barX + Math.round((barW * s) / 4), barY, 1, 6);
+  }
+
+  const manaRatio = clamp01(u.mana / Math.max(1, u.maxMana));
+  ctx.fillStyle = "#38bdf8";
+  ctx.fillRect(barX, barY + 7, Math.round(barW * manaRatio), 3);
+
+  // TFT-style 3★ golden star crest mounted flush on the left edge (never obscuring HP fill)
+  if (starTier === 3) {
+    const starCx = barX - 6;
+    const starCy = barY + 5;
+
+    ctx.fillStyle = "rgba(251, 191, 36, 0.28)";
+    ctx.beginPath();
+    ctx.arc(starCx, starCy, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(20, 12, 4, 0.97)";
+    ctx.beginPath();
+    ctx.arc(starCx, starCy, 7.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    const rimGrad = ctx.createLinearGradient(starCx, starCy - 6.8, starCx, starCy + 6.8);
+    rimGrad.addColorStop(0, "#fef08a");
+    rimGrad.addColorStop(0.5, "#f59e0b");
+    rimGrad.addColorStop(1, "#92400e");
+    ctx.fillStyle = rimGrad;
+    ctx.beginPath();
+    ctx.arc(starCx, starCy, 6.7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#261605";
+    ctx.beginPath();
+    ctx.arc(starCx, starCy, 5.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    const starGrad = ctx.createLinearGradient(starCx, starCy - 5.8, starCx, starCy + 5.8);
+    starGrad.addColorStop(0, "#fef9c3");
+    starGrad.addColorStop(0.45, "#facc15");
+    starGrad.addColorStop(1, "#d97706");
+    drawFivePointStarPath(ctx, starCx, starCy, 5.9, 2.55);
+    ctx.fillStyle = starGrad;
+    ctx.fill();
+    ctx.strokeStyle = "#451a03";
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(starCx - 0.6, starCy - 4.4, 1.2, 1.2);
   }
 }
 
@@ -196,10 +504,14 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
     roundNum,
     roundKind,
     postFinishElapsedSec,
+    renderTimeOffsetSec,
     movingUids,
     hoveredUnitUid,
     reducedMotion,
   } = opts;
+
+  const subStepSec = snap.finished ? postFinishElapsedSec : Math.max(0, renderTimeOffsetSec ?? 0);
+  const effectiveTimeSec = snap.timeSec + subStepSec;
 
   ctx.imageSmoothingEnabled = false;
 
@@ -302,6 +614,44 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
       !u.alive && u.deathTick >= 0 ? (snap.tick - u.deathTick) * DT + postFinishElapsedSec : 0;
     const deathProgress = !u.alive ? clamp01(deathAge / DEATH_BUFFER_SEC) : 0;
 
+    const resolvedSprite = resolveUnitSpriteAsset({
+      unitId: u.unitId,
+      role: u.role,
+      spriteKey: u.spriteKey,
+      avatarUrl: u.avatarUrl,
+      strategy: friendDisplayStrategy,
+    });
+    const spriteImg = getCachedAssetImage(resolvedSprite.url);
+    const resolvedAnim = resolveUnitAnimAsset({
+      unitId: u.unitId,
+      role: u.role,
+      spriteKey: u.spriteKey,
+      avatarUrl: u.avatarUrl,
+      strategy: friendDisplayStrategy,
+    });
+    const animImg = resolvedAnim ? getCachedAssetImage(resolvedAnim.url) : null;
+    const isMoving = movingUids.has(u.uid);
+    const animFrame =
+      resolvedAnim && animImg
+        ? resolveUnitAnimFrame({
+            u,
+            anim: resolvedAnim,
+            tick: snap.tick,
+            timeSec: effectiveTimeSec,
+            subStepSec,
+            isMoving,
+            frenzy: snap.frenzy,
+            reducedMotion,
+          })
+        : null;
+    const hasSpriteAnim = Boolean(resolvedAnim && animImg && animFrame);
+    const anchorMode = resolvedAnim?.anchorMode ?? "ground";
+    const isHoverUnit = Boolean(hasSpriteAnim && anchorMode === "hover");
+    const isTurretUnit = Boolean(hasSpriteAnim && anchorMode === "turret");
+    const effectiveCastMotion =
+      resolvedAnim?.castMotion ??
+      (anchorMode === "hover" || anchorMode === "turret" ? "none" : "lunge");
+
     let alpha = u.alive ? (u.banishTimer > 0 ? 0.52 : 1) : Math.max(0, 1 - deathProgress);
     let offsetX = 0;
     let offsetY = 0;
@@ -311,27 +661,91 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
     let rotRad = 0;
 
     if (u.alive && !reducedMotion) {
-      if (snap.tick <= 8) {
-        const t = clamp01(snap.tick / 8);
+      const deployTime = snap.tick + (snap.finished ? 0 : subStepSec / DT);
+      if (deployTime <= 8) {
+        const t = clamp01(deployTime / 8);
         deployLift = Math.pow(1 - t, 2) * 42;
         offsetY -= deployLift;
-        if (snap.tick >= 6) {
-          scaleY *= 0.9 + ((snap.tick - 6) / 2) * 0.1;
+        if (deployTime >= 6) {
+          scaleY *= 0.9 + ((deployTime - 6) / 2) * 0.1;
         }
       }
-      if (movingUids.has(u.uid) && u.rootTimer <= 0 && u.banishTimer <= 0) {
-        offsetY -= Math.abs(Math.sin(snap.timeSec * 14 + u.tieRank * 6)) * 5;
+
+      if (isHoverUnit) {
+        const hoverBobAmp = resolvedAnim?.hoverBobPx ?? 4;
+        if (hoverBobAmp > 0) {
+          offsetY -= Math.sin(effectiveTimeSec * 4.2 + u.tieRank * 1.1) * hoverBobAmp;
+        }
       }
-      const atkAge = snap.tick - u.lastAttackTick;
-      if (atkAge >= 0 && atkAge <= 4) {
-        const k = 1 - atkAge / 4;
-        offsetX += u.facing * (u.range < 2.2 ? 9.5 : -5.5) * k;
+
+      const castAgeSec = u.lastCastTick >= 0 ? (snap.tick - u.lastCastTick) * DT + subStepSec : -1;
+      const atkAgeSec =
+        u.lastAttackTick >= 0 ? (snap.tick - u.lastAttackTick) * DT + subStepSec : -1;
+      const hitAgeSec = u.lastHitTick >= 0 ? (snap.tick - u.lastHitTick) * DT + subStepSec : -1;
+      const castWindowSec = 0.36;
+      const atkWindowSec = 0.25;
+      const hitWindowSec = 0.16;
+
+      if (isMoving && u.rootTimer <= 0 && u.banishTimer <= 0) {
+        if (isHoverUnit) {
+          rotRad += u.facing * 0.11;
+        } else if (!hasSpriteAnim) {
+          offsetY -= Math.abs(Math.sin(effectiveTimeSec * 14 + u.tieRank * 6)) * 5;
+          rotRad += u.facing * 0.035;
+        }
       }
-      const castAge = snap.tick - u.lastCastTick;
-      if (castAge >= 0 && castAge <= 7) {
-        const wave = Math.sin((castAge / 7) * Math.PI);
-        offsetY -= wave * 6.5;
-        extraScale *= 1 + wave * 0.1;
+
+      if (atkAgeSec >= 0 && atkAgeSec < atkWindowSec) {
+        const p = atkAgeSec / atkWindowSec;
+        if (hasSpriteAnim) {
+          if (u.range < 2.2 && !isTurretUnit) {
+            const lungeWave = Math.sin(clamp01((p - 0.12) / 0.88) * Math.PI);
+            offsetX += u.facing * 4.5 * Math.max(0, lungeWave);
+          } else if (effectiveCastMotion === "recoil") {
+            const k = 1 - p;
+            offsetX -= u.facing * 2.5 * k;
+          }
+        } else if (u.range < 2.2) {
+          const lungeWave = Math.sin(Math.pow(p, 0.65) * Math.PI);
+          offsetX += u.facing * 10.5 * lungeWave;
+          rotRad += u.facing * 0.075 * lungeWave;
+        } else {
+          const k = 1 - p;
+          offsetX -= u.facing * 6 * k;
+          rotRad -= u.facing * 0.045 * k;
+        }
+      }
+
+      if (castAgeSec >= 0 && castAgeSec < castWindowSec) {
+        const wave = Math.sin((castAgeSec / castWindowSec) * Math.PI);
+        if (hasSpriteAnim) {
+          if (effectiveCastMotion === "lunge") {
+            offsetX += u.facing * 6 * wave;
+          } else if (effectiveCastMotion === "recoil") {
+            offsetX -= u.facing * 5 * wave;
+            rotRad -= u.facing * 0.045 * wave;
+          } else if (effectiveCastMotion === "channel") {
+            offsetY -= wave * 2.8;
+          }
+        } else {
+          offsetY -= wave * 6.5;
+          extraScale *= 1 + wave * 0.1;
+        }
+      }
+
+      if (
+        hitAgeSec >= 0 &&
+        hitAgeSec < hitWindowSec &&
+        !(atkAgeSec >= 0 && atkAgeSec < atkWindowSec) &&
+        !(castAgeSec >= 0 && castAgeSec < castWindowSec)
+      ) {
+        const k = 1 - hitAgeSec / hitWindowSec;
+        if (!isTurretUnit) {
+          offsetX -= u.facing * (hasSpriteAnim ? 2.5 : 3.5) * k;
+        }
+        if (!hasSpriteAnim) {
+          scaleY *= 1 - 0.05 * k;
+        }
       }
     } else if (!u.alive) {
       offsetY += deathProgress * 10;
@@ -341,7 +755,10 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
     }
 
     const drawSize = getUnitDrawLogicalSize({ star: u.star, isBoss, extraScale });
-    const airLift = Math.max(0, -offsetY);
+    const hoverAirClearance = isHoverUnit && u.alive ? 16 : 0;
+    const hoverBarOffset =
+      isHoverUnit && u.alive ? Math.round((resolvedAnim?.hoverBobPx ?? 4) + 10) : 0;
+    const airLift = Math.max(0, hoverAirClearance - offsetY);
     return {
       u,
       isBoss,
@@ -350,13 +767,64 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
       baseFoot,
       footX: baseFoot.x + offsetX,
       footY: baseFoot.y + offsetY,
-      barFootY: baseFoot.y - deployLift,
+      barFootY: baseFoot.y - deployLift - hoverBarOffset,
       airLift,
       alpha,
       scaleY,
       rotRad,
+      resolvedSprite,
+      spriteImg,
+      resolvedAnim,
+      animImg,
+      animFrame,
     };
   });
+
+  const preparedUnitMap = new Map<string, PreparedUnitRender>(
+    preparedUnits.map((item) => [item.u.uid, item]),
+  );
+
+  const resolveProjectileOrigin = (
+    sourceUid: string | undefined,
+    fromX: number,
+    fromY: number,
+  ): { startX: number; startY: number; shadowStartX: number; shadowStartY: number } => {
+    const fromFoot = getUnitFootLogicalPx(fromX, fromY);
+    const fallback = {
+      startX: fromFoot.x,
+      startY: getUnitChestLogicalY(fromFoot.y, UNIT_BASE_DRAW_SIZE),
+      shadowStartX: fromFoot.x,
+      shadowStartY: fromFoot.y,
+    };
+    if (!sourceUid) return fallback;
+    const shooter = preparedUnitMap.get(sourceUid);
+    if (!shooter) return fallback;
+    const muzzle = shooter.resolvedAnim?.muzzleAnchor;
+    if (!muzzle || !shooter.resolvedAnim || !shooter.animImg) {
+      return {
+        startX: shooter.footX,
+        startY: getUnitChestLogicalY(shooter.footY, shooter.drawSize),
+        shadowStartX: shooter.footX,
+        shadowStartY: shooter.baseFoot.y,
+      };
+    }
+    const scaleRatio = shooter.drawSize / shooter.resolvedAnim.refBoxSize;
+    const destW = shooter.resolvedAnim.frameWidth * scaleRatio;
+    const destH = shooter.resolvedAnim.frameHeight * scaleRatio;
+    const nearShooter = Math.abs(fromX - shooter.u.x) <= 0.35;
+    const originFootX = nearShooter ? shooter.footX : fromFoot.x;
+    const originFootY = nearShooter ? shooter.footY : fromFoot.y;
+    const spreadY = (fromY - shooter.u.y) * ARENA_TILE_SIZE * 0.45;
+    const startX =
+      originFootX + shooter.u.facing * (muzzle[0] - shooter.resolvedAnim.anchorX) * destW;
+    const startY = originFootY + (muzzle[1] - shooter.resolvedAnim.anchorY) * destH + spreadY;
+    return {
+      startX,
+      startY,
+      shadowStartX: startX,
+      shadowStartY: (nearShooter ? shooter.baseFoot.y : fromFoot.y) + spreadY,
+    };
+  };
 
   // Collect active VFX specs once for Ground + World + Overlay passes
   const activeVfx: Array<{
@@ -367,7 +835,7 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
   }> = [];
 
   for (const ev of snap.vfxEvents) {
-    const effectiveElapsed = ev.elapsedSec + (snap.finished ? postFinishElapsedSec : 0);
+    const effectiveElapsed = ev.elapsedSec + subStepSec;
     if (effectiveElapsed < 0 || effectiveElapsed >= ev.durationSec) continue;
     const spec = getVfxAssetSpec(ev.vfxId);
     const vfxImg = spec ? getCachedAssetImage(spec.url) : null;
@@ -380,7 +848,6 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
     const followed = ev.followUnitUid ? unitMap.get(ev.followUnitUid) : undefined;
     const gxTo = followed ? followed.x : ev.toX;
     const gyTo = followed ? followed.y : ev.toY;
-    const fromFoot = getUnitFootLogicalPx(ev.fromX, ev.fromY);
     const toFoot = getUnitFootLogicalPx(gxTo, gyTo);
     const targetDrawSize = followed
       ? getUnitDrawLogicalSize({ star: followed.star, isBoss: isBossRuntimeUnit(followed) })
@@ -399,11 +866,11 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
     let flipX = 1;
 
     if (spec.isProjectile) {
-      const startY = getUnitChestLogicalY(fromFoot.y, UNIT_BASE_DRAW_SIZE);
+      const origin = resolveProjectileOrigin(ev.sourceUid, ev.fromX, ev.fromY);
       const endY = getUnitChestLogicalY(toFoot.y, targetDrawSize);
-      drawX = fromFoot.x + (toFoot.x - fromFoot.x) * progress;
-      drawY = startY + (endY - startY) * progress;
-      angle = Math.atan2(endY - startY, toFoot.x - fromFoot.x);
+      drawX = origin.startX + (toFoot.x - origin.startX) * progress;
+      drawY = origin.startY + (endY - origin.startY) * progress;
+      angle = Math.atan2(endY - origin.startY, toFoot.x - origin.startX);
     } else if (spec.flipWithDirection) {
       const dirX =
         Math.abs(gxTo - ev.fromX) > 0.01 ? (gxTo >= ev.fromX ? 1 : -1) : (followed?.facing ?? 1);
@@ -534,10 +1001,11 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
 
   // Floor shadows under flying projectiles so trajectory reads in 3D space
   for (const proj of snap.projectiles) {
-    const pFrom = getUnitFootLogicalPx(proj.fromX, proj.fromY);
+    if (proj.progress < 0) continue;
+    const origin = resolveProjectileOrigin(proj.sourceUid, proj.fromX, proj.fromY);
     const pTo = getUnitFootLogicalPx(proj.toX, proj.toY);
-    const sx = pFrom.x + (pTo.x - pFrom.x) * proj.progress;
-    const sy = pFrom.y + (pTo.y - pFrom.y) * proj.progress;
+    const sx = origin.shadowStartX + (pTo.x - origin.shadowStartX) * proj.progress;
+    const sy = origin.shadowStartY + (pTo.y - origin.shadowStartY) * proj.progress;
     ctx.save();
     ctx.fillStyle = "rgba(2, 6, 23, 0.45)";
     ctx.beginPath();
@@ -552,14 +1020,14 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
       const gxTo = followed ? followed.x : item.ev.toX;
       const gyTo = followed ? followed.y : item.ev.toY;
       const progress = clamp01(item.effectiveElapsed / Math.max(0.01, item.ev.durationSec));
-      const pFrom = getUnitFootLogicalPx(item.ev.fromX, item.ev.fromY);
+      const origin = resolveProjectileOrigin(item.ev.sourceUid, item.ev.fromX, item.ev.fromY);
       const pTo = getUnitFootLogicalPx(gxTo, gyTo);
       ctx.save();
       ctx.fillStyle = "rgba(2, 6, 23, 0.42)";
       ctx.beginPath();
       ctx.ellipse(
-        pFrom.x + (pTo.x - pFrom.x) * progress,
-        pFrom.y + (pTo.y - pFrom.y) * progress + 1,
+        origin.shadowStartX + (pTo.x - origin.shadowStartX) * progress,
+        origin.shadowStartY + (pTo.y - origin.shadowStartY) * progress + 1,
         9,
         4,
         0,
@@ -578,19 +1046,25 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
   let tieCounter = 0;
 
   for (const item of preparedUnits) {
-    const { u, drawSize, footX, footY, alpha, scaleY, rotRad, starScale } = item;
-    const resolvedSprite = resolveUnitSpriteAsset({
-      unitId: u.unitId,
-      role: u.role,
-      spriteKey: u.spriteKey,
-      avatarUrl: u.avatarUrl,
-      strategy: friendDisplayStrategy,
-    });
-    const spriteImg = getCachedAssetImage(resolvedSprite.url);
+    const {
+      u,
+      drawSize,
+      footX,
+      footY,
+      alpha,
+      scaleY,
+      rotRad,
+      starScale,
+      resolvedSprite,
+      spriteImg,
+      resolvedAnim,
+      animImg,
+      animFrame,
+    } = item;
     const blink = u.lastBlink;
     const trailAge = (snap.tick - u.lastCastTick) * DT + postFinishElapsedSec;
     const trailDuration = 0.25;
-    if (blink && spriteImg && !reducedMotion && trailAge < trailDuration) {
+    if (blink && !reducedMotion && trailAge < trailDuration && (animImg || spriteImg)) {
       for (const fraction of [0, 0.34, 0.68]) {
         const x = blink.fromX + (blink.toX - blink.fromX) * fraction;
         const y = blink.fromY + (blink.toY - blink.fromY) * fraction;
@@ -604,13 +1078,31 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
             ctx.globalAlpha = (0.22 + fraction * 0.4) * (1 - trailAge / trailDuration);
             ctx.translate(foot.x, foot.y);
             ctx.scale(blink.facing, 1);
-            ctx.drawImage(
-              spriteImg,
-              -drawSize * resolvedSprite.anchorX,
-              -drawSize * resolvedSprite.anchorY,
-              drawSize,
-              drawSize,
-            );
+            if (resolvedAnim && animImg && animFrame) {
+              const scaleRatio = drawSize / resolvedAnim.refBoxSize;
+              const destW = resolvedAnim.frameWidth * scaleRatio;
+              const destH = resolvedAnim.frameHeight * scaleRatio;
+              ctx.imageSmoothingEnabled = false;
+              ctx.drawImage(
+                animImg,
+                animFrame.frameIndex * resolvedAnim.frameWidth,
+                0,
+                resolvedAnim.frameWidth,
+                resolvedAnim.frameHeight,
+                -destW * resolvedAnim.anchorX,
+                -destH * resolvedAnim.anchorY,
+                destW,
+                destH,
+              );
+            } else if (spriteImg) {
+              ctx.drawImage(
+                spriteImg,
+                -drawSize * resolvedSprite.anchorX,
+                -drawSize * resolvedSprite.anchorY,
+                drawSize,
+                drawSize,
+              );
+            }
             ctx.restore();
           },
         });
@@ -627,7 +1119,23 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
         if (rotRad !== 0) ctx.rotate(rotRad);
         ctx.scale(u.facing, scaleY);
 
-        if (spriteImg) {
+        if (resolvedAnim && animImg && animFrame) {
+          const scaleRatio = drawSize / resolvedAnim.refBoxSize;
+          const destW = resolvedAnim.frameWidth * scaleRatio;
+          const destH = resolvedAnim.frameHeight * scaleRatio;
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(
+            animImg,
+            animFrame.frameIndex * resolvedAnim.frameWidth,
+            0,
+            resolvedAnim.frameWidth,
+            resolvedAnim.frameHeight,
+            -destW * resolvedAnim.anchorX,
+            -destH * resolvedAnim.anchorY,
+            destW,
+            destH,
+          );
+        } else if (spriteImg) {
           ctx.imageSmoothingEnabled = false;
           ctx.drawImage(
             spriteImg,
@@ -718,21 +1226,21 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
   }
 
   for (const proj of snap.projectiles) {
+    if (proj.progress < 0) continue;
     const currY = proj.fromY + (proj.toY - proj.fromY) * proj.progress;
     depthQueue.push({
       sortY: currY + 0.08,
       tieRank: 3,
       tieOrder: tieCounter++,
       draw: () => {
-        const pFrom = getUnitFootLogicalPx(proj.fromX, proj.fromY);
+        const origin = resolveProjectileOrigin(proj.sourceUid, proj.fromX, proj.fromY);
         const pTo = getUnitFootLogicalPx(proj.toX, proj.toY);
-        const fromY = getUnitChestLogicalY(pFrom.y);
         const toY = getUnitChestLogicalY(pTo.y);
-        const px = pFrom.x + (pTo.x - pFrom.x) * proj.progress;
-        const py = fromY + (toY - fromY) * proj.progress;
+        const px = origin.startX + (pTo.x - origin.startX) * proj.progress;
+        const py = origin.startY + (toY - origin.startY) * proj.progress;
         const tailProgress = Math.max(0, proj.progress - 0.14);
-        const tx = pFrom.x + (pTo.x - pFrom.x) * tailProgress;
-        const ty = fromY + (toY - fromY) * tailProgress;
+        const tx = origin.startX + (pTo.x - origin.startX) * tailProgress;
+        const ty = origin.startY + (toY - origin.startY) * tailProgress;
 
         ctx.save();
         ctx.strokeStyle = proj.color;
@@ -774,23 +1282,26 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
     const headTopY = getUnitHeadTopLogicalY(barFootY, drawSize);
     const barW = 54;
     const barX = Math.round(footX - barW / 2);
-    const barY = Math.max(18, Math.round(headTopY - 12));
+    const barY = Math.max(20, Math.round(headTopY - 12));
 
     ctx.save();
     if (u.banishTimer > 0) ctx.globalAlpha = 0.78;
 
-    // Reserve one tile per label; full names and trait badges live in the inspector.
-    const stars = u.star > 1 ? `${u.star}★ ` : "";
-    const labelText = `${stars}${u.name.slice(0, stars ? 3 : 4)}`;
+    // 1. Full unit nameplate without star prefix (star tier is conveyed via TFT-style bar frame)
+    const labelText = u.name;
     ctx.font = "700 12px 'Noto Sans SC Variable','Microsoft YaHei', sans-serif";
-    const labelStartX = Math.round(footX - ctx.measureText(labelText).width / 2);
-    const labelBaselineY = barY - 4;
+    const labelW = ctx.measureText(labelText).width;
+    const labelStartX = Math.max(
+      4,
+      Math.min(ARENA_LOGICAL_WIDTH - labelW - 4, Math.round(footX - labelW / 2)),
+    );
+    const labelBaselineY = u.star >= 2 ? barY - 5 : barY - 4;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.strokeStyle = "rgba(9, 14, 26, 0.95)";
     ctx.lineWidth = 3;
     ctx.strokeText(labelText, labelStartX, labelBaselineY);
-    ctx.fillStyle = u.star === 3 ? "#fde047" : u.star === 2 ? "#f8fafc" : "#cbd5e1";
+    ctx.fillStyle = u.star >= 3 ? "#fde047" : u.star === 2 ? "#f8fafc" : "#cbd5e1";
     ctx.fillText(labelText, labelStartX, labelBaselineY);
 
     // Status or Version Answer micro-tag centered above nameplate if active
@@ -808,38 +1319,18 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
                 }
               : null;
 
-    if (statusBadge && labelBaselineY >= 14) {
+    if (statusBadge && labelBaselineY >= 20) {
       ctx.font = "700 9px 'PingFang SC', 'Microsoft YaHei', sans-serif";
       ctx.textAlign = "center";
       ctx.strokeStyle = "rgba(9, 14, 26, 0.95)";
       ctx.lineWidth = 2.5;
-      ctx.strokeText(statusBadge.text, footX, Math.max(9, labelBaselineY - 10));
+      ctx.strokeText(statusBadge.text, footX, labelBaselineY - 12);
       ctx.fillStyle = statusBadge.color;
-      ctx.fillText(statusBadge.text, footX, Math.max(9, labelBaselineY - 10));
+      ctx.fillText(statusBadge.text, footX, labelBaselineY - 12);
     }
 
-    // 2. Crisp segmented pixel HP / Shield / Mana bar
-    ctx.fillStyle = "rgba(9, 14, 26, 0.94)";
-    ctx.fillRect(barX - 1, barY - 1, barW + 2, 11);
-
-    const hpRatio = clamp01(u.hp / Math.max(1, u.maxHp));
-    ctx.fillStyle = u.side === "ally" ? "#22c55e" : "#ef4444";
-    ctx.fillRect(barX, barY, Math.round(barW * hpRatio), 6);
-
-    if (u.shield > 0) {
-      const shieldRatio = clamp01(u.shield / Math.max(1, u.maxHp));
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillRect(barX, barY, Math.round(barW * shieldRatio), 2.5);
-    }
-
-    ctx.fillStyle = "rgba(9, 14, 26, 0.72)";
-    for (let s = 1; s <= 3; s += 1) {
-      ctx.fillRect(barX + Math.round((barW * s) / 4), barY, 1, 6);
-    }
-
-    const manaRatio = clamp01(u.mana / Math.max(1, u.maxMana));
-    ctx.fillStyle = "#38bdf8";
-    ctx.fillRect(barX, barY + 7, Math.round(barW * manaRatio), 3);
+    // 2. TFT-style star-tiered HP / Shield / Mana bar (1★ plain, 2★ silver rim, 3★ gold rim + left star crest)
+    drawUnitHealthBar(ctx, u, barX, barY, barW);
 
     // 3. Equipment color dots ONLY (cleanly tucked right beneath overhead mana bar, never touching lower units)
     if (u.equipmentIds.length > 0) {
@@ -847,7 +1338,7 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
       const dotSize = 5;
       const dotStep = 7;
       const startEqX = Math.round(footX - (visibleEq.length * dotStep - 2) / 2);
-      const dotY = barY + 12;
+      const dotY = u.star >= 2 ? barY + 15 : barY + 12;
       visibleEq.forEach((eqToken, idx) => {
         const dotSpec = resolveEquipmentDotSpec(eqToken);
         const dx = startEqX + idx * dotStep;
@@ -898,7 +1389,7 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, ARENA_LOGICAL_WIDTH, ARENA_LOGICAL_HEIGHT);
 
-    const pulseAlpha = reducedMotion ? 0.85 : 0.55 + Math.abs(Math.sin(snap.timeSec * 5)) * 0.4;
+    const pulseAlpha = reducedMotion ? 0.85 : 0.55 + Math.abs(Math.sin(effectiveTimeSec * 5)) * 0.4;
     ctx.strokeStyle = `rgba(239, 68, 68, ${pulseAlpha.toFixed(2)})`;
     ctx.lineWidth = 4;
     ctx.strokeRect(2, 2, ARENA_LOGICAL_WIDTH - 4, ARENA_LOGICAL_HEIGHT - 4);
@@ -912,7 +1403,7 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
       snap.winner === "ally" ? "#22c55e" : snap.winner === "draw" ? "#38bdf8" : "#f43f5e";
     drawArenaBanner(ctx, label, color, 0.96);
   } else if (snap.frenzy && snap.timeSec - 60 < 2.4) {
-    drawArenaBanner(ctx, "狂暴模式 · 伤害与攻速翻倍！", "#ef4444", 0.94);
+    drawArenaBanner(ctx, "狂暴模式 · 造成伤害与攻击速度翻倍！", "#ef4444", 0.94);
   } else if (isBossRoundKind(roundKind) && snap.timeSec < 2.2) {
     drawArenaBanner(ctx, `BOSS 来袭 · ${opponentName}`, "#f59e0b", 1 - snap.timeSec / 2.6);
   } else if (snap.timeSec < 1.35) {

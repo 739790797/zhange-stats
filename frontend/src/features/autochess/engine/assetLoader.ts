@@ -18,6 +18,30 @@ import type {
 
 export type VfxRenderLayer = "ground" | "world" | "overlay";
 
+export type UnitAnimClipName = "idle" | "move" | "attack" | "cast" | "hit" | "death";
+
+export type UnitAnimArchetype =
+  | "melee"
+  | "shield"
+  | "ranged"
+  | "rapid_volley"
+  | "mage"
+  | "assassin"
+  | "healer"
+  | "hover_drone"
+  | "turret";
+
+export type UnitAnimAnchorMode = "ground" | "hover" | "turret";
+
+export type UnitAnimCastMotion = "lunge" | "recoil" | "channel" | "none";
+
+export interface UnitAnimClipSpec {
+  startFrame: number;
+  frameCount: number;
+  fps: number;
+  loop: boolean;
+}
+
 export interface ManifestAssetEntry {
   category: string;
   id: string;
@@ -25,9 +49,18 @@ export interface ManifestAssetEntry {
   width: number;
   height: number;
   frames: number;
+  frameWidth?: number;
+  frameHeight?: number;
+  refBoxSize?: number;
   fps?: number;
   blendMode?: "lighter" | "source-over";
   anchor?: readonly [number, number];
+  clips?: Partial<Record<UnitAnimClipName, UnitAnimClipSpec>>;
+  archetype?: UnitAnimArchetype;
+  anchorMode?: UnitAnimAnchorMode;
+  castMotion?: UnitAnimCastMotion;
+  muzzleAnchor?: readonly [number, number];
+  hoverBobPx?: number;
   vfxLayer?: VfxRenderLayer;
   anchorHeight?: number;
   depthOffset?: number;
@@ -52,6 +85,25 @@ export interface ResolvedUnitSprite {
   anchorY: number;
   width: number;
   height: number;
+}
+
+export interface ResolvedUnitAnim {
+  assetKey: string;
+  url: string | null;
+  width: number;
+  height: number;
+  frames: number;
+  frameWidth: number;
+  frameHeight: number;
+  refBoxSize: number;
+  anchorX: number;
+  anchorY: number;
+  anchorMode: UnitAnimAnchorMode;
+  hoverBobPx: number;
+  archetype?: UnitAnimArchetype;
+  castMotion?: UnitAnimCastMotion;
+  muzzleAnchor?: readonly [number, number];
+  clips: Partial<Record<UnitAnimClipName, UnitAnimClipSpec>>;
 }
 
 export interface ResolvedIconAsset {
@@ -295,6 +347,73 @@ export function resolveUnitSpriteAsset(options: ResolveUnitSpriteOptions): Resol
     anchorY: entry?.anchor?.[1] ?? 0.9,
     width: entry?.width ?? 108,
     height: entry?.height ?? 108,
+  };
+}
+
+export function resolveUnitAnimAsset(options: ResolveUnitSpriteOptions): ResolvedUnitAnim | null {
+  const def = getUnitDef(options.unitId);
+  const isFriend = options.isFriendUnit ?? Boolean(def?.isFriendUnit);
+  const strategy = options.strategy ?? DEFAULT_FRIEND_DISPLAY_STRATEGY;
+  const avatarUrl = options.avatarUrl ?? def?.avatarUrl;
+
+  if (isFriend && (strategy === "pixel_mannequin" || (strategy === "avatar" && avatarUrl))) {
+    return null;
+  }
+
+  const candidateKey = options.spriteKey ?? def?.spriteKey;
+  let assetKey: string | null = null;
+  if (candidateKey) {
+    if (MANIFEST_ASSETS[`unit_anim:${candidateKey}`]) {
+      assetKey = `unit_anim:${candidateKey}`;
+    } else if (candidateKey.startsWith("unit_anim:") && MANIFEST_ASSETS[candidateKey]) {
+      assetKey = candidateKey;
+    }
+  }
+  if (!assetKey && MANIFEST_ASSETS[`unit_anim:${options.unitId}`]) {
+    assetKey = `unit_anim:${options.unitId}`;
+  }
+  if (!assetKey) return null;
+
+  const entry = MANIFEST_ASSETS[assetKey];
+  if (!entry || entry.category !== "unit_anim" || !entry.clips) {
+    return null;
+  }
+  const frames = Math.max(1, entry.frames || 1);
+  const anchorMode: UnitAnimAnchorMode =
+    entry.anchorMode === "hover" || entry.anchorMode === "turret" ? entry.anchorMode : "ground";
+  return {
+    assetKey,
+    url: URL_BY_REL_PATH[entry.path] ?? null,
+    width: entry.width,
+    height: entry.height,
+    frames,
+    frameWidth: entry.frameWidth ?? Math.floor(entry.width / frames),
+    frameHeight: entry.frameHeight ?? entry.height,
+    refBoxSize: entry.refBoxSize ?? 108,
+    anchorX: entry.anchor?.[0] ?? 0.5,
+    anchorY: entry.anchor?.[1] ?? 0.9,
+    anchorMode,
+    hoverBobPx:
+      typeof entry.hoverBobPx === "number" ? entry.hoverBobPx : anchorMode === "hover" ? 4 : 0,
+    archetype: entry.archetype,
+    castMotion: entry.castMotion,
+    muzzleAnchor: entry.muzzleAnchor,
+    clips: entry.clips,
+  };
+}
+
+export function resolveMerchantSpriteAsset(): ResolvedUnitSprite {
+  const assetKey = "npc:merchant";
+  const entry = MANIFEST_ASSETS[assetKey];
+  return {
+    assetKey,
+    url: getAssetUrlByKey(assetKey),
+    isPlaceholder: false,
+    usesAvatarUrl: false,
+    anchorX: entry?.anchor?.[0] ?? 0.5,
+    anchorY: entry?.anchor?.[1] ?? 0.92,
+    width: entry?.width ?? 128,
+    height: entry?.height ?? 128,
   };
 }
 
@@ -607,20 +726,9 @@ export function getCachedAssetImage(url: string | null | undefined): HTMLImageEl
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-export function preloadAutochessAssets(): Promise<void> {
+function enqueueImagePreloads(urls: Iterable<string>): Promise<void> {
   if (typeof Image === "undefined") {
     return Promise.resolve();
-  }
-  if (preloadPromise) {
-    return preloadPromise;
-  }
-
-  const urls = new Set<string>();
-  // Only Canvas reads through IMAGE_CACHE. Inventory art loads with its visible DOM icon.
-  for (const [key, entry] of Object.entries(MANIFEST_ASSETS)) {
-    if (["equipment", "item", "trait"].includes(entry.category)) continue;
-    const url = getAssetUrlByKey(key);
-    if (url) urls.add(url);
   }
 
   const tasks: Promise<void>[] = [];
@@ -649,6 +757,41 @@ export function preloadAutochessAssets(): Promise<void> {
     );
   }
 
-  preloadPromise = Promise.all(tasks).then(() => undefined);
+  return Promise.all(tasks).then(() => undefined);
+}
+
+export function preloadAutochessAssets(): Promise<void> {
+  if (typeof Image === "undefined") {
+    return Promise.resolve();
+  }
+  if (preloadPromise) {
+    return preloadPromise;
+  }
+
+  const urls = new Set<string>();
+  // Canvas base, static sprites, tiles, and VFX load globally; multi-frame unit_anim strips load on demand.
+  for (const [key, entry] of Object.entries(MANIFEST_ASSETS)) {
+    if (["equipment", "item", "trait", "unit_anim"].includes(entry.category)) continue;
+    const url = getAssetUrlByKey(key);
+    if (url) urls.add(url);
+  }
+
+  preloadPromise = enqueueImagePreloads(urls);
   return preloadPromise;
+}
+
+export function preloadUnitAnimAssets(
+  targets: Iterable<string | ResolveUnitSpriteOptions>,
+): Promise<void> {
+  if (typeof Image === "undefined") {
+    return Promise.resolve();
+  }
+  const urls = new Set<string>();
+  for (const target of targets) {
+    const opts = typeof target === "string" ? { unitId: target } : target;
+    const anim = resolveUnitAnimAsset(opts);
+    if (anim?.url) urls.add(anim.url);
+  }
+  if (urls.size === 0) return Promise.resolve();
+  return enqueueImagePreloads(urls);
 }

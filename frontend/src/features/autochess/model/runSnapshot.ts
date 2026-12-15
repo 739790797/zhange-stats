@@ -4,8 +4,9 @@ import type {
   AutochessMatchOut,
   AutochessSaveStateIn,
 } from "../api/autochessApi";
-import { buildPveOpponentForRound } from "../data/pveWaves";
+import { buildPveOpponentForNode, buildPveOpponentForRound } from "../data/pveWaves";
 import type { CombatSimulationInput } from "../engine/combat";
+import { getCurrentMapNode } from "../engine/mapGenerator";
 import { resolveVersionAnswerUid } from "../engine/powerRating";
 import { mixSeed } from "../engine/rng";
 import {
@@ -61,13 +62,51 @@ export function readCombatContext(raw?: AutochessCombatContext | null): CombatCo
 }
 
 export function offlineLock(run: RunState) {
-  const seed = mixSeed(run.seed, run.round, "offline");
-  return { seed, opponent: buildPveOpponentForRound(run.round, seed) };
+  const node = getCurrentMapNode(run.currentMap);
+  const act = run.act ?? run.stage ?? 1;
+  const stepInMap = run.stepInMap ?? node?.depth ?? 1;
+  const totalSteps = run.totalSteps ?? run.round ?? 1;
+  const battlesFought = run.battlesFought ?? run.round ?? 1;
+  const nodeKind = node?.kind ?? "battle_pvp";
+  const seed = mixSeed(run.seed, battlesFought, totalSteps, "offline");
+  return {
+    seed,
+    opponent: buildPveOpponentForNode({
+      act,
+      stepInMap,
+      totalSteps,
+      battlesFought,
+      nodeKind,
+      seed,
+    }),
+  };
 }
 
-export function lockFromResponse(res: AutochessMatchOut): NonNullable<RunState["roundLock"]> {
+export function lockFromResponse(
+  res: AutochessMatchOut,
+  run?: Pick<
+    RunState,
+    "act" | "stage" | "stepInMap" | "totalSteps" | "battlesFought" | "currentMap" | "round"
+  >,
+): NonNullable<RunState["roundLock"]> {
   const { seed, round_num: roundNum } = res;
-  if (res.source === "pve") return { seed, opponent: buildPveOpponentForRound(roundNum, seed) };
+  if (res.source === "pve") {
+    if (run) {
+      const node = getCurrentMapNode(run.currentMap);
+      return {
+        seed,
+        opponent: buildPveOpponentForNode({
+          act: run.act ?? run.stage ?? 1,
+          stepInMap: run.stepInMap ?? node?.depth ?? 1,
+          totalSteps: run.totalSteps ?? run.round ?? roundNum,
+          battlesFought: run.battlesFought ?? roundNum,
+          nodeKind: node?.kind ?? "battle_pvp",
+          seed,
+        }),
+      };
+    }
+    return { seed, opponent: buildPveOpponentForRound(roundNum, seed) };
+  }
   if (!res.board?.length) throw new Error("对手阵容暂不可用");
   return {
     seed,
@@ -123,21 +162,26 @@ export function saveBody(
   base: string | null = null,
   revision = nextRevision(),
 ): AutochessSaveStateIn {
+  const roundReached = Math.max(run.totalSteps ?? 0, run.round);
   return {
     expected_revision: base,
     revision,
-    round_reached: run.round,
+    round_reached: roundReached,
     hp_remaining: run.hp,
     cleared: run.cleared,
     is_endless: run.isEndless,
+    act: run.act ?? run.stage ?? 1,
     round_results: run.pendingResults,
-    state: { ...run, pendingResults: [] },
+    state: { ...run, round: roundReached, pendingResults: [] },
   };
 }
 
 export const legacyKey = "zhange.autochess.active_run.v1";
-export function backupKey(owner: number) {
+export function v4BackupKey(owner: number) {
   return `zhange.autochess.active_run.v4:${owner}`;
+}
+export function backupKey(owner: number) {
+  return `zhange.autochess.active_run.v5:${owner}`;
 }
 
 export function restoreState(value: unknown): RunState | null {
@@ -151,13 +195,23 @@ export function restoreState(value: unknown): RunState | null {
     !Number.isFinite(raw.gold) ||
     !Array.isArray(raw.board) ||
     !Array.isArray(raw.bench) ||
-    (raw.phase === "reward" && !raw.pendingReward) ||
+    (raw.phase === "reward" && !raw.rewardHub && !raw.pendingReward) ||
+    (raw.phase === "campfire" && !raw.campfireState) ||
     (raw.roundLock != null &&
       (!Number.isInteger(raw.roundLock.seed) ||
         !Array.isArray(raw.roundLock.opponent?.board) ||
         !Array.isArray(raw.roundLock.opponent?.itemIds))) ||
     !["active", "cleared_choice", "finished"].includes(raw.status) ||
-    !["prep", "battle", "reward", "endless_choice", "game_over"].includes(raw.phase)
+    ![
+      "prep",
+      "battle",
+      "reward",
+      "map_choice",
+      "shop_node",
+      "campfire",
+      "endless_choice",
+      "game_over",
+    ].includes(raw.phase)
   )
     return null;
   try {
@@ -190,11 +244,19 @@ export function readBackupRecord(owner: number, confirmedRunId?: string): Backup
       if (run && (!confirmedRunId || run.runId === confirmedRunId)) return { run, progress: _sync };
     }
     if (!confirmedRunId) return null;
-    const old = restoreState(JSON.parse(localStorage.getItem(legacyKey) ?? "null"));
-    if (old?.runId !== confirmedRunId) return null;
-    localStorage.setItem(backupKey(owner), JSON.stringify(old));
-    localStorage.removeItem(legacyKey);
-    return { run: old };
+    for (const fallbackKey of [v4BackupKey(owner), legacyKey]) {
+      const parsedFallback = JSON.parse(localStorage.getItem(fallbackKey) ?? "null");
+      if (!parsedFallback || typeof parsedFallback !== "object") continue;
+      const { _sync, ...state } = parsedFallback as Record<string, unknown> & {
+        _sync?: SaveProgress;
+      };
+      const old = restoreState(state);
+      if (old?.runId !== confirmedRunId) continue;
+      localStorage.setItem(backupKey(owner), JSON.stringify({ ...old, _sync }));
+      localStorage.removeItem(fallbackKey);
+      return { run: old, progress: _sync };
+    }
+    return null;
   } catch {
     return null;
   }

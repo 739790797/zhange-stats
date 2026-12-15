@@ -1,4 +1,5 @@
 import { BASE_CRIT_DAMAGE } from "@/features/autochess/engine/formulas";
+import { defineUnitSkill } from "@/features/autochess/engine/skillScaling";
 import type {
   BaseUnitStats,
   TraitId,
@@ -22,6 +23,8 @@ function makeStats(
     magicPenPct: 0,
     tenacity: 0,
     healShieldPower: 0,
+    lifesteal: 0,
+    omnivamp: 0,
     maxMana: 100,
     startMana: 45,
     manaPerAttack: 10,
@@ -55,7 +58,7 @@ export const DEFAULT_SKILL_ID = "attack_mode";
  * - 2 Agent shop-unlocked special units (shd_drone, shd_hunter)
  * - 8 Core Factions (each covering 1..5 cost; Mihoyo has 7 units, others have 8)
  * - 8 Regular Classes (each exactly 6 units)
- * - 4 High/Special Classes (each exactly 4 units, 4..5 cost only)
+ * - 4 High/Special Classes (each exactly 4 units, 4..5 cost except 3-cost 旅行者 under nightowl)
  * - Mihoyo units intentionally carry ~87% base stats to balance 3-star + 6-constellation dual scaling.
  */
 export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
@@ -68,13 +71,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 1,
     factions: ["gongan", "guardian"],
     role: "tank",
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "防暴举盾",
-      summary: "获得相当于 24% 最大生命值的护盾，持续 5 秒。",
-      ratio: 0.24,
+      summaryTemplate: "获得 {{ratioPct}} 最大生命值的护盾值，持续 5 秒。",
+      ratioByStar: [0.24, 0.32, 0.44],
       durationSec: 5,
-    },
+    }),
     stats: makeStats({
       maxHp: 740,
       ad: 44,
@@ -94,13 +97,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["wol", "guardian"],
     role: "tank",
     growthKind: "hp_per_round",
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "光盾守护",
-      summary: "获得 22% 最大生命护盾。🌱每出战 1 回合永久 +25 最大生命。",
-      ratio: 0.22,
+      summaryTemplate: "获得 {{ratioPct}} 最大生命值的护盾值。🌱每回合结束时永久 +25 最大生命值。",
+      ratioByStar: [0.22, 0.3, 0.4],
       durationSec: 5,
-    },
+    }),
     stats: makeStats({
       maxHp: 700,
       ad: 42,
@@ -120,13 +123,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["uesugi", "brawler"],
     role: "warrior",
     growthKind: "ad_per_kill",
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "居合斩",
-      summary: "对目标及周围造成 145% 攻击力物理伤害。🌱每次击杀永久 +4 攻击力。",
-      ratio: 1.45,
+      summaryTemplate: "对目标及周围造成 {{ratioPct}} 攻击力的物理伤害。🌱每次击杀永久 +4 攻击力。",
+      ratioByStar: [1.45, 2.15, 3.2],
       radius: 1.4,
-    },
+    }),
     stats: makeStats({
       maxHp: 650,
       ad: 54,
@@ -146,13 +149,14 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["tarkov", "vanguard"],
     role: "warrior",
     growthKind: "gold_every_2_rounds",
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "冷斧突刺",
-      summary: "突刺造成 155% 攻击力物理伤害。🌱每出战 2 回合额外摸出 1 金币。",
-      ratio: 1.55,
+      summaryTemplate:
+        "突刺造成 {{ratioPct}} 攻击力的物理伤害。🌱每经历 2 场战斗后额外摸出 1 金币。",
+      ratioByStar: [1.55, 2.3, 3.4],
       radius: 1.1,
-    },
+    }),
     stats: makeStats({
       maxHp: 620,
       ad: 55,
@@ -173,13 +177,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     role: "warrior",
     growthKind: "ad_per_round",
     signatureWeaponId: "sig_traveler",
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "荒星砸地",
-      summary: "砸击目标造成 150% 攻击力物理伤害。🌱每出战 1 回合永久 +3 攻击力。",
-      ratio: 1.5,
+      summaryTemplate: "砸击目标造成 {{ratioPct}} 攻击力的物理伤害。🌱每回合结束时永久 +3 攻击力。",
+      ratioByStar: [1.5, 2.2, 3.3],
       radius: 1.3,
-    },
+    }),
     // Mihoyo lower base stats (~87% of standard 1c warrior)
     stats: makeStats({
       maxHp: 570,
@@ -199,12 +203,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 1,
     factions: ["agent", "sniper"],
     role: "marksman",
-    skill: {
+    skill: defineUnitSkill({
       kind: "snipe_shot",
       name: "精确点射",
-      summary: "向当前目标发射狙击弹，造成 175% 攻击力物理伤害。",
-      ratio: 1.75,
-    },
+      summaryTemplate: "向当前目标发射狙击弹，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [1.75, 2.55, 3.8],
+    }),
     stats: makeStats({
       maxHp: 510,
       ad: 56,
@@ -223,12 +227,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 1,
     factions: ["rhodes", "sniper"],
     role: "marksman",
-    skill: {
+    skill: defineUnitSkill({
       kind: "snipe_shot",
       name: "穿甲长箭",
-      summary: "射出强力箭矢，对目标造成 170% 攻击力物理伤害。",
-      ratio: 1.7,
-    },
+      summaryTemplate: "射出强力箭矢，对目标造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [1.7, 2.5, 3.7],
+    }),
     stats: makeStats({
       maxHp: 500,
       ad: 55,
@@ -247,12 +251,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 1,
     factions: ["tarkov", "gunner"],
     role: "marksman",
-    skill: {
+    skill: defineUnitSkill({
       kind: "rapid_volley",
       name: "鹿弹二连",
-      summary: "连续轰出 2 发散弹，共造成 165% 攻击力物理伤害。",
-      ratio: 1.65,
-    },
+      summaryTemplate: "连续轰出 2 发散弹，共造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [1.65, 2.4, 3.6],
+    }),
     stats: makeStats({
       maxHp: 540,
       ad: 56,
@@ -271,13 +275,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 1,
     factions: ["wol", "arcanist"],
     role: "mage",
-    skill: {
+    skill: defineUnitSkill({
       kind: "arcane_blast",
       name: "火炎术",
-      summary: "引爆目标区域，造成 180% 法强范围魔法伤害。",
-      ratio: 1.8,
+      summaryTemplate: "引爆目标区域，造成 {{ratioPct}} 法术强度的范围魔法伤害。",
+      ratioByStar: [1.8, 2.65, 3.9],
       radius: 1.4,
-    },
+    }),
     stats: makeStats({
       maxHp: 490,
       ad: 40,
@@ -295,13 +299,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 1,
     factions: ["free_market", "arcanist"],
     role: "mage",
-    skill: {
+    skill: defineUnitSkill({
       kind: "arcane_blast",
       name: "K线爆破",
-      summary: "引爆目标区域的量化模型，对周围敌人造成 175% 法强魔法伤害。",
-      ratio: 1.75,
+      summaryTemplate: "引爆目标区域的量化模型，对周围敌人造成 {{ratioPct}} 法术强度的魔法伤害。",
+      ratioByStar: [1.75, 2.55, 3.8],
       radius: 1.5,
-    },
+    }),
     stats: makeStats({
       maxHp: 510,
       ad: 42,
@@ -319,12 +323,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 1,
     factions: ["agent", "shadow"],
     role: "assassin",
-    skill: {
+    skill: defineUnitSkill({
       kind: "shadow_strike",
       name: "冷枪背刺",
-      summary: "猛击目标弱点，造成 185% 攻击力物理伤害（可暴击）。",
-      ratio: 1.85,
-    },
+      summaryTemplate: "猛击目标弱点，造成 {{ratioPct}} 攻击力的物理伤害（可暴击）。",
+      ratioByStar: [1.85, 2.7, 4.0],
+    }),
     stats: makeStats({
       maxHp: 540,
       ad: 62,
@@ -343,12 +347,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 1,
     factions: ["rhodes", "medic"],
     role: "support",
-    skill: {
+    skill: defineUnitSkill({
       kind: "ally_heal",
       name: "急救治疗",
-      summary: "为血量最低的友军回复 260% 法强生命值。",
-      ratio: 2.6,
-    },
+      summaryTemplate: "为生命值最低的友军回复 {{ratioPct}} 法术强度的生命值。",
+      ratioByStar: [2.6, 3.5, 4.8],
+    }),
     stats: makeStats({
       maxHp: 540,
       ad: 38,
@@ -372,13 +376,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["mihoyo", "guardian"],
     role: "tank",
     signatureWeaponId: "sig_geo_guard",
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "玉璋护盾",
-      summary: "展开岩元素护盾吸收 28% 最大生命伤害，持续 6 秒。",
-      ratio: 0.28,
+      summaryTemplate: "展开岩元素护盾，获得 {{ratioPct}} 最大生命值的护盾值，持续 6 秒。",
+      ratioByStar: [0.28, 0.38, 0.52],
       durationSec: 6,
-    },
+    }),
     // Mihoyo ~87% base stats
     stats: makeStats({
       maxHp: 790,
@@ -398,13 +402,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["free_market", "guardian"],
     role: "tank",
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "资产冻结盾",
-      summary: "展开金库防弹力场，吸收 28% 最大生命伤害并强化防线。",
-      ratio: 0.28,
+      summaryTemplate: "展开金库防弹力场，获得 {{ratioPct}} 最大生命值的护盾值并强化防线。",
+      ratioByStar: [0.28, 0.38, 0.52],
       durationSec: 6,
-    },
+    }),
     stats: makeStats({
       maxHp: 900,
       ad: 52,
@@ -423,13 +427,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["uesugi", "brawler"],
     role: "warrior",
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "燕返横斩",
-      summary: "横扫前方敌人，造成 165% 攻击力范围物理伤害。",
-      ratio: 1.65,
+      summaryTemplate: "横扫前方敌人，造成 {{ratioPct}} 攻击力的范围物理伤害。",
+      ratioByStar: [1.65, 2.4, 3.55],
       radius: 1.5,
-    },
+    }),
     stats: makeStats({
       maxHp: 780,
       ad: 66,
@@ -448,13 +452,14 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["agent", "vanguard"],
     role: "warrior",
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "弹道盾冲锋",
-      summary: "举起战术盾获得 25% 生命护盾并提升 30% 输出 5 秒。",
-      ratio: 0.25,
+      summaryTemplate:
+        "举起战术盾获得 {{ratioPct}} 最大生命值的护盾值，并提升 +30% 造成伤害，持续 5 秒。",
+      ratioByStar: [0.25, 0.34, 0.46],
       durationSec: 5,
-    },
+    }),
     stats: makeStats({
       maxHp: 820,
       ad: 62,
@@ -473,13 +478,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["wol", "brawler"],
     role: "warrior",
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "圣灵斩",
-      summary: "释放圣光剑气，对周围敌人造成 160% 攻击力物理伤害。",
-      ratio: 1.6,
+      summaryTemplate: "释放圣光剑气，对周围敌人造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [1.6, 2.35, 3.45],
       radius: 1.45,
-    },
+    }),
     stats: makeStats({
       maxHp: 810,
       ad: 64,
@@ -498,12 +503,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["free_market", "vanguard"],
     role: "warrior",
-    skill: {
+    skill: defineUnitSkill({
       kind: "attack_mode",
       name: "加仓梭哈",
-      summary: "进入 5 秒亢奋操盘状态，期间攻击力与法强提高 30%。",
+      summaryTemplate: "进入 5 秒亢奋操盘状态，期间提高 {{ratioPct}} 攻击力与法术强度。",
+      ratioByStar: [0.3, 0.45, 0.7],
       durationSec: 5,
-    },
+    }),
     stats: makeStats({
       maxHp: 770,
       ad: 66,
@@ -522,12 +528,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["gongan", "sniper"],
     role: "marksman",
-    skill: {
+    skill: defineUnitSkill({
       kind: "snipe_shot",
       name: "精准点名",
-      summary: "锁定当前目标发射高压弹，造成 195% 攻击力物理伤害。",
-      ratio: 1.95,
-    },
+      summaryTemplate: "锁定当前目标发射高压弹，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [1.95, 2.85, 4.2],
+    }),
     stats: makeStats({
       maxHp: 610,
       ad: 68,
@@ -547,12 +553,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["mihoyo", "sniper"],
     role: "marksman",
     signatureWeaponId: "sig_quick_archer",
-    skill: {
+    skill: defineUnitSkill({
       kind: "snipe_shot",
       name: "霜华蓄力箭",
-      summary: "蓄力射出贯穿箭矢，造成 195% 攻击力物理伤害。",
-      ratio: 1.95,
-    },
+      summaryTemplate: "蓄力射出贯穿箭矢，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [1.95, 2.85, 4.2],
+    }),
     // Mihoyo ~87% base stats
     stats: makeStats({
       maxHp: 535,
@@ -572,12 +578,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["agent", "gunner"],
     role: "marksman",
-    skill: {
+    skill: defineUnitSkill({
       kind: "rapid_volley",
       name: "战术连射",
-      summary: "快速倾泻弹匣，对目标连续造成 185% 攻击力物理伤害。",
-      ratio: 1.85,
-    },
+      summaryTemplate: "快速倾泻弹匣，对目标连续造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [1.85, 2.7, 4.0],
+    }),
     stats: makeStats({
       maxHp: 620,
       ad: 66,
@@ -596,13 +602,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["uesugi", "arcanist"],
     role: "mage",
-    skill: {
+    skill: defineUnitSkill({
       kind: "arcane_blast",
       name: "式神爆符",
-      summary: "引爆灵符，对目标区域敌人造成 200% 法强魔法伤害。",
-      ratio: 2.0,
+      summaryTemplate: "引爆灵符，对目标区域敌人造成 {{ratioPct}} 法术强度的魔法伤害。",
+      ratioByStar: [2.0, 2.9, 4.3],
       radius: 1.5,
-    },
+    }),
     stats: makeStats({
       maxHp: 590,
       ad: 46,
@@ -620,13 +626,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["rhodes", "arcanist"],
     role: "mage",
-    skill: {
+    skill: defineUnitSkill({
       kind: "arcane_blast",
       name: "源石冲击",
-      summary: "投掷源石法球，对目标周围造成 205% 法强魔法伤害。",
-      ratio: 2.05,
+      summaryTemplate: "投掷源石法球，对目标周围造成 {{ratioPct}} 法术强度的魔法伤害。",
+      ratioByStar: [2.05, 3.0, 4.4],
       radius: 1.55,
-    },
+    }),
     stats: makeStats({
       maxHp: 600,
       ad: 44,
@@ -644,12 +650,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["tarkov", "shadow"],
     role: "assassin",
-    skill: {
+    skill: defineUnitSkill({
       kind: "shadow_strike",
       name: "夜视摸背",
-      summary: "高爆击突袭目标，造成 210% 攻击力物理伤害。",
-      ratio: 2.1,
-    },
+      summaryTemplate: "高暴击突袭目标，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.1, 3.05, 4.5],
+    }),
     stats: makeStats({
       maxHp: 640,
       ad: 74,
@@ -668,12 +674,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["wol", "medic"],
     role: "support",
-    skill: {
+    skill: defineUnitSkill({
       kind: "ally_heal",
       name: "救疗术",
-      summary: "立即为血量最低友军回复 290% 法强生命值。",
-      ratio: 2.9,
-    },
+      summaryTemplate: "立即为生命值最低的友军回复 {{ratioPct}} 法术强度的生命值。",
+      ratioByStar: [2.9, 3.9, 5.35],
+    }),
     stats: makeStats({
       maxHp: 620,
       ad: 44,
@@ -692,12 +698,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 2,
     factions: ["tarkov", "medic"],
     role: "support",
-    skill: {
+    skill: defineUnitSkill({
       kind: "ally_heal",
       name: "扎针回血",
-      summary: "注射战地肾上腺素，为伤员回复 280% 法强生命值。",
-      ratio: 2.8,
-    },
+      summaryTemplate: "注射战地肾上腺素，为伤员回复 {{ratioPct}} 法术强度的生命值。",
+      ratioByStar: [2.8, 3.8, 5.2],
+    }),
     stats: makeStats({
       maxHp: 650,
       ad: 48,
@@ -721,13 +727,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["gongan", "guardian"],
     role: "tank",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "公安铁壁",
-      summary: "获得 34% 最大生命值巨额护盾，并吸引敌方火力。",
-      ratio: 0.34,
+      summaryTemplate: "获得 {{ratioPct}} 最大生命值的巨额护盾值，并吸引敌方火力。",
+      ratioByStar: [0.34, 0.46, 0.62],
       durationSec: 6,
-    },
+    }),
     stats: makeStats({
       maxHp: 1080,
       ad: 62,
@@ -747,13 +753,14 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["wol", "guardian"],
     role: "tank",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "光之壁垒",
-      summary: "展开圣光护盾吸收 32% 最大生命伤害，并提升 30% 输出 5 秒。",
-      ratio: 0.32,
+      summaryTemplate:
+        "展开圣光护盾，获得 {{ratioPct}} 最大生命值的护盾值并提升 +30% 造成伤害，持续 5 秒。",
+      ratioByStar: [0.32, 0.43, 0.58],
       durationSec: 6,
-    },
+    }),
     stats: makeStats({
       maxHp: 1060,
       ad: 64,
@@ -767,20 +774,18 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     }),
   }),
   defineUnit({
-    id: "fangkuairen",
-    name: "方块人",
+    id: "mihoyo_archon",
+    name: "旅行者",
     cost: 3,
-    factions: ["mihoyo", "brawler"],
+    factions: ["mihoyo", "nightowl"],
     role: "assassin",
-    isFriendUnit: true,
-    signatureWeaponId: "sig_fangkuairen",
-    skill: {
-      kind: "blink_strike",
-      name: "折影突袭",
-      summary:
-        "闪至敌方后排目标身后，造成 245% 攻击力的单体物理伤害。此次斩击额外获得 25% 暴击率。",
-      ratio: 2.45,
-    },
+    signatureWeaponId: "sig_archon",
+    skill: defineUnitSkill({
+      kind: "shadow_strike",
+      name: "无想版本一刀",
+      summaryTemplate: "劈出贯穿版本的一刀，造成 {{ratioPct}} 攻击力的必杀物理伤害。",
+      ratioByStar: [2.45, 3.55, 5.25],
+    }),
     // Mihoyo ~88% base stats
     stats: makeStats({
       maxHp: 820,
@@ -791,7 +796,6 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
       mr: 35,
       range: 1.4,
       moveSpeed: 2.55,
-      startMana: 80,
     }),
   }),
   defineUnit({
@@ -800,13 +804,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 3,
     factions: ["uesugi", "brawler"],
     role: "warrior",
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "宗家奥义·斩",
-      summary: "挥出炽烈刀罡，对周围敌人造成 200% 攻击力物理伤害。",
-      ratio: 2.0,
+      summaryTemplate: "挥出炽烈刀罡，对周围敌人造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.0, 2.9, 4.3],
       radius: 1.55,
-    },
+    }),
     stats: makeStats({
       maxHp: 930,
       ad: 78,
@@ -825,13 +829,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 3,
     factions: ["tarkov", "vanguard"],
     role: "warrior",
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "震撼破门",
-      summary: "冲锋震击周围敌人，造成 195% 攻击力物理伤害。",
-      ratio: 1.95,
+      summaryTemplate: "冲锋震击周围敌人，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [1.95, 2.85, 4.2],
       radius: 1.5,
-    },
+    }),
     stats: makeStats({
       maxHp: 960,
       ad: 76,
@@ -851,12 +855,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["gongan", "sniper"],
     role: "marksman",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "snipe_shot",
       name: "通缉一枪",
-      summary: "发射高穿透通缉弹，对目标造成 235% 攻击力物理伤害。",
-      ratio: 2.35,
-    },
+      summaryTemplate: "发射高穿透通缉弹，对目标造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.35, 3.4, 5.05],
+    }),
     stats: makeStats({
       maxHp: 740,
       ad: 82,
@@ -876,12 +880,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["agent", "gunner"],
     role: "marksman",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "rapid_volley",
       name: "全自动火力倾泻",
-      summary: "切换火力模式连续扫射，造成 225% 攻击力物理伤害。",
-      ratio: 2.25,
-    },
+      summaryTemplate: "切换火力模式连续扫射，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.25, 3.25, 4.85],
+    }),
     stats: makeStats({
       maxHp: 760,
       ad: 80,
@@ -902,12 +906,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     role: "marksman",
     isFriendUnit: true,
     signatureWeaponId: "sig_xiaolang",
-    skill: {
+    skill: defineUnitSkill({
       kind: "rapid_volley",
       name: "公子双态箭雨",
-      summary: "射出高速连发箭雨，造成 230% 攻击力物理伤害（可暴击）。",
-      ratio: 2.3,
-    },
+      summaryTemplate: "射出高速连发箭雨，造成 {{ratioPct}} 攻击力的物理伤害（可暴击）。",
+      ratioByStar: [2.3, 3.35, 4.95],
+    }),
     // Mihoyo ~88% base stats
     stats: makeStats({
       maxHp: 660,
@@ -927,12 +931,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 3,
     factions: ["free_market", "gunner"],
     role: "marksman",
-    skill: {
+    skill: defineUnitSkill({
       kind: "rapid_volley",
       name: "毫秒连单",
-      summary: "高频倾泻交易指令弹幕，连续造成 220% 攻击力物理伤害。",
-      ratio: 2.2,
-    },
+      summaryTemplate: "高频倾泻交易指令弹幕，连续造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.2, 3.2, 4.75],
+    }),
     stats: makeStats({
       maxHp: 750,
       ad: 78,
@@ -952,13 +956,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["agent", "arcanist"],
     role: "mage",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "arcane_blast",
       name: "科技干扰雷",
-      summary: "向敌群投掷高能脉冲雷，造成 235% 法强范围魔法伤害。",
-      ratio: 2.35,
+      summaryTemplate: "向敌群投掷高能脉冲雷，造成 {{ratioPct}} 法术强度的范围魔法伤害。",
+      ratioByStar: [2.35, 3.4, 5.05],
       radius: 1.75,
-    },
+    }),
     stats: makeStats({
       maxHp: 740,
       ad: 56,
@@ -977,12 +981,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["gongan", "shadow"],
     role: "assassin",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "shadow_strike",
       name: "便衣突袭",
-      summary: "切入敌阵要害，造成 245% 攻击力高暴击物理伤害。",
-      ratio: 2.45,
-    },
+      summaryTemplate: "切入敌阵要害，造成 {{ratioPct}} 攻击力的高暴击物理伤害。",
+      ratioByStar: [2.45, 3.55, 5.25],
+    }),
     stats: makeStats({
       maxHp: 780,
       ad: 88,
@@ -1001,12 +1005,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 3,
     factions: ["tarkov", "shadow"],
     role: "assassin",
-    skill: {
+    skill: defineUnitSkill({
       kind: "shadow_strike",
       name: "闪光突刺",
-      summary: "突袭脆皮目标，造成 240% 攻击力物理伤害。",
-      ratio: 2.4,
-    },
+      summaryTemplate: "突袭脆皮目标，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.4, 3.5, 5.15],
+    }),
     stats: makeStats({
       maxHp: 790,
       ad: 86,
@@ -1026,12 +1030,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["rhodes", "medic"],
     role: "support",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "ally_heal",
       name: "罗德岛战地救护",
-      summary: "为伤势最重的友军回复 340% 法强生命值，并使其攻击提升。",
-      ratio: 3.4,
-    },
+      summaryTemplate: "为伤势最重的友军回复 {{ratioPct}} 法术强度的生命值，并使其攻击力提升。",
+      ratioByStar: [3.4, 4.6, 6.3],
+    }),
     stats: makeStats({
       maxHp: 760,
       ad: 52,
@@ -1050,13 +1054,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 3,
     factions: ["free_market", "medic"],
     role: "support",
-    skill: {
+    skill: defineUnitSkill({
       kind: "team_barrier",
       name: "风险对冲盾",
-      summary: "为全体友军施加 180% 法强对冲护盾，并救治血量最低友军。",
-      ratio: 1.8,
+      summaryTemplate: "为全体友军施加 {{ratioPct}} 法术强度的护盾值，并救治生命值最低的友军。",
+      ratioByStar: [1.8, 2.45, 3.35],
       durationSec: 6,
-    },
+    }),
     stats: makeStats({
       maxHp: 780,
       ad: 54,
@@ -1080,13 +1084,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["uesugi", "rhodes"],
     role: "tank",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "双阵营不动明王",
-      summary: "获得 38% 最大生命护盾并进入 5 秒强化反击姿态。",
-      ratio: 0.38,
+      summaryTemplate: "获得 {{ratioPct}} 最大生命值的护盾值并进入 5 秒强化反击姿态。",
+      ratioByStar: [0.38, 0.51, 0.68],
       durationSec: 6,
-    },
+    }),
     stats: makeStats({
       maxHp: 1260,
       ad: 74,
@@ -1105,13 +1109,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 4,
     factions: ["tarkov", "free_market"],
     role: "tank",
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "六级防弹重甲",
-      summary: "展开 38% 生命护盾，并在 5 秒内提高 30% 输出。",
-      ratio: 0.38,
+      summaryTemplate: "展开 {{ratioPct}} 最大生命值的护盾值，并在 5 秒内提高 +30% 造成伤害。",
+      ratioByStar: [0.38, 0.51, 0.68],
       durationSec: 6,
-    },
+    }),
     stats: makeStats({
       maxHp: 1280,
       ad: 78,
@@ -1132,13 +1136,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     role: "warrior",
     isFriendUnit: true,
     signatureWeaponId: "sig_kaibao",
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "十连金光大剑斩",
-      summary: "挥动巨剑横斩周身敌人，造成 240% 攻击力物理伤害（可暴击）。",
-      ratio: 2.4,
+      summaryTemplate: "挥动巨剑横斩周身敌人，造成 {{ratioPct}} 攻击力的物理伤害（可暴击）。",
+      ratioByStar: [2.4, 3.5, 5.2],
       radius: 1.7,
-    },
+    }),
     // Mihoyo ~87% base stats
     stats: makeStats({
       maxHp: 965,
@@ -1160,13 +1164,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["agent", "vanguard", "mecha"],
     role: "warrior",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "外骨骼裂地冲击",
-      summary: "驱动外骨骼猛击敌群，造成 235% 攻击力范围物理伤害。",
-      ratio: 2.35,
+      summaryTemplate: "驱动外骨骼猛击敌群，造成 {{ratioPct}} 攻击力的范围物理伤害。",
+      ratioByStar: [2.35, 3.4, 5.1],
       radius: 1.65,
-    },
+    }),
     stats: makeStats({
       maxHp: 1120,
       ad: 94,
@@ -1185,12 +1189,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 4,
     factions: ["rhodes", "gunner", "gacha"],
     role: "marksman",
-    skill: {
+    skill: defineUnitSkill({
       kind: "rapid_volley",
       name: "过载速射模组",
-      summary: "向目标倾泻高速火力，造成 255% 攻击力物理伤害。",
-      ratio: 2.55,
-    },
+      summaryTemplate: "向目标倾泻高速火力，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.55, 3.7, 5.5],
+    }),
     stats: makeStats({
       maxHp: 830,
       ad: 96,
@@ -1209,12 +1213,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 4,
     factions: ["free_market", "sniper", "mecha"],
     role: "marksman",
-    skill: {
+    skill: defineUnitSkill({
       kind: "snipe_shot",
       name: "精准做空狙杀",
-      summary: "锁定目标弱点发射狙击弹，造成 270% 攻击力物理伤害。",
-      ratio: 2.7,
-    },
+      summaryTemplate: "锁定目标弱点发射狙击弹，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.7, 3.9, 5.8],
+    }),
     stats: makeStats({
       maxHp: 820,
       ad: 98,
@@ -1234,13 +1238,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["gongan", "arcanist", "chief"],
     role: "mage",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "arcane_blast",
       name: "金牌讲师正方形轰炸",
-      summary: "轰炸目标区域，对范围内敌人造成 270% 法强魔法伤害。",
-      ratio: 2.7,
+      summaryTemplate: "轰炸目标区域，对范围内敌人造成 {{ratioPct}} 法术强度的魔法伤害。",
+      ratioByStar: [2.7, 3.9, 5.8],
       radius: 1.9,
-    },
+    }),
     stats: makeStats({
       maxHp: 860,
       ad: 64,
@@ -1259,13 +1263,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["rhodes", "wol"],
     role: "mage",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "arcane_blast",
       name: "光暗源石耀斑",
-      summary: "引爆高阶耀斑，对范围敌人造成 265% 法强魔法伤害。",
-      ratio: 2.65,
+      summaryTemplate: "引爆高阶耀斑，对范围敌人造成 {{ratioPct}} 法术强度的魔法伤害。",
+      ratioByStar: [2.65, 3.85, 5.7],
       radius: 1.95,
-    },
+    }),
     stats: makeStats({
       maxHp: 860,
       ad: 62,
@@ -1284,12 +1288,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["uesugi", "shadow", "nightowl"],
     role: "assassin",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "shadow_strike",
       name: "深夜绝影一闪",
-      summary: "瞬斩敌方核心，造成 280% 攻击力暴击物理伤害。",
-      ratio: 2.8,
-    },
+      summaryTemplate: "瞬斩敌方核心，造成 {{ratioPct}} 攻击力的暴击物理伤害。",
+      ratioByStar: [2.8, 4.05, 6.05],
+    }),
     stats: makeStats({
       maxHp: 880,
       ad: 106,
@@ -1308,12 +1312,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 4,
     factions: ["gongan", "shadow", "nightowl"],
     role: "assassin",
-    skill: {
+    skill: defineUnitSkill({
       kind: "shadow_strike",
       name: "破晓突击捕拿",
-      summary: "突刺目标弱点，造成 270% 攻击力物理伤害。",
-      ratio: 2.7,
-    },
+      summaryTemplate: "突刺目标弱点，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.7, 3.9, 5.8],
+    }),
     stats: makeStats({
       maxHp: 900,
       ad: 102,
@@ -1333,13 +1337,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["wol", "medic"],
     role: "support",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "team_barrier",
       name: "神圣庇护祷言",
-      summary: "为全体友军施加 210% 法强护盾，并治疗血量最低友军。",
-      ratio: 2.1,
+      summaryTemplate: "为全体友军施加 {{ratioPct}} 法术强度的护盾值，并治疗生命值最低的友军。",
+      ratioByStar: [2.1, 2.85, 3.9],
       durationSec: 7,
-    },
+    }),
     stats: makeStats({
       maxHp: 900,
       ad: 58,
@@ -1358,13 +1362,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 4,
     factions: ["uesugi", "chief"],
     role: "support",
-    skill: {
+    skill: defineUnitSkill({
       kind: "team_barrier",
       name: "宗家战鼓令",
-      summary: "为全队提供 200% 法强护盾并鼓舞士气（进入强化姿态）。",
-      ratio: 2.0,
+      summaryTemplate: "为全队提供 {{ratioPct}} 法术强度的护盾值并鼓舞士气（进入强化姿态）。",
+      ratioByStar: [2.0, 2.7, 3.7],
       durationSec: 6,
-    },
+    }),
     stats: makeStats({
       maxHp: 920,
       ad: 64,
@@ -1387,13 +1391,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 5,
     factions: ["free_market", "mecha"],
     role: "tank",
-    skill: {
+    skill: defineUnitSkill({
       kind: "fortify_shield",
       name: "资本垄断矩阵",
-      summary: "展开 45% 最大生命超级护盾，并进入强化反击姿态。",
-      ratio: 0.45,
+      summaryTemplate: "展开 {{ratioPct}} 最大生命值的超级护盾值，并进入强化反击姿态。",
+      ratioByStar: [0.45, 0.6, 0.78],
       durationSec: 7,
-    },
+    }),
     stats: makeStats({
       maxHp: 1480,
       ad: 88,
@@ -1412,13 +1416,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     cost: 5,
     factions: ["tarkov", "nightowl"],
     role: "warrior",
-    skill: {
+    skill: defineUnitSkill({
       kind: "cleave_strike",
       name: "红卡全清扫荡",
-      summary: "狂暴扫荡周身敌军，造成 290% 攻击力范围物理伤害。",
-      ratio: 2.9,
+      summaryTemplate: "狂暴扫荡周身敌军，造成 {{ratioPct}} 攻击力的范围物理伤害。",
+      ratioByStar: [2.9, 4.25, 6.3],
       radius: 1.9,
-    },
+    }),
     stats: makeStats({
       maxHp: 1280,
       ad: 116,
@@ -1439,12 +1443,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["uesugi", "chief"],
     role: "marksman",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "snipe_shot",
       name: "老板亲临一锤定音",
-      summary: "狙击当前目标，造成 320% 攻击力高额暴击物理伤害。",
-      ratio: 3.2,
-    },
+      summaryTemplate: "狙击当前目标，造成 {{ratioPct}} 攻击力的高额暴击物理伤害。",
+      ratioByStar: [3.2, 4.65, 6.95],
+    }),
     stats: makeStats({
       maxHp: 1020,
       ad: 124,
@@ -1464,12 +1468,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["agent", "mecha"],
     role: "marksman",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "rapid_volley",
       name: "全频段战术齐射",
-      summary: "呼叫饱和火力连射，造成 305% 攻击力物理伤害。",
-      ratio: 3.05,
-    },
+      summaryTemplate: "呼叫饱和火力连射，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [3.05, 4.45, 6.6],
+    }),
     stats: makeStats({
       maxHp: 980,
       ad: 118,
@@ -1489,13 +1493,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["rhodes", "gacha"],
     role: "mage",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "arcane_blast",
       name: "终焉源石大爆炸",
-      summary: "在敌阵引爆超大范围源石风暴，造成 310% 法强魔法伤害。",
-      ratio: 3.1,
+      summaryTemplate: "在敌阵引爆超大范围源石风暴，造成 {{ratioPct}} 法术强度的魔法伤害。",
+      ratioByStar: [3.1, 4.5, 6.7],
       radius: 2.4,
-    },
+    }),
     stats: makeStats({
       maxHp: 1040,
       ad: 82,
@@ -1509,18 +1513,20 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     }),
   }),
   defineUnit({
-    id: "mihoyo_archon",
-    name: "旅行者",
+    id: "fangkuairen",
+    name: "方块人",
     cost: 5,
-    factions: ["mihoyo", "nightowl"],
+    factions: ["mihoyo", "brawler"],
     role: "assassin",
-    signatureWeaponId: "sig_archon",
-    skill: {
-      kind: "shadow_strike",
-      name: "无想版本一刀",
-      summary: "劈出贯穿版本的一刀，造成 325% 攻击力必杀物理伤害。",
-      ratio: 3.25,
-    },
+    isFriendUnit: true,
+    signatureWeaponId: "sig_fangkuairen",
+    skill: defineUnitSkill({
+      kind: "blink_strike",
+      name: "折影突袭",
+      summaryTemplate:
+        "闪至敌方后排目标身后，造成 {{ratioPct}} 攻击力的单体物理伤害。此次斩击额外获得 25% 暴击率。",
+      ratioByStar: [3.25, 4.75, 7.1],
+    }),
     // Mihoyo ~88% base stats (explodes with constellations + 版本答案 + 专武!)
     stats: makeStats({
       maxHp: 940,
@@ -1532,6 +1538,7 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
       mr: 37,
       range: 1.5,
       moveSpeed: 2.75,
+      startMana: 80,
     }),
   }),
   defineUnit({
@@ -1541,13 +1548,13 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["gongan", "chief"],
     role: "support",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "team_barrier",
       name: "全局动员令",
-      summary: "为全体友军施加 260% 法强护盾并大幅强化全队作战能力。",
-      ratio: 2.6,
+      summaryTemplate: "为全体友军施加 {{ratioPct}} 法术强度的护盾值并大幅强化全队作战能力。",
+      ratioByStar: [2.6, 3.5, 4.8],
       durationSec: 8,
-    },
+    }),
     stats: makeStats({
       maxHp: 1120,
       ad: 78,
@@ -1567,13 +1574,14 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["wol", "gacha"],
     role: "support",
     isFriendUnit: true,
-    skill: {
+    skill: defineUnitSkill({
       kind: "team_barrier",
       name: "光之祝福大放送",
-      summary: "为全体友军套上 250% 法强光盾，并为血量最低友军大幅回血。",
-      ratio: 2.5,
+      summaryTemplate:
+        "为全体友军套上 {{ratioPct}} 法术强度的护盾值，并为生命值最低的友军大幅回复生命值。",
+      ratioByStar: [2.5, 3.4, 4.65],
       durationSec: 8,
-    },
+    }),
     stats: makeStats({
       maxHp: 1080,
       ad: 74,
@@ -1588,7 +1596,7 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
   }),
 
   // =========================================================================
-  // 特工羁绊专属隐藏商店棋子（2 枚，激活 2 特工后解锁刷出，不计入 60 常规池）
+  // 特工羁绊专属隐藏商店棋子（2 枚，激活 2 特工后在装备商店第 1 格刷出，不计入 60 常规池）
   // =========================================================================
   defineUnit({
     id: "shd_drone",
@@ -1597,12 +1605,12 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     factions: ["agent", "gunner"],
     role: "marksman",
     shopRequiresTrait: "agent",
-    skill: {
+    skill: defineUnitSkill({
       kind: "rapid_volley",
       name: "机载机枪扫射",
-      summary: "【特工隐藏】高速齐射，造成 230% 攻击力物理伤害。",
-      ratio: 2.3,
-    },
+      summaryTemplate: "【特工隐藏】高速齐射，造成 {{ratioPct}} 攻击力的物理伤害。",
+      ratioByStar: [2.3, 3.35, 4.95],
+    }),
     stats: makeStats({
       maxHp: 820,
       ad: 88,
@@ -1619,25 +1627,28 @@ export const UNIT_DEFINITIONS: readonly UnitDefinition[] = [
     id: "shd_hunter",
     name: "治疗无人机",
     cost: 5,
-    factions: ["agent", "shadow"],
-    role: "assassin",
+    factions: ["agent", "medic"],
+    role: "support",
     shopRequiresTrait: "agent",
-    skill: {
-      kind: "shadow_strike",
-      name: "战斧处决",
-      summary: "【特工隐藏】突袭处决目标，造成 320% 攻击力物理伤害。",
-      ratio: 3.2,
-    },
+    skill: defineUnitSkill({
+      kind: "team_heal_barrier",
+      name: "纳米修复蜂巢",
+      summaryTemplate:
+        "【特工隐藏】释放纳米修复集群，为全体存活友军回复 {{ratioPct}} 法术强度的生命值，并施加等额持续 {{duration}} 秒的护盾值。",
+      ratioByStar: [1.45, 2.05, 2.95],
+      durationSec: 6,
+    }),
     stats: makeStats({
-      maxHp: 1120,
-      ad: 124,
-      ap: 80,
-      attackSpeed: 1.05,
-      critChance: 0.35,
-      armor: 44,
-      mr: 42,
-      range: 1.5,
-      moveSpeed: 2.75,
+      maxHp: 1080,
+      ad: 76,
+      ap: 126,
+      attackSpeed: 0.92,
+      armor: 46,
+      mr: 52,
+      healShieldPower: 0.3,
+      range: 4.2,
+      moveSpeed: 2.1,
+      startMana: 60,
     }),
   }),
 ] as const;

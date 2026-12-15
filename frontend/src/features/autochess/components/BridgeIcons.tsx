@@ -1,71 +1,5 @@
+import type { CSSProperties } from "react";
 import { Tooltip } from "antd";
-import {
-  AimOutlined,
-  AlertOutlined,
-  ApartmentOutlined,
-  ApiOutlined,
-  AppstoreOutlined,
-  ArrowUpOutlined,
-  BankOutlined,
-  BarChartOutlined,
-  BlockOutlined,
-  BookOutlined,
-  BulbOutlined,
-  CodeSandboxOutlined,
-  ControlOutlined,
-  CrownOutlined,
-  DeleteOutlined,
-  DeploymentUnitOutlined,
-  DisconnectOutlined,
-  DollarCircleFilled,
-  DoubleRightOutlined,
-  ExperimentOutlined,
-  EyeOutlined,
-  FireFilled,
-  FireOutlined,
-  FlagOutlined,
-  GiftOutlined,
-  GoldOutlined,
-  HeartFilled,
-  HomeOutlined,
-  HourglassOutlined,
-  InsuranceOutlined,
-  InteractionOutlined,
-  LinkOutlined,
-  LockOutlined,
-  MedicineBoxOutlined,
-  MinusCircleOutlined,
-  PlayCircleFilled,
-  PlusCircleOutlined,
-  PlusSquareOutlined,
-  RadarChartOutlined,
-  ReadOutlined,
-  ReloadOutlined,
-  RetweetOutlined,
-  RiseOutlined,
-  RocketOutlined,
-  SafetyCertificateOutlined,
-  SafetyOutlined,
-  SelectOutlined,
-  SettingOutlined,
-  ShoppingOutlined,
-  SkinOutlined,
-  StarFilled,
-  StockOutlined,
-  StopOutlined,
-  SyncOutlined,
-  TeamOutlined,
-  ThunderboltFilled,
-  ThunderboltOutlined,
-  ToolOutlined,
-  TrophyOutlined,
-  UnlockOutlined,
-  UserOutlined,
-  UsergroupAddOutlined,
-  WalletOutlined,
-  WarningOutlined,
-} from "@ant-design/icons";
-import type { DamageType, RoundNodeKind, StockId, UnitSkillKind } from "../engine/types";
 import {
   modifierEntries,
   statInfo,
@@ -73,140 +7,33 @@ import {
   type DisplayModifiers,
   type StatId,
 } from "../model/statInfo";
-import { TRAIT_MAP } from "../data/traits";
-import { resolveEquipmentIconAsset, resolveTraitIconAsset } from "../engine/assetLoader";
-import { getEquipmentDisplayName } from "../data/equipment";
-import type { TraitId } from "../engine/types";
+import { TRAIT_CATEGORY_LABELS, TRAIT_MAP, COST_COLORS } from "../data/traits";
+import { getUnitsForTrait } from "../model/codexModel";
+import {
+  DEFAULT_FRIEND_DISPLAY_STRATEGY,
+  resolveEquipmentIconAsset,
+  resolveTraitIconAsset,
+  resolveUnitSpriteAsset,
+} from "../engine/assetLoader";
+import {
+  getEquipmentDef,
+  getEquipmentDisplayName,
+  getEquipmentRecipesForItem,
+} from "../data/equipment";
+import type { FriendDisplayStrategy, TraitDefinition, TraitId } from "../engine/types";
+import { Glyph, type GlyphId } from "./Glyph";
 import { PixelAssetIcon } from "./PixelAssetIcon";
+import { RichStatText } from "./RichStatText";
 import s from "./Bridge.module.css";
 
-const glyphs = {
-  maxHp: HeartFilled,
-  maxHpPct: HeartFilled,
-  shield: SafetyCertificateOutlined,
-  armor: SafetyOutlined,
-  armorPct: SafetyOutlined,
-  mr: InsuranceOutlined,
-  mrPct: InsuranceOutlined,
-  ad: ThunderboltFilled,
-  adPct: ThunderboltFilled,
-  ap: ExperimentOutlined,
-  apPct: ExperimentOutlined,
-  attackSpeed: DoubleRightOutlined,
-  attackSpeedPct: DoubleRightOutlined,
-  critChance: AimOutlined,
-  critDamage: FireFilled,
-  armorPenFlat: DisconnectOutlined,
-  armorPenPct: DisconnectOutlined,
-  magicPenFlat: ApiOutlined,
-  magicPenPct: ApiOutlined,
-  tenacity: LinkOutlined,
-  healShieldPower: MedicineBoxOutlined,
-  range: RadarChartOutlined,
-  moveSpeed: RocketOutlined,
-  moveSpeedPct: RocketOutlined,
-  startMana: BulbOutlined,
-  maxMana: CodeSandboxOutlined,
-  manaPerAttack: RetweetOutlined,
-  manaOnHit: SyncOutlined,
-  damageDealtPct: RiseOutlined,
-  damageTakenPct: BlockOutlined,
-  gold: DollarCircleFilled,
-  interest: BankOutlined,
-  refresh: ReloadOutlined,
-  freeRefresh: GiftOutlined,
-  lock: LockOutlined,
-  unlock: UnlockOutlined,
-  xp: ArrowUpOutlined,
-  population: TeamOutlined,
-  pool: AppstoreOutlined,
-  star: StarFilled,
-  growth: RiseOutlined,
-  constellation: DeploymentUnitOutlined,
-  signature: CrownOutlined,
-  craft: ToolOutlined,
-  equip: SkinOutlined,
-  remove: MinusCircleOutlined,
-  sell: DeleteOutlined,
-  physical: ThunderboltOutlined,
-  magic: ExperimentOutlined,
-  true: AimOutlined,
-  heal: PlusSquareOutlined,
-  control: StopOutlined,
-  burn: FireOutlined,
-  frenzy: FireFilled,
-  death: DisconnectOutlined,
-  attack_mode: ControlOutlined,
-  fortify_shield: SafetyCertificateOutlined,
-  cleave_strike: InteractionOutlined,
-  snipe_shot: AimOutlined,
-  rapid_volley: DoubleRightOutlined,
-  arcane_blast: ExperimentOutlined,
-  shadow_strike: SelectOutlined,
-  blink_strike: ThunderboltFilled,
-  ally_heal: MedicineBoxOutlined,
-  team_barrier: PlusCircleOutlined,
-  pve_warmup: FlagOutlined,
-  pvp: UsergroupAddOutlined,
-  pve_elite: RocketOutlined,
-  pve_mini_boss: AlertOutlined,
-  pve_mid_boss: WarningOutlined,
-  pve_final_boss: CrownOutlined,
-  endless_pvp: SyncOutlined,
-  endless_boss: FireFilled,
-  reward: GiftOutlined,
-  endless: SyncOutlined,
-  score: TrophyOutlined,
-  banners: GoldOutlined,
-  pity: HourglassOutlined,
-  answer: CrownOutlined,
-  intel: EyeOutlined,
-  market: StockOutlined,
-  positions: WalletOutlined,
-  frozen: LockOutlined,
-  liquidation: AlertOutlined,
-  stock_hp: HeartFilled,
-  stock_ad: ThunderboltFilled,
-  stock_ap: ExperimentOutlined,
-  stock_resist: SafetyOutlined,
-  stock_as: DoubleRightOutlined,
-  stock_pen: DisconnectOutlined,
-  codex: ReadOutlined,
-  rules: BookOutlined,
-  ranking: TrophyOutlined,
-  report: BarChartOutlined,
-  settings: SettingOutlined,
-  home: HomeOutlined,
-  play: PlayCircleFilled,
-  bag: ShoppingOutlined,
-  traits: ApartmentOutlined,
-  bench: TeamOutlined,
-  units: UserOutlined,
-  equipment: SkinOutlined,
-  items: GiftOutlined,
-  mechanics: ControlOutlined,
-} satisfies Record<
-  StatId | UnitSkillKind | StockId | RoundNodeKind | DamageType,
-  typeof HeartFilled
-> &
-  Record<string, typeof HeartFilled>;
-export type GlyphId = keyof typeof glyphs;
-export function Glyph({ id, color, size = 16 }: { id: GlyphId; color?: string; size?: number }) {
-  const Icon = glyphs[id];
-  return (
-    <Icon
-      aria-hidden="true"
-      style={{ fontSize: size, color, verticalAlign: "-0.13em", flexShrink: 0 }}
-    />
-  );
-}
+export { Glyph, type GlyphId };
 export function Stat({ id, value }: { id: StatId; value: number }) {
   const [label, color, hint] = statInfo[id];
   return (
     <Tooltip title={hint}>
       <span className={s.stat}>
         <Glyph id={id} color={color} />
-        <span>{label}</span>
+        <span style={{ color }}>{label}</span>
         <strong>{statValue(id, value)}</strong>
       </span>
     </Tooltip>
@@ -215,14 +42,17 @@ export function Stat({ id, value }: { id: StatId; value: number }) {
 export function Modifiers({ stats }: { stats: DisplayModifiers }) {
   return (
     <>
-      {modifierEntries(stats).map(({ id, text }) => (
-        <Tooltip key={id} title={statInfo[id][2]}>
-          <span className={s.modifier}>
-            <Glyph id={id} color={statInfo[id][1]} />
-            {text}
-          </span>
-        </Tooltip>
-      ))}
+      {modifierEntries(stats).map(({ id, text }) => {
+        const color = statInfo[id][1];
+        return (
+          <Tooltip key={id} title={statInfo[id][2]}>
+            <span className={s.modifier} style={{ color }}>
+              <Glyph id={id} color={color} />
+              {text}
+            </span>
+          </Tooltip>
+        );
+      })}
     </>
   );
 }
@@ -239,4 +69,151 @@ export function TraitMark({ id, size = 20 }: { id: TraitId; size?: number }) {
 export function EquipmentMark({ token, size = 32 }: { token: string; size?: number }) {
   const icon = resolveEquipmentIconAsset(token);
   return <PixelAssetIcon {...icon} alt={getEquipmentDisplayName(token)} size={size} />;
+}
+export function TraitTooltipContent({
+  trait,
+  activeCount,
+  strategy = DEFAULT_FRIEND_DISPLAY_STRATEGY,
+  ownedUnitIds,
+}: {
+  trait: TraitDefinition;
+  activeCount: number;
+  strategy?: FriendDisplayStrategy;
+  ownedUnitIds?: ReadonlySet<string>;
+}) {
+  const traitUnits = getUnitsForTrait(trait.id);
+  return (
+    <div className={`${s.tip} ${s.traitTip}`} data-trait-tooltip={trait.id}>
+      <div className={s.traitTipHead}>
+        <TraitMark id={trait.id} size={18} />
+        <strong>{trait.name}</strong>
+        <small>
+          {TRAIT_CATEGORY_LABELS[trait.category]} · 已上场 {activeCount} 人
+        </small>
+      </div>
+      <p>
+        <RichStatText text={trait.description} />
+      </p>
+      <div className={s.traitTipTiers}>
+        {trait.tiers.map((tier) => {
+          const lit = activeCount >= tier.count;
+          return (
+            <small
+              key={tier.count}
+              data-active={lit}
+              style={{
+                color: lit ? "#ffc65c" : "#b8cde3",
+                fontWeight: lit ? 600 : 400,
+              }}
+            >
+              <b>({tier.count})</b> <RichStatText text={tier.summary} />
+            </small>
+          );
+        })}
+      </div>
+      {traitUnits.length > 0 && (
+        <div className={s.traitRosterSection} aria-label={`${trait.name} 羁绊棋子列表`}>
+          <small className={s.traitRosterHeading}>羁绊棋子（{traitUnits.length} 名）</small>
+          <div className={s.traitRosterGrid}>
+            {traitUnits.map((u) => {
+              const owned = Boolean(ownedUnitIds?.has(u.id));
+              const sprite = resolveUnitSpriteAsset({
+                unitId: u.id,
+                role: u.role,
+                isFriendUnit: u.isFriendUnit,
+                spriteKey: u.spriteKey,
+                avatarUrl: u.avatarUrl,
+                strategy,
+              });
+              return (
+                <div
+                  key={u.id}
+                  className={s.traitRosterUnit}
+                  data-unit-id={u.id}
+                  data-owned={owned ? "true" : undefined}
+                  style={{ "--rarity": COST_COLORS[u.cost] } as CSSProperties}
+                >
+                  <span className={s.traitRosterCost}>{u.cost}费</span>
+                  {u.shopRequiresTrait && <span className={s.traitRosterHidden}>隐</span>}
+                  <PixelAssetIcon
+                    url={sprite.url}
+                    alt={u.name}
+                    size={32}
+                    isUnitSprite
+                    accentColor={COST_COLORS[u.cost]}
+                    fallbackLabel={u.name.slice(0, 1)}
+                  />
+                  <span className={s.traitRosterName}>{u.name}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+export function EquipmentTooltipContent({
+  token,
+  kindLabel,
+  comboHint,
+  selectedUnit,
+  insufficientGold,
+  extraHint,
+}: {
+  token: string;
+  kindLabel?: string;
+  comboHint?: string;
+  selectedUnit?: boolean;
+  insufficientGold?: boolean;
+  extraHint?: string;
+}) {
+  const def = getEquipmentDef(token);
+  const name = getEquipmentDisplayName(token);
+  const recipes = getEquipmentRecipesForItem(token);
+  return (
+    <div className={`${s.tip} ${recipes.length > 0 ? s.recipeTip : ""}`}>
+      <div className={s.recipeHead}>
+        <strong>{name}</strong>
+        {kindLabel && <small>{kindLabel}</small>}
+      </div>
+      {def?.description && (
+        <div className={s.recipeDesc}>
+          <RichStatText text={def.description} />
+        </div>
+      )}
+      {def && Object.keys(def.stats).length > 0 && (
+        <div>
+          <Modifiers stats={def.stats} />
+        </div>
+      )}
+      {recipes.length > 0 && (
+        <div className={s.recipeSection}>
+          <small className={s.recipeHeading}>
+            {def?.kind === "component" ? "可合成装备配方" : "合成公式"}
+          </small>
+          <div className={s.recipeList}>
+            {recipes.map((entry) => (
+              <div key={entry.result.id} className={s.recipeRow}>
+                <span className={s.recipeFormula}>
+                  <EquipmentMark token={entry.left.id} size={20} />
+                  <span className={s.recipeOp}>+</span>
+                  <EquipmentMark token={entry.partner.id} size={20} />
+                  <span className={s.recipeOp}>=</span>
+                  <EquipmentMark token={entry.result.id} size={20} />
+                </span>
+                <span className={s.recipeInfo}>
+                  <b>{entry.result.name}</b>：<RichStatText text={entry.result.description} />
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {comboHint && <p className={s.recipeCombo}>可合成：{comboHint}</p>}
+      {!comboHint && selectedUnit && <small>点击为选中棋子穿戴</small>}
+      {extraHint && <small>{extraHint}</small>}
+      {insufficientGold && <em>金币不足</em>}
+    </div>
+  );
 }

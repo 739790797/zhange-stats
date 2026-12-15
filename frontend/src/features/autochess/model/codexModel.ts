@@ -96,25 +96,30 @@ export interface CodexUnitPreviewStats {
   manaOnHit: number;
   tenacity: number;
   healShieldPower: number;
+  lifesteal: number;
+  omnivamp: number;
 }
 
 export const GROWTH_KIND_META: Readonly<Record<GrowthUnitKind, { label: string; detail: string }>> =
   {
     hp_per_round: {
-      label: "每战成长生命",
-      detail: "每次出战并完成回合后，永久 +25 最大生命值（含【萌新特训营】每件额外翻倍）。",
+      label: "每回合生长生命",
+      detail:
+        "每回合结束时（含商店与营火节点），永久 +25 最大生命值（含【萌新特训营】每件额外翻倍）。",
     },
     ad_per_kill: {
       label: "击杀叠加攻击",
-      detail: "每次在战斗中完成击杀后，永久 +4 攻击力（含【萌新特训营】每件额外翻倍）。",
+      detail:
+        "每次在战斗中完成击杀后，永久 +4 攻击力（含【萌新特训营】每件额外翻倍；非战斗节点不触发）。",
     },
     gold_every_2_rounds: {
-      label: "出战打金机器",
-      detail: "每累计出战 2 个回合后，战后额外产出 1 金币（含【萌新特训营】每件额外 +1 金）。",
+      label: "战后打金机器",
+      detail:
+        "每经历 2 场战斗后，战后额外产出 1 金币（含【萌新特训营】每件额外 +1 金；商店/营火节点不计场次）。",
     },
     ad_per_round: {
-      label: "每战成长攻击",
-      detail: "每次出战并完成回合后，永久 +3 攻击力（含【萌新特训营】每件额外翻倍）。",
+      label: "每回合生长攻击",
+      detail: "每回合结束时（含商店与营火节点），永久 +3 攻击力（含【萌新特训营】每件额外翻倍）。",
     },
   };
 
@@ -183,6 +188,8 @@ export function computeUnitPreviewStats(
     manaOnHit: unit.stats.manaOnHit,
     tenacity,
     healShieldPower: unit.stats.healShieldPower,
+    lifesteal: unit.stats.lifesteal,
+    omnivamp: unit.stats.omnivamp,
   };
 }
 
@@ -359,17 +366,17 @@ export function formatEquipmentEffectBadge(
 ): string {
   switch (effect.kind) {
     case "start_shield":
-      return `开战 ${Math.round(effect.shieldPctMaxHp * 100)}% 生命盾 (${effect.durationSec}s)`;
+      return `开战获得 ${Math.round(effect.shieldPctMaxHp * 100)}% 最大生命值的护盾值 (${effect.durationSec}s)`;
     case "heal_on_attack":
-      return `普攻回复 ${effect.flatHeal} 生命`;
+      return `普攻回复 ${effect.flatHeal} 点生命值`;
     case "bonus_true_hit":
-      return `普攻附带 ${effect.damage} 真伤`;
+      return `普攻附带 ${effect.damage} 点真实伤害`;
     case "burn_on_hit":
-      return `攻击灼烧 ${effect.dps}/s (${effect.durationSec}s)`;
+      return `攻击灼烧（每秒 ${effect.dps} 点魔法伤害，持续 ${effect.durationSec} 秒）`;
     case "thorns":
-      return `受击反伤 ${effect.damage} 魔伤`;
+      return `受击反伤 ${effect.damage} 点魔法伤害`;
     case "spell_amp_on_cast":
-      return `施法叠加 +${effect.apGain} 法强`;
+      return `施法叠加 +${effect.apGain} 法术强度`;
   }
 }
 

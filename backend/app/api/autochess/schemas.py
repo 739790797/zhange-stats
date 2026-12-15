@@ -80,8 +80,20 @@ class AutochessSaveStateIn(BaseModel):
     hp_remaining: int = Field(ge=0, le=2_147_483_647)
     cleared: bool = False
     is_endless: bool = False
+    act: int | None = Field(default=None, ge=1, le=2_147_483_647)
     state: dict[str, Any]
     round_results: list[AutochessRoundResult] = Field(default_factory=list, max_length=200)
+
+
+AutochessNodeKind = Literal[
+    "battle_warmup",
+    "battle_pvp",
+    "battle_elite",
+    "boss",
+    "shop",
+    "campfire",
+    "endless_pvp",
+]
 
 
 class AutochessMatchIn(BaseModel):
@@ -90,6 +102,8 @@ class AutochessMatchIn(BaseModel):
     battle_save: AutochessSaveStateIn | None = None
     run_id: str = Field(min_length=1, max_length=64)
     round_num: int = Field(ge=1, le=2_147_483_647)
+    node_kind: AutochessNodeKind | None = None
+    pool_version: int = Field(default=1, ge=1, le=10)
     power_rating: int = Field(ge=0, le=2_147_483_647)
     board: list[AutochessBoardUnitIn] = Field(default_factory=list, max_length=25)
     items: list[str] = Field(default_factory=list)
@@ -118,6 +132,7 @@ class AutochessFinishRunIn(BaseModel):
     hp_remaining: int = Field(ge=0, le=2_147_483_647)
     cleared: bool = False
     is_endless: bool = False
+    act: int | None = Field(default=None, ge=1, le=2_147_483_647)
     final_board: list[AutochessBoardUnitIn] = Field(default_factory=list, max_length=25)
     final_items: list[str] = Field(default_factory=list)
     last_snapshot_id: int | None = None

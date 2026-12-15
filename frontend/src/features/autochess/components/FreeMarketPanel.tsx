@@ -1,4 +1,5 @@
 import { Glyph, Modifiers } from "./BridgeIcons";
+import { RichStatText } from "./RichStatText";
 import { useRef, useState } from "react";
 import { Button, Space, Tag, Tooltip } from "antd";
 import { LineChartOutlined, StopOutlined, WarningOutlined } from "@ant-design/icons";
@@ -232,9 +233,11 @@ export function FreeMarketPanel({
                 </span>
               </div>
 
-              <Tooltip title={def.statPerGoldLabel}>
+              <Tooltip title={<RichStatText text={def.statPerGoldLabel} />}>
                 <div className={styles.marketStockDesc}>
-                  <span>{def.statLabel}</span>
+                  <span>
+                    <RichStatText text={def.statLabel} />
+                  </span>
                   {Math.abs(netNotional) >= 0.1 && (
                     <span className={netNotional > 0 ? styles.marketUp : styles.marketDown}>
                       净头寸{" "}
@@ -249,7 +252,8 @@ export function FreeMarketPanel({
                   effectiveSide === "long" ? styles.marketPreviewLong : styles.marketPreviewShort
                 }
               >
-                本单全队：{orderStatPreview}
+                本单全队：
+                <RichStatText text={orderStatPreview} />
               </div>
 
               <Button

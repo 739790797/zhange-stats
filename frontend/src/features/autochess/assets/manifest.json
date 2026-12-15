@@ -10,8 +10,16 @@
       "height": 880,
       "frames": 1,
       "projection": "orthographic",
-      "logicalSize": [960, 440],
-      "gridRect": [96, 58, 768, 320],
+      "logicalSize": [
+        960,
+        440
+      ],
+      "gridRect": [
+        96,
+        58,
+        768,
+        320
+      ],
       "gridCols": 12,
       "gridRows": 5,
       "tileSize": 64,
@@ -25,11 +33,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:gongan_rookie": {
       "category": "unit",
@@ -38,11 +49,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:uesugi_blademaster": {
       "category": "unit",
@@ -51,11 +65,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "vfx:vfx_slash_red": {
       "category": "vfx",
@@ -67,7 +84,10 @@
       "fps": 14,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.38,
       "depthOffset": 0.06,
       "flipWithDirection": true,
@@ -81,7 +101,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -93,7 +116,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -105,7 +131,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -117,7 +146,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -129,11 +161,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:rhodes_caster": {
       "category": "unit",
@@ -142,11 +177,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:wol_paladin": {
       "category": "unit",
@@ -155,11 +193,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:tarkov_pmc": {
       "category": "unit",
@@ -168,11 +209,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "magenta",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:market_analyst": {
       "category": "unit",
@@ -181,11 +225,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "magenta",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:mihoyo_traveler": {
       "category": "unit",
@@ -194,11 +241,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:mecha_turret": {
       "category": "unit",
@@ -207,11 +257,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:fallback_role_tank": {
       "category": "unit",
@@ -220,11 +273,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:fallback_role_warrior": {
       "category": "unit",
@@ -233,11 +289,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:fallback_role_marksman": {
       "category": "unit",
@@ -246,11 +305,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:fallback_role_mage": {
       "category": "unit",
@@ -259,11 +321,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:fallback_role_assassin": {
       "category": "unit",
@@ -272,11 +337,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "unit:fallback_role_support": {
       "category": "unit",
@@ -285,11 +353,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "pve:pve_r5_boss": {
       "category": "pve",
@@ -298,11 +369,14 @@
       "width": 128,
       "height": 128,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "pve:pve_r10_boss": {
       "category": "pve",
@@ -311,11 +385,14 @@
       "width": 128,
       "height": 128,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "pve:pve_r15_boss": {
       "category": "pve",
@@ -324,11 +401,14 @@
       "width": 128,
       "height": 128,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "pve:pve_r20_boss": {
       "category": "pve",
@@ -337,11 +417,14 @@
       "width": 128,
       "height": 128,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "pve:pve_endless_boss": {
       "category": "pve",
@@ -350,11 +433,14 @@
       "width": 128,
       "height": 128,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-11",
-      "nativePitchPx": 16.0
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
     },
     "equipment:sword": {
       "category": "equipment",
@@ -363,7 +449,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -375,7 +464,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -387,7 +479,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -399,7 +494,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -411,7 +509,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -423,7 +524,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -435,7 +539,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -447,7 +554,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -459,7 +569,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -471,7 +584,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -483,7 +599,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -495,7 +614,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -507,7 +629,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -519,7 +644,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -531,7 +659,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -543,7 +674,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -555,7 +689,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -567,7 +704,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -579,7 +719,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -591,7 +734,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -603,7 +749,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -615,7 +764,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "magenta",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -627,7 +779,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "magenta",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -639,7 +794,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "magenta",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -651,7 +809,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "magenta",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -663,7 +824,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -675,7 +839,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -687,7 +854,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -699,7 +869,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -711,7 +884,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -723,7 +899,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -735,7 +914,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -747,7 +929,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-11"
@@ -762,7 +947,10 @@
       "fps": 16,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.38,
       "depthOffset": 0.06,
       "flipWithDirection": true,
@@ -779,7 +967,10 @@
       "fps": 16,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.38,
       "depthOffset": 0.08,
       "isProjectile": true,
@@ -796,7 +987,10 @@
       "fps": 14,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.38,
       "depthOffset": 0.08,
       "isProjectile": true,
@@ -813,7 +1007,10 @@
       "fps": 16,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.4,
       "depthOffset": 0.07,
       "status": "approved",
@@ -829,7 +1026,10 @@
       "fps": 14,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.78],
+      "anchor": [
+        0.5,
+        0.78
+      ],
       "anchorHeight": 0,
       "depthOffset": 0.05,
       "status": "approved",
@@ -845,7 +1045,10 @@
       "fps": 16,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.38,
       "depthOffset": 0.08,
       "isProjectile": true,
@@ -862,7 +1065,10 @@
       "fps": 14,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.36,
       "depthOffset": 0.06,
       "status": "approved",
@@ -878,7 +1084,10 @@
       "fps": 16,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.38,
       "depthOffset": 0.06,
       "flipWithDirection": true,
@@ -895,7 +1104,10 @@
       "fps": 12,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.85],
+      "anchor": [
+        0.5,
+        0.85
+      ],
       "anchorHeight": 0,
       "depthOffset": 0.05,
       "status": "approved",
@@ -911,7 +1123,10 @@
       "fps": 12,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.78],
+      "anchor": [
+        0.5,
+        0.78
+      ],
       "anchorHeight": 0,
       "depthOffset": 0.05,
       "status": "approved",
@@ -927,7 +1142,10 @@
       "fps": 10,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.84],
+      "anchor": [
+        0.5,
+        0.84
+      ],
       "anchorHeight": 0,
       "depthOffset": 0.06,
       "status": "approved",
@@ -943,7 +1161,10 @@
       "fps": 10,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.32,
       "depthOffset": 0.05,
       "status": "approved",
@@ -959,7 +1180,10 @@
       "fps": 12,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.8],
+      "anchor": [
+        0.5,
+        0.8
+      ],
       "anchorHeight": 0,
       "depthOffset": 0.05,
       "status": "approved",
@@ -975,7 +1199,10 @@
       "fps": 12,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.42,
       "depthOffset": 0.06,
       "status": "approved",
@@ -991,7 +1218,10 @@
       "fps": 12,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.84],
+      "anchor": [
+        0.5,
+        0.84
+      ],
       "anchorHeight": 0,
       "depthOffset": 0.05,
       "status": "approved",
@@ -1007,7 +1237,10 @@
       "fps": 14,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "anchorHeight": 0.36,
       "depthOffset": 0.03,
       "status": "approved",
@@ -1023,7 +1256,10 @@
       "fps": 14,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.84],
+      "anchor": [
+        0.5,
+        0.84
+      ],
       "anchorHeight": 0,
       "depthOffset": 0.05,
       "status": "approved",
@@ -1039,7 +1275,10 @@
       "fps": 14,
       "blendMode": "lighter",
       "vfxLayer": "world",
-      "anchor": [0.5, 0.82],
+      "anchor": [
+        0.5,
+        0.82
+      ],
       "anchorHeight": 0,
       "depthOffset": 0.08,
       "status": "approved",
@@ -1052,7 +1291,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1064,7 +1306,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1076,10 +1321,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 9.5
     },
     "unit:bingbing": {
       "category": "unit",
@@ -1088,7 +1337,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1100,10 +1352,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 9.5
     },
     "unit:xiaolang": {
       "category": "unit",
@@ -1112,7 +1368,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1124,7 +1383,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1136,7 +1398,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1148,7 +1413,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1160,10 +1428,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 9.5
     },
     "unit:kaibao": {
       "category": "unit",
@@ -1172,7 +1444,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1184,10 +1459,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 9.5
     },
     "unit:dasi": {
       "category": "unit",
@@ -1196,7 +1475,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1208,10 +1490,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 9.5
     },
     "unit:baiyi": {
       "category": "unit",
@@ -1220,10 +1506,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 9.5
     },
     "unit:runchang": {
       "category": "unit",
@@ -1232,7 +1522,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1244,10 +1537,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 9.5
     },
     "unit:kk": {
       "category": "unit",
@@ -1256,7 +1553,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1268,10 +1568,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 9.5
     },
     "unit:juzhang": {
       "category": "unit",
@@ -1280,7 +1584,10 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1292,10 +1599,14 @@
       "width": 108,
       "height": 108,
       "frames": 1,
-      "anchor": [0.5, 0.9],
+      "anchor": [
+        0.5,
+        0.9
+      ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 9.5
     },
     "equipment:deathblade": {
       "category": "equipment",
@@ -1304,7 +1615,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1316,7 +1630,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1328,7 +1645,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1340,7 +1660,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1352,7 +1675,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1364,7 +1690,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1376,7 +1705,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1388,7 +1720,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1400,7 +1735,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1412,7 +1750,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1424,7 +1765,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1436,7 +1780,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1448,7 +1795,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1460,7 +1810,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1472,7 +1825,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1484,7 +1840,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1496,7 +1855,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1508,7 +1870,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1520,7 +1885,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1532,7 +1900,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1544,7 +1915,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1556,7 +1930,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1568,7 +1945,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1580,7 +1960,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1592,7 +1975,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1604,7 +1990,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1616,7 +2005,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1628,7 +2020,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1640,7 +2035,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1652,7 +2050,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1664,7 +2065,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1676,7 +2080,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1688,7 +2095,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1700,7 +2110,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1712,7 +2125,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1724,7 +2140,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1736,7 +2155,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1748,7 +2170,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1760,7 +2185,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1772,7 +2200,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1784,7 +2215,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1796,7 +2230,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1808,7 +2245,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1820,7 +2260,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1832,7 +2275,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1844,7 +2290,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1856,7 +2305,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1868,7 +2320,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1880,7 +2335,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1892,7 +2350,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1904,7 +2365,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1916,7 +2380,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1928,7 +2395,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1940,7 +2410,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1952,7 +2425,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1964,7 +2440,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1976,7 +2455,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -1988,7 +2470,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2000,7 +2485,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2012,7 +2500,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2024,7 +2515,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2036,7 +2530,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2048,7 +2545,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2060,7 +2560,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2072,7 +2575,10 @@
       "width": 64,
       "height": 64,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2084,7 +2590,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2096,7 +2605,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2108,7 +2620,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2120,7 +2635,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2132,7 +2650,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2144,7 +2665,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2156,7 +2680,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2168,7 +2695,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2180,7 +2710,10 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
@@ -2192,10 +2725,4058 @@
       "width": 32,
       "height": 32,
       "frames": 1,
-      "anchor": [0.5, 0.5],
+      "anchor": [
+        0.5,
+        0.5
+      ],
       "chromaMode": "green",
       "status": "approved",
       "reviewedAt": "2026-12-14"
+    },
+    "unit:tarkov_killa": {
+      "category": "unit",
+      "id": "tarkov_killa",
+      "path": "units/tarkov_killa.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:tarkov_lab_god": {
+      "category": "unit",
+      "id": "tarkov_lab_god",
+      "path": "units/tarkov_lab_god.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:market_tycoon": {
+      "category": "unit",
+      "id": "market_tycoon",
+      "path": "units/market_tycoon.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:gongan_swat": {
+      "category": "unit",
+      "id": "gongan_swat",
+      "path": "units/gongan_swat.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:shd_drone": {
+      "category": "unit",
+      "id": "shd_drone",
+      "path": "units/shd_drone.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:shd_hunter": {
+      "category": "unit",
+      "id": "shd_hunter",
+      "path": "units/shd_hunter.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "npc:merchant": {
+      "category": "npc",
+      "id": "merchant",
+      "path": "npcs/merchant.png",
+      "width": 128,
+      "height": 128,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.92
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.2
+    },
+    "unit:mihoyo_archon": {
+      "category": "unit",
+      "id": "mihoyo_archon",
+      "path": "units/mihoyo_archon.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:uesugi_elder": {
+      "category": "unit",
+      "id": "uesugi_elder",
+      "path": "units/uesugi_elder.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:rhodes_sniper_officer": {
+      "category": "unit",
+      "id": "rhodes_sniper_officer",
+      "path": "units/rhodes_sniper_officer.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:market_sniper": {
+      "category": "unit",
+      "id": "market_sniper",
+      "path": "units/market_sniper.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:tarkov_raider": {
+      "category": "unit",
+      "id": "tarkov_raider",
+      "path": "units/tarkov_raider.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:tarkov_reshala_guard": {
+      "category": "unit",
+      "id": "tarkov_reshala_guard",
+      "path": "units/tarkov_reshala_guard.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:market_hft": {
+      "category": "unit",
+      "id": "market_hft",
+      "path": "units/market_hft.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:market_banker": {
+      "category": "unit",
+      "id": "market_banker",
+      "path": "units/market_banker.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:mihoyo_geo_guard": {
+      "category": "unit",
+      "id": "mihoyo_geo_guard",
+      "path": "units/mihoyo_geo_guard.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:mihoyo_quick_archer": {
+      "category": "unit",
+      "id": "mihoyo_quick_archer",
+      "path": "units/mihoyo_quick_archer.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:market_guard": {
+      "category": "unit",
+      "id": "market_guard",
+      "path": "units/market_guard.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:market_trader": {
+      "category": "unit",
+      "id": "market_trader",
+      "path": "units/market_trader.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:uesugi_ronin": {
+      "category": "unit",
+      "id": "uesugi_ronin",
+      "path": "units/uesugi_ronin.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:uesugi_onmyoji": {
+      "category": "unit",
+      "id": "uesugi_onmyoji",
+      "path": "units/uesugi_onmyoji.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:gongan_marksman": {
+      "category": "unit",
+      "id": "gongan_marksman",
+      "path": "units/gongan_marksman.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:agent_shielder": {
+      "category": "unit",
+      "id": "agent_shielder",
+      "path": "units/agent_shielder.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:agent_sharpshooter": {
+      "category": "unit",
+      "id": "agent_sharpshooter",
+      "path": "units/agent_sharpshooter.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:wol_whm_novice": {
+      "category": "unit",
+      "id": "wol_whm_novice",
+      "path": "units/wol_whm_novice.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:tarkov_medic": {
+      "category": "unit",
+      "id": "tarkov_medic",
+      "path": "units/tarkov_medic.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:wol_squire": {
+      "category": "unit",
+      "id": "wol_squire",
+      "path": "units/wol_squire.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:wol_blm_novice": {
+      "category": "unit",
+      "id": "wol_blm_novice",
+      "path": "units/wol_blm_novice.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:uesugi_apprentice": {
+      "category": "unit",
+      "id": "uesugi_apprentice",
+      "path": "units/uesugi_apprentice.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:tarkov_hatchet": {
+      "category": "unit",
+      "id": "tarkov_hatchet",
+      "path": "units/tarkov_hatchet.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:tarkov_scav": {
+      "category": "unit",
+      "id": "tarkov_scav",
+      "path": "units/tarkov_scav.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:rhodes_ranger": {
+      "category": "unit",
+      "id": "rhodes_ranger",
+      "path": "units/rhodes_ranger.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:rhodes_medic_intern": {
+      "category": "unit",
+      "id": "rhodes_medic_intern",
+      "path": "units/rhodes_medic_intern.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:agent_informant": {
+      "category": "unit",
+      "id": "agent_informant",
+      "path": "units/agent_informant.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "magenta",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:pigeon_mob_tank": {
+      "category": "unit",
+      "id": "pigeon_mob_tank",
+      "path": "units/pigeon_mob_tank.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:pigeon_mob_warrior": {
+      "category": "unit",
+      "id": "pigeon_mob_warrior",
+      "path": "units/pigeon_mob_warrior.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 10.2
+    },
+    "unit:pigeon_mob_marksman": {
+      "category": "unit",
+      "id": "pigeon_mob_marksman",
+      "path": "units/pigeon_mob_marksman.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 10.2
+    },
+    "unit:pigeon_mob_mage": {
+      "category": "unit",
+      "id": "pigeon_mob_mage",
+      "path": "units/pigeon_mob_mage.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit:pigeon_mob_assassin": {
+      "category": "unit",
+      "id": "pigeon_mob_assassin",
+      "path": "units/pigeon_mob_assassin.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 10.2
+    },
+    "unit:pigeon_mob_support": {
+      "category": "unit",
+      "id": "pigeon_mob_support",
+      "path": "units/pigeon_mob_support.png",
+      "width": 108,
+      "height": 108,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.9
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "nativePitchPx": 8.0
+    },
+    "unit_anim:uesugi_apprentice": {
+      "category": "unit_anim",
+      "id": "uesugi_apprentice",
+      "path": "units_anim/uesugi_apprentice.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15"
+    },
+    "unit_anim:gongan_rookie": {
+      "category": "unit_anim",
+      "id": "gongan_rookie",
+      "path": "units_anim/gongan_rookie.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "shield",
+      "castMotion": "none"
+    },
+    "unit_anim:tarkov_scav": {
+      "category": "unit_anim",
+      "id": "tarkov_scav",
+      "path": "units_anim/tarkov_scav.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "rapid_volley",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.83,
+        0.48
+      ]
+    },
+    "unit_anim:wol_blm_novice": {
+      "category": "unit_anim",
+      "id": "wol_blm_novice",
+      "path": "units_anim/wol_blm_novice.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "mage",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.84,
+        0.47
+      ]
+    },
+    "unit_anim:fangkuairen": {
+      "category": "unit_anim",
+      "id": "fangkuairen",
+      "path": "units_anim/fangkuairen.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 14,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "assassin",
+      "castMotion": "lunge"
+    },
+    "unit_anim:shd_drone": {
+      "category": "unit_anim",
+      "id": "shd_drone",
+      "path": "units_anim/shd_drone.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 6,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 14,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "hover_drone",
+      "anchorMode": "hover",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.77,
+        0.7
+      ],
+      "hoverBobPx": 4.0
+    },
+    "unit_anim:tarkov_lab_god": {
+      "category": "unit_anim",
+      "id": "tarkov_lab_god",
+      "path": "units_anim/tarkov_lab_god.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "lunge"
+    },
+    "unit_anim:market_tycoon": {
+      "category": "unit_anim",
+      "id": "market_tycoon",
+      "path": "units_anim/market_tycoon.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "shield",
+      "castMotion": "none"
+    },
+    "unit_anim:wulaoban": {
+      "category": "unit_anim",
+      "id": "wulaoban",
+      "path": "units_anim/wulaoban.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "ranged",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.85,
+        0.5
+      ]
+    },
+    "unit_anim:kk": {
+      "category": "unit_anim",
+      "id": "kk",
+      "path": "units_anim/kk.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "rapid_volley",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.85,
+        0.49
+      ]
+    },
+    "unit_anim:boom": {
+      "category": "unit_anim",
+      "id": "boom",
+      "path": "units_anim/boom.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "mage",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.87,
+        0.51
+      ]
+    },
+    "unit_anim:juzhang": {
+      "category": "unit_anim",
+      "id": "juzhang",
+      "path": "units_anim/juzhang.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.87,
+        0.49
+      ]
+    },
+    "unit_anim:tangzijie": {
+      "category": "unit_anim",
+      "id": "tangzijie",
+      "path": "units_anim/tangzijie.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.81,
+        0.49
+      ]
+    },
+    "unit_anim:shd_hunter": {
+      "category": "unit_anim",
+      "id": "shd_hunter",
+      "path": "units_anim/shd_hunter.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 6,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 14,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "anchorMode": "hover",
+      "castMotion": "channel",
+      "hoverBobPx": 4.0
+    },
+    "unit_anim:mecha_turret": {
+      "category": "unit_anim",
+      "id": "mecha_turret",
+      "path": "units_anim/mecha_turret.png",
+      "width": 1728,
+      "height": 128,
+      "frames": 12,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 14,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 10,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "turret",
+      "anchorMode": "turret",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.88,
+        0.41
+      ]
+    },
+    "unit_anim:longge": {
+      "category": "unit_anim",
+      "id": "longge",
+      "path": "units_anim/longge.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 8,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "shield",
+      "castMotion": "none"
+    },
+    "unit_anim:tarkov_killa": {
+      "category": "unit_anim",
+      "id": "tarkov_killa",
+      "path": "units_anim/tarkov_killa.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "none"
+    },
+    "unit_anim:baiyi": {
+      "category": "unit_anim",
+      "id": "baiyi",
+      "path": "units_anim/baiyi.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 14,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "assassin",
+      "castMotion": "lunge"
+    },
+    "unit_anim:gongan_swat": {
+      "category": "unit_anim",
+      "id": "gongan_swat",
+      "path": "units_anim/gongan_swat.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 14,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "assassin",
+      "castMotion": "lunge"
+    },
+    "unit_anim:kaibao": {
+      "category": "unit_anim",
+      "id": "kaibao",
+      "path": "units_anim/kaibao.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "lunge"
+    },
+    "unit_anim:luli": {
+      "category": "unit_anim",
+      "id": "luli",
+      "path": "units_anim/luli.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "lunge"
+    },
+    "unit_anim:dasi": {
+      "category": "unit_anim",
+      "id": "dasi",
+      "path": "units_anim/dasi.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "mage",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.78,
+        0.53
+      ]
+    },
+    "unit_anim:mingtian": {
+      "category": "unit_anim",
+      "id": "mingtian",
+      "path": "units_anim/mingtian.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "mage",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.78,
+        0.51
+      ]
+    },
+    "unit_anim:rhodes_sniper_officer": {
+      "category": "unit_anim",
+      "id": "rhodes_sniper_officer",
+      "path": "units_anim/rhodes_sniper_officer.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "rapid_volley",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.96,
+        0.55
+      ]
+    },
+    "unit_anim:market_sniper": {
+      "category": "unit_anim",
+      "id": "market_sniper",
+      "path": "units_anim/market_sniper.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "ranged",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.95,
+        0.42
+      ]
+    },
+    "unit_anim:bingbing": {
+      "category": "unit_anim",
+      "id": "bingbing",
+      "path": "units_anim/bingbing.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "ranged",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.78,
+        0.49
+      ]
+    },
+    "unit_anim:dandan": {
+      "category": "unit_anim",
+      "id": "dandan",
+      "path": "units_anim/dandan.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "shield",
+      "castMotion": "none"
+    },
+    "unit_anim:runchang": {
+      "category": "unit_anim",
+      "id": "runchang",
+      "path": "units_anim/runchang.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.76,
+        0.52
+      ]
+    },
+    "unit_anim:xiaoyuge": {
+      "category": "unit_anim",
+      "id": "xiaoyuge",
+      "path": "units_anim/xiaoyuge.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "shield",
+      "castMotion": "none"
+    },
+    "unit_anim:xiaolang": {
+      "category": "unit_anim",
+      "id": "xiaolang",
+      "path": "units_anim/xiaolang.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "rapid_volley",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.89,
+        0.55
+      ]
+    },
+    "unit_anim:uesugi_elder": {
+      "category": "unit_anim",
+      "id": "uesugi_elder",
+      "path": "units_anim/uesugi_elder.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.79,
+        0.51
+      ]
+    },
+    "unit_anim:xiangshao": {
+      "category": "unit_anim",
+      "id": "xiangshao",
+      "path": "units_anim/xiangshao.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 14,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "assassin",
+      "castMotion": "lunge"
+    },
+    "unit_anim:crime17": {
+      "category": "unit_anim",
+      "id": "crime17",
+      "path": "units_anim/crime17.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "rapid_volley",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.77,
+        0.54
+      ]
+    },
+    "unit_anim:hydra": {
+      "category": "unit_anim",
+      "id": "hydra",
+      "path": "units_anim/hydra.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 9,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "mage",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.85,
+        0.57
+      ]
+    },
+    "unit_anim:wol_squire": {
+      "category": "unit_anim",
+      "id": "wol_squire",
+      "path": "units_anim/wol_squire.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "shield",
+      "castMotion": "none"
+    },
+    "unit_anim:mihoyo_traveler": {
+      "category": "unit_anim",
+      "id": "mihoyo_traveler",
+      "path": "units_anim/mihoyo_traveler.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "lunge"
+    },
+    "unit_anim:feigu": {
+      "category": "unit_anim",
+      "id": "feigu",
+      "path": "units_anim/feigu.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.76,
+        0.45
+      ]
+    },
+    "unit_anim:tarkov_hatchet": {
+      "category": "unit_anim",
+      "id": "tarkov_hatchet",
+      "path": "units_anim/tarkov_hatchet.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "lunge"
+    },
+    "unit_anim:agent_informant": {
+      "category": "unit_anim",
+      "id": "agent_informant",
+      "path": "units_anim/agent_informant.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 14,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "assassin",
+      "castMotion": "lunge"
+    },
+    "unit_anim:mihoyo_archon": {
+      "category": "unit_anim",
+      "id": "mihoyo_archon",
+      "path": "units_anim/mihoyo_archon.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 14,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "assassin",
+      "castMotion": "lunge"
+    },
+    "unit_anim:rhodes_ranger": {
+      "category": "unit_anim",
+      "id": "rhodes_ranger",
+      "path": "units_anim/rhodes_ranger.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "ranged",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.82,
+        0.5
+      ]
+    },
+    "unit_anim:agent_scout": {
+      "category": "unit_anim",
+      "id": "agent_scout",
+      "path": "units_anim/agent_scout.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "ranged",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.87,
+        0.41
+      ]
+    },
+    "unit_anim:rhodes_medic_intern": {
+      "category": "unit_anim",
+      "id": "rhodes_medic_intern",
+      "path": "units_anim/rhodes_medic_intern.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.93,
+        0.49
+      ]
+    },
+    "unit_anim:tarkov_raider": {
+      "category": "unit_anim",
+      "id": "tarkov_raider",
+      "path": "units_anim/tarkov_raider.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "lunge"
+    },
+    "unit_anim:uesugi_blademaster": {
+      "category": "unit_anim",
+      "id": "uesugi_blademaster",
+      "path": "units_anim/uesugi_blademaster.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "lunge"
+    },
+    "unit_anim:tarkov_reshala_guard": {
+      "category": "unit_anim",
+      "id": "tarkov_reshala_guard",
+      "path": "units_anim/tarkov_reshala_guard.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "assassin",
+      "castMotion": "lunge"
+    },
+    "unit_anim:market_hft": {
+      "category": "unit_anim",
+      "id": "market_hft",
+      "path": "units_anim/market_hft.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "rapid_volley",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.79,
+        0.47
+      ]
+    },
+    "unit_anim:market_analyst": {
+      "category": "unit_anim",
+      "id": "market_analyst",
+      "path": "units_anim/market_analyst.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "mage",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.76,
+        0.43
+      ]
+    },
+    "unit_anim:mihoyo_geo_guard": {
+      "category": "unit_anim",
+      "id": "mihoyo_geo_guard",
+      "path": "units_anim/mihoyo_geo_guard.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "shield",
+      "castMotion": "none"
+    },
+    "unit_anim:agent_shielder": {
+      "category": "unit_anim",
+      "id": "agent_shielder",
+      "path": "units_anim/agent_shielder.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "shield",
+      "castMotion": "lunge"
+    },
+    "unit_anim:wol_paladin": {
+      "category": "unit_anim",
+      "id": "wol_paladin",
+      "path": "units_anim/wol_paladin.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "lunge"
+    },
+    "unit_anim:market_banker": {
+      "category": "unit_anim",
+      "id": "market_banker",
+      "path": "units_anim/market_banker.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.75,
+        0.48
+      ]
+    },
+    "unit_anim:market_guard": {
+      "category": "unit_anim",
+      "id": "market_guard",
+      "path": "units_anim/market_guard.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "shield",
+      "castMotion": "none"
+    },
+    "unit_anim:uesugi_ronin": {
+      "category": "unit_anim",
+      "id": "uesugi_ronin",
+      "path": "units_anim/uesugi_ronin.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "lunge"
+    },
+    "unit_anim:market_trader": {
+      "category": "unit_anim",
+      "id": "market_trader",
+      "path": "units_anim/market_trader.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "melee",
+      "castMotion": "channel"
+    },
+    "unit_anim:gongan_marksman": {
+      "category": "unit_anim",
+      "id": "gongan_marksman",
+      "path": "units_anim/gongan_marksman.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "ranged",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.87,
+        0.41
+      ]
+    },
+    "unit_anim:mihoyo_quick_archer": {
+      "category": "unit_anim",
+      "id": "mihoyo_quick_archer",
+      "path": "units_anim/mihoyo_quick_archer.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "ranged",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.82,
+        0.51
+      ]
+    },
+    "unit_anim:rhodes_caster": {
+      "category": "unit_anim",
+      "id": "rhodes_caster",
+      "path": "units_anim/rhodes_caster.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "mage",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.86,
+        0.42
+      ]
+    },
+    "unit_anim:tarkov_medic": {
+      "category": "unit_anim",
+      "id": "tarkov_medic",
+      "path": "units_anim/tarkov_medic.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.9,
+        0.48
+      ]
+    },
+    "unit_anim:wol_whm_novice": {
+      "category": "unit_anim",
+      "id": "wol_whm_novice",
+      "path": "units_anim/wol_whm_novice.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "healer",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.84,
+        0.47
+      ]
+    },
+    "unit_anim:agent_sharpshooter": {
+      "category": "unit_anim",
+      "id": "agent_sharpshooter",
+      "path": "units_anim/agent_sharpshooter.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "rapid_volley",
+      "castMotion": "recoil",
+      "muzzleAnchor": [
+        0.87,
+        0.41
+      ]
+    },
+    "unit_anim:tarkov_pmc": {
+      "category": "unit_anim",
+      "id": "tarkov_pmc",
+      "path": "units_anim/tarkov_pmc.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "magenta",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 4,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 11,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 13,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 9,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "assassin",
+      "castMotion": "lunge"
+    },
+    "unit_anim:uesugi_onmyoji": {
+      "category": "unit_anim",
+      "id": "uesugi_onmyoji",
+      "path": "units_anim/uesugi_onmyoji.png",
+      "width": 2304,
+      "height": 128,
+      "frames": 16,
+      "frameWidth": 144,
+      "frameHeight": 128,
+      "refBoxSize": 108,
+      "anchor": [
+        0.5,
+        0.914062
+      ],
+      "chromaMode": "green",
+      "clips": {
+        "idle": {
+          "startFrame": 0,
+          "frameCount": 2,
+          "fps": 3,
+          "loop": true
+        },
+        "move": {
+          "startFrame": 2,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": true
+        },
+        "attack": {
+          "startFrame": 6,
+          "frameCount": 4,
+          "fps": 12,
+          "loop": false
+        },
+        "cast": {
+          "startFrame": 10,
+          "frameCount": 4,
+          "fps": 10,
+          "loop": false
+        },
+        "hit": {
+          "startFrame": 14,
+          "frameCount": 2,
+          "fps": 8,
+          "loop": false
+        }
+      },
+      "status": "approved",
+      "reviewedAt": "2026-12-15",
+      "archetype": "mage",
+      "castMotion": "channel",
+      "muzzleAnchor": [
+        0.79,
+        0.47
+      ]
     }
   }
 }

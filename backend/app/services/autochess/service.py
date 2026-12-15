@@ -58,12 +58,38 @@ def _retry_contention(
     return write
 
 
-def compute_authoritative_score(*, cleared: bool, round_reached: int, hp_remaining: int) -> int:
+def _extract_act(
+    *,
+    act: int | None = None,
+    state: dict[str, Any] | None = None,
+    run: AutochessRun | None = None,
+) -> int | None:
+    if act is not None:
+        return int(act)
+    for source in (state, run.active_state_json if run is not None else None):
+        if isinstance(source, dict):
+            raw_act = source.get("act", source.get("stage"))
+            if isinstance(raw_act, int) and not isinstance(raw_act, bool) and raw_act >= 1:
+                return raw_act
+    return None
+
+
+def _can_clear_run(*, cleared: bool, round_reached: int, act: int | None = None) -> bool:
+    return bool(cleared and (round_reached >= 20 or (act is not None and act >= 3 and round_reached >= 3)))
+
+
+def compute_authoritative_score(
+    *,
+    cleared: bool,
+    round_reached: int,
+    hp_remaining: int,
+    act: int | None = None,
+) -> int:
     """后端权威核算综合积分：通关奖励 + 存活回合分 + 剩余血量分。"""
     safe_round = max(1, min(MAX_ROUND_REACHED, int(round_reached)))
     safe_hp = max(0, min(MAX_HP_REMAINING, int(hp_remaining)))
-    # 必须至少打通第 20 回合才允许计入通关奖励
-    safe_cleared = bool(cleared and safe_round >= 20)
+    # 必须至少打通第 20 回合或通关第 3 大关才允许计入通关奖励
+    safe_cleared = _can_clear_run(cleared=cleared, round_reached=safe_round, act=act)
     return (SCORE_CLEARED_BONUS if safe_cleared else 0) + safe_round * SCORE_PER_ROUND + safe_hp * SCORE_PER_HP
 
 
@@ -271,8 +297,22 @@ def _record_results(
             )
 
 
+def _is_boss_node(state: dict[str, Any]) -> bool:
+    if state.get("isEndless"):
+        return False
+    cur_map = state.get("currentMap")
+    if isinstance(cur_map, dict):
+        cur_id = cur_map.get("currentNodeId")
+        nodes = cur_map.get("nodes")
+        if cur_id and isinstance(nodes, list):
+            for node in nodes:
+                if isinstance(node, dict) and node.get("id") == cur_id:
+                    return node.get("kind") == "boss"
+    return state.get("round") == 20
+
+
 def _is_boss_retry(active: dict[str, Any], state: dict[str, Any]) -> bool:
-    # R20 的战败或平局不增加回合数。用本次战果和计数区分重战与迟到的上一份备战档。
+    # Boss 节点战败或平局不增加回合数。用本次战果和计数区分重战与迟到的上一份备战档。
     result = state.get("lastBattle")
     lock = active.get("roundLock")
     if (
@@ -298,6 +338,7 @@ def _apply_save(
     cleared: bool,
     is_endless: bool,
     state: dict[str, Any],
+    act: int | None = None,
     expected_revision: str | None = None,
     revision: str | None = None,
     starting: bool = False,
@@ -323,18 +364,30 @@ def _apply_save(
         raise AutochessError("存档回合或阶段不一致", status_code=422)
     if round_reached < run.round_reached or (run.cleared and not cleared) or (run.is_endless and not is_endless):
         raise _conflict()
-    if same_round and active.get("version") == 4 and not same_save:
+    if same_round and active.get("version") in (4, 5) and not same_save:
         previous = active.get("phase")
-        if previous == "battle" and phase not in ("reward", "endless_choice"):
-            if not (round_reached == 20 and hp_remaining > 0 and not cleared and _is_boss_retry(active, state)):
+        boss_retry_ok = _is_boss_node(active) and hp_remaining > 0 and not cleared and _is_boss_retry(active, state)
+        battle_targets = (
+            ("reward", "map_choice", "endless_choice") if active.get("version") == 5 else ("reward", "endless_choice")
+        )
+        if previous == "battle" and phase not in battle_targets:
+            if not boss_retry_ok:
                 raise _conflict()
-        if previous == "reward" and phase not in ("reward", "endless_choice"):
+        reward_targets = (
+            ("reward", "map_choice", "endless_choice") if active.get("version") == 5 else ("reward", "endless_choice")
+        )
+        if previous == "reward" and phase not in reward_targets:
+            raise _conflict()
+        if previous in ("shop_node", "campfire") and phase not in (previous, "map_choice"):
+            raise _conflict()
+        if previous == "map_choice" and phase != "map_choice":
             raise _conflict()
         if previous == "endless_choice" and phase != "endless_choice":
             raise _conflict()
     run.round_reached = max(1, int(round_reached))
     run.hp_remaining = max(0, int(hp_remaining))
-    run.cleared = bool(cleared and run.round_reached >= 20)
+    effective_act = _extract_act(act=act, state=state, run=run)
+    run.cleared = _can_clear_run(cleared=cleared, round_reached=run.round_reached, act=effective_act)
     run.is_endless = bool(is_endless and run.cleared)
     run.active_state_json = state
     run.revision = revision
@@ -352,6 +405,7 @@ def save_run_state(
     cleared: bool,
     is_endless: bool,
     state: dict[str, Any],
+    act: int | None = None,
     round_results: list[dict[str, Any]] | None = None,
     expected_revision: str | None = None,
     revision: str | None = None,
@@ -366,6 +420,7 @@ def save_run_state(
         cleared=cleared,
         is_endless=is_endless,
         state=state,
+        act=act,
         expected_revision=expected_revision,
         revision=revision,
     )
@@ -377,6 +432,12 @@ def save_run_state(
 
 def _is_pve(round_num: int) -> bool:
     return round_num == 1 or round_num % 5 == 0
+
+
+def _is_pve_encounter(round_num: int, node_kind: str | None = None) -> bool:
+    if node_kind is not None:
+        return node_kind not in ("battle_pvp", "endless_pvp")
+    return _is_pve(round_num)
 
 
 def _weighted_pick(items: list[AutochessSnapshot], target_power: int) -> AutochessSnapshot:
@@ -401,15 +462,21 @@ def _pick_opponent(
     power: int,
     *,
     user_id: int | None = None,
+    node_kind: str | None = None,
+    pool_version: int = 1,
 ) -> dict[str, Any] | None:
     """自适应相对战力带匹配：先取 ±12%（下限 ±80）紧带，次取 ±25% 宽带，兜底最近 3 份；
     带内优先非本人镜像，并按战力距离反比加权抽样，避免稀疏或偏态池引入极端强弱对手。"""
-    if _is_pve(number):
+    if _is_pve_encounter(number, node_kind):
         return None
     nearest = list(
         db.scalars(
             select(AutochessSnapshot)
-            .where(AutochessSnapshot.round_num == number, AutochessSnapshot.run_id != run_id)
+            .where(
+                AutochessSnapshot.pool_version == pool_version,
+                AutochessSnapshot.round_num == number,
+                AutochessSnapshot.run_id != run_id,
+            )
             .order_by(func.abs(AutochessSnapshot.power_rating - power), desc(AutochessSnapshot.id))
             .limit(24)
         ).all()
@@ -470,6 +537,8 @@ def match_opponent(
     power_rating: int,
     board: list[dict[str, Any]],
     items: list[str],
+    node_kind: str | None = None,
+    pool_version: int = 1,
     action: str = "start",
     combat_context: dict[str, Any] | None = None,
     battle_save: dict[str, Any] | None = None,
@@ -477,6 +546,8 @@ def match_opponent(
     last_battle_winner: str | None = None,
 ) -> dict[str, Any]:
     """入场锁定对手；开战才发布自己的镜像，和开战存档在同一事务提交。"""
+    if node_kind in ("shop", "campfire"):
+        raise AutochessError("当前节点无需对战匹配", status_code=422)
     run = _lock_run(db, user, run_id)
     if run.status != "active":
         raise AutochessError("该对局已结束", status_code=409)
@@ -486,7 +557,15 @@ def match_opponent(
             run_id=run_id,
             round_num=round_num,
             seed=secrets.randbelow(2_147_483_000) + 1,
-            opponent_json=_pick_opponent(db, run_id, round_num, power_rating, user_id=user.id),
+            opponent_json=_pick_opponent(
+                db,
+                run_id,
+                round_num,
+                power_rating,
+                user_id=user.id,
+                node_kind=node_kind,
+                pool_version=pool_version,
+            ),
             published=False,
         )
         db.add(match)
@@ -494,7 +573,13 @@ def match_opponent(
         _record_results(db, run_id, last_snapshot_id=last_snapshot_id, last_battle_winner=last_battle_winner)
         # published 只标记镜像是否已入池，PVE 和 PVP 一律检查对局存档。
         if battle_save:
-            if battle_save["round_reached"] != round_num:
+            save_state = battle_save.get("state") or {}
+            expected_battle_round = (
+                save_state["battlesFought"]
+                if isinstance(save_state.get("battlesFought"), int)
+                else battle_save["round_reached"]
+            )
+            if expected_battle_round != round_num:
                 raise AutochessError("开战快照与当前回合不一致", status_code=422)
             if match.published and run.active_state_json != battle_save["state"]:
                 raise _conflict()
@@ -504,7 +589,7 @@ def match_opponent(
             _record_results(db, run_id, results)
         elif run.revision is not None:
             raise _conflict()
-        if not match.published and board and not _is_pve(round_num):
+        if not match.published and board and not _is_pve_encounter(round_num, node_kind):
             clean_board = _sanitize_board(board)
             if clean_board:
                 # 旧版侦察可能已写入一份快照，原位更新而不是复制。
@@ -513,11 +598,17 @@ def match_opponent(
                     .where(
                         AutochessSnapshot.run_id == run_id,
                         AutochessSnapshot.round_num == round_num,
+                        AutochessSnapshot.pool_version == pool_version,
                     )
                     .limit(1)
                 ).first()
                 if snap is None:
-                    snap = AutochessSnapshot(run_id=run_id, user_id=user.id, round_num=round_num)
+                    snap = AutochessSnapshot(
+                        run_id=run_id,
+                        user_id=user.id,
+                        round_num=round_num,
+                        pool_version=pool_version,
+                    )
                     db.add(snap)
                 snap.power_rating = power_rating
                 snap.board_json = clean_board
@@ -541,6 +632,7 @@ def finish_run(
     is_endless: bool,
     final_board: list[dict[str, Any]],
     final_items: list[str],
+    act: int | None = None,
     final_context: dict[str, Any] | None = None,
     expected_revision: str | None = None,
     round_results: list[dict[str, Any]] | None = None,
@@ -564,7 +656,8 @@ def finish_run(
     _record_results(db, run_id, round_results, last_snapshot_id=last_snapshot_id, last_battle_winner=last_battle_winner)
     safe_round = max(1, int(round_reached))
     safe_hp = max(0, int(hp_remaining))
-    safe_cleared = bool(cleared and safe_round >= 20)
+    effective_act = _extract_act(act=act, run=run)
+    safe_cleared = _can_clear_run(cleared=cleared, round_reached=safe_round, act=effective_act)
     safe_endless = bool(is_endless and safe_cleared)
     clean_board = _sanitize_board(final_board)
     clean_items = _sanitize_items(final_items)
@@ -573,6 +666,7 @@ def finish_run(
         cleared=safe_cleared,
         round_reached=safe_round,
         hp_remaining=safe_hp,
+        act=effective_act,
     )
     now = now_naive()
     run.status = "finished"

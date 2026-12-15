@@ -1,4 +1,4 @@
-import type { DragEvent } from "react";
+import { useState, type DragEvent } from "react";
 import { Button, Tooltip, Popconfirm } from "antd";
 import { CloseOutlined } from "@ant-design/icons";
 import { MIHOYO_SHARD_REFUND } from "../engine/runManager";
@@ -7,8 +7,9 @@ import { getEquipmentDef, getEquipmentDisplayName, MAX_CONSTELLATION } from "../
 import { getRogueItemDef } from "../data/items";
 import { COST_COLORS } from "../data/traits";
 import { getUnitDef, formatUnitDisplayName, isMihoyoUnit } from "../data/units";
+import { EQUIPMENT_KIND_LABELS } from "../model/codexModel";
 import { resolveRogueItemIconAsset, resolveUnitSpriteAsset } from "../engine/assetLoader";
-import type { RunState, FriendDisplayStrategy, BenchUnitInstance } from "../engine/types";
+import type { RunState, FriendDisplayStrategy, BenchUnitInstance, TraitId } from "../engine/types";
 import {
   type AutochessDragPayload,
   DRAG_MIME_TYPE,
@@ -16,10 +17,11 @@ import {
   decodeDragPayload,
   hideNativeDragGhost,
 } from "../model/dragPayload";
-import type { previewGoods } from "../model/prepPreview";
+import { getEffectiveUnitTraitIds, type previewGoods } from "../model/prepPreview";
 import { PixelAssetIcon } from "./PixelAssetIcon";
-import { EquipmentMark, Glyph, Modifiers } from "./BridgeIcons";
-import { UnitSummary } from "./CrewDetail";
+import { EquipmentMark, EquipmentTooltipContent, Glyph } from "./BridgeIcons";
+import { RichStatText } from "./RichStatText";
+import { UnitTooltipCard } from "./UnitTooltipCard";
 import s from "./Bridge.module.css";
 interface GearProps {
   run: RunState;
@@ -52,13 +54,19 @@ export function Bench({
   onDrag,
   selectedUnit,
   preview,
+  hoveredTraitIds = [],
+  onHoverTraits,
   onPick,
   onPlace,
 }: {
+  hoveredTraitIds?: readonly TraitId[];
+  onHoverTraits?: (traits: readonly TraitId[]) => void;
   onPick: (uid: string) => void;
   onPlace: (unit: BenchUnitInstance | undefined, payload: AutochessDragPayload) => void;
 } & GearProps) {
+  const [hoveredBenchUid, setHoveredBenchUid] = useState<string | null>(null);
   const full = run.bench.length >= MAX_BENCH_SIZE;
+  const hoveredSet = new Set(hoveredTraitIds);
   return (
     <section className={s.bench} aria-label="备战席">
       <h2>
@@ -86,21 +94,34 @@ export function Bench({
             (unit.constellation ?? 0) < MAX_CONSTELLATION;
           const ready =
             merge || (!!target && !target.error) || (!unit && drag?.kind === "board_unit");
+          const unitTraits = unit ? getEffectiveUnitTraitIds(unit) : [];
+          const traitAlly =
+            Boolean(unit) &&
+            !drag &&
+            hoveredSet.size > 0 &&
+            unit?.uid !== hoveredBenchUid &&
+            unitTraits.some((tid) => hoveredSet.has(tid));
           return (
             <Tooltip
               zIndex={980}
-              rootClassName={s.dragTip}
+              rootClassName={`${s.dragTip} ${s.unitTipOverlay}`}
               key={idx}
               trigger={["hover", "focus"]}
               title={
+                unit &&
                 def && (
-                  <>
-                    <strong>
-                      {name} {"★".repeat(unit.star)}
-                    </strong>
-                    <UnitSummary unit={unit} def={def} />
-                    {target?.error ?? target?.combinedName}
-                  </>
+                  <UnitTooltipCard
+                    unit={unit}
+                    def={def}
+                    strategy={strategy}
+                    footer={
+                      target?.error ? (
+                        <em>{target.error}</em>
+                      ) : target?.combinedName ? (
+                        <span className={s.recipeCombo}>可合成：{target.combinedName}</span>
+                      ) : undefined
+                    }
+                  />
                 )
               }
             >
@@ -113,6 +134,19 @@ export function Bench({
                 data-selected={unit?.uid === selectedUnit}
                 data-ready={!!ready}
                 data-invalid={!!target?.error}
+                data-trait-ally={traitAlly ? "true" : undefined}
+                onMouseEnter={() => {
+                  if (unit && !drag) {
+                    setHoveredBenchUid(unit.uid);
+                    onHoverTraits?.(unitTraits);
+                  }
+                }}
+                onMouseLeave={() => {
+                  if (unit) {
+                    setHoveredBenchUid((prev) => (prev === unit.uid ? null : prev));
+                    onHoverTraits?.([]);
+                  }
+                }}
                 onClick={() => unit && onPick(unit.uid)}
                 onKeyDown={(e) => {
                   if (unit && ["Enter", " "].includes(e.key)) {
@@ -212,17 +246,17 @@ export function Inventory({
           return (
             <Tooltip
               zIndex={980}
-              rootClassName={s.dragTip}
+              placement="left"
+              rootClassName={`${s.dragTip} ${s.recipeTipOverlay}`}
               key={`${token}:${idx}`}
               trigger={["hover", "focus"]}
               title={
-                <>
-                  <strong>{name}</strong>
-                  <p>{def?.description}</p>
-                  {def && <Modifiers stats={def.stats} />}
-                  {combo && <p>可合成：{combo}</p>}
-                  {!combo && selectedUnit && <small>点击为选中棋子穿戴</small>}
-                </>
+                <EquipmentTooltipContent
+                  token={token}
+                  kindLabel={def ? EQUIPMENT_KIND_LABELS[def.kind] : undefined}
+                  comboHint={combo}
+                  selectedUnit={Boolean(selectedUnit)}
+                />
               }
             >
               <button
@@ -297,7 +331,14 @@ export function Inventory({
         {consumables.map((owned) => {
           const def = getRogueItemDef(owned.itemId)!;
           return (
-            <Tooltip key={owned.uid} title={`使用 ${def.name}：${def.description}`}>
+            <Tooltip
+              key={owned.uid}
+              title={
+                <>
+                  使用 {def.name}：<RichStatText text={def.description} />
+                </>
+              }
+            >
               <button
                 type="button"
                 className={s.stashItem}

@@ -289,7 +289,15 @@ def test_autochess_alembic_migration_creates_tables_cleanly(tmp_path: Path, monk
             assert "AUTOINCREMENT" in ddl_runs
             assert "AUTOINCREMENT" in ddl_snaps
             assert "revision" in {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(autochess_runs)")}
+            assert "pool_version" in {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(autochess_snapshots)")}
+            snap_indexes = {row[1] for row in conn.exec_driver_sql("PRAGMA index_list(autochess_snapshots)")}
+            assert "ix_autochess_snapshots_pool_round_power" in snap_indexes
 
+        command.downgrade(cfg, "20261214_0141")
+        with engine.connect() as conn:
+            assert "pool_version" not in {
+                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(autochess_snapshots)")
+            }
         command.downgrade(cfg, "20261214_0140")
         with engine.connect() as conn:
             assert "revision" not in {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(autochess_runs)")}
@@ -721,4 +729,533 @@ def test_autochess_mariadb_write_conflicts_are_retried_once(tmp_path, errno, con
         assert current["active_state"] == (saved["state"] if expected == 200 else None)
     finally:
         client.close()
+        engine.dispose()
+
+
+def test_v5_pool_version_isolation_and_node_kind_pvp_routing(tmp_path: Path) -> None:
+    platform_limiter.reset()
+    invalidate_feature_cache()
+    client, sessions, engine = _build_client(tmp_path)
+    try:
+        _, token_v4 = _create_user_token(sessions, "v4p", "V4玩家")
+        _, token_v5a = _create_user_token(sessions, "v5a", "V5甲")
+        _, token_v5b = _create_user_token(sessions, "v5b", "V5乙")
+        h_v4 = {"Authorization": f"Bearer {token_v4}"}
+        h_v5a = {"Authorization": f"Bearer {token_v5a}"}
+        h_v5b = {"Authorization": f"Bearer {token_v5b}"}
+
+        for hdr, rid in ((h_v4, "run_v4"), (h_v5a, "run_v5a"), (h_v5b, "run_v5b")):
+            assert client.post("/api/autochess/runs", headers=hdr, json={"run_id": rid}).status_code == 200
+
+        board = [{"uid": "u1", "unitId": "dandan", "star": 2, "col": 5, "row": 3, "equipmentIds": []}]
+
+        # 1) Legacy V4 publishes round 4 to pool_version=1
+        assert (
+            client.post(
+                "/api/autochess/match",
+                headers=h_v4,
+                json={"run_id": "run_v4", "round_num": 4, "power_rating": 450, "board": board, "items": []},
+            ).status_code
+            == 200
+        )
+
+        # 2) V5a asks for battle_pvp on battlesFought=4 (with totalSteps=5 after a shop node) in pool_version=2:
+        # must NOT match V4's pool_version=1 snapshot -> PVE cold start, and rejects mismatched round_num != battlesFought
+        r_mismatch = client.post(
+            "/api/autochess/match",
+            headers=h_v5a,
+            json={
+                "run_id": "run_v5a",
+                "round_num": 5,
+                "node_kind": "battle_pvp",
+                "pool_version": 2,
+                "power_rating": 450,
+                "board": board,
+                "items": [],
+                "battle_save": {
+                    "round_reached": 5,
+                    "hp_remaining": 90,
+                    "act": 1,
+                    "state": {"version": 5, "phase": "battle", "round": 5, "totalSteps": 5, "battlesFought": 4},
+                },
+            },
+        )
+        assert r_mismatch.status_code == 422
+
+        r_v5a_lock = client.post(
+            "/api/autochess/match",
+            headers=h_v5a,
+            json={
+                "action": "lock",
+                "run_id": "run_v5a",
+                "round_num": 4,
+                "node_kind": "battle_pvp",
+                "pool_version": 2,
+                "power_rating": 450,
+            },
+        )
+        assert r_v5a_lock.status_code == 200 and r_v5a_lock.json()["source"] == "pve"
+
+        r_v5a_start = client.post(
+            "/api/autochess/match",
+            headers=h_v5a,
+            json={
+                "action": "start",
+                "run_id": "run_v5a",
+                "round_num": 4,
+                "node_kind": "battle_pvp",
+                "pool_version": 2,
+                "power_rating": 450,
+                "board": board,
+                "items": ["pigeon_fund"],
+                "battle_save": {
+                    "round_reached": 5,
+                    "hp_remaining": 90,
+                    "act": 1,
+                    "revision": "1" * 32,
+                    "state": {
+                        "version": 5,
+                        "phase": "battle",
+                        "round": 5,
+                        "totalSteps": 5,
+                        "battlesFought": 4,
+                        "act": 1,
+                    },
+                },
+            },
+        )
+        assert r_v5a_start.status_code == 200
+
+        # 3) V5b matching at round_num=4 in pool_version=2 matches V5a; matching at round_num=5 with node_kind="battle_pvp"
+        # ALSO runs PVP (ignoring V4 _is_pve(5)), whereas "battle_elite" / "boss" on round_num=6 stay PVE & never publish.
+        r_v5b_pvp4 = client.post(
+            "/api/autochess/match",
+            headers=h_v5b,
+            json={
+                "action": "lock",
+                "run_id": "run_v5b",
+                "round_num": 4,
+                "node_kind": "battle_pvp",
+                "pool_version": 2,
+                "power_rating": 450,
+            },
+        )
+        assert r_v5b_pvp4.status_code == 200
+        assert r_v5b_pvp4.json()["source"] == "pvp"
+        assert r_v5b_pvp4.json()["opponent_name"] == "V5甲"
+
+        r_v5b_pvp5 = client.post(
+            "/api/autochess/match",
+            headers=h_v5b,
+            json={
+                "action": "start",
+                "run_id": "run_v5b",
+                "round_num": 5,
+                "node_kind": "battle_pvp",
+                "pool_version": 2,
+                "power_rating": 520,
+                "board": board,
+                "items": [],
+            },
+        )
+        assert r_v5b_pvp5.status_code == 200
+        assert (
+            client.post(
+                "/api/autochess/match",
+                headers=h_v5a,
+                json={
+                    "action": "lock",
+                    "run_id": "run_v5a",
+                    "round_num": 5,
+                    "node_kind": "battle_pvp",
+                    "pool_version": 2,
+                    "power_rating": 520,
+                },
+            ).json()["source"]
+            == "pvp"
+        )
+
+        for non_pvp_round, kind in ((6, "battle_elite"), (7, "boss")):
+            r_np = client.post(
+                "/api/autochess/match",
+                headers=h_v5b,
+                json={
+                    "action": "start",
+                    "run_id": "run_v5b",
+                    "round_num": non_pvp_round,
+                    "node_kind": kind,
+                    "pool_version": 2,
+                    "power_rating": 600,
+                    "board": board,
+                    "items": [],
+                },
+            )
+            assert r_np.status_code == 200 and r_np.json()["source"] == "pve"
+
+        for non_combat in ("shop", "campfire"):
+            assert (
+                client.post(
+                    "/api/autochess/match",
+                    headers=h_v5b,
+                    json={
+                        "action": "lock",
+                        "run_id": "run_v5b",
+                        "round_num": 8,
+                        "node_kind": non_combat,
+                        "pool_version": 2,
+                        "power_rating": 600,
+                    },
+                ).status_code
+                == 422
+            )
+
+        with sessions() as db:
+            v2_rounds = {
+                s.round_num for s in db.query(AutochessSnapshot).filter(AutochessSnapshot.pool_version == 2).all()
+            }
+            assert v2_rounds == {4, 5}
+    finally:
+        engine.dispose()
+
+
+def test_v5_state_transitions_act_boss_retry_and_shortcut_clear_score(tmp_path: Path) -> None:
+    platform_limiter.reset()
+    invalidate_feature_cache()
+    client, sessions, engine = _build_client(tmp_path)
+    try:
+        _, token = _create_user_token(sessions, "v5pilot", "V5领航员")
+        client.headers["Authorization"] = f"Bearer {token}"
+        assert client.post("/api/autochess/runs", json={"run_id": "v5run"}).status_code == 200
+
+        def v5save(step: int, phase: str, prev: str | None, rev: str, **extra):
+            act = extra.pop("act", 1)
+            battles = extra.pop("battlesFought", step)
+            cur_map = extra.pop(
+                "currentMap",
+                {
+                    "act": act,
+                    "currentNodeId": f"a{act}_n{step}",
+                    "nodes": [
+                        {
+                            "id": f"a{act}_n{step}",
+                            "act": act,
+                            "depth": step,
+                            "lane": 1,
+                            "kind": "battle_pvp",
+                            "nextIds": [],
+                        }
+                    ],
+                },
+            )
+            state = {
+                "version": 5,
+                "phase": phase,
+                "round": step,
+                "totalSteps": step,
+                "battlesFought": battles,
+                "act": act,
+                "stage": act,
+                "gold": 15,
+                "currentMap": cur_map,
+                **extra,
+            }
+            return {
+                "expected_revision": prev,
+                "revision": rev,
+                "round_reached": step,
+                "hp_remaining": extra.get("hp", 80),
+                "cleared": state.get("cleared", False),
+                "is_endless": state.get("isEndless", False),
+                "act": act,
+                "state": state,
+            }
+
+        r1 = "1" * 32
+        r2 = "2" * 32
+        r3 = "3" * 32
+        r4 = "4" * 32
+        r5 = "5" * 32
+        r6 = "6" * 32
+        r7 = "7" * 32
+        r8 = "8" * 32
+        r9 = "9" * 32
+        ra = "a" * 32
+        rb = "b" * 32
+        rc = "c" * 32
+        state_url = "/api/autochess/runs/v5run/state"
+
+        # Step 1 combat -> reward -> map_choice; reverting from map_choice back to reward/prep gets 409
+        battle1 = v5save(1, "battle", None, r1, battlesFought=1)
+        assert (
+            client.post(
+                _MATCH,
+                json={
+                    "run_id": "v5run",
+                    "round_num": 1,
+                    "node_kind": "battle_warmup",
+                    "pool_version": 2,
+                    "action": "start",
+                    "power_rating": 100,
+                    "board": [{"uid": "a", "unitId": "gongan_rookie", "star": 1, "col": 4, "row": 3}],
+                    "battle_save": battle1,
+                },
+            ).status_code
+            == 200
+        )
+        assert client.put(state_url, json=v5save(1, "reward", r1, r2, battlesFought=1)).status_code == 200
+        assert client.put(state_url, json=v5save(1, "map_choice", r2, r3, battlesFought=1)).status_code == 200
+        assert client.put(state_url, json=v5save(1, "reward", r3, r4, battlesFought=1)).status_code == 409
+
+        # Coalesced fast skip: V5 allows battle -> map_choice on same step without intermediate reward PUT
+        assert (
+            client.post(
+                _MATCH,
+                json={
+                    "run_id": "v5run",
+                    "round_num": 2,
+                    "node_kind": "battle_pvp",
+                    "pool_version": 2,
+                    "action": "start",
+                    "power_rating": 100,
+                    "board": [{"uid": "a", "unitId": "gongan_rookie", "star": 1, "col": 4, "row": 3}],
+                    "battle_save": v5save(2, "battle", r3, r4, battlesFought=2),
+                },
+            ).status_code
+            == 200
+        )
+        r4b = "4" * 31 + "b"
+        r4c = "4" * 31 + "c"
+        assert (
+            client.put(
+                state_url,
+                json=v5save(2, "map_choice", r4, r4b, battlesFought=2),
+            ).status_code
+            == 200
+        )
+        assert client.put(state_url, json=v5save(2, "reward", r4b, r4c, battlesFought=2)).status_code == 409
+        r3 = r4b
+
+        # Step 2 shop_node -> stays shop_node -> map_choice; reverting gets 409
+        assert client.put(state_url, json=v5save(3, "shop_node", r3, r4, battlesFought=2)).status_code == 200
+        assert client.put(state_url, json=v5save(3, "shop_node", r4, r5, battlesFought=2, gold=9)).status_code == 200
+        assert client.put(state_url, json=v5save(3, "map_choice", r5, r6, battlesFought=2, gold=9)).status_code == 200
+        assert client.put(state_url, json=v5save(3, "shop_node", r6, r7, battlesFought=2, gold=9)).status_code == 409
+
+        # Step 3 campfire -> explore -> map_choice
+        assert client.put(state_url, json=v5save(4, "campfire", r6, r7, battlesFought=2)).status_code == 200
+        assert client.put(state_url, json=v5save(4, "map_choice", r7, r8, battlesFought=2)).status_code == 200
+
+        # Step 8 Act 1 Boss retry protection (defeat retains same Boss seed, late prep gets 409)
+        boss_map = {
+            "act": 1,
+            "currentNodeId": "a1_boss",
+            "nodes": [{"id": "a1_boss", "act": 1, "depth": 8, "lane": 1, "kind": "boss", "nextIds": []}],
+        }
+        lock_boss = client.post(
+            _MATCH,
+            json={
+                "run_id": "v5run",
+                "round_num": 6,
+                "node_kind": "boss",
+                "pool_version": 2,
+                "action": "lock",
+                "power_rating": 400,
+            },
+        ).json()
+        boss_save1 = v5save(
+            8,
+            "battle",
+            r8,
+            r9,
+            act=1,
+            battlesFought=6,
+            currentMap=boss_map,
+            roundLock={"seed": lock_boss["seed"]},
+            totalLosses=0,
+        )
+        assert (
+            client.post(
+                _MATCH,
+                json={
+                    "run_id": "v5run",
+                    "round_num": 6,
+                    "node_kind": "boss",
+                    "pool_version": 2,
+                    "action": "start",
+                    "power_rating": 400,
+                    "board": [{"uid": "a", "unitId": "gongan_rookie", "star": 1, "col": 4, "row": 3}],
+                    "battle_save": boss_save1,
+                },
+            ).status_code
+            == 200
+        )
+        boss_prep_retry = v5save(
+            8,
+            "prep",
+            r9,
+            ra,
+            act=1,
+            battlesFought=6,
+            currentMap=boss_map,
+            roundLock={"seed": lock_boss["seed"]},
+            totalLosses=1,
+            lastBattle={"winner": "enemy", "seed": lock_boss["seed"]},
+        )
+        assert client.put(state_url, json=boss_prep_retry).status_code == 200
+        boss_battle_retry = v5save(
+            8,
+            "battle",
+            ra,
+            rb,
+            act=1,
+            battlesFought=6,
+            currentMap=boss_map,
+            roundLock={"seed": lock_boss["seed"]},
+            totalLosses=1,
+            lastBattle={"winner": "enemy", "seed": lock_boss["seed"]},
+        )
+        retry_res = client.post(
+            _MATCH,
+            json={
+                "run_id": "v5run",
+                "round_num": 6,
+                "node_kind": "boss",
+                "pool_version": 2,
+                "action": "start",
+                "power_rating": 400,
+                "board": [{"uid": "a", "unitId": "gongan_rookie", "star": 1, "col": 4, "row": 3}],
+                "battle_save": boss_battle_retry,
+            },
+        )
+        assert retry_res.status_code == 200 and retry_res.json()["seed"] == lock_boss["seed"]
+        assert (
+            client.put(state_url, json={**boss_prep_retry, "expected_revision": rb, "revision": rc}).status_code == 409
+        )
+
+        # Act 3 Boss shortcut clear (< 20 totalSteps, e.g. round_reached=18) grants +1000 cleared bonus
+        assert (
+            client.put(state_url, json=v5save(18, "endless_choice", rb, rc, act=3, cleared=True, hp=50)).status_code
+            == 200
+        )
+        fin = client.post(
+            "/api/autochess/runs/v5run/finish",
+            headers=client.headers,
+            json={
+                "expected_revision": rc,
+                "round_reached": 18,
+                "hp_remaining": 50,
+                "cleared": True,
+                "is_endless": False,
+                "act": 3,
+                "final_board": [{"uid": "a", "unitId": "gongan_rookie", "star": 2, "col": 4, "row": 3}],
+                "final_items": ["soul_gongan"],
+            },
+        )
+        assert fin.status_code == 200
+        assert fin.json()["cleared"] is True
+        assert fin.json()["score"] == 1000 + 18 * 100 + 50 * 5
+    finally:
+        engine.dispose()
+
+
+def test_autochess_short_window_rate_limits_and_retry_after(tmp_path: Path, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    clock = {"now": 10_000.0}
+    platform_limiter.reset()
+    invalidate_feature_cache()
+    monkeypatch.setattr("app.core.rate_limit._get_redis", lambda: None)
+    monkeypatch.setattr("app.core.rate_limit.rate_limit_enabled", lambda: True)
+    monkeypatch.setattr(
+        "app.core.rate_limit.time",
+        SimpleNamespace(monotonic=lambda: clock["now"], time=lambda: clock["now"]),
+    )
+
+    client, sessions, engine = _build_client(tmp_path)
+    try:
+        _, token = _create_user_token(sessions, "speedrun", "速通玩家")
+        client.headers["Authorization"] = f"Bearer {token}"
+        assert client.post("/api/autochess/runs", json={"run_id": "fast1"}).status_code == 200
+
+        # Rapid state updates: 180 hits within 60s are all accepted without blocking
+        prev_rev = None
+        for idx in range(1, 181):
+            next_rev = f"{idx:032x}"
+            resp = client.put(
+                "/api/autochess/runs/fast1/state",
+                json={
+                    "expected_revision": prev_rev,
+                    "revision": next_rev,
+                    "round_reached": idx,
+                    "hp_remaining": 100,
+                    "state": {"version": 5, "phase": "prep", "round": idx, "gold": idx},
+                },
+            )
+            assert resp.status_code == 200
+            prev_rev = next_rev
+
+        clock["now"] += 15
+        blocked_state = client.put(
+            "/api/autochess/runs/fast1/state",
+            json={
+                "expected_revision": prev_rev,
+                "revision": f"{181:032x}",
+                "round_reached": 181,
+                "hp_remaining": 100,
+                "state": {"version": 5, "phase": "prep", "round": 181, "gold": 181},
+            },
+        )
+        assert blocked_state.status_code == 429
+        assert blocked_state.headers["Retry-After"] == "45"
+
+        clock["now"] += 46
+        assert (
+            client.put(
+                "/api/autochess/runs/fast1/state",
+                json={
+                    "expected_revision": prev_rev,
+                    "revision": f"{181:032x}",
+                    "round_reached": 181,
+                    "hp_remaining": 100,
+                    "state": {"version": 5, "phase": "prep", "round": 181, "gold": 181},
+                },
+            ).status_code
+            == 200
+        )
+
+        # Rapid Endless battle matches: 120 hits (60 lock + 60 start) in 60s are allowed
+        assert client.post("/api/autochess/runs", json={"run_id": "fast_match"}).status_code == 200
+        for rnd in range(1, 61):
+            for act in ("lock", "start"):
+                m = client.post(
+                    _MATCH,
+                    json={
+                        "run_id": "fast_match",
+                        "round_num": rnd,
+                        "node_kind": "battle_pvp",
+                        "pool_version": 2,
+                        "action": act,
+                        "power_rating": 500,
+                        "board": [{"uid": "u1", "unitId": "gongan_rookie", "star": 2, "col": 4, "row": 3}],
+                    },
+                )
+                assert m.status_code == 200
+
+        clock["now"] += 10
+        blocked_match = client.post(
+            _MATCH,
+            json={
+                "run_id": "fast_match",
+                "round_num": 61,
+                "node_kind": "battle_pvp",
+                "pool_version": 2,
+                "action": "lock",
+                "power_rating": 500,
+                "board": [],
+            },
+        )
+        assert blocked_match.status_code == 429
+        assert blocked_match.headers["Retry-After"] == "50"
+    finally:
+        platform_limiter.reset()
         engine.dispose()

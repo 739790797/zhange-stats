@@ -231,4 +231,25 @@ describe("autochess combat power evaluation system", () => {
     expect(describePowerMatchup(600, 1000).label).toBe("高压强敌");
     expect(describePowerMatchup(500, 0).label).toBe("未知");
   });
+
+  it("accounts for lifesteal and omnivamp modifiers in team ehp and total power", () => {
+    const board: BoardUnitInstance[] = [
+      { uid: "u1", unitId: "dandan", star: 2, col: 5, row: 3, equipmentIds: [] },
+      { uid: "u2", unitId: "rhodes_caster", star: 2, col: 1, row: 3, equipmentIds: [] },
+    ];
+    const baseline = evaluateTeamCombatPower({ board });
+    const withLifesteal = evaluateTeamCombatPower({
+      board,
+      context: { extraBuffs: [{ lifesteal: 0.25 }] },
+    });
+    const withOmnivamp = evaluateTeamCombatPower({
+      board,
+      context: { extraBuffs: [{ omnivamp: 0.25 }] },
+    });
+
+    expect(withLifesteal.totalEhp).toBeGreaterThan(baseline.totalEhp);
+    expect(withLifesteal.total).toBeGreaterThan(baseline.total);
+    expect(withOmnivamp.totalEhp).toBeGreaterThan(baseline.totalEhp);
+    expect(withOmnivamp.total).toBeGreaterThan(baseline.total);
+  });
 });

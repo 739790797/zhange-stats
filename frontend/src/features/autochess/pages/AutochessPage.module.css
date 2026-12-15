@@ -51,6 +51,7 @@
   opacity: 0.65;
 }
 .zoneLabelEnemy:before {
+  min-width: 12px;
   transform: rotate(180deg);
 }
 .zoneLabelBuffer {
@@ -102,6 +103,32 @@
   display: grid;
   grid-template-columns: 5fr 2fr 5fr;
   gap: 0;
+}
+
+.arenaSystemsDock {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(2px, 1.3%, 7px);
+  transform: translateX(-50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(8, 17, 32, 0.86);
+  border: 1px solid rgba(114, 165, 214, 0.42);
+  box-shadow:
+    0 4px 14px rgba(2, 6, 23, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  white-space: nowrap;
+}
+
+.arenaSystemsDock :global(.ant-btn) {
+  height: clamp(24px, 3.2vh, 34px);
+  padding: 0 clamp(10px, 1vw, 16px);
+  font-size: clamp(12px, 0.82vw, 14px);
+  font-weight: 700;
 }
 
 .allyBoardWrap,
@@ -212,6 +239,13 @@
   box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.45);
 }
 
+.boardCellTraitAlly {
+  border-color: rgba(255, 214, 102, 0.9);
+  box-shadow:
+    inset 0 0 14px rgba(255, 198, 92, 0.34),
+    0 0 0 1px rgba(255, 214, 102, 0.58);
+}
+
 .cellCoord {
   position: absolute;
   top: 2px;
@@ -222,21 +256,48 @@
   z-index: 1;
 }
 
-.invalidTarget {
-  filter: brightness(0.48);
-  cursor: not-allowed;
-}
 .boardCell:not(
   .boardCellSelected,
   .boardCellTarget,
   .boardCellMergeable,
+  .boardCellTraitAlly,
+  .rangeHighlightCell,
+  .enemyRangeHighlightCell,
   :hover,
   .boardCellDragOver
 ),
-.enemyScoutCell,
-.enemyUnderlayTile,
-.bufferCell {
+.enemyScoutCell:not(.rangeHighlightCell, .enemyRangeHighlightCell),
+.enemyUnderlayTile:not(.rangeHighlightCell, .enemyRangeHighlightCell),
+.bufferCell:not(.rangeHighlightCell, .enemyRangeHighlightCell) {
   filter: brightness(0.78) saturate(0.8);
+}
+.rangeHighlightCell,
+.enemyRangeHighlightCell {
+  filter: brightness(1.1) saturate(1.12);
+}
+.rangeHighlightCell::after,
+.enemyRangeHighlightCell::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  pointer-events: none;
+  z-index: 0;
+}
+.rangeHighlightCell::after {
+  background: rgba(56, 189, 248, 0.22);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(103, 232, 249, 0.78),
+    inset 0 0 12px rgba(56, 189, 248, 0.3);
+}
+.enemyRangeHighlightCell::after {
+  background: rgba(251, 113, 133, 0.22);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(253, 164, 175, 0.8),
+    inset 0 0 12px rgba(244, 63, 94, 0.3);
+}
+.invalidTarget {
+  filter: brightness(0.48);
+  cursor: not-allowed;
 }
 .boardCellTarget {
   box-shadow: inset 0 0 14px #56d9f44a;
@@ -304,6 +365,13 @@
     0 0 14px rgba(244, 114, 182, 0.75);
 }
 
+.prepPedestalTraitAlly {
+  border-color: #ffd666 !important;
+  box-shadow:
+    0 0 0 2px rgba(255, 214, 102, 0.92),
+    0 0 14px rgba(255, 198, 92, 0.7);
+}
+
 .prepStandingSpriteBox {
   position: absolute;
   left: 50%;
@@ -321,6 +389,10 @@
 
 .prepSpriteHovered {
   filter: drop-shadow(0 0 6px rgba(253, 224, 71, 0.52)) brightness(1.07);
+}
+
+.prepSpriteTraitAlly {
+  filter: drop-shadow(0 0 7px rgba(255, 214, 102, 0.68)) brightness(1.09);
 }
 
 .prepUnitPixelIcon {
@@ -361,6 +433,11 @@
 .unitHeadPillAnswer {
   border-color: rgba(244, 114, 182, 0.92);
   background: linear-gradient(180deg, rgba(131, 24, 67, 0.86) 0%, rgba(9, 14, 26, 0.92) 100%);
+}
+
+.unitHeadPillTraitAlly {
+  border-color: rgba(255, 214, 102, 0.92);
+  box-shadow: 0 0 10px rgba(255, 198, 92, 0.5);
 }
 
 .unitHeadTopLine {
@@ -577,6 +654,23 @@
   background: rgba(15, 23, 42, 0.72);
 }
 
+.unitTooltipRangeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.72);
+  font-size: 12px;
+  color: #7dd3fc;
+}
+
+.unitTooltipRangeRow small {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
 .unitTooltipSkill {
   font-size: 12px;
   color: #bae6fd;
@@ -614,6 +708,7 @@
 }
 
 .bufferCell {
+  position: relative;
   border-radius: 0;
   background-color: rgba(250, 204, 21, 0.05);
   background-size: 100% 100%;
@@ -651,6 +746,7 @@
 }
 
 .enemyUnderlayTile {
+  position: relative;
   background-size: 100% 100%;
   background-repeat: no-repeat;
   image-rendering: pixelated;
@@ -746,19 +842,20 @@
   top: 10px;
   z-index: 25;
   pointer-events: none;
-  width: 248px;
-  max-width: calc(50% - 16px);
-  padding: 8px 10px;
+  width: clamp(356px, 35vw, 438px);
+  max-width: calc(56% - 16px);
+  height: auto;
+  padding: 10px 12px;
   border-radius: 6px;
-  background: rgba(9, 14, 26, 0.92);
-  border: 1px solid rgba(56, 189, 248, 0.48);
-  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.72);
+  background: rgba(9, 14, 26, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.52);
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.74);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   color: #e2e8f0;
   font-size: 12px;
-  line-height: 1.35;
+  line-height: 1.38;
 }
 
 .battleHoverCardLeft {
@@ -818,17 +915,47 @@
 }
 
 .battleHoverStats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px 8px;
-  padding: 4px 6px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 10px;
+  padding: 5px 8px;
   border-radius: 4px;
-  background: rgba(30, 41, 59, 0.72);
+  background: rgba(30, 41, 59, 0.76);
   color: #cbd5e1;
 }
-
+.battleHoverStats > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.battleHoverStats > span > b {
+  margin-left: auto;
+  color: #f8fafc;
+}
+.battleHoverSkillRow {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+.battleHoverSkillIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 5px;
+  background: linear-gradient(150deg, #16304c, #0a182b);
+  border: 1px solid rgba(114, 225, 255, 0.42);
+  display: grid;
+  place-items: center;
+}
 .battleHoverSkill {
-  color: #bae6fd;
+  color: #d7e6f6;
+  min-width: 0;
+}
+.battleHoverSkill strong {
+  color: #72e1ff;
 }
 
 .battleHoverEquipList {
@@ -1420,4 +1547,628 @@
 .dragTip,
 .dragTip * {
   pointer-events: none !important;
+}
+
+/* ================= V5 Shop Node (Left 2x5 Shelf + Right 3x3 Merchant) ================= */
+.shopNodeStage,
+.campfireStage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.shopNodeGrid {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+}
+
+.shopNodeOfferTile {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border: 1.5px solid #64748b;
+  border-radius: 4px;
+  background: linear-gradient(155deg, rgba(22, 41, 66, 0.92), rgba(11, 22, 38, 0.95));
+  color: #f8fafc;
+  cursor: pointer;
+  padding: 2px 3px clamp(12px, 0.9vw, 14px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.shopNodeOfferIcon {
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
+}
+
+.shopNodeOfferTile:not(:disabled):hover,
+.shopNodeOfferTile:not(:disabled):focus-visible {
+  transform: translateY(-1px);
+  box-shadow: 0 0 10px rgba(255, 198, 92, 0.45);
+  z-index: 4;
+}
+
+.shopNodeOfferExpensive:not(:disabled) {
+  opacity: 0.72;
+}
+
+.shopNodeOfferExpensive .shopNodePriceBadge {
+  color: #ff8a96;
+}
+
+.shopNodeOfferSold {
+  cursor: default;
+  border-color: #334155 !important;
+  background: rgba(15, 23, 42, 0.76);
+  filter: grayscale(0.75);
+}
+
+.shopNodePriceBadge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(6, 12, 24, 0.9);
+  color: #ffc65c;
+  font-size: clamp(10px, 0.72vw, 12px);
+  font-weight: 700;
+  line-height: clamp(12px, 0.9vw, 14px);
+  text-align: center;
+}
+
+.shopNodeSoldOverlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 15, 28, 0.78);
+  color: #e2e8f0;
+  font-size: clamp(11px, 0.8vw, 13px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.merchantHeaderCell {
+  grid-column: 3 / 6;
+  grid-row: 1 / 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 4px;
+  min-width: 0;
+}
+
+.merchantBubble {
+  background: rgba(12, 25, 44, 0.9);
+  border: 1px solid rgba(251, 191, 36, 0.52);
+  border-radius: 6px;
+  padding: 3px 8px;
+  text-align: center;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.merchantBubble strong {
+  font-size: clamp(11px, 0.78vw, 13px);
+  color: #fde68a;
+  line-height: 1.15;
+}
+
+.merchantBubble span {
+  font-size: clamp(9px, 0.64vw, 11px);
+  color: #cbd5e1;
+  line-height: 1.2;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.merchantSpot {
+  grid-column: 3 / 6;
+  grid-row: 2 / 5;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.merchantAura {
+  position: absolute;
+  width: 72%;
+  height: 72%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(251, 191, 36, 0.28) 0%,
+    rgba(16, 185, 129, 0.14) 45%,
+    transparent 72%
+  );
+  filter: blur(2px);
+}
+
+.merchantSpriteImg {
+  position: relative;
+  z-index: 1;
+  max-width: 92%;
+  max-height: 92%;
+  width: auto;
+  height: 90%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 6px 10px rgba(2, 6, 23, 0.78));
+}
+
+.merchantFooterCell {
+  grid-column: 3 / 6;
+  grid-row: 5 / 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 4px;
+  text-align: center;
+}
+
+.merchantFooterCell span {
+  background: rgba(8, 16, 30, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-size: clamp(9px, 0.62vw, 11px);
+  line-height: 1.2;
+  color: #bae6fd;
+  white-space: normal;
+  word-break: keep-all;
+  max-width: 100%;
+}
+
+/* ================= V5 Campfire Node (Inside Right 5x5) ================= */
+.campfirePanel {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  padding: 6px 8px;
+  background: radial-gradient(
+    circle at 50% 25%,
+    rgba(234, 88, 12, 0.22),
+    rgba(9, 17, 30, 0.78) 72%
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.campfireBanner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(251, 146, 60, 0.45);
+  font-size: clamp(11px, 0.78vw, 13px);
+  color: #fed7aa;
+}
+
+.campfireBanner strong {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.campfireBanner span {
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.campfireCardsList {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.campfireCard {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-left: 3px solid #fb923c;
+  background: linear-gradient(125deg, rgba(30, 41, 59, 0.92), rgba(15, 23, 42, 0.95));
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.campfireCard:not(:disabled):hover,
+.campfireCard:not(:disabled):focus-visible {
+  background: rgba(51, 65, 85, 0.92);
+  border-color: #fb923c;
+}
+
+.campfireCard:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.campfireCardIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  background: rgba(9, 14, 26, 0.72);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.campfireCardBody {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.campfireCardBody strong {
+  font-size: clamp(11px, 0.8vw, 13px);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.campfireCardBody small {
+  font-size: clamp(9.5px, 0.66vw, 11.5px);
+  color: #94a3b8;
+  line-height: 1.18;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.campfireSkipBtn {
+  flex: none;
+  align-self: center;
+}
+
+/* ================= V5 Post-Battle StS2 Reward Hub Modal ================= */
+.rewardHubHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-right: 22px;
+}
+
+.rewardHubShell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 6px 4px 2px;
+}
+
+.rewardHubStack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 150px;
+}
+
+.rewardHubEntryBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: 10px;
+  border: 1px solid #486b8d;
+  background: linear-gradient(125deg, #213d5e, #12233b 72%);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.rewardHubEntryBtn:not(:disabled):hover,
+.rewardHubEntryBtn:not(:disabled):focus-visible {
+  transform: translateY(-1px);
+  border-color: #ffc65c;
+  box-shadow: 0 0 16px rgba(255, 198, 92, 0.28);
+}
+
+.rewardHubEntryBtn[data-claimed="true"] {
+  opacity: 0.58;
+  cursor: default;
+  border-color: #2c4158;
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.rewardHubEntryIcon {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: rgba(8, 15, 28, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.rewardHubEntryBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rewardHubEntryBody strong {
+  font-size: 15px;
+  color: #f8fafc;
+}
+
+.rewardHubEntryBody small {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.rewardHubEntryStatus {
+  flex-shrink: 0;
+}
+
+.rewardHubFooter {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.rewardSkipBtn {
+  min-width: 148px;
+  border-radius: 8px;
+  border-color: #64748b;
+}
+
+.rewardHubPickerShell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rewardHubPickerMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rewardStatsWrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* ================= V5 Branching Act Map Route Overlay ================= */
+.mapModalShell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mapLegendBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 12px;
+  border-radius: 6px;
+  background: rgba(10, 20, 36, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.mapLegendBar > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mapLegendShortcut {
+  color: #fde68a;
+  font-weight: 600;
+}
+
+.mapLegendPursuer {
+  color: #fda4af;
+  font-weight: 600;
+}
+
+.mapViewport {
+  position: relative;
+  height: 310px;
+  border-radius: 8px;
+  border: 1px solid #35526f;
+  background:
+    radial-gradient(circle at 92% 50%, rgba(244, 63, 94, 0.14), transparent 36%),
+    linear-gradient(125deg, #0b182c, #07111f 68%);
+  overflow: hidden;
+}
+
+.mapEngulfedZone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(244, 63, 94, 0.18),
+    rgba(244, 63, 94, 0.18) 8px,
+    rgba(15, 23, 42, 0.35) 8px,
+    rgba(15, 23, 42, 0.35) 16px
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+
+.mapPursuerLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 2px dashed #ff687d;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.mapPursuerLine span {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fecdd3;
+  background: rgba(136, 19, 55, 0.85);
+  border: 1px solid rgba(251, 113, 133, 0.65);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.mapDepthTrack {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  text-align: center;
+  font-size: 11px;
+  color: #94a3b8;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.mapEdgeSvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.mapNodeBtn {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  width: 56px;
+  height: 46px;
+  border-radius: 8px;
+  border: 1.5px solid #475569;
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: default;
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.mapBossNodeBtn {
+  width: 68px;
+  height: 58px;
+  border-radius: 12px;
+  border-width: 2px;
+  font-size: 12px;
+}
+
+.mapNodeCurrent {
+  box-shadow:
+    0 0 0 2px #ffc65c,
+    0 0 16px rgba(255, 198, 92, 0.65);
+}
+
+.mapNodeSelectable {
+  cursor: pointer;
+  box-shadow:
+    0 0 0 2px rgba(86, 217, 244, 0.85),
+    0 0 18px rgba(56, 189, 248, 0.55);
+}
+
+.mapNodeSelectable:hover,
+.mapNodeSelectable:focus-visible {
+  transform: translate(-50%, -54%) scale(1.08);
+  box-shadow:
+    0 0 0 2px #ffc65c,
+    0 0 20px rgba(255, 198, 92, 0.72);
+}
+
+.mapNodeVisited {
+  opacity: 0.76;
+  border-style: solid;
+}
+
+.mapNodeEngulfed {
+  opacity: 0.42;
+  filter: grayscale(0.75);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shopNodeOfferTile,
+  .campfireCard,
+  .rewardHubEntryBtn,
+  .mapNodeBtn {
+    transition: none;
+  }
 }

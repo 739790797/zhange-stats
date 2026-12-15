@@ -4,8 +4,12 @@ import { Button, Popconfirm, Popover, Segmented, Tooltip } from "antd";
 import { MenuOutlined } from "@ant-design/icons";
 import { Link } from "react-router-dom";
 import { BrandLogo } from "@/shared/ui/BrandLogo";
-import { getRoundLabel, getRoundNodeKind } from "../data/economy";
-import { describePowerMatchup, getEffectiveMaxPopulation } from "../engine/runManager";
+import { getCurrentMapNode, getMapNodeLabel } from "../engine/mapGenerator";
+import {
+  describePowerMatchup,
+  getEffectiveMaxPopulation,
+  isPrepManagementPhase,
+} from "../engine/runManager";
 import type { evaluateTeamCombatPower } from "../engine/runManager";
 import type { FriendDisplayStrategy, RunState } from "../engine/types";
 import type { AutochessWorkspaceTab } from "../model/codexModel";
@@ -20,33 +24,56 @@ interface HeaderProps {
   finishing: boolean;
   onTab: (tab: AutochessWorkspaceTab) => void;
   onStrategy: (v: FriendDisplayStrategy) => void;
+  onOpenMap?: () => void;
   onRules: () => void;
   onRanking: () => void;
   onReset: () => void;
   onFinish: () => void;
 }
-function FlightStatus({ run, power }: { run: RunState; power: HeaderProps["power"] }) {
+function FlightStatus({
+  run,
+  power,
+  onOpenMap,
+}: {
+  run: RunState;
+  power: HeaderProps["power"];
+  onOpenMap?: () => void;
+}) {
   const opponent = run.roundLock?.opponent.powerRating ?? 0;
   const match = power && opponent > 0 ? describePowerMatchup(power.total, opponent) : null;
   const interest = Math.min(
     run.rules.interestCap,
     Math.floor(run.gold / Math.max(1, run.rules.interestStep)),
   );
-  const kind = getRoundNodeKind(run.round);
+  const currentNode = getCurrentMapNode(run.currentMap);
+  const nodeKind = currentNode?.kind ?? "battle_pvp";
+  const nodeLabel = getMapNodeLabel(nodeKind, run.act);
+  const actMax = run.currentMap?.maxDepth ?? 10;
   return (
     <div className={s.metrics}>
-      <div className={s.round} data-boss={kind.includes("boss")}>
-        <Glyph id={kind} size={21} />
+      <div className={s.round} data-boss={nodeKind === "boss"}>
+        <Glyph id={nodeKind} size={21} />
         <div>
           <b>
-            {run.isEndless ? "无尽" : `阶段 ${run.stage}`}　R{run.round}
-            {!run.isEndless && <small> / 20</small>}
+            {run.isEndless ? `无尽 Act ${run.act}` : `Act ${run.act}`}　步 {run.stepInMap}
+            <small> / {actMax}</small>
           </b>
           <small>
-            {getRoundLabel(run.round)}
-            {!run.runId && " · 离线试玩"}
+            {nodeLabel} · 战 {run.battlesFought}
+            {!run.runId && " · 离线"}
           </small>
         </div>
+        {onOpenMap && (
+          <Tooltip title="查看当前章节路线图">
+            <Button
+              size="small"
+              type="text"
+              aria-label="查看路线图"
+              icon={<Glyph id="map" size={16} color="#56d9f4" />}
+              onClick={onOpenMap}
+            />
+          </Tooltip>
+        )}
       </div>
       {(run.winStreak >= 2 || run.lossStreak >= 2) && (
         <div className={s.streak}>
@@ -96,7 +123,7 @@ function FlightStatus({ run, power }: { run: RunState; power: HeaderProps["power
             <div>
               阵容战力 {power.total} · 入场估战 {run.entryPower}
               <br />
-              有效生命 {power.totalEhp} · 有效输出 {power.totalEdps}
+              有效生命值 {power.totalEhp} · 有效造成伤害 {power.totalEdps}
               <br />
               棋子 {power.breakdown.units} · 装备 {power.breakdown.equipment} · 羁绊{" "}
               {power.breakdown.traits} · 场外 {power.breakdown.itemsAndContext}
@@ -135,6 +162,7 @@ export function BridgeHeader({
   tab,
   strategy,
   onTab,
+  onOpenMap,
   onRules,
   onRanking,
   onStrategy,
@@ -171,18 +199,18 @@ export function BridgeHeader({
         ))}
       </nav>
       {run && tab === "play" ? (
-        <FlightStatus run={run} power={power} />
+        <FlightStatus run={run} power={power} onOpenMap={onOpenMap} />
       ) : (
         <div className={s.spacer}>
           {run && (
             <Button type="text" onClick={() => onTab("play")}>
-              返回对局　R{run.round}
+              返回对局　Act {run.act}·步 {run.stepInMap}
             </Button>
           )}
         </div>
       )}
       <div className={s.tools}>
-        {run?.isEndless && tab === "play" && run.phase === "prep" && (
+        {run?.isEndless && tab === "play" && isPrepManagementPhase(run.phase) && (
           <Popconfirm title="撤离并结算本局？" onConfirm={onFinish}>
             <Button danger loading={finishing}>
               撤离结算
@@ -253,11 +281,46 @@ export function BridgeHeader({
 interface LaunchProps {
   run: RunState;
   matching: boolean;
+  matchWaitSec?: number | null;
   lockError?: string | null;
   onRetry: () => void;
   onStart: () => void;
+  onLeaveShopNode?: () => void;
 }
-export function LaunchControl({ run, matching, lockError, onRetry, onStart }: LaunchProps) {
+export function LaunchControl({
+  run,
+  matching,
+  matchWaitSec,
+  lockError,
+  onRetry,
+  onStart,
+  onLeaveShopNode,
+}: LaunchProps) {
+  if (run.phase === "shop_node") {
+    return (
+      <div className={s.launch}>
+        <small>可购买左两排道具或调整阵容，离店结算 +2 XP</small>
+        <Button
+          type="primary"
+          disabled={Boolean(run.pendingRecruit)}
+          onClick={onLeaveShopNode}
+          icon={<Glyph id="map" size={20} />}
+        >
+          离开商店 · 选择下一房间
+        </Button>
+      </div>
+    );
+  }
+  if (run.phase === "campfire") {
+    return (
+      <div className={s.launch}>
+        <small>请在右侧营火选择休息、探索或招募</small>
+        <Button type="primary" disabled icon={<Glyph id="campfire" size={20} />}>
+          营火休整中
+        </Button>
+      </div>
+    );
+  }
   const waiting = !run.roundLock;
   const retry = waiting && lockError;
   return (
@@ -274,9 +337,13 @@ export function LaunchControl({ run, matching, lockError, onRetry, onStart }: La
       ) : (
         <small>
           {matching
-            ? "正在确认出战阵容"
+            ? matchWaitSec
+              ? `请求排队中，约 ${matchWaitSec} 秒后自动确认开战…`
+              : "正在确认出战阵容"
             : waiting
-              ? "正在获取对手…"
+              ? matchWaitSec
+                ? `请求排队中，约 ${matchWaitSec} 秒后自动获取对手…`
+                : "正在获取对手…"
               : run.board.length === 0
                 ? "请先将棋子部署到我方阵地"
                 : run.board.length < getEffectiveMaxPopulation(run)
@@ -291,7 +358,7 @@ export function LaunchControl({ run, matching, lockError, onRetry, onStart }: La
         onClick={onStart}
         icon={<Glyph id="play" size={22} />}
       >
-        开始 R{run.round} 战斗
+        开始第 {run.battlesFought} 场战斗
       </Button>
     </div>
   );

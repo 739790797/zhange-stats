@@ -1,18 +1,76 @@
-import { getUnitDef } from "../data/units";
+import { getEquipmentDef } from "../data/equipment";
+import { getRogueItemDef } from "../data/items";
+import { formatUnitDisplayName, getUnitDef, unitSellPrice } from "../data/units";
 import { getActiveTraitTier, TRAIT_MAP } from "../data/traits";
+import {
+  BOARD_HEIGHT,
+  BOARD_WIDTH,
+  computeBoardTraitCounts,
+  getSniperTraitRangeBonus,
+} from "../engine/combat";
 import {
   applyMihoyoShard,
   buyShopUnit,
   combineBagComponents,
   equipItemToUnit,
+  isPrepManagementPhase,
+  sellUnit,
 } from "../engine/runManager";
-import type { RunState, ShopUnitOffer, TraitId } from "../engine/types";
+import type {
+  BenchUnitInstance,
+  BoardUnitInstance,
+  RunState,
+  ShopUnitOffer,
+  StatModifier,
+  TeamSide,
+  TraitId,
+  UnitCost,
+  UnitStar,
+} from "../engine/types";
+
+const DEFAULT_FALLBACK_RANGE = 1.35;
+const RANGE_EPSILON = 1e-6;
+
+function roundRange(value: number): number {
+  return Math.max(0.5, Math.round(value * 100) / 100);
+}
+
+/**
+ * Resolves all active trait IDs belonging to an owned unit, combining intrinsic traits
+ * with any equipped emblem (`grantsFaction`).
+ */
+export function getEffectiveUnitTraitIds(
+  unit: Pick<BoardUnitInstance | BenchUnitInstance, "unitId" | "equipmentIds"> & {
+    customFaction?: TraitId;
+    customFactions?: readonly TraitId[];
+  },
+): TraitId[] {
+  const def = getUnitDef(unit.unitId);
+  const resolved = new Set<TraitId>(
+    unit.customFactions && unit.customFactions.length > 0
+      ? unit.customFactions
+      : unit.customFaction
+        ? [unit.customFaction]
+        : (def?.factions ?? (def?.faction ? [def.faction] : [])),
+  );
+  for (const token of unit.equipmentIds) {
+    const eq = getEquipmentDef(token);
+    if (eq?.grantsFaction) {
+      resolved.add(eq.grantsFaction);
+    }
+  }
+  return [...resolved];
+}
+
+function roundTwoDecimals(value: number): number {
+  return Math.round(value * 100) / 100;
+}
 
 // All previews use the same immutable transitions as a real action, never a second set of slot rules.
 export function previewGoods(run: RunState, bag: number | null, shard: number | null) {
   const targets = new Map<string, { error?: string; combinedName?: string }>();
   const recipes = new Map<number, string>();
-  if (run.phase !== "prep") return { targets, recipes };
+  if (!isPrepManagementPhase(run.phase)) return { targets, recipes };
   if (bag !== null || shard !== null) {
     for (const unit of [...run.bench, ...run.board]) {
       if (bag !== null) {
@@ -50,4 +108,140 @@ export function previewRecruit(
       });
   const { error } = buyShopUnit(run, offer.slot);
   return { owned: owned.length, promoted, gain, error };
+}
+
+export interface UnitSellPreview {
+  uid: string;
+  unitId: string;
+  displayName: string;
+  star: UnitStar;
+  cost: UnitCost;
+  sellGold: number;
+  equipmentIds: readonly string[];
+  error?: string;
+}
+
+export function previewUnitSell(run: RunState, uid: string): UnitSellPreview | null {
+  const unit = run.board.find((u) => u.uid === uid) ?? run.bench.find((u) => u.uid === uid);
+  if (!unit) return null;
+  const def = getUnitDef(unit.unitId);
+  const cost = def?.cost ?? 1;
+  const { error } = sellUnit(run, uid);
+  return {
+    uid: unit.uid,
+    unitId: unit.unitId,
+    displayName: formatUnitDisplayName(def?.name ?? unit.unitId, unit.constellation),
+    star: unit.star,
+    cost,
+    sellGold: unitSellPrice(cost, unit.star),
+    equipmentIds: unit.equipmentIds,
+    error,
+  };
+}
+
+export interface EffectiveBoardUnitRange {
+  baseRange: number;
+  equipRangeBonus: number;
+  sniperRangeBonus: number;
+  teamRangeBonus: number;
+  effectiveRange: number;
+}
+
+export function computeEffectiveBoardUnitRange(params: {
+  unit: BoardUnitInstance;
+  board: readonly BoardUnitInstance[];
+  activeItemIds?: readonly string[];
+  extraBuffs?: readonly StatModifier[];
+}): EffectiveBoardUnitRange {
+  const { unit, board, activeItemIds = [], extraBuffs = [] } = params;
+  const def = getUnitDef(unit.unitId);
+  const baseRange = unit.customStats?.range ?? def?.stats.range ?? DEFAULT_FALLBACK_RANGE;
+
+  const factions = new Set<TraitId>();
+  const baseFactions: readonly TraitId[] =
+    unit.customFactions && unit.customFactions.length > 0
+      ? unit.customFactions
+      : unit.customFaction
+        ? [unit.customFaction]
+        : (def?.factions ?? (def?.faction ? [def.faction] : []));
+  for (const faction of baseFactions) {
+    factions.add(faction);
+  }
+
+  let equipRangeBonus = 0;
+  for (const eqToken of unit.equipmentIds) {
+    const eq = getEquipmentDef(eqToken);
+    if (!eq) continue;
+    if (eq.grantsFaction) factions.add(eq.grantsFaction);
+    if (eq.stats.range) equipRangeBonus += eq.stats.range;
+  }
+
+  const traitCounts = computeBoardTraitCounts(board, activeItemIds);
+  const sniperTier = getActiveTraitTier("sniper", traitCounts.sniper);
+  const sniperRangeBonus = factions.has("sniper") ? getSniperTraitRangeBonus(sniperTier) : 0;
+
+  let teamRangeBonus = 0;
+  for (const itemId of activeItemIds) {
+    const itemDef = getRogueItemDef(itemId);
+    if (itemDef?.trigger === "passive" && itemDef.teamStats?.range) {
+      teamRangeBonus += itemDef.teamStats.range;
+    }
+  }
+  for (const mod of extraBuffs) {
+    if (mod.range) teamRangeBonus += mod.range;
+  }
+
+  return {
+    baseRange: roundRange(baseRange),
+    equipRangeBonus: roundTwoDecimals(equipRangeBonus),
+    sniperRangeBonus: roundTwoDecimals(sniperRangeBonus),
+    teamRangeBonus: roundTwoDecimals(teamRangeBonus),
+    effectiveRange: roundRange(baseRange + equipRangeBonus + sniperRangeBonus + teamRangeBonus),
+  };
+}
+
+export interface AttackRangeTilesResult {
+  allyCells: Set<string>;
+  bufferCells: Set<string>;
+  enemyCells: Set<string>;
+}
+
+/**
+ * Computes all 12x5 arena tiles whose center falls within Euclidean attack range
+ * of a unit at the given local `(col, row)` position before battle movement starts.
+ */
+export function computeAttackRangeTiles(params: {
+  side: TeamSide;
+  col: number;
+  row: number;
+  range: number;
+}): AttackRangeTilesResult {
+  const originCol = Math.max(1, Math.min(5, Math.round(params.col)));
+  const originRow = Math.max(1, Math.min(5, Math.round(params.row)));
+  const ux = params.side === "ally" ? originCol - 0.5 : BOARD_WIDTH + 0.5 - originCol;
+  const uy = originRow - 0.5;
+  const limit = params.range + RANGE_EPSILON;
+
+  const allyCells = new Set<string>();
+  const bufferCells = new Set<string>();
+  const enemyCells = new Set<string>();
+
+  for (let r = 1; r <= BOARD_HEIGHT; r += 1) {
+    const ty = r - 0.5;
+    for (let c = 1; c <= 5; c += 1) {
+      if (Math.hypot(c - 0.5 - ux, ty - uy) <= limit) {
+        allyCells.add(`ally:${c}-${r}`);
+      }
+      if (Math.hypot(BOARD_WIDTH + 0.5 - c - ux, ty - uy) <= limit) {
+        enemyCells.add(`enemy:${c}-${r}`);
+      }
+    }
+    for (let b = 1; b <= 2; b += 1) {
+      if (Math.hypot(4.5 + b - ux, ty - uy) <= limit) {
+        bufferCells.add(`buf:${b}-${r}`);
+      }
+    }
+  }
+
+  return { allyCells, bufferCells, enemyCells };
 }

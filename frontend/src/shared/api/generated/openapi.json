@@ -3050,6 +3050,19 @@
       },
       "AutochessFinishRunIn": {
         "properties": {
+          "act": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Act"
+          },
           "cleared": {
             "default": false,
             "title": "Cleared",
@@ -3318,6 +3331,33 @@
               }
             ],
             "title": "Last Snapshot Id"
+          },
+          "node_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "battle_warmup",
+                  "battle_pvp",
+                  "battle_elite",
+                  "boss",
+                  "shop",
+                  "campfire",
+                  "endless_pvp"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Kind"
+          },
+          "pool_version": {
+            "default": 1,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Pool Version",
+            "type": "integer"
           },
           "power_rating": {
             "maximum": 2147483647.0,
@@ -3741,6 +3781,19 @@
       },
       "AutochessSaveStateIn": {
         "properties": {
+          "act": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Act"
+          },
           "cleared": {
             "default": false,
             "title": "Cleared",

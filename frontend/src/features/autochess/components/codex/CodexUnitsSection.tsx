@@ -1,9 +1,12 @@
 import { Glyph, Stat, Modifiers, TraitMark } from "../BridgeIcons";
+import { RichStatText } from "../RichStatText";
 import { statInfo, type StatId } from "../../model/statInfo";
 import { useEffect, useMemo, useState } from "react";
 import { Input, Segmented, Select, Tag, Tooltip } from "antd";
 import { ArrowRightOutlined, SearchOutlined } from "@ant-design/icons";
 import { PixelAssetIcon } from "@/features/autochess/components/PixelAssetIcon";
+import { SkillDescription } from "@/features/autochess/components/SkillDescription";
+import { UnitAnimPreview } from "@/features/autochess/components/codex/UnitAnimPreview";
 import { POOL_COPIES_BY_COST } from "@/features/autochess/data/economy";
 import {
   CONSTELLATION_TIER_LABELS,
@@ -21,8 +24,10 @@ import {
   resolveEquipmentIconAsset,
   resolveRoleIconAsset,
   resolveTraitIconAsset,
+  resolveUnitAnimAsset,
   resolveUnitSpriteAsset,
 } from "@/features/autochess/engine/assetLoader";
+import { resolveSkillSpecForStar } from "@/features/autochess/engine/skillScaling";
 import type {
   FriendDisplayStrategy,
   RoleId,
@@ -242,6 +247,16 @@ export function CodexUnitsSection({
                 avatarUrl: unit.avatarUrl,
                 strategy: friendDisplayStrategy,
               });
+              const hasAnim = Boolean(
+                resolveUnitAnimAsset({
+                  unitId: unit.id,
+                  role: unit.role,
+                  isFriendUnit: unit.isFriendUnit,
+                  spriteKey: unit.spriteKey,
+                  avatarUrl: unit.avatarUrl,
+                  strategy: friendDisplayStrategy,
+                }),
+              );
               const roleMeta = ROLE_META[unit.role];
               const roleIcon = resolveRoleIconAsset(unit.role);
               return (
@@ -301,6 +316,14 @@ export function CodexUnitsSection({
                             隐藏
                           </Tag>
                         )}
+                        {hasAnim && (
+                          <Tag
+                            color="geekblue"
+                            style={{ margin: 0, fontSize: 12, lineHeight: "16px" }}
+                          >
+                            实装动作
+                          </Tag>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -330,6 +353,14 @@ export function CodexUnitsSection({
           <aside className={styles.unitInspector} aria-label="棋子详情档案">
             {(() => {
               const sprite = resolveUnitSpriteAsset({
+                unitId: activeUnit.id,
+                role: activeUnit.role,
+                isFriendUnit: activeUnit.isFriendUnit,
+                spriteKey: activeUnit.spriteKey,
+                avatarUrl: activeUnit.avatarUrl,
+                strategy: friendDisplayStrategy,
+              });
+              const unitAnim = resolveUnitAnimAsset({
                 unitId: activeUnit.id,
                 role: activeUnit.role,
                 isFriendUnit: activeUnit.isFriendUnit,
@@ -382,10 +413,20 @@ export function CodexUnitsSection({
                       <span className={styles.statName}>
                         <Glyph id="pool" /> 个人牌库：{POOL_COPIES_BY_COST[activeUnit.cost]} 张 ·
                         卖出 {unitSellPrice(activeUnit.cost, previewStar)} 金
-                        {activeUnit.shopRequiresTrait ? " · 需 2 特工解锁" : ""}
+                        {activeUnit.shopRequiresTrait ? " · 需 2 特工于装备商店首格解锁" : ""}
                       </span>
                     </div>
                   </div>
+
+                  {unitAnim && (
+                    <UnitAnimPreview
+                      key={activeUnit.id}
+                      unitName={activeUnit.name}
+                      skillName={activeUnit.skill.name}
+                      skillKind={activeUnit.skill.kind}
+                      anim={unitAnim}
+                    />
+                  )}
 
                   <div className={styles.inspectorControls}>
                     <div className={styles.controlLine}>
@@ -433,8 +474,9 @@ export function CodexUnitsSection({
 
                   {activeUnit.id === "shd_hunter" && (
                     <div className={styles.noteBanner}>
-                      特工隐藏高费棋子（代号「治疗无人机」）：实际战斗定位为高爆发刺客与战斧处决，需激活
-                      2 特工且玩家 ≥ 6 级后可在商店刷出。
+                      特工隐藏高费辅助棋子（治疗无人机）：激活 2 特工且玩家 ≥ 6 级后仅可在装备商店第
+                      1 格刷出，技能释放纳米修复蜂巢为全队同时提供治疗与等额
+                      <RichStatText text="护盾值" />。
                     </div>
                   )}
 
@@ -446,7 +488,7 @@ export function CodexUnitsSection({
                         </span>
                       </div>
                       <span className={styles.inspectorBodyText}>
-                        {GROWTH_KIND_META[activeUnit.growthKind].detail}
+                        <RichStatText text={GROWTH_KIND_META[activeUnit.growthKind].detail} />
                       </span>
                     </div>
                   )}
@@ -469,17 +511,40 @@ export function CodexUnitsSection({
                       <span>
                         <Glyph id={activeUnit.skill.kind} /> 主动技能：{activeUnit.skill.name}
                       </span>
-                      {activeUnit.skill.ratio !== undefined && (
-                        <Tag color="geekblue" style={{ margin: 0 }}>
-                          倍率 {Math.round(activeUnit.skill.ratio * 100)}%
-                        </Tag>
-                      )}
+                      {(() => {
+                        const resolvedSkill = resolveSkillSpecForStar(
+                          activeUnit.skill,
+                          previewStar,
+                        );
+                        return (
+                          resolvedSkill.ratio !== undefined && (
+                            <Tag color="geekblue" style={{ margin: 0 }}>
+                              倍率 {Math.round(resolvedSkill.ratio * 100)}%
+                            </Tag>
+                          )
+                        );
+                      })()}
                     </div>
-                    <span className={styles.inspectorBodyText}>{activeUnit.skill.summary}</span>
+                    <span className={styles.inspectorBodyText}>
+                      <SkillDescription skill={activeUnit.skill} activeStar={previewStar} />
+                    </span>
                     <span className={styles.statName}>
                       <Glyph id={isMagicAttacker ? "magic" : "physical"} /> 普攻类型：
-                      {isMagicAttacker ? "魔法伤害（0.35 AD + 0.85 AP）" : "物理伤害（1.0 AD）"}
-                      {roleMeta.manaOnHit ? " · 前排职业拥有受击回蓝" : ""}
+                      <RichStatText
+                        text={
+                          isMagicAttacker
+                            ? "魔法伤害（0.35 攻击力 + 0.85 法术强度）"
+                            : "物理伤害（1.0 攻击力）"
+                        }
+                      />
+                      {roleMeta.manaOnHit ? (
+                        <>
+                          {" · 前排职业拥有"}
+                          <RichStatText text="受击回蓝" />
+                        </>
+                      ) : (
+                        ""
+                      )}
                     </span>
                   </div>
 
@@ -551,7 +616,7 @@ export function CodexUnitsSection({
                         <Modifiers stats={activeSignature.stats} />
                       </div>
                       <span className={styles.inspectorBodyText}>
-                        {activeSignature.description}
+                        <RichStatText text={activeSignature.description} />
                       </span>
                     </div>
                   )}

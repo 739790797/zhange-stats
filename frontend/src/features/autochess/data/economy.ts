@@ -1,4 +1,9 @@
-import type { DynamicRunRules, RoundNodeKind, UnitCost } from "@/features/autochess/engine/types";
+import type {
+  DynamicRunRules,
+  MapNodeKind,
+  RoundNodeKind,
+  UnitCost,
+} from "@/features/autochess/engine/types";
 
 export const INITIAL_PLAYER_HP = 100;
 export const INITIAL_GOLD = 12;
@@ -6,6 +11,9 @@ export const INITIAL_LEVEL = 3;
 export const MAX_BENCH_SIZE = 9;
 export const DEFAULT_EQUIPMENT_SLOTS = 3;
 export const MAIN_STORY_FINAL_ROUND = 20;
+export const MAIN_STORY_TOTAL_ACTS = 3;
+export const MAP_STEPS_PER_ACT = 10;
+export const MAIN_STORY_NOMINAL_STEPS = MAIN_STORY_TOTAL_ACTS * MAP_STEPS_PER_ACT;
 
 export const DEFAULT_RUN_RULES: DynamicRunRules = {
   maxHp: INITIAL_PLAYER_HP,
@@ -109,8 +117,24 @@ export function getStageBaseLossDamage(stage: number): number {
   if (stage <= 1) return 4;
   if (stage === 2) return 7;
   if (stage === 3) return 10;
-  if (stage === 4) return 14;
-  return 16 + (stage - 5) * 3;
+  return 13 + (stage - 4) * 3;
+}
+
+export function getMapNodeLabelForEconomy(kind: MapNodeKind, act = 1): string {
+  switch (kind) {
+    case "battle_warmup":
+      return "热身小怪";
+    case "battle_pvp":
+      return act >= 4 ? "无尽镜像对战" : "群友镜像对战";
+    case "battle_elite":
+      return act >= 4 ? "无尽精英强敌" : "精英试炼";
+    case "shop":
+      return "神秘商店";
+    case "campfire":
+      return "营火休整";
+    case "boss":
+      return act >= 4 ? "无尽 Boss" : `Act ${act} Boss`;
+  }
 }
 
 export function getStreakBonus(streak: number): number {
@@ -133,10 +157,13 @@ export function calculateScoreBreakdown(params: {
   cleared: boolean;
   roundReached: number;
   hpRemaining: number;
+  act?: number;
 }): { clearedBonus: number; roundScore: number; hpScore: number; total: number } {
   // Only the scoring projection is capped; an endless save keeps its real round and HP.
-  const clearedBonus =
-    params.cleared && params.roundReached >= MAIN_STORY_FINAL_ROUND ? SCORE_CLEARED_BONUS : 0;
+  const canClear =
+    (params.act !== undefined && params.act >= MAIN_STORY_TOTAL_ACTS) ||
+    params.roundReached >= MAIN_STORY_FINAL_ROUND;
+  const clearedBonus = params.cleared && canClear ? SCORE_CLEARED_BONUS : 0;
   const roundScore = Math.min(200, Math.max(0, Math.floor(params.roundReached))) * SCORE_PER_ROUND;
   const hpScore = Math.min(500, Math.max(0, Math.floor(params.hpRemaining))) * SCORE_PER_HP;
   return {

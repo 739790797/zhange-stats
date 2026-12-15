@@ -74,11 +74,15 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     category: "faction",
     color: "#f43f5e",
     description:
-      "家族棋子阵亡时，距离最近的存活家族成员继承其当前攻击力、法术强度与双抗（含滚雪球属性，不含最大生命）。",
+      "家族棋子阵亡时，距离最近的存活家族成员继承其当前攻击力、法术强度、护甲与魔法抗性（含滚雪球属性，不含最大生命值）。",
     tiers: [
-      { count: 2, summary: "继承阵亡族人当前 30% 的 AD / AP / 双抗" },
+      { count: 2, summary: "继承阵亡族人当前 30% 的攻击力、法术强度与护甲、魔法抗性" },
       { count: 4, summary: "继承比例升至 60%，且继承者立刻恢复 25% 最大生命值" },
-      { count: 6, summary: "继承比例升至 85%，并接收阵亡者全部装备特效与次级属性（可突破 3 件上限，不重复叠加已继承的攻防面板）" },
+      {
+        count: 6,
+        summary:
+          "继承比例升至 85%，并接收阵亡者全部装备特效与次级属性（可突破 3 件上限，不重复叠加已继承的核心属性）",
+      },
     ],
   },
   {
@@ -91,11 +95,12 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     tiers: [
       {
         count: 2,
-        summary: "脉冲扫描：每 10 秒标记敌方当前血量最高目标，特工优先攻击标记目标且对其伤害 +20%",
+        summary:
+          "脉冲扫描：每 10 秒标记敌方当前生命值最高目标，特工优先攻击标记目标且对其造成伤害 +20%",
       },
       {
         count: 4,
-        summary: "镇爆泡沫：每 10 秒向敌方当前血量最高目标喷射泡沫，禁锢 3 秒（受韧性影响）",
+        summary: "镇爆泡沫：每 10 秒向敌方当前生命值最高目标喷射泡沫，禁锢 3 秒（受韧性影响）",
       },
       {
         count: 6,
@@ -112,25 +117,26 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     name: "罗德岛",
     category: "faction",
     color: "#06b6d4",
-    description: "为全体友军提供法力循环与法强成长，高频施法可积蓄并引爆无来源源石爆发。",
+    description: "为全体友军提供法力值循环与法术强度成长，高频施法可积蓄并引爆无来源源石爆发。",
     tiers: [
-      { count: 2, summary: "全体友军初始法力值 +15" },
+      { count: 2, summary: "全体友军 +15 初始法力值" },
       {
         count: 4,
-        summary: "全体友军攻速 +10%；友军施法后，为除自身外法力最低的 1 名友军恢复 10 点法力",
+        summary:
+          "全体友军 +10% 攻击速度；友军施法后，为除自身外法力值最低的 1 名友军恢复 10 点法力值",
       },
       {
         count: 6,
-        summary: "全体友军法强 +20%；友军施法后自身 +6% 法强（最多叠加 5 层）",
+        summary: "全体友军 +20% 法术强度；友军施法后自身 +6% 法术强度（最多叠加 5 层）",
       },
       {
         count: 8,
         summary:
-          "全队每累计施放 5 次技能触发源石爆发，对全体敌人造成 125% 法强魔法伤害（无伤害来源）",
+          "全队每累计施放 5 次技能触发源石爆发，对全体敌人造成 125% 法术强度的魔法伤害（无伤害来源）",
       },
       {
         count: 10,
-        summary: "全体友军伤害 +30%，且源石爆发触发时额外恢复所有友军 15 点法力",
+        summary: "全体友军 +30% 造成伤害，且源石爆发触发时额外恢复所有友军 15 点法力值",
       },
     ],
   },
@@ -142,9 +148,15 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     description:
       "场上有光之战士时出现独立极限技槽（初始 20，每秒 +2，光战施法 +8）；满 100 自动释放全屏极限技（每场最多 1 次）。",
     tiers: [
-      { count: 1, summary: "极限技 I：对所有敌人造成光之战士法强总和 150% 的魔法伤害" },
-      { count: 4, summary: "极限技 II：伤害升至 200%，并为全体友军提供 20% 最大生命值护盾" },
-      { count: 8, summary: "极限技 III：伤害升至 300%，并为全体友军提供 30% 最大生命值护盾" },
+      { count: 1, summary: "极限技 I：对所有敌人造成光之战士法术强度总和 150% 的魔法伤害" },
+      {
+        count: 4,
+        summary: "极限技 II：造成伤害升至 200%，并为全体友军提供 20% 最大生命值的护盾值",
+      },
+      {
+        count: 8,
+        summary: "极限技 III：造成伤害升至 300%，并为全体友军提供 30% 最大生命值的护盾值",
+      },
     ],
   },
   {
@@ -153,15 +165,19 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     category: "faction",
     color: "#84cc16",
     description:
-      "全副武装的搜刮战术：开战获得护甲插板护盾，击杀敌人概率掉落战利品箱并在战后折算金币与散件装备。",
+      "全副武装的搜刮战术：开战获得防弹插板护盾值，击杀敌人概率掉落战利品箱并在战后折算金币与散件装备。",
     tiers: [
-      { count: 2, summary: "塔科夫开战获 15% 生命护盾；击杀敌人 35% 概率掉落战利品箱" },
-      { count: 4, summary: "护盾升至 28%，+15% 护甲穿透；战利品箱掉率 60%" },
+      { count: 2, summary: "塔科夫开战获得 15% 最大生命值的护盾值；击杀敌人 35% 概率掉落战利品箱" },
+      { count: 4, summary: "开战护盾值升至 28%，+15% 护甲穿透；战利品箱掉率 60%" },
       {
         count: 6,
-        summary: "护盾 40%、掉率 80%；每人每场首次致命伤触发【保险撤离】并回复 35% 生命",
+        summary:
+          "开战护盾值 40%、掉率 80%；每人每场首次致命伤触发【保险撤离】并回复 35% 最大生命值",
       },
-      { count: 8, summary: "护盾 55%、+25% 伤害、100% 掉箱，且战后保底额外获得 1 件散件装备" },
+      {
+        count: 8,
+        summary: "开战护盾值 55%、+25% 造成伤害、100% 掉箱，且战后保底额外获得 1 件散件装备",
+      },
     ],
   },
   {
@@ -170,7 +186,7 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     category: "faction",
     color: "#10b981",
     description:
-      "商店解锁 6 支属性股票（生命/双抗/攻击/法强/攻速/双穿），持仓进入独立账户并按当前市值给全体友军提供属性加成（做空则承担属性下降）。胜负结算伤害驱动涨跌，羁绊失活时停盘冻结（仅可平仓卖出）。",
+      "商店解锁 6 支属性股票（最大生命值 / 护甲与魔法抗性 / 攻击力 / 法术强度 / 攻击速度 / 护甲穿透与法术穿透），持仓进入独立账户并按当前市值给全体友军提供属性加成（做空则承担属性下降）。胜负结算伤害驱动涨跌，羁绊失活时停盘冻结（仅可平仓卖出）。",
     tiers: [
       {
         count: 2,
@@ -199,12 +215,13 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     tiers: [
       {
         count: 2,
-        summary: "米卫兵绷住：米卫兵双抗 +10%，并用不可言说的手段提前洞悉下场敌人阵容与站位",
+        summary:
+          "米卫兵绷住：米卫兵 +10% 护甲与魔法抗性，并用不可言说的手段提前洞悉下场敌人阵容与站位",
       },
       {
         count: 4,
         summary:
-          "米卫兵急了：米卫兵 AD +10%，选定 1 名【版本答案】额外 +20% AD；其他米卫兵施法为其叠 1 层【孝】（每层 +4% AD，上限 20 层）",
+          "米卫兵急了：米卫兵 +10% 攻击力，选定 1 名【版本答案】额外 +20% 攻击力；其他米卫兵施法为其叠 1 层【孝】（每层 +4% 攻击力，上限 20 层）",
       },
       {
         count: 6,
@@ -224,11 +241,11 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     name: "铁卫",
     category: "class",
     color: "#60a5fa",
-    description: "重装前排防线，为铁卫棋子提供高额双抗与最大生命值加成。",
+    description: "重装前排防线，为铁卫棋子提供高额护甲、魔法抗性与最大生命值加成。",
     tiers: [
-      { count: 2, summary: "铁卫 +20 双抗、+12% 最大生命值" },
-      { count: 4, summary: "铁卫 +45 双抗、+24% 最大生命值" },
-      { count: 6, summary: "铁卫 +80 双抗、+38% 最大生命值" },
+      { count: 2, summary: "铁卫 +20 护甲与魔法抗性、+12% 最大生命值" },
+      { count: 4, summary: "铁卫 +45 护甲与魔法抗性、+24% 最大生命值" },
+      { count: 6, summary: "铁卫 +80 护甲与魔法抗性、+38% 最大生命值" },
     ],
   },
   {
@@ -248,11 +265,11 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     name: "强袭",
     category: "class",
     color: "#f59e0b",
-    description: "高速突击先锋，开战获得额外初始法力、移速与伤害加成。",
+    description: "高速突击先锋，开战获得额外初始法力值、移动速度与造成伤害加成。",
     tiers: [
-      { count: 2, summary: "强袭 +15% 移速、+12% 伤害、+15 初始法力" },
-      { count: 4, summary: "强袭 +28% 移速、+24% 伤害、+30 初始法力" },
-      { count: 6, summary: "强袭 +45% 移速、+40% 伤害、+45 初始法力" },
+      { count: 2, summary: "强袭 +15% 移动速度、+12% 造成伤害、+15 初始法力值" },
+      { count: 4, summary: "强袭 +28% 移动速度、+24% 造成伤害、+30 初始法力值" },
+      { count: 6, summary: "强袭 +45% 移动速度、+40% 造成伤害、+45 初始法力值" },
     ],
   },
   {
@@ -260,11 +277,11 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     name: "狙击",
     category: "class",
     color: "#fde047",
-    description: "超远射程精确射手，距离目标越远造成的伤害越高。",
+    description: "超远攻击范围精确射手，距离目标越远造成的伤害越高。",
     tiers: [
-      { count: 2, summary: "狙击 +0.6 射程，每相距 1 格伤害 +5%" },
-      { count: 4, summary: "狙击 +1.2 射程，每相距 1 格伤害 +9%" },
-      { count: 6, summary: "狙击 +2.0 射程，每相距 1 格伤害 +14%" },
+      { count: 2, summary: "狙击 +0.6 攻击范围，每相距 1 格 +5% 造成伤害" },
+      { count: 4, summary: "狙击 +1.2 攻击范围，每相距 1 格 +9% 造成伤害" },
+      { count: 6, summary: "狙击 +2.0 攻击范围，每相距 1 格 +14% 造成伤害" },
     ],
   },
   {
@@ -272,11 +289,11 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     name: "神射",
     category: "class",
     color: "#fbbf24",
-    description: "高频火力压制，大幅提升攻速并每 4 次普攻追加一次额外连射。",
+    description: "高频火力压制，大幅提升攻击速度并每 4 次普攻追加一次额外连射。",
     tiers: [
-      { count: 2, summary: "神射 +15% 攻速，每第 4 次普攻追加 60% AD 物理弹幕" },
-      { count: 4, summary: "神射 +30% 攻速，每第 4 次普攻追加 90% AD 物理弹幕" },
-      { count: 6, summary: "神射 +55% 攻速，每第 4 次普攻追加 130% AD 物理弹幕" },
+      { count: 2, summary: "神射 +15% 攻击速度，每第 4 次普攻追加 60% 攻击力的物理伤害弹幕" },
+      { count: 4, summary: "神射 +30% 攻击速度，每第 4 次普攻追加 90% 攻击力的物理伤害弹幕" },
+      { count: 6, summary: "神射 +55% 攻击速度，每第 4 次普攻追加 130% 攻击力的物理伤害弹幕" },
     ],
   },
   {
@@ -286,9 +303,9 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     color: "#a855f7",
     description: "奥术施法专家，提升法术强度与法术穿透。",
     tiers: [
-      { count: 2, summary: "秘术 +20% 法强、+15% 法术穿透" },
-      { count: 4, summary: "秘术 +45% 法强、+28% 法术穿透" },
-      { count: 6, summary: "秘术 +80% 法强、+45% 法术穿透" },
+      { count: 2, summary: "秘术 +20% 法术强度、+15% 法术穿透" },
+      { count: 4, summary: "秘术 +45% 法术强度、+28% 法术穿透" },
+      { count: 6, summary: "秘术 +80% 法术强度、+45% 法术穿透" },
     ],
   },
   {
@@ -296,7 +313,7 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     name: "影刃",
     category: "class",
     color: "#e11d48",
-    description: "潜行后排刺杀，巨幅提高暴击几率与暴击伤害。",
+    description: "潜行后排刺杀，巨幅提高暴击率与暴击伤害。",
     tiers: [
       { count: 2, summary: "影刃 +15% 暴击率、+25% 暴击伤害" },
       { count: 4, summary: "影刃 +30% 暴击率、+55% 暴击伤害" },
@@ -308,21 +325,30 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     name: "支援",
     category: "class",
     color: "#2dd4bf",
-    description: "团队续航保障，提升治疗与护盾强度并每 4 秒救治血量最低的友军。",
+    description: "团队续航保障，提升治疗与护盾强度并每 4 秒为生命值最低的友军回复生命值。",
     tiers: [
-      { count: 2, summary: "支援 +20% 治盾强度；每 4 秒治疗血量最低友军 8% 最大生命" },
-      { count: 4, summary: "支援 +45% 治盾强度；每 4 秒治疗血量最低友军 14% 最大生命" },
-      { count: 6, summary: "支援 +80% 治盾强度；每 4 秒治疗血量最低友军 22% 最大生命" },
+      {
+        count: 2,
+        summary: "支援 +20% 治疗与护盾强度；每 4 秒为生命值最低的友军回复 8% 最大生命值",
+      },
+      {
+        count: 4,
+        summary: "支援 +45% 治疗与护盾强度；每 4 秒为生命值最低的友军回复 14% 最大生命值",
+      },
+      {
+        count: 6,
+        summary: "支援 +80% 治疗与护盾强度；每 4 秒为生命值最低的友军回复 22% 最大生命值",
+      },
     ],
   },
 
-  // ========== 4 大高阶/特殊职业（小羁绊，4～5 费专属） ==========
+  // ========== 4 大高阶/特殊职业（小羁绊，4～5 费为主，通宵战神含 3 费旅行者特例） ==========
   {
     id: "chief",
     name: "群主威压",
     category: "high",
     color: "#facc15",
-    description: "来自群管理层的绝对气场：削弱敌方全员输出并提升我方全员韧性。",
+    description: "来自群管理层的绝对气场：削弱敌方全员造成伤害并提升我方全员韧性。",
     tiers: [
       { count: 1, summary: "敌方全体造成伤害 -10%，我方全体韧性 +15%" },
       { count: 2, summary: "敌方全体造成伤害 -18%，我方全体韧性 +30%" },
@@ -334,11 +360,11 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     name: "通宵战神",
     category: "high",
     color: "#818cf8",
-    description: "越夜越精神：战斗每经过 4 秒叠层提升伤害与攻速（狂暴阶段增幅翻倍）。",
+    description: "越夜越精神：战斗每经过 4 秒叠层提升造成伤害与攻击速度（狂暴阶段增幅翻倍）。",
     tiers: [
-      { count: 1, summary: "通宵战神每 4 秒 +6% 伤害与攻速（最多 10 层）" },
-      { count: 2, summary: "通宵战神每 4 秒 +12% 伤害与攻速（最多 10 层）" },
-      { count: 3, summary: "通宵战神每 4 秒 +20% 伤害与攻速（最多 10 层）" },
+      { count: 1, summary: "通宵战神每 4 秒 +6% 造成伤害与攻击速度（最多 10 层）" },
+      { count: 2, summary: "通宵战神每 4 秒 +12% 造成伤害与攻击速度（最多 10 层）" },
+      { count: 3, summary: "通宵战神每 4 秒 +20% 造成伤害与攻击速度（最多 10 层）" },
     ],
   },
   {
@@ -360,9 +386,18 @@ export const TRAIT_DEFINITIONS: readonly TraitDefinition[] = [
     color: "#22d3ee",
     description: "强化机械义体并开战召唤一台自主作战的【机甲炮台】投入前线协同射击。",
     tiers: [
-      { count: 1, summary: "机械棋子 +20 双抗与 +15% 攻速，开战召唤【机甲炮台 Mk.I】" },
-      { count: 2, summary: "机械棋子 +40 双抗与 +30% 攻速，开战召唤强化【机甲炮台 Mk.II】" },
-      { count: 3, summary: "机械棋子 +70 双抗与 +50% 攻速，开战召唤终极【机甲炮台 Mk.III】" },
+      {
+        count: 1,
+        summary: "机械棋子 +20 护甲与魔法抗性、+15% 攻击速度，开战召唤【机甲炮台 Mk.I】",
+      },
+      {
+        count: 2,
+        summary: "机械棋子 +40 护甲与魔法抗性、+30% 攻击速度，开战召唤强化【机甲炮台 Mk.II】",
+      },
+      {
+        count: 3,
+        summary: "机械棋子 +70 护甲与魔法抗性、+50% 攻击速度，开战召唤终极【机甲炮台 Mk.III】",
+      },
     ],
   },
 ] as const;

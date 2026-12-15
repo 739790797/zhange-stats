@@ -1,4 +1,5 @@
 import { TraitMark, Modifiers } from "../BridgeIcons";
+import { RichStatText } from "../RichStatText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Input, Tag } from "antd";
 import { ArrowRightOutlined, SearchOutlined } from "@ant-design/icons";
@@ -68,10 +69,13 @@ export function CodexItemsSection({
   return (
     <div className={styles.codexShell}>
       <div className={styles.noteBanner}>
-        商店第三栏道具池权重：R1~R4（65% 普 / 30% 稀 / 5% 史）、R5~R10（38% 普 / 42% 稀 / 18% 史 /
-        2% 传）、R11~R15（20% 普 / 38% 稀 / 32% 史 / 10% 传）、R16+（12% 普 / 28% 稀 / 40% 史 / 20%
-        传）。场上激活 ≥2 的阵营对应之魂/猎头/礼盒享有 2.5 倍倾向加权。Boss 里程碑掉落：R10{" "}
-        {getMilestoneRarityPool(10).label} · R15 {getMilestoneRarityPool(15).label} · R20{" "}
+        道具获取途径：① <strong>每次战斗后战利品清单三选一</strong>（普通池共 23
+        件，胜场比败/平享有更高稀有度权重）；② <strong>神秘商店节点</strong>左两排 10 格货架固定按{" "}
+        <strong>4 普通 / 3 稀有 / 2 史诗 / 1 传说</strong> 摆满（不刷新）；③{" "}
+        <strong>营火探索</strong>三选一。
+        <strong>8 个羁绊之魂 + 3 个阵营转职礼盒（共 11 件）仅在 Boss 战后奖励出现</strong>
+        ，【开黑加座通行证】全局限购 1 件。各章 Boss 战利品：Act 1{" "}
+        {getMilestoneRarityPool(10).label} · Act 2 {getMilestoneRarityPool(15).label} · Act 3{" "}
         {getMilestoneRarityPool(20).label}。
       </div>
 
@@ -220,7 +224,9 @@ export function CodexItemsSection({
                 </div>
               )}
 
-              <div className={styles.inspectorBodyText}>{item.description}</div>
+              <div className={styles.inspectorBodyText}>
+                <RichStatText text={item.description} />
+              </div>
 
               {(grantedTrait || grantedEquip) && (
                 <div className={styles.memberStrip}>

@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { POOL_COPIES_BY_COST } from "@/features/autochess/data/economy";
 import {
+  COMPONENT_IDS,
   findEquipmentRecipe,
   getEquipmentDef,
   getEquipmentDisplayName,
+  getEquipmentRecipesForItem,
 } from "@/features/autochess/data/equipment";
 import { STOCK_MAP, formatStockOrderStatPreview } from "@/features/autochess/data/freeMarket";
-import { getRogueItemDef } from "@/features/autochess/data/items";
+import { BOSS_ONLY_TRAIT_ITEM_IDS, getRogueItemDef } from "@/features/autochess/data/items";
 import { UNIT_DEFINITIONS, getUnitDef, unitCopiesForStar } from "@/features/autochess/data/units";
+import {
+  ACT_MAP_MAX_DEPTH,
+  getCurrentMapNode,
+  getSelectableNextNodeIds,
+  isCombatMapNode,
+} from "@/features/autochess/engine/mapGenerator";
 import {
   MIHOYO_UNIT_PITY_GOLD,
   MIHOYO_UNIT_SINGLE_COST,
@@ -17,32 +25,41 @@ import {
   activateConsumableItem,
   applyMihoyoShard,
   buyShopEquipment,
-  buyShopItem,
+  buyShopNodeItem,
   buyShopUnit,
-  chooseMilestoneReward,
-  chooseTargetedRecruit,
   cancelBlockedRecruit,
-  isRecruitBlocked,
+  chooseCampfireAction,
+  chooseTargetedRecruit,
+  clickRewardEntry,
+  closeActiveRewardEntry,
   closeAllFreeMarketPositions,
   closeFreeMarketPosition,
   combineBagComponents,
   createNewRun,
   enterEndlessMode,
+  enterMapNode,
   equipItemToUnit,
   getEffectiveMaxPopulation,
   getFreeMarketEffectsForRun,
   getFreeMarketTier,
   isMihoyoIntelActive,
+  isPrepManagementPhase,
+  isRecruitBlocked,
+  leaveShopNode,
   mergeMihoyoUnits,
   normalizeRunState,
   openFreeMarketPosition,
+  pickCampfireOption,
+  pickRewardOption,
   placeBenchUnitOnBoard,
   pullMihoyoGacha,
   refreshShop,
   resolveRoundAfterBattle,
-  sellUnit,
   sellMihoyoShard,
+  sellUnit,
   setMihoyoVersionAnswer,
+  skipAllRewards,
+  skipCampfirePicker,
   toggleShopLock,
   unequipItemFromUnit,
 } from "@/features/autochess/engine/runManager";
@@ -180,7 +197,7 @@ describe("autochess runManager state machine", () => {
     expect(state.equipmentBag).toContain("vest");
   });
 
-  it("handles draw with 0 HP loss and unchanged streak, and preserves locked shop", () => {
+  it("handles draw with 0 HP loss and unchanged streak, and preserves locked shop across reward -> map_choice -> next node", () => {
     let state = createNewRun(123);
     state.winStreak = 3;
     state.hp = 85;
@@ -195,38 +212,88 @@ describe("autochess runManager state machine", () => {
     expect(summary.hpDelta).toBe(0);
     expect(next.hp).toBe(85);
     expect(next.winStreak).toBe(3);
+    expect(next.phase).toBe("reward");
     expect(next.shop.units.map((u) => u.unitId)).toEqual(prevUnits);
     expect(next.shop.locked).toBe(false);
+
+    const skipped = skipAllRewards(next);
+    expect(skipped.error).toBeUndefined();
+    expect(skipped.state.phase).toBe("map_choice");
+    const nextIds = getSelectableNextNodeIds(skipped.state.currentMap).selectableIds;
+    const entered = enterMapNode(skipped.state, nextIds[0]);
+    expect(entered.error).toBeUndefined();
+    expect(entered.state.shop.units.map((u) => u.unitId)).toEqual(prevUnits);
   });
 
-  it("keeps player on R20 on boss loss while alive, and opens reward -> endless choice on R20 win", () => {
+  it("retries Act Boss on defeat with 0 reward choices, and unlocks endless mode upon clearing Act 3 Boss even via shortcut", () => {
     let state = createNewRun(555);
-    state.round = 20;
-    state.stage = 4;
+    state.act = 3;
+    state.stage = 3;
+    state.stepInMap = ACT_MAP_MAX_DEPTH;
+    state.totalSteps = 26;
+    state.round = 26;
     state.hp = 60;
+    state.currentMap = {
+      ...state.currentMap,
+      act: 3,
+      currentNodeId: "a3_d10_l1",
+      nodes: [
+        ...state.currentMap.nodes.slice(0, -1),
+        { id: "a3_d10_l1", act: 3, depth: 10, lane: 1, kind: "boss", nextIds: [] },
+      ],
+    };
+    state.roundLock = { seed: 999, opponent: { ...dummyOpponent, opponentName: "Act3Boss" } };
 
-    const afterLoss = resolveRoundAfterBattle(state, makeBattleResult("enemy"), dummyOpponent);
+    // Boss loss while alive returns directly to prep with SAME roundLock and 0 reward choices
+    const afterLoss = resolveRoundAfterBattle(
+      state,
+      makeBattleResult("enemy"),
+      state.roundLock.opponent,
+    );
     expect(afterLoss.summary.retryingR20).toBe(true);
-    expect(afterLoss.state.round).toBe(20);
+    expect(afterLoss.state.phase).toBe("prep");
+    expect(afterLoss.state.rewardHub).toBeNull();
+    expect(afterLoss.state.roundLock?.seed).toBe(999);
     expect(afterLoss.state.cleared).toBe(false);
     expect(afterLoss.state.hp).toBeLessThan(60);
 
+    // Boss victory opens StS2 rewardHub with rogue item 3-choice + bonus component entry
     const afterWin = resolveRoundAfterBattle(
       afterLoss.state,
       makeBattleResult("ally"),
-      dummyOpponent,
+      state.roundLock.opponent,
     );
     expect(afterWin.state.phase).toBe("reward");
     expect(afterWin.state.cleared).toBe(true);
-    expect(afterWin.state.pendingReward?.optionItemIds.length).toBe(3);
+    expect(afterWin.state.rewardHub?.entries.length).toBe(2);
+    expect(afterWin.state.rewardHub?.activeEntryId).toBeNull();
 
-    const pickedId = afterWin.state.pendingReward!.optionItemIds[0];
-    const afterReward = chooseMilestoneReward(afterWin.state, pickedId);
-    expect(afterReward.state.phase).toBe("endless_choice");
+    // Clicking first entry opens 3-choice; closing returns to hub
+    const itemEntry = afterWin.state.rewardHub!.entries.find(
+      (e) => e.kind === "rogue_item_choice",
+    )!;
+    const opened = clickRewardEntry(afterWin.state, itemEntry.id).state;
+    expect(opened.rewardHub?.activeEntryId).toBe(itemEntry.id);
+    expect(opened.rewardHub?.entries[0].optionItemIds?.length).toBe(3);
+    const closed = closeActiveRewardEntry(opened);
+    expect(closed.rewardHub?.activeEntryId).toBeNull();
 
-    const endlessState = enterEndlessMode(afterReward.state);
+    // Pick rogue item -> returns to hub because component_grant is still unclaimed; claim component -> endless_choice
+    const pickedItemId = itemEntry.optionItemIds![0];
+    const afterPick = pickRewardOption(opened, pickedItemId, itemEntry.id);
+    expect(afterPick.error).toBeUndefined();
+    expect(afterPick.state.phase).toBe("reward");
+    const compEntry = afterPick.state.rewardHub!.entries.find((e) => e.kind === "component_grant")!;
+    const bagBefore = afterPick.state.equipmentBag.length;
+    const afterComp = clickRewardEntry(afterPick.state, compEntry.id);
+    expect(afterComp.error).toBeUndefined();
+    expect(afterComp.state.equipmentBag.length).toBe(bagBefore + 1);
+    expect(afterComp.state.phase).toBe("endless_choice");
+
+    const endlessState = enterEndlessMode(afterComp.state);
     expect(endlessState.isEndless).toBe(true);
-    expect(endlessState.round).toBe(21);
+    expect(endlessState.act).toBe(4);
+    expect(endlessState.stepInMap).toBe(1);
     expect(endlessState.phase).toBe("prep");
   });
 
@@ -249,7 +316,7 @@ describe("autochess runManager state machine", () => {
     expect(swapped.state.bench.some((u) => u.uid === "a")).toBe(true);
   });
 
-  it("unlocks Agent-exclusive equipment and special units in shop only when Agent trait is active", () => {
+  it("routes Agent-exclusive equipment and hidden drones exclusively through equipment shop Slot 0 when Agent(2+) is active, never in unit shop or Slots 1..5", () => {
     let state = createNewRun(909);
     state.gold = 300;
     state.level = 8;
@@ -260,33 +327,42 @@ describe("autochess runManager state machine", () => {
         if (u.unitId) expect(getUnitDef(u.unitId)?.shopRequiresTrait).not.toBe("agent");
       }
       for (const e of state.shop.equipment) {
+        expect(e.offerKind).not.toBe("unit");
+        expect(e.unitId ?? null).toBeNull();
         if (e.equipmentId)
           expect(getEquipmentDef(e.equipmentId)?.shopRequiresTrait).not.toBe("agent");
       }
     }
 
-    // Activate Agent (2): Crime17 + 陆离
+    // Activate Agent (2): Crime17 + 陆离 -> Slot 0 yields BOTH Agent equips and Agent drones, Slots 1..5 and shop.units yield ZERO
     state.board = [
       { uid: "a1", unitId: "luli", star: 1, col: 5, row: 1, equipmentIds: [] },
       { uid: "a2", unitId: "crime17", star: 1, col: 1, row: 1, equipmentIds: [] },
     ];
-    let sawSpecialEquip = false;
-    let sawSpecialUnit = false;
-    for (let i = 0; i < 25; i += 1) {
+    let sawSpecialEquipInSlot0 = false;
+    let sawAssaultDroneInSlot0 = false;
+    let sawHealDroneInSlot0 = false;
+    for (let i = 0; i < 45; i += 1) {
       state = refreshShop(state).state;
-      if (
-        state.shop.equipment.some(
-          (e) => getEquipmentDef(e.equipmentId ?? "")?.shopRequiresTrait === "agent",
-        )
-      ) {
-        sawSpecialEquip = true;
+      for (const u of state.shop.units) {
+        if (u.unitId) expect(getUnitDef(u.unitId)?.shopRequiresTrait).not.toBe("agent");
       }
-      if (state.shop.units.some((u) => getUnitDef(u.unitId ?? "")?.shopRequiresTrait === "agent")) {
-        sawSpecialUnit = true;
+      const slot0 = state.shop.equipment[0];
+      if (slot0.offerKind === "unit") {
+        if (slot0.unitId === "shd_drone") sawAssaultDroneInSlot0 = true;
+        if (slot0.unitId === "shd_hunter") sawHealDroneInSlot0 = true;
+      } else if (getEquipmentDef(slot0.equipmentId ?? "")?.shopRequiresTrait === "agent") {
+        sawSpecialEquipInSlot0 = true;
+      }
+      for (const e of state.shop.equipment.slice(1)) {
+        expect(e.offerKind).toBe("equipment");
+        expect(e.unitId ?? null).toBeNull();
+        expect(getEquipmentDef(e.equipmentId ?? "")?.shopRequiresTrait).not.toBe("agent");
       }
     }
-    expect(sawSpecialEquip).toBe(true);
-    expect(sawSpecialUnit).toBe(true);
+    expect(sawSpecialEquipInSlot0).toBe(true);
+    expect(sawAssaultDroneInSlot0).toBe(true);
+    expect(sawHealDroneInSlot0).toBe(true);
   });
 
   it("supports Mihoyo dual gacha banners, gold-spent pity, 8-tier 100% hit rate, drag-merge units & exclusive signature weapons (+1..+6), and +6 win economy", () => {
@@ -415,8 +491,8 @@ describe("autochess runManager state machine", () => {
         getUnitDef(id)?.factions.includes("free_market"),
       ),
     ).toBe(true);
-    expect(formatStockOrderStatPreview("stock_hp", "long", 20)).toBe("+240 生命");
-    expect(formatStockOrderStatPreview("stock_pen", "short", 20)).toBe("伤害 -8%");
+    expect(formatStockOrderStatPreview("stock_hp", "long", 20)).toBe("+240 最大生命值");
+    expect(formatStockOrderStatPreview("stock_pen", "short", 20)).toBe("-8% 造成伤害");
 
     // 1-cost growth unit gains permanent stacks after round settlement
     let growthState = createNewRun(5050);
@@ -517,12 +593,13 @@ describe("autochess runManager state machine", () => {
     const afterDraw = resolveRoundAfterBattle(state, makeBattleResult("draw"), dummyOpponent);
     expect(afterDraw.state.freeMarket.quotes.stock_as.price).toBe(10);
     expect(afterDraw.state.freeMarket.quotes.stock_ad.price).toBe(10);
-    state = afterDraw.state;
+    state = { ...afterDraw.state, phase: "prep" };
 
-    // 1st heavy defeat in Stage 4 (hp loss >= 22) -> stock_as (-22% -> 7.8g), stock_ad (-16% -> 8.4g)
+    // 1st heavy defeat in Stage 4 / Act 4 (hp loss >= 22) -> stock_as (-22% -> 7.8g), stock_ad (-16% -> 8.4g)
     // 3x long on stock_as survives 1 bad loss (equity = 10 + (7.8 - 10) * 3 = 3.4g > 1.0g)
     state.round = 16;
     state.stage = 4;
+    state.act = 4;
     state.hp = 90;
     const loss1 = resolveRoundAfterBattle(
       state,
@@ -533,7 +610,7 @@ describe("autochess runManager state machine", () => {
     expect(loss1.state.freeMarket.quotes.stock_ad.price).toBe(8.4);
     expect(loss1.summary.freeMarketLiquidatedCount).toBe(0);
     expect(loss1.state.freeMarket.positions.length).toBe(2);
-    state = loss1.state;
+    state = { ...loss1.state, phase: "prep" };
 
     // 2nd consecutive heavy defeat -> stock_as drops another -22% (7.8 -> 6.1g), equity <= 1.0g -> FORCED LIQUIDATION!
     // Meanwhile 3x short on stock_ad drops another -16% (8.4 -> 7.1g) and profits!
@@ -550,7 +627,7 @@ describe("autochess runManager state machine", () => {
     expect(loss2.state.freeMarket.positions.length).toBe(1);
     expect(loss2.state.freeMarket.positions[0].stockId).toBe("stock_ad");
     expect(loss2.state.gold).toBeGreaterThanOrEqual(0);
-    state = loss2.state;
+    state = { ...loss2.state, phase: "prep" };
 
     // Close the profitable 3x short: entry 10 -> 7.1, shares = 3, pnl = +8.7 -> equity 18.7 -> floor 18g
     const closedShort = closeFreeMarketPosition(state, state.freeMarket.positions[0].uid);
@@ -562,6 +639,7 @@ describe("autochess runManager state machine", () => {
     // Open a 3x short on stock_as at 6.1g: 1st heavy win (+22% -> 7.4g) survives; 2nd consecutive heavy win (+22% -> 9.0g) liquidates!
     state.round = 16;
     state.stage = 4;
+    state.act = 4;
     const shortAs = openFreeMarketPosition(state, "stock_as", "short", 3, 10);
     expect(shortAs.error).toBeUndefined();
     state = shortAs.state;
@@ -572,7 +650,7 @@ describe("autochess runManager state machine", () => {
     );
     expect(win1.state.freeMarket.quotes.stock_as.price).toBe(7.4);
     expect(win1.summary.freeMarketLiquidatedCount).toBe(0);
-    state = win1.state;
+    state = { ...win1.state, phase: "prep" };
 
     const win2 = resolveRoundAfterBattle(
       state,
@@ -582,11 +660,12 @@ describe("autochess runManager state machine", () => {
     expect(win2.state.freeMarket.quotes.stock_as.price).toBe(9);
     expect(win2.summary.freeMarketLiquidatedCount).toBe(1);
     expect(win2.state.freeMarket.positions.length).toBe(0);
-    state = win2.state;
+    state = { ...win2.state, phase: "prep" };
 
     // Price clamping: repeatedly winning caps stock_hp at maxPrice (25g)
     state.round = 16;
     state.stage = 4;
+    state.act = 4;
     state.freeMarket.quotes.stock_hp.price = 24;
     const cappedWin = resolveRoundAfterBattle(
       state,
@@ -594,7 +673,7 @@ describe("autochess runManager state machine", () => {
       dummyOpponent,
     );
     expect(cappedWin.state.freeMarket.quotes.stock_hp.price).toBe(STOCK_MAP.stock_hp.maxPrice);
-    state = cappedWin.state;
+    state = { ...cappedWin.state, phase: "prep" };
 
     // Halt / freeze (<2 Free Market): prices stop moving, team effects pause, manual close still works
     const openHp = openFreeMarketPosition(state, "stock_hp", "long", 1, 10);
@@ -616,8 +695,8 @@ describe("autochess runManager state machine", () => {
     expect(afterFrozenBattle.state.freeMarket.quotes.stock_hp.price).toBe(frozenPrice);
     expect(afterFrozenBattle.summary.freeMarketSummary).toContain("停盘冻结");
 
-    // Manual close all still works while halted/frozen
-    const closedAll = closeAllFreeMarketPositions(afterFrozenBattle.state);
+    // Manual close all still works while halted/frozen (after claiming/leaving reward to next prep/node)
+    const closedAll = closeAllFreeMarketPositions({ ...afterFrozenBattle.state, phase: "prep" });
     expect(closedAll.error).toBeUndefined();
     expect(closedAll.closedCount).toBe(1);
     expect(closedAll.returnedGold).toBe(10);
@@ -641,8 +720,12 @@ describe("autochess runManager state machine", () => {
     expect(next.equipmentBag.length).toBe(bagBefore + 1);
   });
 
-  it("sets Mihoyo unit 10-pull cost to 12g and enables R10 milestone Mihoyo transfer items when >=2 Mihoyo are on board", () => {
+  it("sets Mihoyo unit 10-pull cost to 12g, keeps 11 Boss-only trait items exclusive to Boss victories, and favors board faction affinity", () => {
     expect(MIHOYO_UNIT_TEN_COST).toBe(12);
+    expect(BOSS_ONLY_TRAIT_ITEM_IDS.size).toBe(11);
+    expect(BOSS_ONLY_TRAIT_ITEM_IDS.has("recruit_order_mihoyo")).toBe(false);
+    expect(BOSS_ONLY_TRAIT_ITEM_IDS.has("recruit_order_any")).toBe(false);
+    expect(BOSS_ONLY_TRAIT_ITEM_IDS.has("recruit_order_free_market")).toBe(false);
 
     let state = createNewRun(7272);
     state.gold = 30;
@@ -654,90 +737,654 @@ describe("autochess runManager state machine", () => {
     expect(pull10.error).toBeUndefined();
     expect(pull10.state.gold).toBe(30 - 12);
 
-    // Without Mihoyo(2+), epic Mihoyo transfer items never appear in R10 (common/rare pool)
-    let seenTransferWithoutMihoyo = 0;
-    let seenTransferWithMihoyo = 0;
-    for (let s = 1; s <= 40; s += 1) {
-      const noMihoyo = createNewRun(9000 + s);
-      noMihoyo.round = 10;
-      noMihoyo.stage = 2;
-      noMihoyo.board = [{ uid: "g1", unitId: "dandan", star: 2, col: 5, row: 3, equipmentIds: [] }];
-      const rNo = resolveRoundAfterBattle(noMihoyo, makeBattleResult("ally"), dummyOpponent);
-      if (
-        rNo.state.pendingReward?.optionItemIds.some(
-          (id) => id === "mihoyo_emblem_pack" || id === "soul_mihoyo",
-        )
-      ) {
-        seenTransferWithoutMihoyo += 1;
-      }
+    // Non-Boss PVP combats across 80 seeds NEVER drop the 11 Boss-only trait relics
+    let seenBossItemInNormalBattle = 0;
+    let seenBossItemInBossVictory = 0;
+    let seenMihoyoInBossVictory = 0;
+    const rarityScore = { common: 1, rare: 2, epic: 3, legendary: 4 } as const;
+    let winTotalRarity = 0;
+    let lossTotalRarity = 0;
 
-      const withMihoyo = createNewRun(9000 + s);
-      withMihoyo.round = 10;
-      withMihoyo.stage = 2;
-      withMihoyo.board = [
+    for (let s = 1; s <= 60; s += 1) {
+      const normalRun = createNewRun(9000 + s);
+      normalRun.act = 2;
+      normalRun.currentMap = {
+        ...normalRun.currentMap,
+        currentNodeId: "n_pvp",
+        nodes: [{ id: "n_pvp", act: 2, depth: 3, lane: 1, kind: "battle_pvp", nextIds: [] }],
+      };
+      normalRun.board = [
         { uid: "m1", unitId: "kaibao", star: 2, col: 5, row: 2, equipmentIds: [] },
         { uid: "m2", unitId: "xiaolang", star: 2, col: 1, row: 2, equipmentIds: [] },
       ];
-      const rYes = resolveRoundAfterBattle(withMihoyo, makeBattleResult("ally"), dummyOpponent);
-      if (
-        rYes.state.pendingReward?.optionItemIds.some(
-          (id) => id === "mihoyo_emblem_pack" || id === "soul_mihoyo",
-        )
-      ) {
-        seenTransferWithMihoyo += 1;
+      const rWin = resolveRoundAfterBattle(normalRun, makeBattleResult("ally"), dummyOpponent);
+      const rLoss = resolveRoundAfterBattle(normalRun, makeBattleResult("enemy"), dummyOpponent);
+      const winItems =
+        rWin.state.rewardHub?.entries.find((e) => e.kind === "rogue_item_choice")?.optionItemIds ??
+        [];
+      const lossItems =
+        rLoss.state.rewardHub?.entries.find((e) => e.kind === "rogue_item_choice")?.optionItemIds ??
+        [];
+      if (winItems.some((id) => BOSS_ONLY_TRAIT_ITEM_IDS.has(id))) {
+        seenBossItemInNormalBattle += 1;
+      }
+      winTotalRarity += winItems.reduce(
+        (acc, id) => acc + rarityScore[getRogueItemDef(id)!.rarity],
+        0,
+      );
+      lossTotalRarity += lossItems.reduce(
+        (acc, id) => acc + rarityScore[getRogueItemDef(id)!.rarity],
+        0,
+      );
+
+      // Boss win DOES include Boss-only trait relics with Mihoyo affinity boost
+      const bossRun = createNewRun(9000 + s);
+      bossRun.act = 1;
+      bossRun.currentMap = {
+        ...bossRun.currentMap,
+        currentNodeId: "n_boss",
+        nodes: [{ id: "n_boss", act: 1, depth: 10, lane: 1, kind: "boss", nextIds: [] }],
+      };
+      bossRun.board = [
+        { uid: "m1", unitId: "kaibao", star: 2, col: 5, row: 2, equipmentIds: [] },
+        { uid: "m2", unitId: "xiaolang", star: 2, col: 1, row: 2, equipmentIds: [] },
+      ];
+      const rBoss = resolveRoundAfterBattle(bossRun, makeBattleResult("ally"), dummyOpponent);
+      const bossItems =
+        rBoss.state.rewardHub?.entries.find((e) => e.kind === "rogue_item_choice")?.optionItemIds ??
+        [];
+      if (bossItems.some((id) => BOSS_ONLY_TRAIT_ITEM_IDS.has(id))) {
+        seenBossItemInBossVictory += 1;
+      }
+      if (bossItems.some((id) => id === "mihoyo_emblem_pack" || id === "soul_mihoyo")) {
+        seenMihoyoInBossVictory += 1;
       }
     }
-    expect(seenTransferWithoutMihoyo).toBe(0);
-    expect(seenTransferWithMihoyo).toBeGreaterThan(0);
+    expect(seenBossItemInNormalBattle).toBe(0);
+    expect(seenBossItemInBossVictory).toBe(60);
+    expect(seenMihoyoInBossVictory).toBeGreaterThan(10);
+    expect(winTotalRarity).toBeGreaterThan(lossTotalRarity);
   });
 
-  it("never duplicates the same Agent hidden unit within a single shop refresh", () => {
-    let state = createNewRun(7373);
-    state.gold = 500;
-    state.level = 6;
-    state.board = [
-      { uid: "a1", unitId: "luli", star: 1, col: 5, row: 1, equipmentIds: [] },
-      { uid: "a2", unitId: "crime17", star: 1, col: 1, row: 1, equipmentIds: [] },
-    ];
-    let hiddenAppearances = 0;
-    for (let i = 0; i < 60; i += 1) {
-      state = refreshShop(state).state;
-      const hiddenInShop = state.shop.units
-        .map((o) => o.unitId)
-        .filter((id): id is string => Boolean(id && getUnitDef(id)?.shopRequiresTrait === "agent"));
-      hiddenAppearances += hiddenInShop.length;
-      expect(new Set(hiddenInShop).size).toBe(hiddenInShop.length);
-    }
-    expect(hiddenAppearances).toBeGreaterThan(10);
-  });
-
-  it("yields exact +2 net gold from cash consumables red_envelope and quick_cash_bag", () => {
+  it("enforces 6-slot equipment shop caps, removes bottom shop.items, supports Shop Node Scheme A (4/3/2/1), cash net +2g, zero combat gold, +2 XP & per-round-only growth", () => {
     const redEnv = getRogueItemDef("red_envelope")!;
     const cashBag = getRogueItemDef("quick_cash_bag")!;
     expect(redEnv.cost).toBe(3);
     expect(cashBag.cost).toBe(4);
 
     let state = createNewRun(7474);
+    expect(state.shop.items).toBeUndefined();
+    expect(state.shop.equipment).toHaveLength(6);
+
+    // Equipment shop cap check across refreshes (Slot 0 exclusive to Agent offer; Slots 1..5 regular only; <=1 spatula)
+    state.gold = 300;
+    state.board = [
+      { uid: "a1", unitId: "luli", star: 1, col: 5, row: 1, equipmentIds: [] },
+      { uid: "a2", unitId: "crime17", star: 1, col: 1, row: 1, equipmentIds: [] },
+    ];
+    for (let i = 0; i < 40; i += 1) {
+      state = refreshShop(state).state;
+      expect(state.shop.equipment).toHaveLength(6);
+      const slot0 = state.shop.equipment[0];
+      const slot0IsAgent =
+        slot0.offerKind === "unit"
+          ? getUnitDef(slot0.unitId ?? "")?.shopRequiresTrait === "agent"
+          : getEquipmentDef(slot0.equipmentId ?? "")?.shopRequiresTrait === "agent";
+      expect(slot0IsAgent).toBe(true);
+      for (const rest of state.shop.equipment.slice(1)) {
+        expect(rest.offerKind).toBe("equipment");
+        expect(rest.unitId ?? null).toBeNull();
+        expect(getEquipmentDef(rest.equipmentId ?? "")?.shopRequiresTrait).not.toBe("agent");
+      }
+      const spatulas = state.shop.equipment.filter((e) => e.equipmentId === "spatula");
+      expect(spatulas.length).toBeLessThanOrEqual(1);
+    }
+
+    // Transition to a Shop Node via map_choice
+    state.phase = "map_choice";
+    state.currentMap = {
+      ...state.currentMap,
+      currentNodeId: "cur_battle",
+      nodes: [
+        { id: "cur_battle", act: 1, depth: 4, lane: 1, kind: "battle_pvp", nextIds: ["shop_d5"] },
+        { id: "shop_d5", act: 1, depth: 5, lane: 1, kind: "shop", nextIds: ["next_d6"] },
+        { id: "next_d6", act: 1, depth: 6, lane: 1, kind: "battle_pvp", nextIds: [] },
+      ],
+    };
+    const battlesBefore = state.battlesFought;
+    const enteredShop = enterMapNode(state, "shop_d5");
+    expect(enteredShop.error).toBeUndefined();
+    state = enteredShop.state;
+    expect(state.phase).toBe("shop_node");
+    expect(state.battlesFought).toBe(battlesBefore);
+    expect(isPrepManagementPhase(state.phase)).toBe(true);
+    expect(state.shopNodeOffers).toHaveLength(10);
+
+    // Scheme A distribution: 4 common, 3 rare, 2 epic, 1 legendary; ZERO Boss-only items
+    const counts = { common: 0, rare: 0, epic: 0, legendary: 0 };
+    for (const offer of state.shopNodeOffers) {
+      counts[offer.rarity] += 1;
+      expect(BOSS_ONLY_TRAIT_ITEM_IDS.has(offer.itemId ?? "")).toBe(false);
+    }
+    expect(counts).toEqual({ common: 4, rare: 3, epic: 2, legendary: 1 });
+
+    // Cash items net +2g in shop node and stamp purchased=true (no re-buy)
     state.gold = 20;
-    state.shop.items[0] = { slot: 0, itemId: "red_envelope", cost: redEnv.cost, purchased: false };
-    state.shop.items[1] = {
+    state.shopNodeOffers[0] = {
+      slot: 0,
+      itemId: "red_envelope",
+      cost: redEnv.cost,
+      rarity: "common",
+      purchased: false,
+    };
+    state.shopNodeOffers[1] = {
       slot: 1,
       itemId: "quick_cash_bag",
       cost: cashBag.cost,
+      rarity: "common",
       purchased: false,
     };
 
-    const r1 = buyShopItem(state, 0);
+    const r1 = buyShopNodeItem(state, 0);
     expect(r1.error).toBeUndefined();
     expect(r1.state.gold).toBe(22);
+    expect(r1.state.shopNodeOffers[0].purchased).toBe(true);
+    expect(buyShopNodeItem(r1.state, 0).error).toContain("售罄");
 
-    const r2 = buyShopItem(r1.state, 1);
+    const r2 = buyShopNodeItem(r1.state, 1);
     expect(r2.error).toBeUndefined();
     expect(r2.state.gold).toBe(18);
     const cashBagInst = r2.state.items.find((i) => i.itemId === "quick_cash_bag" && !i.consumed)!;
     const r3 = activateConsumableItem(r2.state, cashBagInst.uid);
     expect(r3.error).toBeUndefined();
     expect(r3.state.gold).toBe(24);
+    state = r3.state;
+
+    // Put pigeon_fund + all growth units on board to verify exact non-combat settlement
+    state.gold = 50;
+    state.winStreak = 5;
+    state.rules.roundBonusGold = 4;
+    state.items.push({ uid: "pf", itemId: "pigeon_fund" });
+    state.board = [
+      {
+        uid: "g1",
+        unitId: "wol_squire",
+        star: 1,
+        col: 5,
+        row: 1,
+        equipmentIds: [],
+        growthStacks: 0,
+      },
+      {
+        uid: "g2",
+        unitId: "mihoyo_traveler",
+        star: 1,
+        col: 1,
+        row: 1,
+        equipmentIds: [],
+        growthStacks: 0,
+      },
+      {
+        uid: "g3",
+        unitId: "tarkov_hatchet",
+        star: 1,
+        col: 5,
+        row: 2,
+        equipmentIds: [],
+        growthStacks: 1,
+      },
+      {
+        uid: "g4",
+        unitId: "uesugi_apprentice",
+        star: 1,
+        col: 4,
+        row: 1,
+        equipmentIds: [],
+        growthStacks: 2,
+      },
+    ];
+    const xpBefore = state.xp;
+    const left = leaveShopNode(state);
+    expect(left.error).toBeUndefined();
+    expect(left.state.phase).toBe("map_choice");
+    // STRICTLY 0 combat/round gold!
+    expect(left.state.gold).toBe(50);
+    // +2 XP
+    expect(left.state.xp).toBe(xpBefore + 2);
+    // Per-round growth units increment; per-battle/per-kill units stay frozen
+    expect(left.state.board.find((u) => u.uid === "g1")?.growthStacks).toBe(1);
+    expect(left.state.board.find((u) => u.uid === "g2")?.growthStacks).toBe(1);
+    expect(left.state.board.find((u) => u.uid === "g3")?.growthStacks).toBe(1);
+    expect(left.state.board.find((u) => u.uid === "g4")?.growthStacks).toBe(2);
+  });
+
+  it("supports Campfire Rest / Explore / Recruit actions with non-combat settlement and extra_seat_pass cap = 1", () => {
+    let state = createNewRun(8181);
+    state.phase = "map_choice";
+    state.hp = 50;
+    state.gold = 40;
+    state.currentMap = {
+      ...state.currentMap,
+      currentNodeId: "b4",
+      nodes: [
+        { id: "b4", act: 2, depth: 5, lane: 1, kind: "battle_pvp", nextIds: ["camp6", "shop6"] },
+        { id: "camp6", act: 2, depth: 6, lane: 0, kind: "campfire", nextIds: ["b7"] },
+        { id: "shop6", act: 2, depth: 6, lane: 2, kind: "shop", nextIds: ["b7"] },
+        { id: "b7", act: 2, depth: 7, lane: 1, kind: "battle_pvp", nextIds: [] },
+      ],
+    };
+
+    // Campfire Rest heals >= 30% maxHp, gives +2 XP, 0 combat gold, advances to map_choice
+    const atCamp = enterMapNode(state, "camp6").state;
+    expect(atCamp.phase).toBe("campfire");
+    expect(atCamp.campfireState?.mode).toBe("hub");
+    const xpBefore = atCamp.xp;
+    const rested = chooseCampfireAction(atCamp, "rest");
+    expect(rested.error).toBeUndefined();
+    expect(rested.state.hp).toBe(80);
+    expect(rested.state.gold).toBe(40);
+    expect(rested.state.xp).toBe(xpBefore + 2);
+    expect(rested.state.phase).toBe("map_choice");
+
+    // Campfire Explore excludes Boss-only items AND enforces extra_seat_pass cap = 1
+    const baseCap = { ...atCamp, items: [{ uid: "pass1", itemId: "extra_seat_pass" }] };
+    for (let s = 0; s < 30; s += 1) {
+      const testRun = { ...baseCap, rngState: 1000 + s };
+      const explore = chooseCampfireAction(testRun, "explore");
+      expect(explore.error).toBeUndefined();
+      const opts = explore.state.campfireState?.optionItemIds ?? [];
+      expect(opts).toHaveLength(3);
+      for (const id of opts) {
+        expect(BOSS_ONLY_TRAIT_ITEM_IDS.has(id)).toBe(false);
+        expect(id).not.toBe("extra_seat_pass");
+      }
+      if (s === 0) {
+        const picked = pickCampfireOption(explore.state, opts[0]);
+        expect(picked.error).toBeUndefined();
+        expect(picked.state.phase).toBe("map_choice");
+      }
+    }
+
+    // Campfire Recruit respects pool conservation and offers 3 distinct units; skip works cleanly
+    const rec = chooseCampfireAction(atCamp, "recruit");
+    expect(rec.error).toBeUndefined();
+    const unitOpts = rec.state.campfireState?.optionUnitIds ?? [];
+    expect(unitOpts).toHaveLength(3);
+    expect(new Set(unitOpts).size).toBe(3);
+
+    const poolCountBefore = rec.state.pool[unitOpts[0]];
+    const pickedUnit = pickCampfireOption(rec.state, unitOpts[0]);
+    expect(pickedUnit.error).toBeUndefined();
+    expect(pickedUnit.state.phase).toBe("map_choice");
+    expect(pickedUnit.state.pool[unitOpts[0]]).toBe(poolCountBefore - 1);
+
+    const skippedRec = skipCampfirePicker(rec.state);
+    expect(skippedRec.error).toBeUndefined();
+    expect(skippedRec.state.phase).toBe("map_choice");
+  });
+
+  it("gates 5g shd_hunter behind Lv6 in Slot 0, excludes hidden drones from Campfire recruit, and conserves drone pool across roll/refresh/buy/sell/lock", () => {
+    let lowLv = createNewRun(7373);
+    lowLv.gold = 500;
+    lowLv.level = 5;
+    lowLv.board = [
+      { uid: "a1", unitId: "luli", star: 1, col: 5, row: 1, equipmentIds: [] },
+      { uid: "a2", unitId: "crime17", star: 1, col: 1, row: 1, equipmentIds: [] },
+    ];
+    let sawDroneAtLv5 = false;
+    for (let i = 0; i < 40; i += 1) {
+      lowLv = refreshShop(lowLv).state;
+      const slot0 = lowLv.shop.equipment[0];
+      expect(slot0.unitId).not.toBe("shd_hunter");
+      if (slot0.offerKind === "unit" && slot0.unitId === "shd_drone") {
+        sawDroneAtLv5 = true;
+      }
+      for (const u of lowLv.shop.units) {
+        expect(getUnitDef(u.unitId ?? "")?.shopRequiresTrait).not.toBe("agent");
+      }
+    }
+    expect(sawDroneAtLv5).toBe(true);
+
+    // Campfire recruit never offers hidden Agent drones even with Agent(2) active
+    lowLv.phase = "campfire";
+    lowLv.campfireState = { mode: "hub", healAmount: 20 };
+    for (let seed = 0; seed < 20; seed += 1) {
+      const rec = chooseCampfireAction({ ...lowLv, level: 8, rngState: 4000 + seed }, "recruit");
+      for (const id of rec.state.campfireState?.optionUnitIds ?? []) {
+        expect(getUnitDef(id)?.shopRequiresTrait).not.toBe("agent");
+      }
+    }
+
+    // Pool conservation on Slot 0 drone roll, unbought refresh refund, purchase/bench-full/star-up, and sell
+    let state = createNewRun(7374);
+    state.gold = 500;
+    state.level = 6;
+    state.board = [
+      { uid: "a1", unitId: "luli", star: 1, col: 5, row: 1, equipmentIds: [] },
+      { uid: "a2", unitId: "crime17", star: 1, col: 1, row: 1, equipmentIds: [] },
+    ];
+    const initialHunterPool = state.pool.shd_hunter;
+    let rolledHunterState: typeof state | null = null;
+    for (let i = 0; i < 60; i += 1) {
+      state = refreshShop(state).state;
+      const slot0 = state.shop.equipment[0];
+      if (slot0.offerKind === "unit" && slot0.unitId === "shd_hunter") {
+        rolledHunterState = state;
+        expect(state.pool.shd_hunter).toBe(initialHunterPool - 1);
+        break;
+      }
+      expect(state.pool.shd_hunter).toBe(initialHunterPool);
+    }
+    expect(rolledHunterState).not.toBeNull();
+
+    // Unbought drone returns to pool on refresh
+    const afterRefundRefresh = refreshShop(rolledHunterState!).state;
+    const stillOffered = afterRefundRefresh.shop.equipment[0].unitId === "shd_hunter";
+    expect(afterRefundRefresh.pool.shd_hunter).toBe(
+      stillOffered ? initialHunterPool - 1 : initialHunterPool,
+    );
+
+    // Locked equipment shop preserves unbought Slot 0 drone without double-returning to pool
+    const lockedHunter = toggleShopLock(rolledHunterState!, "equipment");
+    const refreshedWhileLocked = refreshShop(lockedHunter).state;
+    expect(refreshedWhileLocked.shop.equipment[0].unitId).toBe("shd_hunter");
+    expect(refreshedWhileLocked.pool.shd_hunter).toBe(initialHunterPool - 1);
+
+    // Purchasing Slot 0 drone fails cleanly when bench is full, unless merging 2 existing 1★ copies
+    const fullBenchState = {
+      ...rolledHunterState!,
+      bench: Array.from({ length: 9 }, (_, idx) => ({
+        uid: `fill_${idx}`,
+        unitId: "dandan",
+        star: 1 as const,
+        equipmentIds: [],
+      })),
+    };
+    const blockedBuy = buyShopEquipment(fullBenchState, 0);
+    expect(blockedBuy.error).toContain("备战席已满");
+    expect(blockedBuy.state.shop.equipment[0].purchased).toBe(false);
+
+    const mergeReadyState = {
+      ...fullBenchState,
+      bench: [
+        { uid: "h_1", unitId: "shd_hunter", star: 1 as const, equipmentIds: [] },
+        { uid: "h_2", unitId: "shd_hunter", star: 1 as const, equipmentIds: [] },
+        ...fullBenchState.bench.slice(2),
+      ],
+    };
+    const goldBeforeMerge = mergeReadyState.gold;
+    const boughtMerge = buyShopEquipment(mergeReadyState, 0);
+    expect(boughtMerge.error).toBeUndefined();
+    expect(boughtMerge.purchasedUnitId).toBe("shd_hunter");
+    expect(boughtMerge.state.gold).toBe(goldBeforeMerge - 5);
+    expect(boughtMerge.state.shop.equipment[0].purchased).toBe(true);
+    const mergedHunter = boughtMerge.state.bench.find(
+      (u) => u.unitId === "shd_hunter" && u.star === 2,
+    );
+    expect(mergedHunter).toBeDefined();
+
+    // Selling 2★ shd_hunter restores 3 copies back to pool
+    const poolBeforeSell = boughtMerge.state.pool.shd_hunter;
+    const sold = sellUnit(boughtMerge.state, mergedHunter!.uid);
+    expect(sold.error).toBeUndefined();
+    expect(sold.state.pool.shd_hunter).toBe(poolBeforeSell + 3);
+  });
+
+  it("ensures post-battle reward abandonment skips unclaimed items cleanly", () => {
+    const state = createNewRun(9900);
+    const { state: afterBattle } = resolveRoundAfterBattle(
+      state,
+      makeBattleResult("ally"),
+      dummyOpponent,
+    );
+    expect(afterBattle.phase).toBe("reward");
+    const itemsBefore = afterBattle.items.length;
+    const abandoned = skipAllRewards(afterBattle);
+    expect(abandoned.error).toBeUndefined();
+    expect(abandoned.state.items.length).toBe(itemsBefore);
+    expect(abandoned.state.phase).toBe("map_choice");
+  });
+
+  it("pads legacy V4 3-slot equipment shops to 6 valid slots on normalizeRunState", () => {
+    const v4Save = createNewRun(8842);
+    v4Save.version = 4;
+    v4Save.shop.equipment = [
+      { slot: 0, equipmentId: "sword", cost: 3, purchased: false },
+      { slot: 1, equipmentId: "endfield_emblem", cost: 5, purchased: false },
+      { slot: 2, equipmentId: "bow", cost: 3, purchased: true },
+    ];
+    const migrated = normalizeRunState(v4Save);
+    expect(migrated.version).toBe(5);
+    expect(migrated.shop.equipment).toHaveLength(6);
+    expect(migrated.shop.equipment.map((o) => o.slot)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(migrated.shop.equipment[1].equipmentId).toBe("free_market_emblem");
+    expect(migrated.shop.equipment[2].purchased).toBe(true);
+    for (const offer of migrated.shop.equipment.slice(3)) {
+      expect(offer.purchased).toBe(false);
+      expect(offer.equipmentId && getEquipmentDef(offer.equipmentId)).toBeTruthy();
+    }
+    const buyPadded = buyShopEquipment({ ...migrated, gold: 20 }, 5);
+    expect(buyPadded.error).toBeUndefined();
+    expect(buyPadded.state.shop.equipment[5].purchased).toBe(true);
+  });
+
+  it("migrates active V4 saves onto combat map nodes across all depths and repairs prep/non-combat mismatches", () => {
+    const template = createNewRun(8842);
+    // Test across seeds (covering shopLayoutVariant 0/1/2) & rounds that map to d4/d5/d6/d7/d9
+    for (let seed = 1; seed <= 18; seed += 1) {
+      for (const round of [4, 5, 6, 7, 9, 14, 15, 16, 17, 19]) {
+        const legacy = {
+          ...template,
+          version: 4,
+          seed,
+          round,
+          stage: round <= 5 ? 1 : round <= 15 ? 2 : 3,
+          phase: round % 2 === 0 ? ("prep" as const) : ("battle" as const),
+          roundLock: round % 2 === 0 ? null : template.roundLock,
+        } as unknown as Record<string, unknown>;
+        delete legacy.act;
+        delete legacy.stepInMap;
+        delete legacy.totalSteps;
+        delete legacy.battlesFought;
+        delete legacy.currentMap;
+
+        const migrated = normalizeRunState(legacy as unknown as typeof template);
+        const node = getCurrentMapNode(migrated.currentMap);
+        expect(node).toBeDefined();
+        expect(isCombatMapNode(node!.kind)).toBe(true);
+        expect(migrated.currentMap.visitedNodeIds[0]).toBe(migrated.currentMap.nodes[0].id);
+        expect(
+          migrated.currentMap.visitedNodeIds[migrated.currentMap.visitedNodeIds.length - 1],
+        ).toBe(node!.id);
+        for (let i = 1; i < migrated.currentMap.visitedNodeIds.length; i += 1) {
+          const prevNode = migrated.currentMap.nodes.find(
+            (n) => n.id === migrated.currentMap.visitedNodeIds[i - 1],
+          );
+          expect(prevNode?.nextIds).toContain(migrated.currentMap.visitedNodeIds[i]);
+        }
+      }
+    }
+
+    // Legacy save with pendingReward on Depth 5 (even if Variant 0 is all-shop) stays combat & progresses cleanly
+    const v4Reward = {
+      ...createNewRun(3),
+      version: 4,
+      round: 5,
+      stage: 1,
+      phase: "reward" as const,
+      pendingReward: { rarityLabel: "胜方奖励", optionItemIds: ["red_envelope"] },
+    } as unknown as Record<string, unknown>;
+    delete v4Reward.act;
+    delete v4Reward.stepInMap;
+    delete v4Reward.totalSteps;
+    delete v4Reward.battlesFought;
+    delete v4Reward.currentMap;
+    const migratedReward = normalizeRunState(v4Reward as unknown as typeof template);
+    expect(isCombatMapNode(getCurrentMapNode(migratedReward.currentMap)!.kind)).toBe(true);
+    expect(isCombatMapNode(migratedReward.rewardHub!.nodeKind)).toBe(true);
+    const chosen = skipAllRewards(migratedReward);
+    expect(chosen.error).toBeUndefined();
+    expect(chosen.state.phase).toBe("map_choice");
+    const nextChoice = getSelectableNextNodeIds(chosen.state.currentMap).selectableIds[0];
+    expect(enterMapNode(chosen.state, nextChoice).error).toBeUndefined();
+
+    // Corrupted V5 state with phase === "prep" on a shop/campfire node repairs to combat without affecting map_choice
+    const stuckShop = createNewRun(99);
+    const shopNode = stuckShop.currentMap.nodes.find((n) => n.kind === "shop")!;
+    stuckShop.currentMap.currentNodeId = shopNode.id;
+    stuckShop.phase = "prep";
+    const repaired = normalizeRunState(stuckShop);
+    expect(isCombatMapNode(getCurrentMapNode(repaired.currentMap)!.kind)).toBe(true);
+
+    const validMapChoice = createNewRun(99);
+    const campNode = validMapChoice.currentMap.nodes.find((n) => n.kind === "campfire")!;
+    validMapChoice.currentMap.currentNodeId = campNode.id;
+    validMapChoice.phase = "map_choice";
+    const preserved = normalizeRunState(validMapChoice);
+    expect(getCurrentMapNode(preserved.currentMap)?.kind).toBe("campfire");
+  });
+
+  it("supports independent unit/equipment shop locks, both-locked refresh guard, round carry-over, and V5 equipmentLocked migration", () => {
+    let state = createNewRun(3131);
+    state.gold = 100;
+    const origUnits = state.shop.units.map((u) => u.unitId);
+    const origEquip = state.shop.equipment.map((e) => e.equipmentId);
+
+    // 1. Lock only equipment -> refreshShop updates units while keeping equipment intact
+    state = toggleShopLock(state, "equipment");
+    expect(state.shop.locked).toBe(false);
+    expect(state.shop.equipmentLocked).toBe(true);
+    const partialUnitRefresh = refreshShop(state);
+    expect(partialUnitRefresh.error).toBeUndefined();
+    state = partialUnitRefresh.state;
+    expect(state.shop.units.map((u) => u.unitId)).not.toEqual(origUnits);
+    expect(state.shop.equipment.map((e) => e.equipmentId)).toEqual(origEquip);
+    expect(state.shop.equipmentLocked).toBe(true);
+
+    // 2. Lock both -> refreshShop refuses without deducting gold
+    state = toggleShopLock(state, "units");
+    expect(state.shop.locked).toBe(true);
+    expect(state.shop.equipmentLocked).toBe(true);
+    const goldBeforeBlocked = state.gold;
+    const blocked = refreshShop(state);
+    expect(blocked.error).toContain("全部锁定");
+    expect(blocked.state.gold).toBe(goldBeforeBlocked);
+
+    // 3. Unlock equipment only -> refreshShop refreshes equipment while keeping locked units
+    state = toggleShopLock(state, "equipment");
+    expect(state.shop.locked).toBe(true);
+    expect(state.shop.equipmentLocked).toBe(false);
+    const lockedUnitsNow = state.shop.units.map((u) => u.unitId);
+    let sawEquipmentChange = false;
+    for (let i = 0; i < 4; i += 1) {
+      state = refreshShop(state).state;
+      expect(state.shop.units.map((u) => u.unitId)).toEqual(lockedUnitsNow);
+      if (state.shop.equipment.some((e, idx) => e.equipmentId !== origEquip[idx])) {
+        sawEquipmentChange = true;
+      }
+    }
+    expect(sawEquipmentChange).toBe(true);
+
+    // 4. Round transition preserves locked half and auto-clears that lock flag, while refreshing unlocked half
+    const roundUnitsBefore = state.shop.units.map((u) => u.unitId);
+    const afterBattle = resolveRoundAfterBattle(state, makeBattleResult("ally"), dummyOpponent);
+    expect(afterBattle.state.shop.units.map((u) => u.unitId)).toEqual(roundUnitsBefore);
+    expect(afterBattle.state.shop.locked).toBe(false);
+    expect(afterBattle.state.shop.equipmentLocked).toBe(false);
+
+    // 5. Legacy snapshot missing equipmentLocked normalizes cleanly to false
+    const legacyNoEquipLock = createNewRun(3132);
+    const rawShop = { ...legacyNoEquipLock.shop } as unknown as Record<string, unknown>;
+    delete rawShop.equipmentLocked;
+    const migrated = normalizeRunState({
+      ...legacyNoEquipLock,
+      shop: rawShop as unknown as typeof legacyNoEquipLock.shop,
+    });
+    expect(migrated.shop.equipmentLocked).toBe(false);
+  });
+
+  it("guarantees Agent-exclusive equipment or hidden drone in equipment shop Slot 0 when Agent(2+) is active unless locked or purchased", () => {
+    const isAgentSlotZero = (slot0: {
+      offerKind?: string;
+      equipmentId: string | null;
+      unitId?: string | null;
+    }) =>
+      slot0.offerKind === "unit"
+        ? getUnitDef(slot0.unitId ?? "")?.shopRequiresTrait === "agent"
+        : getEquipmentDef(slot0.equipmentId ?? "")?.shopRequiresTrait === "agent";
+
+    let state = createNewRun(4242);
+    state.gold = 300;
+    state.board = [
+      { uid: "a1", unitId: "luli", star: 1, col: 5, row: 1, equipmentIds: [] },
+      { uid: "a2", unitId: "crime17", star: 1, col: 1, row: 1, equipmentIds: [] },
+    ];
+    for (let i = 0; i < 30; i += 1) {
+      state = refreshShop(state).state;
+      const slot0 = state.shop.equipment[0];
+      expect(slot0.purchased).toBe(false);
+      expect(isAgentSlotZero(slot0)).toBe(true);
+    }
+
+    // Mid-turn activation via placing 2nd Agent onto board populates Slot 0 immediately
+    let midTurn = createNewRun(4243);
+    midTurn.board = [{ uid: "a1", unitId: "luli", star: 1, col: 5, row: 1, equipmentIds: [] }];
+    midTurn.bench = [{ uid: "a2", unitId: "crime17", star: 1, equipmentIds: [] }];
+    midTurn.shop.equipment[0] = {
+      slot: 0,
+      offerKind: "equipment",
+      equipmentId: "sword",
+      unitId: null,
+      cost: 3,
+      purchased: false,
+    };
+    const placed = placeBenchUnitOnBoard(midTurn, "a2", 1, 1);
+    expect(placed.error).toBeUndefined();
+    expect(isAgentSlotZero(placed.state.shop.equipment[0])).toBe(true);
+
+    // Must NOT overwrite Slot 0 when equipment shop is locked or Slot 0 is already purchased
+    let lockedCase = createNewRun(4244);
+    lockedCase.board = [{ uid: "a1", unitId: "luli", star: 1, col: 5, row: 1, equipmentIds: [] }];
+    lockedCase.bench = [{ uid: "a2", unitId: "crime17", star: 1, equipmentIds: [] }];
+    lockedCase.shop.equipment[0] = { slot: 0, equipmentId: "sword", cost: 3, purchased: false };
+    lockedCase = toggleShopLock(lockedCase, "equipment");
+    const placedWhileLocked = placeBenchUnitOnBoard(lockedCase, "a2", 1, 1);
+    expect(placedWhileLocked.state.shop.equipment[0].equipmentId).toBe("sword");
+
+    let purchasedCase = createNewRun(4245);
+    purchasedCase.board = [
+      { uid: "a1", unitId: "luli", star: 1, col: 5, row: 1, equipmentIds: [] },
+    ];
+    purchasedCase.bench = [{ uid: "a2", unitId: "crime17", star: 1, equipmentIds: [] }];
+    purchasedCase.shop.equipment[0] = { slot: 0, equipmentId: "sword", cost: 3, purchased: true };
+    const placedWhilePurchased = placeBenchUnitOnBoard(purchasedCase, "a2", 1, 1);
+    expect(placedWhilePurchased.state.shop.equipment[0].purchased).toBe(true);
+    expect(placedWhilePurchased.state.shop.equipment[0].equipmentId).toBe("sword");
+  });
+
+  it("lists all 7 crafting recipes per component, 1 recipe per craftable item, and empty for specials/signatures/non-craftable emblems", () => {
+    for (const compId of COMPONENT_IDS) {
+      const recipes = getEquipmentRecipesForItem(compId);
+      expect(recipes).toHaveLength(COMPONENT_IDS.length);
+      expect(recipes.every((r) => r.left.id === compId && r.result.description.length > 0)).toBe(
+        true,
+      );
+    }
+    const giantSlayer = getEquipmentRecipesForItem("giant_slayer");
+    expect(giantSlayer).toHaveLength(1);
+    expect([giantSlayer[0].left.id, giantSlayer[0].partner.id].sort()).toEqual(["bow", "sword"]);
+
+    const gonganEmblem = getEquipmentRecipesForItem("gongan_emblem");
+    expect(gonganEmblem).toHaveLength(1);
+    expect([gonganEmblem[0].left.id, gonganEmblem[0].partner.id].sort()).toEqual([
+      "spatula",
+      "vest",
+    ]);
+
+    expect(getEquipmentRecipesForItem("shd_exo_rifle")).toEqual([]);
+    expect(getEquipmentRecipesForItem("sig_kaibao+3")).toEqual([]);
+    expect(getEquipmentRecipesForItem("mihoyo_emblem")).toEqual([]);
+    expect(getEquipmentRecipesForItem("free_market_emblem")).toEqual([]);
   });
 });
 

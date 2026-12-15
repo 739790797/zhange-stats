@@ -33,6 +33,11 @@ import {
   computeAttackSpeed,
   resistanceDamageMultiplier,
 } from "@/features/autochess/engine/formulas";
+import {
+  DEFAULT_FALLBACK_SKILL,
+  MECHA_TURRET_SKILL,
+  resolveSkillSpecForStar,
+} from "@/features/autochess/engine/skillScaling";
 import type {
   BaseUnitStats,
   BoardUnitInstance,
@@ -43,6 +48,7 @@ import type {
   StatModifier,
   TraitId,
   UnitSkillSpec,
+  UnitStar,
 } from "@/features/autochess/engine/types";
 
 const REF_RESIST = 42;
@@ -65,19 +71,14 @@ const DEFAULT_STATS: BaseUnitStats = {
   magicPenPct: 0,
   tenacity: 0,
   healShieldPower: 0,
+  lifesteal: 0,
+  omnivamp: 0,
   range: 1.35,
   moveSpeed: 1.9,
   maxMana: 100,
   startMana: 50,
   manaPerAttack: 10,
   manaOnHit: 0,
-};
-
-const DEFAULT_FALLBACK_SKILL: UnitSkillSpec = {
-  kind: "attack_mode",
-  name: "攻击模式",
-  summary: "进入 5 秒攻击模式，AD 与 AP 提高 30%。",
-  durationSec: 5,
 };
 
 export interface CombatPowerInput {
@@ -150,6 +151,8 @@ interface EvaluatedUnit {
   magicPenPct: number;
   tenacity: number;
   healShieldPower: number;
+  lifesteal: number;
+  omnivamp: number;
   range: number;
   moveSpeed: number;
   maxMana: number;
@@ -182,6 +185,8 @@ function applyModifier(unit: EvaluatedUnit, mod: StatModifier): void {
   if (mod.magicPenPct) unit.magicPenPct = clamp01(unit.magicPenPct + mod.magicPenPct);
   if (mod.tenacity) unit.tenacity = clamp01(unit.tenacity + mod.tenacity);
   if (mod.healShieldPower) unit.healShieldPower += mod.healShieldPower;
+  if (mod.lifesteal) unit.lifesteal = Math.max(0, unit.lifesteal + mod.lifesteal);
+  if (mod.omnivamp) unit.omnivamp = Math.max(0, unit.omnivamp + mod.omnivamp);
   if (mod.range) unit.range += mod.range;
   if (mod.moveSpeedPct) unit.moveSpeed *= 1 + mod.moveSpeedPct;
   if (mod.damageDealtPct) unit.damageDealtPct += mod.damageDealtPct;
@@ -228,7 +233,7 @@ function buildEvaluatedUnit(
     col,
     row: inst.row,
     factions,
-    skill: def?.skill ?? DEFAULT_FALLBACK_SKILL,
+    skill: resolveSkillSpecForStar(def?.skill ?? DEFAULT_FALLBACK_SKILL, inst.star),
     isSummon: false,
     maxHp,
     ad,
@@ -245,6 +250,8 @@ function buildEvaluatedUnit(
     magicPenPct: base.magicPenPct,
     tenacity: base.tenacity,
     healShieldPower: base.healShieldPower,
+    lifesteal: base.lifesteal,
+    omnivamp: base.omnivamp,
     range: base.range,
     moveSpeed: base.moveSpeed,
     maxMana: base.maxMana,
@@ -296,6 +303,7 @@ function buildMechaTurret(mechaTier: number): EvaluatedUnit {
   const ad = mechaTier >= 3 ? 145 : mechaTier >= 2 ? 98 : 66;
   const resist = mechaTier >= 3 ? 65 : mechaTier >= 2 ? 45 : 30;
   const mkLabel = mechaTier >= 3 ? "Mk.III" : mechaTier >= 2 ? "Mk.II" : "Mk.I";
+  const turretStar: UnitStar = mechaTier >= 3 ? 3 : mechaTier >= 2 ? 2 : 1;
   return {
     uid: "mecha_turret",
     unitId: "mecha_turret",
@@ -304,12 +312,7 @@ function buildMechaTurret(mechaTier: number): EvaluatedUnit {
     col: 5,
     row: 3,
     factions: new Set<FactionId>(["mecha"]),
-    skill: {
-      kind: "rapid_volley",
-      name: "炮台齐射",
-      summary: "发射高频追踪激光弹幕。",
-      ratio: 1.85,
-    },
+    skill: resolveSkillSpecForStar(MECHA_TURRET_SKILL, turretStar),
     isSummon: true,
     maxHp: hp,
     ad,
@@ -326,6 +329,8 @@ function buildMechaTurret(mechaTier: number): EvaluatedUnit {
     magicPenPct: 0,
     tenacity: 0.25,
     healShieldPower: 0,
+    lifesteal: 0,
+    omnivamp: 0,
     range: 4.2,
     moveSpeed: 1.4,
     maxMana: 100,
@@ -494,7 +499,8 @@ function evaluateCore(
       }
       if (tiers.brawler >= 2 && u.factions.has("brawler")) {
         const adPct = tiers.brawler >= 6 ? 0.42 : tiers.brawler >= 4 ? 0.25 : 0.12;
-        applyModifier(u, { adPct });
+        const lifesteal = tiers.brawler >= 6 ? 0.28 : tiers.brawler >= 4 ? 0.18 : 0.1;
+        applyModifier(u, { adPct, lifesteal });
       }
       if (tiers.vanguard >= 2 && u.factions.has("vanguard")) {
         const ms = tiers.vanguard >= 6 ? 0.45 : tiers.vanguard >= 4 ? 0.28 : 0.15;
@@ -679,7 +685,8 @@ function evaluateCore(
           ? 3.5
           : 0;
     const modeUptime = modeDuration > 0 ? Math.min(0.72, castsPerSec * modeDuration) : 0;
-    const modeMult = 1 + 0.3 * modeUptime;
+    const modeRatio = u.skill.kind === "attack_mode" ? (u.skill.ratio ?? 0.3) : 0.3;
+    const modeMult = 1 + modeRatio * modeUptime;
     const rhodesApMult =
       tiers.rhodes >= 6
         ? 1 + Math.min(RHODES_AP_MAX_STACKS, expCasts * 0.55) * RHODES_AP_STACK_PCT
@@ -711,7 +718,8 @@ function evaluateCore(
         : 1;
     const mihoyoSplash =
       u.isVersionAnswer && tiers.mihoyo >= 6 ? 1 + MIHOYO_SPLASH_RATIO * 0.72 : 1;
-    let rawDps = effAs * aaBase * critMult * aaPen * gunnerBonus * mihoyoSplash;
+    const aaDps = effAs * aaBase * critMult * aaPen * gunnerBonus * mihoyoSplash;
+    let rawDps = aaDps;
 
     // Equipment damage passives
     if (bonusTrueHit > 0) {
@@ -720,9 +728,8 @@ function evaluateCore(
     if (maxBurnDps > 0) {
       rawDps += maxBurnDps * magPen * 0.85;
     }
-    if (thornsDmg > 0) {
-      rawDps += thornsDmg * (isFrontRole ? 1.5 : 0.45) * magPen;
-    }
+    const thornsRawDps = thornsDmg > 0 ? thornsDmg * (isFrontRole ? 1.5 : 0.45) * magPen : 0;
+    rawDps += thornsRawDps;
 
     // Skill EDPS & Sustain
     let selfSkillShieldRaw = 0;
@@ -766,6 +773,12 @@ function evaluateCore(
         teamSupportSustainRaw += barrierPerCast * Math.min(2.5, expCasts * 0.74);
         break;
       }
+      case "team_heal_barrier": {
+        const ratio = sk.ratio ?? 1.45;
+        const perCast = effAp * ratio * hspMult * Math.max(1, teamSize * 0.72) * 1.8;
+        teamSupportSustainRaw += perCast * Math.min(2.6, expCasts * 0.76);
+        break;
+      }
       default:
         break;
     }
@@ -800,22 +813,18 @@ function evaluateCore(
     // Effective HP (base HP + shields + sustain + Tarkov 6 insurance + Uesugi 4 heal + Agent 6 hive)
     const startShieldRaw = u.maxHp * startShieldPct * hspMult * 0.85;
     const healOnAttackRaw = healOnAttackFlat * effAs * survivalSec * 0.68 * hspMult;
-    const brawlerVamp =
-      tiers.brawler >= 2 && u.factions.has("brawler")
-        ? tiers.brawler >= 6
-          ? 0.28
-          : tiers.brawler >= 4
-            ? 0.18
-            : 0.1
-        : 0;
-    const brawlerVampRaw =
-      brawlerVamp > 0
-        ? effAs *
-          aaBase *
-          critMult *
+    const totalDmgMult = rawDps > 0 ? unitEdps / rawDps : 1;
+    const lifestealRate = Math.max(0, u.lifesteal);
+    const omnivampRate = Math.max(0, u.omnivamp);
+    const lifestealRaw =
+      lifestealRate > 0 ? aaDps * REF_MITIGATION * lifestealRate * survivalSec * 0.68 * hspMult : 0;
+    const nonThornsRawDps = Math.max(0, rawDps - thornsRawDps);
+    const omnivampRaw =
+      omnivampRate > 0
+        ? nonThornsRawDps *
+          totalDmgMult *
           REF_MITIGATION *
-          aaPen *
-          brawlerVamp *
+          omnivampRate *
           survivalSec *
           0.68 *
           hspMult
@@ -833,7 +842,8 @@ function evaluateCore(
       startShieldRaw +
       selfSkillShieldRaw +
       healOnAttackRaw +
-      brawlerVampRaw +
+      lifestealRaw +
+      omnivampRaw +
       tarkovInsuranceRaw +
       agentHiveRaw +
       uesugiHealRaw;
