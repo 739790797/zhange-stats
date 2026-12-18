@@ -1,6 +1,8 @@
 import {
+  THIEFS_GLOVES_ELIGIBLE_IDS,
   getConstellationStatModifier,
   getEquipmentDef,
+  getEquipmentEffects,
   parseEquipmentToken,
 } from "@/features/autochess/data/equipment";
 import { buildFreeMarketMirrorFallbackModifier } from "@/features/autochess/data/freeMarket";
@@ -34,12 +36,14 @@ import type {
   BoardUnitInstance,
   CombatVfxEvent,
   DamageType,
+  EquipmentEffectSpec,
   FactionId,
   RoleId,
   StatModifier,
   TeamSide,
   TraitId,
   UnitCost,
+  UnitPermanentBuffs,
   UnitSkillSpec,
   UnitStar,
 } from "@/features/autochess/engine/types";
@@ -97,6 +101,7 @@ interface QueuedDamageEvent {
   isReflected: boolean;
   isThorns?: boolean;
   isSkill?: boolean;
+  skillNativelyCrits?: boolean;
   floatingLabel?: string;
   floatingColor?: string;
 }
@@ -199,7 +204,36 @@ export interface CombatUnitRuntime {
   nightowlStacks: number;
   burnTimer: number;
   burnDps: number;
+  burnPctMaxHpPerSec: number;
   burnSourceUid: string | null;
+  woundTimer: number;
+  woundPct: number;
+  armorShredTimer: number;
+  armorShredPct: number;
+  magicShredTimer: number;
+  magicShredPct: number;
+  untargetableTimer: number;
+  ccImmuneTimer: number;
+  quicksilverAsTicks: number;
+  archangelTimer: number;
+  regenTimers: Record<number, number>;
+  sunfireTimer: number;
+  startShieldDurationRemaining: number;
+  postShieldApTotal: number;
+  evenshroudBonusTimer: number;
+  evenshroudArmorBonus: number;
+  evenshroudMrBonus: number;
+  triggeredThresholds: Set<number>;
+  guinsooStacks: number;
+  titanStacks: number;
+  krakenStacks: number;
+  nashorAsTimer: number;
+  nashorAsBonus: number;
+  critAmpStacks: { expiresAtSec: number; dmgPct: number }[];
+  attackerCount: number;
+  permanentBuffs?: UnitPermanentBuffs;
+  /** Effective equipment tokens including Thief's Gloves temporary picks for this battle. */
+  effectiveEquipmentIds: string[];
 
   damageDealt: number;
   damageTaken: number;
@@ -244,6 +278,14 @@ export interface TeamSpecialGaugeState {
   freeMarketBadges: readonly string[];
 }
 
+export interface IronDisciplineAuraCell {
+  side: TeamSide;
+  /** Arena 0..11 col index */
+  col: number;
+  /** Arena 0..4 row index */
+  row: number;
+}
+
 export interface CombatRenderSnapshot {
   tick: number;
   timeSec: number;
@@ -254,6 +296,7 @@ export interface CombatRenderSnapshot {
   projectiles: readonly RenderProjectile[];
   floatingTexts: readonly RenderFloatingText[];
   vfxEvents: readonly CombatVfxEvent[];
+  ironAuraCells: readonly IronDisciplineAuraCell[];
   allyTraitCounts: Record<TraitId, number>;
   enemyTraitCounts: Record<TraitId, number>;
   allyGauge: TeamSpecialGaugeState;
@@ -268,6 +311,8 @@ export interface CombatSimulationInput {
   enemyItemIds?: readonly string[];
   allyExtraBuffs?: readonly StatModifier[];
   enemyExtraBuffs?: readonly StatModifier[];
+  allyGold?: number;
+  enemyGold?: number;
   /** {} means a real account with no effective positions; undefined is a legacy snapshot. */
   enemyFreeMarketMod?: StatModifier;
   /** Team-wide stat modifier computed from active Free Market stock positions (only applied when free_market >= 2). */
@@ -385,7 +430,7 @@ function applyModifierToUnit(
     if (mod.apPct) unit.ap *= 1 + mod.apPct;
   }
   if (mod.attackSpeedPct) unit.bonusAttackSpeedPct += mod.attackSpeedPct;
-  if (mod.critChance) unit.critChance = clamp01(unit.critChance + mod.critChance);
+  if (mod.critChance) unit.critChance += mod.critChance;
   if (mod.critDamage) unit.critDamage += mod.critDamage;
   if (includeInheritedCoreStats) {
     if (mod.armor) unit.armor += mod.armor;
@@ -408,19 +453,65 @@ function applyModifierToUnit(
   if (mod.startMana) unit.mana = Math.min(unit.maxMana, unit.mana + mod.startMana);
 }
 
+function rollThiefsGlovesCompletedIds(rng: DeterministicRng): string[] {
+  const pool = THIEFS_GLOVES_ELIGIBLE_IDS;
+  if (pool.length < 2) return [...pool];
+  const i1 = rng.int(0, pool.length - 1);
+  let i2 = rng.int(0, pool.length - 1);
+  if (pool.length > 1 && i2 === i1) {
+    i2 = (i1 + 1 + rng.int(0, pool.length - 2)) % pool.length;
+  }
+  return [pool[i1], pool[i2]];
+}
+
+function unitHasEquipmentEffect(
+  unit: CombatUnitRuntime,
+  kind: EquipmentEffectSpec["kind"],
+): boolean {
+  return unit.effectiveEquipmentIds.some((tok) =>
+    getEquipmentEffects(getEquipmentDef(tok)).some((ef) => ef.kind === kind),
+  );
+}
+
 function getEffectiveAd(unit: CombatUnitRuntime): number {
   const modeMult = unit.attackModeTimer > 0 ? 1 + unit.attackModeBuffRatio : 1;
   const xiaoMult =
     unit.isMihoyoVersionAnswer && unit.mihoyoXiaoStacks > 0
       ? 1 + unit.mihoyoXiaoStacks * MIHOYO_XIAO_AD_PER_STACK
       : 1;
-  return unit.ad * modeMult * xiaoMult;
+  let extraAd = unit.ad * (unit.krakenStacks * 0.035 + unit.titanStacks * 0.02);
+  let steraksTriggeredCount = 0;
+  for (const tok of unit.effectiveEquipmentIds) {
+    for (const ef of getEquipmentEffects(getEquipmentDef(tok))) {
+      if (ef.kind === "hand_of_justice" && unit.hp >= unit.maxHp * 0.5) {
+        extraAd += 15;
+      } else if (ef.kind === "threshold_shield" && ef.adPct) {
+        // Trigger index stored sequentially; checked via triggeredThresholds set with negative keys for thresholds
+        if (
+          unit.triggeredThresholds.has(
+            Math.round(ef.hpThresholdPct * 1000) + Math.round(ef.adPct * 100),
+          )
+        ) {
+          steraksTriggeredCount += ef.adPct;
+        }
+      }
+    }
+  }
+  return (unit.ad * (1 + steraksTriggeredCount) + extraAd) * modeMult * xiaoMult;
 }
 
 function getEffectiveAp(unit: CombatUnitRuntime): number {
   const modeMult = unit.attackModeTimer > 0 ? 1 + unit.attackModeBuffRatio : 1;
   const rhodesMult = 1 + unit.rhodesApStacks * RHODES_AP_STACK_PCT;
-  return unit.ap * modeMult * rhodesMult;
+  let extraAp = unit.titanStacks * 2;
+  for (const tok of unit.effectiveEquipmentIds) {
+    for (const ef of getEquipmentEffects(getEquipmentDef(tok))) {
+      if (ef.kind === "hand_of_justice" && unit.hp >= unit.maxHp * 0.5) {
+        extraAp += 15;
+      }
+    }
+  }
+  return (unit.ap + extraAp) * modeMult * rhodesMult;
 }
 
 function getNightowlPerStack(tier: number, isFrenzy: boolean): number {
@@ -437,6 +528,7 @@ function buildRuntimeUnit(
   side: TeamSide,
   teamMods: readonly StatModifier[],
   rng: DeterministicRng,
+  mihoyoVirtualConstellation = 0,
 ): CombatUnitRuntime {
   const def = getUnitDef(inst.unitId);
   const starMult = inst.customStats ? 1.0 : starStatMultiplier(inst.star);
@@ -483,8 +575,20 @@ function buildRuntimeUnit(
   }
   const primaryFaction = baseFactions[0] ?? null;
 
-  const constellation = Math.max(0, Math.min(6, Math.floor(inst.constellation ?? 0)));
+  const baseConstellation = Math.max(0, Math.min(6, Math.floor(inst.constellation ?? 0)));
+  const isMihoyoUnit = factions.has("mihoyo");
+  const constellation = isMihoyoUnit
+    ? Math.max(0, Math.min(6, baseConstellation + mihoyoVirtualConstellation))
+    : baseConstellation;
   const growthStacks = Math.max(0, Math.floor(inst.growthStacks ?? 0));
+
+  const effectiveEquipmentIds: string[] = [];
+  for (const eqToken of inst.equipmentIds) {
+    effectiveEquipmentIds.push(eqToken);
+    if (parseEquipmentToken(eqToken).baseId === "thiefs_gloves") {
+      effectiveEquipmentIds.push(...rollThiefsGlovesCompletedIds(rng));
+    }
+  }
 
   let maxHp = Math.round(baseStats.maxHp * starMult);
   let ad = baseStats.ad * starMult;
@@ -567,7 +671,35 @@ function buildRuntimeUnit(
     nightowlStacks: 0,
     burnTimer: 0,
     burnDps: 0,
+    burnPctMaxHpPerSec: 0,
     burnSourceUid: null,
+    woundTimer: 0,
+    woundPct: 0,
+    armorShredTimer: 0,
+    armorShredPct: 0,
+    magicShredTimer: 0,
+    magicShredPct: 0,
+    untargetableTimer: 0,
+    ccImmuneTimer: 0,
+    quicksilverAsTicks: 0,
+    archangelTimer: 0,
+    regenTimers: {},
+    sunfireTimer: 0,
+    startShieldDurationRemaining: 0,
+    postShieldApTotal: 0,
+    evenshroudBonusTimer: 0,
+    evenshroudArmorBonus: 0,
+    evenshroudMrBonus: 0,
+    triggeredThresholds: new Set<number>(),
+    guinsooStacks: 0,
+    titanStacks: 0,
+    krakenStacks: 0,
+    nashorAsTimer: 0,
+    nashorAsBonus: 0,
+    critAmpStacks: [],
+    attackerCount: 0,
+    permanentBuffs: inst.buffs ? { ...inst.buffs } : undefined,
+    effectiveEquipmentIds,
 
     damageDealt: 0,
     damageTaken: 0,
@@ -586,15 +718,45 @@ function buildRuntimeUnit(
     applyModifierToUnit(unit, getConstellationStatModifier(constellation), true);
   }
 
-  for (const eqToken of inst.equipmentIds) {
+  for (const eqToken of effectiveEquipmentIds) {
     const eq = getEquipmentDef(eqToken);
     if (!eq) continue;
     if (eq.grantsFaction) unit.factions.add(eq.grantsFaction);
     applyModifierToUnit(unit, eq.stats, true);
+    for (const ef of getEquipmentEffects(eq)) {
+      if (ef.kind === "adaptive_helm") {
+        if (col >= 4) {
+          applyModifierToUnit(unit, { armor: 35, mr: 35 }, true);
+          unit.manaOnHit += 2;
+        } else {
+          applyModifierToUnit(unit, { ap: 25, attackSpeedPct: 0.15 }, true);
+        }
+      } else if (ef.kind === "aura_shred" && (ef.armor || ef.mr)) {
+        applyModifierToUnit(unit, { armor: ef.armor, mr: ef.mr }, true);
+      }
+    }
     const { constellation: eqConst } = parseEquipmentToken(eqToken);
     if (eq.kind === "signature" && eqConst > 0) {
       applyModifierToUnit(unit, getConstellationStatModifier(eqConst), true);
     }
+  }
+
+  // Apply permanent unit consumable buffs (inherited across merges)
+  if (inst.buffs) {
+    const b = inst.buffs;
+    applyModifierToUnit(
+      unit,
+      {
+        adPct: b.adPct,
+        apPct: b.apPct,
+        maxHpPct: b.maxHpPct,
+        critChance: b.critChance,
+        critDamage: b.critDamage,
+        armorPenPct: b.armorPenPct,
+        magicPenPct: b.magicPenPct,
+      },
+      true,
+    );
   }
 
   const preTeamMaxHp = unit.maxHp;
@@ -692,6 +854,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
   const collectTeamMods = (
     itemIds?: readonly string[],
     extra?: readonly StatModifier[],
+    gold?: number,
   ): StatModifier[] => {
     const mods: StatModifier[] = [];
     for (const id of itemIds ?? []) {
@@ -699,13 +862,28 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       if (def?.trigger === "passive" && def.teamStats) {
         mods.push(def.teamStats);
       }
+      if (def?.combatEffect?.kind === "piggy_bank") {
+        const stacks = Math.floor(Math.max(0, gold ?? 0) / 10);
+        const dmg = Math.min(def.combatEffect.maxDmgPct, stacks * def.combatEffect.dmgPer10Gold);
+        if (dmg > 0) mods.push({ damageDealtPct: dmg });
+      }
     }
     if (extra) mods.push(...extra);
     return mods;
   };
 
-  const allyMods = collectTeamMods(input.allyItemIds, input.allyExtraBuffs);
-  const enemyMods = collectTeamMods(input.enemyItemIds, input.enemyExtraBuffs);
+  const countMihoyoVirtualConstellation = (itemIds?: readonly string[]): number => {
+    let total = 0;
+    for (const id of itemIds ?? []) {
+      total += getRogueItemDef(id)?.runEffect?.mihoyoVirtualConstellation ?? 0;
+    }
+    return total;
+  };
+
+  const allyMods = collectTeamMods(input.allyItemIds, input.allyExtraBuffs, input.allyGold);
+  const enemyMods = collectTeamMods(input.enemyItemIds, input.enemyExtraBuffs, input.enemyGold);
+  const allyMihoyoVirtual = countMihoyoVirtualConstellation(input.allyItemIds);
+  const enemyMihoyoVirtual = countMihoyoVirtualConstellation(input.enemyItemIds);
 
   const allyTraitCounts = computeBoardTraitCounts(input.allyBoard, input.allyItemIds);
   const enemyTraitCounts = computeBoardTraitCounts(input.enemyBoard, input.enemyItemIds);
@@ -761,9 +939,59 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
   }
 
   const units: CombatUnitRuntime[] = [
-    ...input.allyBoard.map((u) => buildRuntimeUnit(u, "ally", allyMods, rng)),
-    ...input.enemyBoard.map((u) => buildRuntimeUnit(u, "enemy", enemyMods, rng)),
+    ...input.allyBoard.map((u) => buildRuntimeUnit(u, "ally", allyMods, rng, allyMihoyoVirtual)),
+    ...input.enemyBoard.map((u) =>
+      buildRuntimeUnit(u, "enemy", enemyMods, rng, enemyMihoyoVirtual),
+    ),
   ];
+
+  // Dynamic rogue passive combat effects: rookie_training_camp (<3 cost +200 maxHp per copy)
+  for (const [side, itemIds] of [
+    ["ally", input.allyItemIds ?? []],
+    ["enemy", input.enemyItemIds ?? []],
+  ] as const) {
+    for (const itemId of itemIds) {
+      const ce = getRogueItemDef(itemId)?.combatEffect;
+      if (ce?.kind === "rookie_camp") {
+        for (const u of units) {
+          if (u.side === side && u.cost < ce.maxCostExclusive) {
+            applyModifierToUnit(u, { maxHp: ce.maxHpBonus }, true);
+          }
+        }
+      }
+    }
+  }
+
+  // Iron Discipline (铁血防线) 3x3 aura at combat start: grants +20 armor & mr per stack to self and surrounding 8 cells
+  const ironAuraCells: IronDisciplineAuraCell[] = [];
+  const ironSeenCell = new Set<string>();
+  for (const bearer of units) {
+    const stacks = bearer.permanentBuffs?.ironDiscipline ?? 0;
+    if (stacks <= 0) continue;
+    for (const dc of [-1, 0, 1]) {
+      for (const dr of [-1, 0, 1]) {
+        const nc = bearer.initCol + dc;
+        const nr = bearer.initRow + dr;
+        if (nc < 1 || nc > 5 || nr < 1 || nr > 5) continue;
+        const arenaCol = bearer.side === "ally" ? nc - 1 : BOARD_WIDTH - nc;
+        const arenaRow = nr - 1;
+        const key = `${bearer.side}:${arenaCol}:${arenaRow}`;
+        if (!ironSeenCell.has(key)) {
+          ironSeenCell.add(key);
+          ironAuraCells.push({ side: bearer.side, col: arenaCol, row: arenaRow });
+        }
+      }
+    }
+    for (const ally of units) {
+      if (ally.side !== bearer.side) continue;
+      if (
+        Math.abs(ally.initCol - bearer.initCol) <= 1 &&
+        Math.abs(ally.initRow - bearer.initRow) <= 1
+      ) {
+        applyModifierToUnit(ally, { armor: 20 * stacks, mr: 20 * stacks }, true);
+      }
+    }
+  }
 
   // Apply trait-specific unit buffs (Mihoyo, Tarkov, 8 regular classes, Mecha)
   for (const u of units) {
@@ -852,6 +1080,12 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
 
     u.maxHp = Math.max(1, Math.round(u.maxHp));
     u.hp = u.maxHp;
+    if (u.critChance > 1) {
+      u.critDamage += u.critChance - 1;
+      u.critChance = 1;
+    } else {
+      u.critChance = clamp01(u.critChance);
+    }
   }
 
   // Mecha (1/2/3): summon autonomous Mech Turret on frontline for each team with mecha >= 1
@@ -930,7 +1164,34 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       nightowlStacks: 0,
       burnTimer: 0,
       burnDps: 0,
+      burnPctMaxHpPerSec: 0,
       burnSourceUid: null,
+      woundTimer: 0,
+      woundPct: 0,
+      armorShredTimer: 0,
+      armorShredPct: 0,
+      magicShredTimer: 0,
+      magicShredPct: 0,
+      untargetableTimer: 0,
+      ccImmuneTimer: 0,
+      quicksilverAsTicks: 0,
+      archangelTimer: 0,
+      regenTimers: {},
+      sunfireTimer: 0,
+      startShieldDurationRemaining: 0,
+      postShieldApTotal: 0,
+      evenshroudBonusTimer: 0,
+      evenshroudArmorBonus: 0,
+      evenshroudMrBonus: 0,
+      triggeredThresholds: new Set<number>(),
+      guinsooStacks: 0,
+      titanStacks: 0,
+      krakenStacks: 0,
+      nashorAsTimer: 0,
+      nashorAsBonus: 0,
+      critAmpStacks: [],
+      attackerCount: 0,
+      effectiveEquipmentIds: [],
       damageDealt: 0,
       damageTaken: 0,
       kills: 0,
@@ -1099,18 +1360,42 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
     pushHighlight(`敌方米卫兵(${enemyTiers.mihoyo}) 选定【${enemyVersionAnswer.name}】为版本答案`);
   }
 
-  // Pre-combat triggers (equipment start shields & Tarkov armor-plate start shields)
+  // Pre-combat triggers (equipment start shields, shield_brooch, & Tarkov armor-plate start shields)
   for (const unit of units) {
-    for (const eqToken of unit.equipmentIds) {
-      const eq = getEquipmentDef(eqToken);
-      if (eq?.effect?.kind === "start_shield") {
-        const amount = amplifyHealOrShield(
-          unit.maxHp * eq.effect.shieldPctMaxHp,
-          unit.healShieldPower,
-          1,
-        );
+    const teamItems = unit.side === "ally" ? (input.allyItemIds ?? []) : (input.enemyItemIds ?? []);
+    for (const itemId of teamItems) {
+      const ce = getRogueItemDef(itemId)?.combatEffect;
+      if (ce?.kind === "start_shield") {
+        const amount = amplifyHealOrShield(unit.maxHp * ce.shieldPctMaxHp, unit.healShieldPower, 1);
         unit.shield += amount;
-        unit.shieldTimer = Math.max(unit.shieldTimer, eq.effect.durationSec);
+        unit.shieldTimer = Math.max(unit.shieldTimer, ce.durationSec);
+      }
+    }
+    for (const eqToken of unit.effectiveEquipmentIds) {
+      const eq = getEquipmentDef(eqToken);
+      for (const ef of getEquipmentEffects(eq)) {
+        if (ef.kind === "start_shield") {
+          const amount = amplifyHealOrShield(
+            unit.maxHp * ef.shieldPctMaxHp,
+            unit.healShieldPower,
+            1,
+          );
+          unit.shield += amount;
+          unit.shieldTimer = Math.max(unit.shieldTimer, ef.durationSec);
+          unit.startShieldDurationRemaining = Math.max(
+            unit.startShieldDurationRemaining,
+            ef.durationSec,
+          );
+          if (ef.postShieldAp) {
+            unit.postShieldApTotal += ef.postShieldAp;
+          }
+        } else if (ef.kind === "cc_immune") {
+          unit.ccImmuneTimer = Math.max(unit.ccImmuneTimer, ef.durationSec);
+        } else if (ef.kind === "aura_shred" && ef.bonusDurationSec) {
+          unit.evenshroudBonusTimer = Math.max(unit.evenshroudBonusTimer, ef.bonusDurationSec);
+          unit.evenshroudArmorBonus += ef.armor ?? 0;
+          unit.evenshroudMrBonus += ef.mr ?? 0;
+        }
       }
     }
     const tarkovTier = getTeamTier(unit.side, "tarkov");
@@ -1163,6 +1448,10 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
     }
 
     for (const t of targets) {
+      if (t.ccImmuneTimer > 0) {
+        addFloatingText(t.x, t.y - 0.4, "免控!", "#fde047", 0.9);
+        continue;
+      }
       t.banishTimer = duration;
       t.targetUid = null;
       addFloatingText(t.x, t.y - 0.4, `入狱 ${duration}s`, "#38bdf8", 1.2);
@@ -1292,27 +1581,31 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       });
 
       if (tier >= 4) {
-        const rootDuration = applyTenacity(AGENT_FOAM_ROOT_SEC, highestHpTarget.tenacity, "root");
-        highestHpTarget.rootTimer = Math.max(highestHpTarget.rootTimer, rootDuration);
-        addFloatingText(
-          highestHpTarget.x,
-          highestHpTarget.y - 0.65,
-          `镇爆禁锢 ${rootDuration.toFixed(1)}s`,
-          "#fdba74",
-          1.1,
-        );
-        triggeredParts.push("镇爆泡沫");
-        emitVfx({
-          vfxId: "vfx_cc_agent_foam",
-          sfxKey: "cc_foam",
-          fromX: highestHpTarget.x,
-          fromY: highestHpTarget.y,
-          toX: highestHpTarget.x,
-          toY: highestHpTarget.y,
-          scale: 1.2,
-          durationSec: 0.42,
-          followUnitUid: highestHpTarget.uid,
-        });
+        if (highestHpTarget.ccImmuneTimer > 0) {
+          addFloatingText(highestHpTarget.x, highestHpTarget.y - 0.65, "水银免控!", "#fde047", 0.9);
+        } else {
+          const rootDuration = applyTenacity(AGENT_FOAM_ROOT_SEC, highestHpTarget.tenacity, "root");
+          highestHpTarget.rootTimer = Math.max(highestHpTarget.rootTimer, rootDuration);
+          addFloatingText(
+            highestHpTarget.x,
+            highestHpTarget.y - 0.65,
+            `镇爆禁锢 ${rootDuration.toFixed(1)}s`,
+            "#fdba74",
+            1.1,
+          );
+          triggeredParts.push("镇爆泡沫");
+          emitVfx({
+            vfxId: "vfx_cc_agent_foam",
+            sfxKey: "cc_foam",
+            fromX: highestHpTarget.x,
+            fromY: highestHpTarget.y,
+            toX: highestHpTarget.x,
+            toY: highestHpTarget.y,
+            scale: 1.2,
+            durationSec: 0.42,
+            followUnitUid: highestHpTarget.uid,
+          });
+        }
       }
     } else {
       gauge.agentMarkedUid = null;
@@ -1506,9 +1799,13 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
   ) => {
     const sk = u.skill;
     const target = u.targetUid ? unitByUid.get(u.targetUid) : null;
-    const livingEnemies = units.filter((e) => e.alive && e.side !== u.side && e.banishTimer <= 0);
+    const livingEnemies = units.filter(
+      (e) => e.alive && e.side !== u.side && e.banishTimer <= 0 && e.untargetableTimer <= 0,
+    );
     const primaryTarget =
-      target && target.alive && target.banishTimer <= 0 ? target : (livingEnemies[0] ?? null);
+      target && target.alive && target.banishTimer <= 0 && target.untargetableTimer <= 0
+        ? target
+        : (livingEnemies[0] ?? null);
 
     switch (sk.kind) {
       case "fortify_shield": {
@@ -1574,6 +1871,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
               isBasicAttack: false,
               isReflected: false,
               isSkill: true,
+              skillNativelyCrits: true,
               floatingLabel: sk.name,
               floatingColor: "#fb923c",
             });
@@ -1615,6 +1913,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
             isBasicAttack: false,
             isReflected: false,
             isSkill: true,
+            skillNativelyCrits: true,
             floatingLabel: "狙杀",
             floatingColor: "#fde047",
           });
@@ -1668,6 +1967,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
               isBasicAttack: false,
               isReflected: false,
               isSkill: true,
+              skillNativelyCrits: true,
               floatingLabel: shot === 0 ? "连射" : undefined,
               floatingColor: "#fbbf24",
             });
@@ -1714,7 +2014,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
               targetUid: h.uid,
               baseDamage: dmg,
               damageType: "magic",
-              canCrit: false,
+              canCrit: unitHasEquipmentEffect(u, "spell_crit"),
               isBasicAttack: false,
               isReflected: false,
               isSkill: true,
@@ -1749,6 +2049,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
             isBasicAttack: false,
             isReflected: false,
             isSkill: true,
+            skillNativelyCrits: true,
             floatingLabel: sk.kind === "blink_strike" ? sk.name : "瞬杀",
             floatingColor: "#fb7185",
           });
@@ -1932,7 +2233,9 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
   }
 
   const pickTarget = (unit: CombatUnitRuntime): CombatUnitRuntime | null => {
-    const enemies = units.filter((u) => u.alive && u.side !== unit.side && u.banishTimer <= 0);
+    const enemies = units.filter(
+      (u) => u.alive && u.side !== unit.side && u.banishTimer <= 0 && u.untargetableTimer <= 0,
+    );
     if (enemies.length === 0) return null;
 
     if (unit.factions.has("agent") && getTeamTier(unit.side, "agent") >= 2) {
@@ -1942,7 +2245,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
 
     if (unit.targetUid) {
       const current = unitByUid.get(unit.targetUid);
-      if (current && current.alive && current.banishTimer <= 0) {
+      if (current && current.alive && current.banishTimer <= 0 && current.untargetableTimer <= 0) {
         const d = Math.hypot(current.x - unit.x, current.y - unit.y);
         if (d <= unit.range + 0.15) return current;
       }
@@ -2000,7 +2303,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
 
     const eventQueue: QueuedDamageEvent[] = [];
 
-    // 1. Timers & DoTs
+    // 1. Timers & DoTs & Equipment Periodic Effects
     for (const u of units) {
       if (!u.alive) continue;
       if (u.attackModeTimer > 0) u.attackModeTimer = Math.max(0, u.attackModeTimer - DT);
@@ -2008,8 +2311,104 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         u.shieldTimer = Math.max(0, u.shieldTimer - DT);
         if (u.shieldTimer <= 0) u.shield = 0;
       }
+      if (u.startShieldDurationRemaining > 0) {
+        u.startShieldDurationRemaining = Math.max(0, u.startShieldDurationRemaining - DT);
+        if (u.startShieldDurationRemaining <= 0 && u.postShieldApTotal > 0) {
+          u.ap += u.postShieldApTotal;
+          u.postShieldApTotal = 0;
+        }
+      }
+      if (u.evenshroudBonusTimer > 0) {
+        u.evenshroudBonusTimer = Math.max(0, u.evenshroudBonusTimer - DT);
+        if (u.evenshroudBonusTimer <= 0) {
+          u.armor -= u.evenshroudArmorBonus;
+          u.mr -= u.evenshroudMrBonus;
+          u.evenshroudArmorBonus = 0;
+          u.evenshroudMrBonus = 0;
+        }
+      }
+      if (u.untargetableTimer > 0) u.untargetableTimer = Math.max(0, u.untargetableTimer - DT);
+      if (u.ccImmuneTimer > 0) u.ccImmuneTimer = Math.max(0, u.ccImmuneTimer - DT);
       if (u.banishTimer > 0) u.banishTimer = Math.max(0, u.banishTimer - DT);
       if (u.rootTimer > 0) u.rootTimer = Math.max(0, u.rootTimer - DT);
+      if (u.woundTimer > 0) {
+        u.woundTimer = Math.max(0, u.woundTimer - DT);
+        if (u.woundTimer <= 0) u.woundPct = 0;
+      }
+      if (u.armorShredTimer > 0) {
+        u.armorShredTimer = Math.max(0, u.armorShredTimer - DT);
+        if (u.armorShredTimer <= 0) u.armorShredPct = 0;
+      }
+      if (u.magicShredTimer > 0) {
+        u.magicShredTimer = Math.max(0, u.magicShredTimer - DT);
+        if (u.magicShredTimer <= 0) u.magicShredPct = 0;
+      }
+      if (u.nashorAsTimer > 0) {
+        u.nashorAsTimer = Math.max(0, u.nashorAsTimer - DT);
+        if (u.nashorAsTimer <= 0) u.nashorAsBonus = 0;
+      }
+      const nowSec = tick * DT;
+      if (u.critAmpStacks.length > 0) {
+        u.critAmpStacks = u.critAmpStacks.filter((s) => s.expiresAtSec > nowSec);
+      }
+
+      // Equipment periodic hooks (Archangel's Staff, Quicksilver AS, Regen %, Sunfire Aura)
+      for (const eqToken of u.effectiveEquipmentIds) {
+        const eq = getEquipmentDef(eqToken);
+        for (const ef of getEquipmentEffects(eq)) {
+          if (ef.kind === "periodic_ap" && tick % Math.round(ef.intervalSec * TPS) === 0) {
+            u.ap += ef.apGain;
+          } else if (
+            ef.kind === "cc_immune" &&
+            ef.periodicAsIntervalSec &&
+            ef.periodicAsPct &&
+            nowSec <= ef.durationSec &&
+            tick % Math.round(ef.periodicAsIntervalSec * TPS) === 0
+          ) {
+            u.quicksilverAsTicks += 1;
+            u.bonusAttackSpeedPct += ef.periodicAsPct;
+          } else if (
+            ef.kind === "regen_pct_max_hp" &&
+            tick % Math.max(1, Math.round(ef.intervalSec * TPS)) === 0
+          ) {
+            const heal = amplifyHealOrShield(
+              u.maxHp * ef.pctPerInterval,
+              u.healShieldPower,
+              frenzyHealMult * (u.woundTimer > 0 ? 1 - u.woundPct : 1),
+            );
+            u.hp = Math.min(u.maxHp, u.hp + heal);
+          } else if (
+            eq?.id === "sunfire_cape" &&
+            ef.kind === "burn_on_hit" &&
+            tick % TPS === 0 &&
+            u.banishTimer <= 0
+          ) {
+            const sunfireTarget = units
+              .filter(
+                (e) =>
+                  e.alive &&
+                  e.side !== u.side &&
+                  e.banishTimer <= 0 &&
+                  Math.hypot(e.x - u.x, e.y - u.y) <= 2.2,
+              )
+              .sort((a, b) => a.burnTimer - b.burnTimer || compareUnitPriority(a, b))[0];
+            if (sunfireTarget) {
+              sunfireTarget.burnTimer = Math.max(sunfireTarget.burnTimer, ef.durationSec);
+              sunfireTarget.burnDps = Math.max(sunfireTarget.burnDps, ef.dps ?? 0);
+              sunfireTarget.burnPctMaxHpPerSec = Math.max(
+                sunfireTarget.burnPctMaxHpPerSec,
+                ef.pctMaxHpPerSec ?? 0,
+              );
+              if (ef.woundPct) {
+                sunfireTarget.woundTimer = Math.max(sunfireTarget.woundTimer, ef.durationSec);
+                sunfireTarget.woundPct = Math.max(sunfireTarget.woundPct, ef.woundPct);
+              }
+              sunfireTarget.burnSourceUid = u.uid;
+            }
+          }
+        }
+      }
+
       if (u.burnTimer > 0 && u.banishTimer <= 0) {
         u.burnTimer = Math.max(0, u.burnTimer - DT);
         if (tick % 10 === 0) {
@@ -2024,13 +2423,14 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
             followUnitUid: u.uid,
           });
         }
-        if (u.burnSourceUid) {
+        const totalBurnDps = u.burnDps + u.maxHp * u.burnPctMaxHpPerSec;
+        if (totalBurnDps > 0 && u.burnSourceUid) {
           const burnSrc = unitByUid.get(u.burnSourceUid);
           eventQueue.push({
             sourceUid: u.burnSourceUid,
             sourceSide: burnSrc?.side ?? (u.side === "ally" ? "enemy" : "ally"),
             targetUid: u.uid,
-            baseDamage: u.burnDps * DT,
+            baseDamage: totalBurnDps * DT,
             damageType: "magic",
             canCrit: false,
             isBasicAttack: false,
@@ -2038,6 +2438,14 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
           });
         }
       }
+    }
+
+    // Recompute attacker counts for Gargoyle Stoneplate (every tick before damage pipeline)
+    for (const u of units) u.attackerCount = 0;
+    for (const u of units) {
+      if (!u.alive || u.banishTimer > 0 || !u.targetUid) continue;
+      const t = unitByUid.get(u.targetUid);
+      if (t && t.alive && t.banishTimer <= 0 && t.untargetableTimer <= 0) t.attackerCount += 1;
     }
 
     // Periodic Agent support (every 10s; 5s at Agent 8)
@@ -2062,7 +2470,11 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         if (livingAllies.length === 0) continue;
         livingAllies.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp);
         const patient = livingAllies[0];
-        const heal = amplifyHealOrShield(patient.maxHp * pct, 0, frenzyHealMult);
+        const heal = amplifyHealOrShield(
+          patient.maxHp * pct,
+          0,
+          frenzyHealMult * (patient.woundTimer > 0 ? 1 - patient.woundPct : 1),
+        );
         patient.hp = Math.min(patient.maxHp, patient.hp + heal);
         addFloatingText(patient.x, patient.y - 0.35, `支援 +${Math.round(heal)}`, "#2dd4bf", 0.75);
         emitVfx({
@@ -2181,10 +2593,16 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         }
         u.mana = 0;
         u.lastCastTick = tick;
-        for (const eqToken of u.equipmentIds) {
-          const eq = getEquipmentDef(eqToken);
-          if (eq?.effect?.kind === "spell_amp_on_cast") {
-            u.ap += eq.effect.apGain;
+        for (const eqToken of u.effectiveEquipmentIds) {
+          for (const ef of getEquipmentEffects(getEquipmentDef(eqToken))) {
+            if (ef.kind === "spell_amp_on_cast") {
+              u.ap += ef.apGain;
+            } else if (ef.kind === "mana_refund_on_cast") {
+              u.mana = Math.min(u.maxMana, u.mana + ef.mana);
+            } else if (ef.kind === "on_cast_as") {
+              u.nashorAsTimer = ef.durationSec;
+              u.nashorAsBonus = ef.asPct;
+            }
           }
         }
 
@@ -2261,7 +2679,8 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
 
       if (!u.targetUid || u.attackCooldown > 0) continue;
       const target = unitByUid.get(u.targetUid);
-      if (!target || !target.alive || target.banishTimer > 0) continue;
+      if (!target || !target.alive || target.banishTimer > 0 || target.untargetableTimer > 0)
+        continue;
 
       const dist = Math.hypot(target.x - u.x, target.y - u.y);
       if (dist > u.range + 0.18) continue;
@@ -2271,12 +2690,20 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
           ? u.nightowlStacks * getNightowlPerStack(getTeamTier(u.side, "nightowl"), frenzy)
           : 0;
       const effAs =
-        computeAttackSpeed(u.baseAttackSpeed, u.bonusAttackSpeedPct + nightowlBonusAs) *
-        frenzyAsMult;
+        computeAttackSpeed(
+          u.baseAttackSpeed,
+          u.bonusAttackSpeedPct + nightowlBonusAs + (u.nashorAsTimer > 0 ? u.nashorAsBonus : 0),
+        ) * frenzyAsMult;
       u.attackCooldown = 1 / effAs;
       u.lastAttackTick = tick;
       u.basicAttackCount += 1;
-      u.mana = Math.min(u.maxMana, u.mana + u.manaPerAttack);
+      let extraManaGain = 0;
+      for (const eqToken of u.effectiveEquipmentIds) {
+        for (const ef of getEquipmentEffects(getEquipmentDef(eqToken))) {
+          if (ef.kind === "mana_on_attack") extraManaGain += ef.extraMana;
+        }
+      }
+      u.mana = Math.min(u.maxMana, u.mana + u.manaPerAttack + extraManaGain);
 
       const isMagicAttacker = u.role === "mage" || u.role === "support";
       const baseDmg = isMagicAttacker
@@ -2382,27 +2809,63 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         });
       }
 
-      for (const eqToken of u.equipmentIds) {
+      for (const eqToken of u.effectiveEquipmentIds) {
         const eq = getEquipmentDef(eqToken);
-        if (!eq?.effect) continue;
-        if (eq.effect.kind === "heal_on_attack") {
-          const heal = amplifyHealOrShield(eq.effect.flatHeal, u.healShieldPower, frenzyHealMult);
-          u.hp = Math.min(u.maxHp, u.hp + heal);
-        } else if (eq.effect.kind === "bonus_true_hit") {
-          eventQueue.push({
-            sourceUid: u.uid,
-            sourceSide: u.side,
-            targetUid: target.uid,
-            baseDamage: eq.effect.damage,
-            damageType: "true",
-            canCrit: false,
-            isBasicAttack: false,
-            isReflected: true,
-          });
-        } else if (eq.effect.kind === "burn_on_hit") {
-          target.burnTimer = Math.max(target.burnTimer, eq.effect.durationSec);
-          target.burnDps = Math.max(target.burnDps, eq.effect.dps);
-          target.burnSourceUid = u.uid;
+        for (const ef of getEquipmentEffects(eq)) {
+          if (eq?.id === "sunfire_cape" && ef.kind === "burn_on_hit") continue;
+          if (ef.kind === "heal_on_attack") {
+            const heal = amplifyHealOrShield(
+              ef.flatHeal,
+              u.healShieldPower,
+              frenzyHealMult * (u.woundTimer > 0 ? 1 - u.woundPct : 1),
+            );
+            u.hp = Math.min(u.maxHp, u.hp + heal);
+          } else if (ef.kind === "bonus_true_hit") {
+            eventQueue.push({
+              sourceUid: u.uid,
+              sourceSide: u.side,
+              targetUid: target.uid,
+              baseDamage: ef.damage,
+              damageType: "true",
+              canCrit: false,
+              isBasicAttack: false,
+              isReflected: true,
+            });
+          } else if (ef.kind === "burn_on_hit") {
+            target.burnTimer = Math.max(target.burnTimer, ef.durationSec);
+            target.burnDps = Math.max(target.burnDps, ef.dps ?? 0);
+            target.burnPctMaxHpPerSec = Math.max(target.burnPctMaxHpPerSec, ef.pctMaxHpPerSec ?? 0);
+            if (ef.woundPct) {
+              target.woundTimer = Math.max(target.woundTimer, ef.durationSec);
+              target.woundPct = Math.max(target.woundPct, ef.woundPct);
+            }
+            target.burnSourceUid = u.uid;
+          } else if (ef.kind === "stacking_as_on_attack") {
+            if (!ef.maxStacks || u.guinsooStacks < ef.maxStacks) {
+              u.guinsooStacks += 1;
+              u.bonusAttackSpeedPct += ef.asPct;
+            }
+          } else if (ef.kind === "stacking_ad_on_attack") {
+            if (ef.adPct >= 0.03) {
+              if (u.krakenStacks < ef.maxStacks) u.krakenStacks += 1;
+            } else {
+              if (u.titanStacks < ef.maxStacks) {
+                u.titanStacks += 1;
+                if (u.titanStacks === ef.maxStacks) {
+                  u.armor += ef.maxStackArmor ?? 0;
+                  u.mr += ef.maxStackMr ?? 0;
+                }
+              }
+            }
+          } else if (ef.kind === "sunder_on_hit") {
+            if (ef.damageType === "physical") {
+              target.armorShredTimer = Math.max(target.armorShredTimer, ef.durationSec);
+              target.armorShredPct = Math.max(target.armorShredPct, ef.shredPct);
+            } else {
+              target.magicShredTimer = Math.max(target.magicShredTimer, ef.durationSec);
+              target.magicShredPct = Math.max(target.magicShredPct, ef.shredPct);
+            }
+          }
         }
       }
     }
@@ -2422,8 +2885,42 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         continue;
       }
 
-      const critRollChance = source ? clamp01(source.critChance + (ev.bonusCritChance ?? 0)) : 0;
+      const rawCritChance = source ? source.critChance + (ev.bonusCritChance ?? 0) : 0;
+      const critOverflow = Math.max(0, rawCritChance - 1);
+      const critRollChance = clamp01(rawCritChance);
       const isCrit = Boolean(source && ev.canCrit && rng.next() < critRollChance);
+
+      let extraCritDmgBonus = critOverflow;
+      let highHpAmp = 0;
+      let dynamicOmnivamp = 0;
+      if (source) {
+        if (ev.isSkill && ev.skillNativelyCrits) {
+          for (const tok of source.effectiveEquipmentIds) {
+            for (const ef of getEquipmentEffects(getEquipmentDef(tok))) {
+              if (ef.kind === "spell_crit" && ef.critDmgIfAlreadyCrit) {
+                extraCritDmgBonus += ef.critDmgIfAlreadyCrit;
+              }
+            }
+          }
+        }
+        for (const tok of source.effectiveEquipmentIds) {
+          for (const ef of getEquipmentEffects(getEquipmentDef(tok))) {
+            if (ef.kind === "high_hp_dmg_amp" && target.hp > target.maxHp * ef.thresholdPct) {
+              highHpAmp += ef.dmgAmp;
+            } else if (ef.kind === "hand_of_justice" && source.hp < source.maxHp * 0.5) {
+              dynamicOmnivamp += 0.12;
+            }
+          }
+        }
+        const srcItems =
+          source.side === "ally" ? (input.allyItemIds ?? []) : (input.enemyItemIds ?? []);
+        for (const itemId of srcItems) {
+          const ce = getRogueItemDef(itemId)?.combatEffect;
+          if (ce?.kind === "high_hp_dmg_amp" && target.hp > target.maxHp * ce.thresholdPct) {
+            highHpAmp += ce.dmgAmp;
+          }
+        }
+      }
 
       const agentScanMult =
         source &&
@@ -2462,15 +2959,65 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         }
       }
 
-      const sourceDealtPct = source ? source.damageDealtPct + nightowlDmgPct : 0;
+      const sourceCritAmp = source ? source.critAmpStacks.reduce((acc, s) => acc + s.dmgPct, 0) : 0;
+      const sourceDealtPct = source
+        ? source.damageDealtPct + nightowlDmgPct + highHpAmp + sourceCritAmp
+        : 0;
+
+      // Aura armor/magic-resist shred from Ionic Spark / Evenshroud + Gargoyle Stoneplate + Steadfast Heart
+      let effectiveTargetArmor = target.armor;
+      let effectiveTargetMr = target.mr;
+      for (const tok of target.effectiveEquipmentIds) {
+        for (const ef of getEquipmentEffects(getEquipmentDef(tok))) {
+          if (ef.kind === "armor_mr_per_attacker") {
+            const extraRes = ef.resistPerTarget * target.attackerCount;
+            effectiveTargetArmor += extraRes;
+            effectiveTargetMr += extraRes;
+          }
+        }
+      }
+      let auraArmorShred = target.armorShredPct;
+      let auraMagicShred = target.magicShredPct;
+      for (const foe of units) {
+        if (!foe.alive || foe.side === target.side || foe.banishTimer > 0) continue;
+        for (const tok of foe.effectiveEquipmentIds) {
+          for (const ef of getEquipmentEffects(getEquipmentDef(tok))) {
+            if (
+              ef.kind === "aura_shred" &&
+              Math.hypot(foe.x - target.x, foe.y - target.y) <= ef.radius
+            ) {
+              if (ef.armorShredPct) auraArmorShred = Math.max(auraArmorShred, ef.armorShredPct);
+              if (ef.magicShredPct) auraMagicShred = Math.max(auraMagicShred, ef.magicShredPct);
+            }
+          }
+        }
+      }
+      if (auraArmorShred > 0) effectiveTargetArmor *= 1 - auraArmorShred;
+      if (auraMagicShred > 0) effectiveTargetMr *= 1 - auraMagicShred;
+
+      let critDmgTakenMult = 1;
+      let healthyTakenMult = 1;
+      for (const tok of target.effectiveEquipmentIds) {
+        for (const ef of getEquipmentEffects(getEquipmentDef(tok))) {
+          if (isCrit && ef.kind === "thorns" && ef.critDmgReductionPct) {
+            critDmgTakenMult *= 1 - ef.critDmgReductionPct;
+          } else if (ef.kind === "healthy_dmg_reduction") {
+            const red =
+              target.hp >= target.maxHp * ef.hpThresholdPct
+                ? ef.healthyReductionPct
+                : ef.baseReductionPct;
+            healthyTakenMult *= 1 - red;
+          }
+        }
+      }
 
       const calc = computeDamage({
         baseDamage: ev.baseDamage,
         damageType: ev.damageType,
         isCrit,
-        critDamage: source?.critDamage ?? BASE_CRIT_DAMAGE,
-        targetArmor: target.armor,
-        targetMr: target.mr,
+        critDamage: (source?.critDamage ?? BASE_CRIT_DAMAGE) + extraCritDmgBonus,
+        targetArmor: effectiveTargetArmor,
+        targetMr: effectiveTargetMr,
         armorPenPct: source?.armorPenPct ?? 0,
         armorPenFlat: source?.armorPenFlat ?? 0,
         magicPenPct: source?.magicPenPct ?? 0,
@@ -2481,7 +3028,8 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
           sniperMult *
           gachaJackpotMult *
           frenzyDamageMult,
-        damageTakenMultiplier: Math.max(0.1, 1 + target.damageTakenPct),
+        damageTakenMultiplier:
+          Math.max(0.1, 1 + target.damageTakenPct) * critDmgTakenMult * healthyTakenMult,
       });
 
       const dmg = calc.finalDamage;
@@ -2494,7 +3042,23 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       target.damageTaken += dmg;
       target.lastHitTick = tick;
       if (isCrit) {
-        if (source) source.lastCritTick = tick;
+        if (source) {
+          source.lastCritTick = tick;
+          for (const tok of source.effectiveEquipmentIds) {
+            for (const ef of getEquipmentEffects(getEquipmentDef(tok))) {
+              if (ef.kind === "amp_on_crit") {
+                const nowSec = tick * DT;
+                source.critAmpStacks.push({
+                  expiresAtSec: nowSec + ef.durationSec,
+                  dmgPct: ef.dmgPct,
+                });
+                while (source.critAmpStacks.length > ef.maxStacks) {
+                  source.critAmpStacks.shift();
+                }
+              }
+            }
+          }
+        }
         emitVfx({
           vfxId: "vfx_crit_burst",
           sfxKey: "crit_hit",
@@ -2518,13 +3082,59 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         target.hp -= remaining;
       }
 
+      // Equipment threshold shields (Edge of Night / Bloodthirster / Sterak's Gage / Protector's Vow)
+      if (target.alive && target.hp > 0) {
+        for (const tok of target.effectiveEquipmentIds) {
+          for (const ef of getEquipmentEffects(getEquipmentDef(tok))) {
+            if (ef.kind !== "threshold_shield") continue;
+            const key = Math.round(ef.hpThresholdPct * 1000) + Math.round((ef.adPct ?? 0) * 100);
+            if (
+              !target.triggeredThresholds.has(key) &&
+              target.hp <= target.maxHp * ef.hpThresholdPct
+            ) {
+              target.triggeredThresholds.add(key);
+              const sAmt = amplifyHealOrShield(
+                target.maxHp * ef.shieldPctMaxHp,
+                target.healShieldPower,
+                frenzyHealMult,
+              );
+              target.shield += sAmt;
+              target.shieldTimer = Math.max(target.shieldTimer, ef.shieldDurationSec);
+              if (ef.armor) target.armor += ef.armor;
+              if (ef.mr) target.mr += ef.mr;
+              if (ef.bonusMana) target.mana = Math.min(target.maxMana, target.mana + ef.bonusMana);
+              if (ef.untargetableSec) {
+                target.untargetableTimer = Math.max(target.untargetableTimer, ef.untargetableSec);
+              }
+              if (ef.cleanse) {
+                target.burnTimer = 0;
+                target.woundTimer = 0;
+                target.rootTimer = 0;
+              }
+              addFloatingText(
+                target.x,
+                target.y - 0.5,
+                `护盾 +${Math.round(sAmt)}`,
+                "#60a5fa",
+                0.9,
+              );
+            }
+          }
+        }
+      }
+
       // Lifesteal (basic attacks) & Omnivamp (all non-thorns damage dealt)
       if (source && source.alive && dmg > 0) {
         const vampRate =
           (ev.isBasicAttack ? Math.max(0, source.lifesteal) : 0) +
-          (!ev.isThorns ? Math.max(0, source.omnivamp) : 0);
+          (!ev.isThorns ? Math.max(0, source.omnivamp + dynamicOmnivamp) : 0);
         if (vampRate > 0) {
-          const heal = amplifyHealOrShield(dmg * vampRate, source.healShieldPower, frenzyHealMult);
+          const woundMult = source.woundTimer > 0 ? 1 - source.woundPct : 1;
+          const heal = amplifyHealOrShield(
+            dmg * vampRate,
+            source.healShieldPower,
+            frenzyHealMult * woundMult,
+          );
           source.hp = Math.min(source.maxHp, source.hp + heal);
         }
       }
@@ -2566,20 +3176,21 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
         source.alive &&
         source.banishTimer <= 0
       ) {
-        for (const eqToken of target.equipmentIds) {
-          const eq = getEquipmentDef(eqToken);
-          if (eq?.effect?.kind === "thorns") {
-            eventQueue.push({
-              sourceUid: target.uid,
-              sourceSide: target.side,
-              targetUid: source.uid,
-              baseDamage: eq.effect.damage,
-              damageType: "magic",
-              canCrit: false,
-              isBasicAttack: false,
-              isReflected: true,
-              isThorns: true,
-            });
+        for (const eqToken of target.effectiveEquipmentIds) {
+          for (const ef of getEquipmentEffects(getEquipmentDef(eqToken))) {
+            if (ef.kind === "thorns") {
+              eventQueue.push({
+                sourceUid: target.uid,
+                sourceSide: target.side,
+                targetUid: source.uid,
+                baseDamage: ef.damage,
+                damageType: "magic",
+                canCrit: false,
+                isBasicAttack: false,
+                isReflected: true,
+                isThorns: true,
+              });
+            }
           }
         }
       }
@@ -2670,6 +3281,89 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       }
       for (const dead of newlyDead) {
         triggerUesugiDeathrattle(dead, frenzyHealMult);
+        // Will-o-Wisp (鬼火): when an enemy unit dies, deals 12% of its maxHp as magic damage to nearby enemies within 1.5 cells
+        const slayerSide: TeamSide = dead.side === "ally" ? "enemy" : "ally";
+        const slayerItems =
+          slayerSide === "ally" ? (input.allyItemIds ?? []) : (input.enemyItemIds ?? []);
+        let wispPct = 0;
+        let wispRadius = 1.5;
+        for (const itemId of slayerItems) {
+          const ce = getRogueItemDef(itemId)?.combatEffect;
+          if (ce?.kind === "will_o_wisp") {
+            wispPct += ce.pctMaxHp;
+            wispRadius = Math.max(wispRadius, ce.radius);
+          }
+        }
+        if (wispPct > 0 && !dead.isSummon) {
+          const burstDmg = dead.maxHp * wispPct;
+          const nearbyFoes = units.filter(
+            (e) =>
+              e.alive &&
+              e.side === dead.side &&
+              e.banishTimer <= 0 &&
+              Math.hypot(e.x - dead.x, e.y - dead.y) <= wispRadius,
+          );
+          for (const foe of nearbyFoes) {
+            eventQueue.push({
+              sourceUid: null,
+              sourceSide: slayerSide,
+              targetUid: foe.uid,
+              baseDamage: burstDmg,
+              damageType: "magic",
+              canCrit: false,
+              isBasicAttack: false,
+              isReflected: true,
+              floatingLabel: "鬼火",
+              floatingColor: "#34d399",
+            });
+          }
+        }
+      }
+      // Execute immediately so Will-o-Wisp triggers resolve even on the final kill tick
+      let postDeathHead = 0;
+      while (postDeathHead < eventQueue.length) {
+        const ev = eventQueue[postDeathHead++];
+        const target = unitByUid.get(ev.targetUid);
+        if (!target || !target.alive || target.banishTimer > 0) continue;
+        const calc = computeDamage({
+          baseDamage: ev.baseDamage,
+          damageType: ev.damageType,
+          isCrit: false,
+          critDamage: BASE_CRIT_DAMAGE,
+          targetArmor: target.armor,
+          targetMr: target.mr,
+          armorPenPct: 0,
+          armorPenFlat: 0,
+          magicPenPct: 0,
+          magicPenFlat: 0,
+          damageDealtMultiplier: frenzyDamageMult,
+          damageTakenMultiplier: Math.max(0.1, 1 + target.damageTakenPct),
+        });
+        const dmg = calc.finalDamage;
+        if (dmg <= 0) continue;
+        target.damageTaken += dmg;
+        let rem = dmg;
+        if (target.shield > 0) {
+          const absorbed = Math.min(target.shield, rem);
+          target.shield -= absorbed;
+          rem -= absorbed;
+        }
+        if (rem > 0) target.hp -= rem;
+        if (ev.floatingLabel) {
+          addFloatingText(
+            target.x,
+            target.y - 0.35,
+            `${ev.floatingLabel} -${Math.round(dmg)}`,
+            ev.floatingColor ?? "#34d399",
+            0.85,
+          );
+        }
+        if (target.hp <= 0) {
+          target.alive = false;
+          target.hp = 0;
+          target.shield = 0;
+          target.deathTick = tick;
+        }
       }
       checkEarlyPrisonRelease();
     }
@@ -2720,6 +3414,7 @@ export function createCombatSimulation(input: CombatSimulationInput): CombatSimu
       projectiles,
       floatingTexts,
       vfxEvents,
+      ironAuraCells,
       allyTraitCounts,
       enemyTraitCounts,
       allyGauge: { ...allyGauge },

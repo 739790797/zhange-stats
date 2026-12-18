@@ -1,15 +1,14 @@
 import { Button, Modal, Space, Tag, Typography } from "antd";
 import { ArrowLeftOutlined, CheckCircleFilled, RightOutlined } from "@ant-design/icons";
-import { Glyph, Modifiers } from "./BridgeIcons";
+import { Glyph } from "./BridgeIcons";
 import { PixelAssetIcon } from "./PixelAssetIcon";
-import { RichStatText } from "./RichStatText";
+import { RogueItemCard } from "./RogueItemCard";
 import { SkillDescription } from "./SkillDescription";
-import { RARITY_META, getRogueItemDef, isBossOnlyTraitItem } from "../data/items";
+import { getRogueItemDef } from "../data/items";
 import { COST_COLORS, ROLE_META, TRAIT_MAP } from "../data/traits";
 import { getUnitDef } from "../data/units";
 import {
   DEFAULT_FRIEND_DISPLAY_STRATEGY,
-  resolveRogueItemIconAsset,
   resolveRoleIconAsset,
   resolveUnitSpriteAsset,
 } from "../engine/assetLoader";
@@ -171,56 +170,15 @@ export function PostBattleRewardHubModal({
               {(activeEntry.optionItemIds ?? []).map((itemId) => {
                 const def = getRogueItemDef(itemId);
                 if (!def) return null;
-                const itemIcon = resolveRogueItemIconAsset(itemId);
-                const bossOnly = isBossOnlyTraitItem(def.id);
                 return (
                   <button
                     type="button"
-                    className={s.rewardCard}
+                    className={`${s.rewardCard} ${styles.rewardRogueBtn}`}
                     key={itemId}
                     aria-label={`领取 ${def.name}`}
                     onClick={() => onPickOption(itemId, activeEntry.id)}
-                    style={{ borderTop: `3px solid ${RARITY_META[def.rarity].color}` }}
                   >
-                    <Space direction="vertical" size={6} style={{ width: "100%" }}>
-                      <div className={styles.recruitCardHeader}>
-                        <PixelAssetIcon
-                          url={itemIcon.url}
-                          secondaryUrl={itemIcon.secondaryUrl}
-                          alt={def.name}
-                          size={64}
-                          accentColor={RARITY_META[def.rarity].color}
-                        />
-                        <Space direction="vertical" size={4} align="center">
-                          <Space size={4} wrap style={{ justifyContent: "center" }}>
-                            <Tag color={RARITY_META[def.rarity].color} style={{ margin: 0 }}>
-                              {RARITY_META[def.rarity].label}
-                            </Tag>
-                            <Tag style={{ margin: 0 }}>
-                              {def.trigger === "passive"
-                                ? "常驻被动"
-                                : def.trigger === "consumable"
-                                  ? "主动消耗"
-                                  : "获取即效"}
-                            </Tag>
-                            {bossOnly && (
-                              <Tag color="gold" style={{ margin: 0 }}>
-                                Boss 专属羁绊
-                              </Tag>
-                            )}
-                          </Space>
-                          <strong>{def.name}</strong>
-                        </Space>
-                      </div>
-                      {def.teamStats && (
-                        <div className={styles.rewardStatsWrap}>
-                          <Modifiers stats={def.teamStats} />
-                        </div>
-                      )}
-                      <Text type="secondary" style={{ fontSize: 12 }}>
-                        <RichStatText text={def.description} />
-                      </Text>
-                    </Space>
+                    <RogueItemCard item={def} compact className={styles.rewardRogueCard} />
                   </button>
                 );
               })}

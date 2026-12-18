@@ -1,7 +1,9 @@
 /** @vitest-environment jsdom */
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { client } from "@/shared/api/http";
 import { TRAIT_MAP } from "../data/traits";
 import { getUnitDef } from "../data/units";
 import { createEmptyTraitCounts } from "../engine/combat";
@@ -14,10 +16,12 @@ import s from "./Bridge.module.css";
 import { CrewDetail } from "./CrewDetail";
 import { FleetRail } from "./FleetRail";
 import { Bench, Inventory } from "./Inventory";
+import { LeaderboardModal } from "./LeaderboardModal";
 import { PrepBoardGrid } from "./PrepBoardGrid";
 import { ShopPanel } from "./ShopPanel";
 import { PostBattleRewardHubModal } from "./PostBattleRewardHubModal";
 import { MapRouteOverlay } from "./MapRouteOverlay";
+import { UnitTooltipCard } from "./UnitTooltipCard";
 import styles from "@/features/autochess/pages/AutochessPage.module.css";
 
 let host: HTMLDivElement;
@@ -584,7 +588,7 @@ describe("Phase A bridge interactions", () => {
       expect(agentSlotBtn).toBeTruthy();
       expect(agentSlotBtn.textContent).toContain("特工首格专属");
 
-      // Also test Equipment Shop Offer vertical recipe tooltip renders 7 formulas on hover
+      // Also test Equipment Shop Offer vertical recipe tooltip renders 9 formulas on hover
       const swordOfferBtn = [...aside.querySelectorAll(`button.${s.offer}`)].find((b) =>
         b.textContent?.includes("暴风大剑"),
       ) as HTMLButtonElement;
@@ -595,7 +599,7 @@ describe("Phase A bridge interactions", () => {
       });
       expect(
         document.body.querySelectorAll(`.ant-tooltip:not(.ant-tooltip-hidden) .${s.recipeRow}`),
-      ).toHaveLength(7);
+      ).toHaveLength(9);
       act(() => {
         swordOfferBtn.dispatchEvent(
           new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }),
@@ -705,7 +709,7 @@ describe("Phase A bridge interactions", () => {
   it("renders vertical equipment crafting recipes in EquipmentTooltipContent, Inventory, and CrewDetail", () => {
     vi.useFakeTimers();
     try {
-      // Base component shows 7 vertical crafting recipes
+      // Base component shows 9 vertical crafting recipes
       act(() =>
         root.render(
           createElement(EquipmentTooltipContent, {
@@ -714,7 +718,7 @@ describe("Phase A bridge interactions", () => {
           }),
         ),
       );
-      expect(host.querySelectorAll(`.${s.recipeRow}`)).toHaveLength(7);
+      expect(host.querySelectorAll(`.${s.recipeRow}`)).toHaveLength(9);
       expect(host.textContent).toContain("可合成装备配方");
       expect(host.textContent).toContain("巨人杀手");
 
@@ -741,7 +745,7 @@ describe("Phase A bridge interactions", () => {
       );
       expect(host.querySelectorAll(`.${s.recipeRow}`)).toHaveLength(0);
 
-      // Inventory tooltip renders 7 rows on hover
+      // Inventory tooltip renders 9 rows on hover
       const run = createNewRun(909);
       run.equipmentBag = ["sword"];
       act(() =>
@@ -770,7 +774,7 @@ describe("Phase A bridge interactions", () => {
         bagSwordBtn.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
         vi.advanceTimersByTime(250);
       });
-      expect(document.body.querySelectorAll(`.ant-tooltip .${s.recipeRow}`)).toHaveLength(7);
+      expect(document.body.querySelectorAll(`.ant-tooltip .${s.recipeRow}`)).toHaveLength(9);
 
       // CrewDetail equipped item tooltip renders formula on hover
       act(() =>
@@ -1053,6 +1057,315 @@ describe("Phase A bridge interactions", () => {
         document.body.querySelector(`.ant-tooltip:not(.ant-tooltip-hidden) .${s.unitPanelTip}`),
       ).toBeTruthy();
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("supports stacked and shattered items, unit-targeted consumables with iron aura floor highlight, Fig-1 reward cards, and Leaderboard v0.2 filter", async () => {
+    vi.useFakeTimers();
+    const httpGetSpy = vi.spyOn(client, "get");
+    try {
+      const run = createNewRun(9901);
+      run.items = [
+        { uid: "i_kb1", itemId: "keyboard_warrior_aura", consumed: false },
+        { uid: "i_kb2", itemId: "keyboard_warrior_aura", consumed: false },
+        {
+          uid: "i_steel",
+          itemId: "steel_nerve_shield",
+          consumed: false,
+          shattered: true,
+        },
+        { uid: "i_single", itemId: "focus_lens", consumed: false },
+        { uid: "i_med1", itemId: "emergency_medkit", consumed: false },
+        { uid: "i_med2", itemId: "emergency_medkit", consumed: false },
+        { uid: "i_dice", itemId: "crit_dice", consumed: false },
+        {
+          uid: "i_bag",
+          itemId: "quick_cash_bag",
+          consumed: false,
+          turnsHeld: 3,
+        },
+      ];
+
+      // 1. FleetRail groups stackable passives with >=2 badge and renders shattered indicator
+      act(() =>
+        root.render(
+          createElement(FleetRail, {
+            run,
+            counts: createEmptyTraitCounts(),
+          }),
+        ),
+      );
+      const kbBtn = host.querySelector(
+        'button[data-item-id="keyboard_warrior_aura"]',
+      ) as HTMLButtonElement;
+      const singleBtn = host.querySelector(
+        'button[data-item-id="focus_lens"]',
+      ) as HTMLButtonElement;
+      const steelBtn = host.querySelector(
+        'button[data-item-id="steel_nerve_shield"]',
+      ) as HTMLButtonElement;
+      expect(kbBtn.querySelector(`.${s.stackBadge}`)?.textContent).toBe("×2");
+      expect(singleBtn.querySelector(`.${s.stackBadge}`)).toBeNull();
+      expect(steelBtn.dataset.shattered).toBe("true");
+      expect(steelBtn.getAttribute("aria-label")).toContain("已碎裂");
+
+      // 2. Inventory collapses duplicate consumables, exposes live cash bag tooltip, and emits unit-target pick/drag
+      const onUse = vi.fn();
+      const onPickItem = vi.fn();
+      const onDrag = vi.fn();
+      act(() =>
+        root.render(
+          createElement(Inventory, {
+            run,
+            strategy: "pixel_hero",
+            bagIndex: null,
+            shardIndex: null,
+            selectedItemUid: "i_dice",
+            flash: false,
+            preview: { targets: new Map(), recipes: new Map() },
+            drag: null,
+            onDrag,
+            selectedUnit: null,
+            onPick: vi.fn(),
+            onCombine: vi.fn(),
+            onShard: vi.fn(),
+            onSell: vi.fn(),
+            onUse,
+            onPickItem,
+          }),
+        ),
+      );
+      const medBtns = host.querySelectorAll('button[data-item-id="emergency_medkit"]');
+      expect(medBtns).toHaveLength(1);
+      expect(medBtns[0].querySelector(`.${s.stackBadge}`)?.textContent).toBe("×2");
+      expect(medBtns[0].querySelector(`.${s.stashUseTag}`)?.textContent).toBe("用");
+
+      const diceBtn = host.querySelector('button[data-item-id="crit_dice"]') as HTMLButtonElement;
+      expect(diceBtn.querySelector(`.${s.stackBadge}`)).toBeNull();
+      expect(diceBtn.dataset.selected).toBe("true");
+      expect(host.textContent).toContain("选择目标友方棋子使用道具");
+
+      act(() => diceBtn.click());
+      expect(onPickItem).toHaveBeenCalledWith("i_dice", "crit_dice");
+      expect(onUse).not.toHaveBeenCalled();
+
+      act(() => {
+        diceBtn.dispatchEvent(createFakeDragEvent("dragstart"));
+      });
+      expect(onDrag).toHaveBeenCalledWith({
+        kind: "item",
+        ownedUid: "i_dice",
+        itemId: "crit_dice",
+      });
+
+      const bagBtn = host.querySelector(
+        'button[data-item-id="quick_cash_bag"]',
+      ) as HTMLButtonElement;
+      act(() => {
+        bagBtn.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        vi.advanceTimersByTime(250);
+      });
+      expect(
+        document.body.querySelector(".ant-tooltip:not(.ant-tooltip-hidden)")?.textContent,
+      ).toContain("当前拆开可得 8 金币");
+
+      // 3. PrepBoardGrid highlights 3x3 cells for ironDiscipline aura carrier
+      const auraUnit: BoardUnitInstance = {
+        uid: "u_iron",
+        unitId: "gongan_rookie",
+        star: 2,
+        col: 3,
+        row: 3,
+        equipmentIds: [],
+        buffs: { ironDiscipline: 1, armorPenPct: 0.2, magicPenPct: 0.2, adPct: 0.12 },
+      };
+      act(() =>
+        root.render(
+          createElement(PrepBoardGrid, {
+            targets: new Map(),
+            populationFull: false,
+            board: [auraUnit],
+            selectedUnitUid: null,
+            selectedBagIndex: null,
+            selectedShardIndex: null,
+            selectedItemUid: "i_dice",
+            dragPayload: null,
+            mihoyoVersionAnswerUid: null,
+            mihoyoIntelActive: false,
+            scoutedOpponent: null,
+            onDragStartPayload: vi.fn(),
+            onDragEndPayload: vi.fn(),
+            onCellClick: vi.fn(),
+            onDropOnCell: vi.fn(),
+          }),
+        ),
+      );
+      expect(host.querySelectorAll('[data-iron-aura="true"]')).toHaveLength(9);
+
+      // 4. CrewDetail & UnitTooltipCard show permanent buffs while keeping 10-span base stat grid intact
+      act(() =>
+        root.render(
+          createElement("div", null, [
+            createElement(CrewDetail, {
+              key: "cd",
+              unit: auraUnit,
+              deployed: true,
+              strategy: "pixel_hero",
+              answer: false,
+              canDesignate: false,
+              canMerge: false,
+              onClose: vi.fn(),
+              onSell: vi.fn(),
+              onBench: vi.fn(),
+              onMerge: vi.fn(),
+              onAnswer: vi.fn(),
+              onUnequip: vi.fn(),
+            }),
+            createElement(UnitTooltipCard, {
+              key: "utc",
+              unit: auraUnit,
+              strategy: "pixel_hero",
+            }),
+          ]),
+        ),
+      );
+      expect(host.querySelectorAll('[aria-label="棋子永久强化"]')).toHaveLength(2);
+      expect(host.querySelectorAll('[aria-label="棋子基础属性"] > span')).toHaveLength(10);
+      expect(host.textContent).toContain("铁血防线光环");
+
+      // 5. PostBattleRewardHubModal renders Fig-1 RogueItemCard inside reward option button
+      act(() =>
+        root.render(
+          createElement(PostBattleRewardHubModal, {
+            open: true,
+            run,
+            rewardHub: {
+              act: 1,
+              stepInMap: 10,
+              totalSteps: 10,
+              nodeKind: "boss",
+              battleWinner: "ally",
+              activeEntryId: "e1",
+              entries: [
+                {
+                  id: "e1",
+                  kind: "rogue_item_choice",
+                  title: "选择一个道具",
+                  subtitle: "Boss 精选三选一",
+                  claimed: false,
+                  optionItemIds: ["soul_mihoyo", "pigeon_fund", "crit_dice"],
+                },
+              ],
+            },
+            onClickEntry: vi.fn(),
+            onCloseEntry: vi.fn(),
+            onPickOption: vi.fn(),
+            onSkipAll: vi.fn(),
+          }),
+        ),
+      );
+      const soulCard = document.body.querySelector(
+        'button[aria-label="领取 648 大保底凭证"] [data-rogue-item-card="soul_mihoyo"]',
+      );
+      expect(soulCard).toBeTruthy();
+      expect(soulCard?.textContent).toContain("独特");
+
+      // 6. LeaderboardModal defaults to v0.2, renders 版本 and 日期 columns, and filters by version
+      vi.useRealTimers();
+      httpGetSpy.mockImplementation(async (url, config) => {
+        if (url === "/autochess/leaderboard") {
+          const version = (config?.params as { version?: string } | undefined)?.version ?? "v0.2";
+          return {
+            data: {
+              version,
+              available_versions: ["v0.2", "v0.1"],
+              items: [
+                {
+                  rank: 1,
+                  run_id: `run_${version}`,
+                  user_id: 1,
+                  display_name: "测试群友",
+                  avatar_url: null,
+                  score: 888,
+                  round_reached: 20,
+                  hp_remaining: 42,
+                  cleared: true,
+                  is_endless: false,
+                  unit_count: 8,
+                  game_version: version === "all" ? "v0.1" : version,
+                  finished_at: "2026-12-18T06:00:00Z",
+                },
+              ],
+            },
+          };
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      });
+      const lbHost = document.createElement("div");
+      document.body.append(lbHost);
+      const lbRoot = createRoot(lbHost);
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      try {
+        await act(async () => {
+          lbRoot.render(
+            createElement(
+              QueryClientProvider,
+              { client: queryClient },
+              createElement(LeaderboardModal, {
+                open: true,
+                onClose: vi.fn(),
+              }),
+            ),
+          );
+        });
+        await vi.waitFor(() => {
+          const modals = [...document.body.querySelectorAll(".ant-modal")];
+          const found = modals.find((m) => m.textContent?.includes("测试群友"));
+          expect(found).toBeTruthy();
+        });
+        expect(httpGetSpy).toHaveBeenCalledWith("/autochess/leaderboard", {
+          params: { limit: 50, version: "v0.2" },
+        });
+        const lbModals = [...document.body.querySelectorAll(".ant-modal")];
+        const lbModal = lbModals.find((m) =>
+          m.textContent?.includes("战鸽自走棋 · 站内排行榜"),
+        ) as HTMLElement;
+        expect(lbModal).toBeTruthy();
+        expect(lbModal.textContent).toContain("版本");
+        expect(lbModal.textContent).toContain("日期");
+        expect(lbModal.textContent).toContain("v0.2");
+        expect(lbModal.textContent).toContain("2026-12-18");
+
+        const versionSelect = lbModal.querySelector(
+          '.ant-select[aria-label="排行榜版本筛选"], [aria-label="排行榜版本筛选"]',
+        ) as HTMLElement;
+        expect(versionSelect).toBeTruthy();
+        const selectorBox = (versionSelect.closest(".ant-select") ?? versionSelect).querySelector(
+          ".ant-select-selector",
+        ) as HTMLElement;
+        await act(async () => {
+          selectorBox.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+          await new Promise((r) => setTimeout(r, 40));
+        });
+        const v01Option = [...document.body.querySelectorAll(".ant-select-item-option")].find(
+          (el) => el.textContent?.trim() === "v0.1",
+        ) as HTMLElement;
+        expect(v01Option).toBeTruthy();
+        await act(async () => {
+          v01Option.click();
+          await new Promise((r) => setTimeout(r, 80));
+        });
+        expect(httpGetSpy).toHaveBeenCalledWith("/autochess/leaderboard", {
+          params: { limit: 50, version: "v0.1" },
+        });
+      } finally {
+        act(() => lbRoot.unmount());
+        lbHost.remove();
+        queryClient.clear();
+      }
+    } finally {
+      httpGetSpy.mockRestore();
       vi.useRealTimers();
     }
   });

@@ -31,9 +31,28 @@ export function FleetRail({
   const resolvedOwnedUnitIds =
     ownedUnitIds ?? new Set([...run.board, ...run.bench].map((u) => u.unitId));
   const hoveredSet = new Set(hoveredTraitIds);
-  const passives = run.items.filter(
+  const passivesRaw = run.items.filter(
     (i) => !i.consumed && getRogueItemDef(i.itemId)?.trigger === "passive",
   );
+  const passives: {
+    key: string;
+    itemId: string;
+    shattered: boolean;
+    count: number;
+  }[] = [];
+  const passiveMap = new Map<string, (typeof passives)[number]>();
+  for (const item of passivesRaw) {
+    const shattered = Boolean(item.shattered);
+    const key = `${item.itemId}:${shattered}`;
+    const existing = passiveMap.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      const entry = { key, itemId: item.itemId, shattered, count: 1 };
+      passiveMap.set(key, entry);
+      passives.push(entry);
+    }
+  }
   const roster = TRAIT_DEFINITIONS.map((tr) => {
     const n = counts[tr.id];
     const tier = getActiveTraitTier(tr.id, n);
@@ -129,19 +148,24 @@ export function FleetRail({
       <section className={s.relics}>
         <h2>
           <Glyph id="reward" />
-          遗物与增益<small>{passives.length + run.nextBattleBuffs.length}</small>
+          遗物与增益<small>{passivesRaw.length + run.nextBattleBuffs.length}</small>
         </h2>
         <div>
-          {passives.map(({ uid, itemId }) => {
+          {passives.map(({ key, itemId, shattered, count }) => {
             const def = getRogueItemDef(itemId)!;
+            const icon = resolveRogueItemIconAsset(itemId, { shattered });
             return (
               <Tooltip
                 zIndex={980}
-                key={uid}
+                key={key}
                 trigger={["hover", "focus", "click"]}
                 title={
                   <>
-                    <b>{def.name}</b>
+                    <b>
+                      {def.name}
+                      {count >= 2 ? `（×${count}）` : ""}
+                      {shattered ? "（已碎裂失效）" : ""}
+                    </b>
                     <p>
                       <RichStatText text={def.description} />
                     </p>
@@ -150,10 +174,19 @@ export function FleetRail({
               >
                 <button
                   type="button"
-                  className={s.infoTrigger}
+                  className={`${s.infoTrigger} ${s.relicItem}`}
+                  data-item-id={itemId}
+                  data-shattered={shattered ? "true" : undefined}
+                  aria-label={`${def.name}${count >= 2 ? ` ×${count}` : ""}${shattered ? "（已碎裂）" : ""}`}
                   style={{ borderColor: RARITY_META[def.rarity].color }}
                 >
-                  <PixelAssetIcon {...resolveRogueItemIconAsset(itemId)} alt={def.name} size={34} />
+                  <PixelAssetIcon
+                    url={icon.url}
+                    secondaryUrl={icon.secondaryUrl}
+                    alt={def.name}
+                    size={34}
+                  />
+                  {count >= 2 && <span className={s.stackBadge}>×{count}</span>}
                 </button>
               </Tooltip>
             );

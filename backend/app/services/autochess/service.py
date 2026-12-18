@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 import secrets
 import uuid
 from collections.abc import Callable
@@ -17,6 +19,7 @@ from app.models.autochess import AutochessRound, AutochessRun, AutochessSnapshot
 from app.models.member import Member
 from app.models.user import User
 
+CURRENT_GAME_VERSION = "v0.2"
 SCORE_CLEARED_BONUS = 1000
 SCORE_PER_ROUND = 100
 SCORE_PER_HP = 5
@@ -93,6 +96,24 @@ def compute_authoritative_score(
     return (SCORE_CLEARED_BONUS if safe_cleared else 0) + safe_round * SCORE_PER_ROUND + safe_hp * SCORE_PER_HP
 
 
+def _sanitize_unit_buffs(raw: object) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    cleaned: dict[str, Any] = {}
+    for key in ("critChance", "critDamage", "armorPenPct", "magicPenPct", "adPct", "apPct", "maxHpPct"):
+        val = raw.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val):
+            if key in ("adPct", "apPct", "maxHpPct"):
+                if val != 0:
+                    cleaned[key] = max(-0.95, min(100.0, float(val)))
+            elif val > 0:
+                cleaned[key] = min(100.0, float(val))
+    iron = raw.get("ironDiscipline")
+    if isinstance(iron, int) and not isinstance(iron, bool) and iron > 0:
+        cleaned["ironDiscipline"] = min(1000, iron)
+    return cleaned or None
+
+
 def _sanitize_board(board: list[dict[str, Any]]) -> list[dict[str, Any]]:
     if len(board) > MAX_BOARD_UNITS:
         raise AutochessError(f"上场棋子数超过上限（最多 {MAX_BOARD_UNITS} 个）", status_code=422)
@@ -107,18 +128,20 @@ def _sanitize_board(board: list[dict[str, Any]]) -> list[dict[str, Any]]:
         uid = str(raw.get("uid") or uuid.uuid4().hex[:12])[:64]
         eq_raw = raw.get("equipmentIds") or []
         equipment_ids = [str(e).strip()[:64] for e in eq_raw if str(e).strip()][:12]
-        cleaned.append(
-            {
-                "uid": uid,
-                "unitId": unit_id,
-                "star": star,
-                "col": col,
-                "row": row,
-                "equipmentIds": equipment_ids,
-                "constellation": max(0, min(6, int(raw.get("constellation", 0)))),
-                "growthStacks": max(0, int(raw.get("growthStacks", 0))),
-            }
-        )
+        entry: dict[str, Any] = {
+            "uid": uid,
+            "unitId": unit_id,
+            "star": star,
+            "col": col,
+            "row": row,
+            "equipmentIds": equipment_ids,
+            "constellation": max(0, min(6, int(raw.get("constellation", 0)))),
+            "growthStacks": max(0, int(raw.get("growthStacks", 0))),
+        }
+        buffs = _sanitize_unit_buffs(raw.get("buffs"))
+        if buffs is not None:
+            entry["buffs"] = buffs
+        cleaned.append(entry)
     return cleaned
 
 
@@ -144,6 +167,7 @@ def _user_profile_map(db: Session, user_ids: set[int]) -> dict[int, tuple[str, s
 def _serialize_run(run: AutochessRun, *, include_state: bool = False) -> dict[str, Any]:
     data: dict[str, Any] = {
         "run_id": run.run_id,
+        "game_version": run.game_version,
         "status": run.status,
         "round_reached": run.round_reached,
         "hp_remaining": run.hp_remaining,
@@ -192,7 +216,7 @@ def start_run(
     if resume_if_active:
         current = db.scalars(
             select(AutochessRun)
-            .where(*active_where)
+            .where(*active_where, AutochessRun.game_version == CURRENT_GAME_VERSION)
             .order_by(desc(AutochessRun.updated_at), desc(AutochessRun.id))
             .limit(1)
             .with_for_update()
@@ -218,6 +242,7 @@ def start_run(
     run = AutochessRun(
         run_id=clean_run_id or uuid.uuid4().hex,
         user_id=user.id,
+        game_version=CURRENT_GAME_VERSION,
         status="active",
         round_reached=1,
         hp_remaining=100,
@@ -237,7 +262,11 @@ def start_run(
 def get_active_run(db: Session, user: User) -> dict[str, Any] | None:
     run = db.scalars(
         select(AutochessRun)
-        .where(AutochessRun.user_id == user.id, AutochessRun.status == "active")
+        .where(
+            AutochessRun.user_id == user.id,
+            AutochessRun.status == "active",
+            AutochessRun.game_version == CURRENT_GAME_VERSION,
+        )
         .order_by(desc(AutochessRun.updated_at), desc(AutochessRun.id))
         .limit(1)
     ).first()
@@ -686,11 +715,33 @@ def finish_run(
     return _serialize_run(run, include_state=False)
 
 
-def get_leaderboard(db: Session, *, limit: int = 30) -> list[dict[str, Any]]:
+def _version_sort_key(ver: str) -> tuple[tuple[int, ...], str]:
+    parts = tuple(int(p) for p in re.findall(r"\d+", ver))
+    return (parts, ver)
+
+
+def get_leaderboard(
+    db: Session,
+    *,
+    limit: int = 30,
+    version: str = CURRENT_GAME_VERSION,
+) -> dict[str, Any]:
     safe_limit = max(1, min(100, int(limit)))
+    clean_version = (version or CURRENT_GAME_VERSION).strip()[:16] or CURRENT_GAME_VERSION
+    db_versions = {
+        str(v)
+        for v in db.scalars(select(AutochessRun.game_version).where(AutochessRun.status == "finished").distinct()).all()
+        if v
+    }
+    available_versions = sorted(db_versions | {CURRENT_GAME_VERSION}, key=_version_sort_key, reverse=True)
+
+    filters = [AutochessRun.status == "finished"]
+    if clean_version != "all":
+        filters.append(AutochessRun.game_version == clean_version)
+
     rows = db.scalars(
         select(AutochessRun)
-        .where(AutochessRun.status == "finished")
+        .where(*filters)
         .order_by(
             desc(AutochessRun.score),
             desc(AutochessRun.round_reached),
@@ -708,6 +759,7 @@ def get_leaderboard(db: Session, *, limit: int = 30) -> list[dict[str, Any]]:
             {
                 "rank": idx,
                 "run_id": r.run_id,
+                "game_version": r.game_version,
                 "user_id": r.user_id,
                 "display_name": name,
                 "avatar_url": avatar,
@@ -720,7 +772,11 @@ def get_leaderboard(db: Session, *, limit: int = 30) -> list[dict[str, Any]]:
                 "finished_at": r.finished_at,
             }
         )
-    return items
+    return {
+        "version": clean_version,
+        "available_versions": available_versions,
+        "items": items,
+    }
 
 
 def get_run_detail(db: Session, run_id: str) -> dict[str, Any]:
@@ -733,6 +789,7 @@ def get_run_detail(db: Session, run_id: str) -> dict[str, Any]:
     name, avatar = profiles.get(run.user_id, (f"玩家#{run.user_id}", None))
     return {
         "run_id": run.run_id,
+        "game_version": run.game_version,
         "user_id": run.user_id,
         "display_name": name,
         "avatar_url": avatar,

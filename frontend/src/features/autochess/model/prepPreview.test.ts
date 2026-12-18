@@ -7,8 +7,10 @@ import { computeUnitPreviewStats } from "./codexModel";
 import {
   computeAttackRangeTiles,
   computeEffectiveBoardUnitRange,
+  computePrepIronAuraCells,
   getEffectiveUnitTraitIds,
   previewGoods,
+  previewItemTarget,
   previewRecruit,
   previewUnitSell,
 } from "./prepPreview";
@@ -50,9 +52,9 @@ describe("bridge previews", () => {
     run.equipmentBag = ["sword", "vest", "sig_fangkuairen"];
     const before = structuredClone(run);
     const sword = previewGoods(run, 0, null);
-    expect(sword.targets.get("ready")?.combinedName).toBe("守护战刃");
+    expect(sword.targets.get("ready")?.combinedName).toBe("夜之锋刃");
     expect(sword.targets.get("blocked")?.error).toContain("装备栏已满");
-    expect(sword.recipes.get(1)).toBe("守护战刃");
+    expect(sword.recipes.get(1)).toBe("夜之锋刃");
     expect(previewGoods(run, 2, null).targets.get("ready")?.error).toContain("方块人");
     expect(run).toEqual(before);
   });
@@ -120,14 +122,14 @@ describe("bridge previews", () => {
     expect(previewUnitSell(battleRun, "u_carry")?.error).toContain("当前阶段无法出售");
   });
 
-  it("computes effective unit attack range including equipment and sniper synergy", () => {
+  it("computes effective unit attack range including signature range equipment and sniper synergy", () => {
     const archer = {
       uid: "u_archer",
       unitId: "mihoyo_quick_archer",
       star: 2 as const,
       col: 5,
       row: 3,
-      equipmentIds: ["rapid_firecannon", "sig_quick_archer+2"],
+      equipmentIds: ["red_buff", "sig_quick_archer+2"],
     };
     const teammateSniper = {
       uid: "u_scout",
@@ -150,13 +152,13 @@ describe("bridge previews", () => {
       unit: archer,
       board: [archer, teammateSniper, meleeGuard],
     });
-    // base 4.3 + rapid_firecannon (1.0) + sig_quick_archer (0.8) + 2-sniper (+0.6) = 6.7
+    // base 4.3 + sig_quick_archer (0.8) + 2-sniper (+0.6) = 5.7
     expect(rangedWith2Sniper).toEqual({
       baseRange: 4.3,
-      equipRangeBonus: 1.8,
+      equipRangeBonus: 0.8,
       sniperRangeBonus: 0.6,
       teamRangeBonus: 0,
-      effectiveRange: 6.7,
+      effectiveRange: 5.7,
     });
 
     const meleeRange = computeEffectiveBoardUnitRange({
@@ -233,5 +235,65 @@ describe("bridge previews", () => {
         equipmentIds: ["uesugi_emblem", "gongan_emblem"],
       }),
     ).toEqual(["gongan", "guardian", "uesugi"]);
+  });
+
+  it("previews unit-targeted consumables and computes 3x3 iron discipline defense floor aura", () => {
+    const run = createNewRun(777);
+    run.board = [
+      {
+        uid: "b_front",
+        unitId: "dandan",
+        star: 3,
+        col: 5,
+        row: 1,
+        equipmentIds: [],
+        buffs: { ironDiscipline: 1 },
+      },
+      {
+        uid: "b_summon",
+        unitId: "mecha_turret",
+        star: 1,
+        col: 3,
+        row: 3,
+        equipmentIds: [],
+      },
+    ];
+    run.bench = [{ uid: "bench_u", unitId: "kaibao", star: 2, equipmentIds: [] }];
+    run.items = [
+      { uid: "it_promo", itemId: "promotion_letter" },
+      { uid: "it_iron", itemId: "iron_discipline" },
+      { uid: "it_glass", itemId: "glass_cannon" },
+    ];
+
+    const promoPreview = previewItemTarget(run, "it_promo");
+    expect(promoPreview.get("b_front")?.error).toBeUndefined();
+    expect(promoPreview.get("b_summon")?.error).toContain("召唤物");
+    expect(promoPreview.get("bench_u")?.error).toBeUndefined();
+
+    // Full bench blocks duplicating a unit without 2× 1★ copies, while still allowing a 3-to-1 merge target
+    const fullBenchRun = createNewRun(778);
+    fullBenchRun.board = [
+      { uid: "fb_pair1", unitId: "dandan", star: 1, col: 5, row: 1, equipmentIds: [] },
+      { uid: "fb_pair2", unitId: "dandan", star: 1, col: 5, row: 2, equipmentIds: [] },
+      { uid: "fb_solo", unitId: "kaibao", star: 2, col: 4, row: 1, equipmentIds: [] },
+    ];
+    fullBenchRun.bench = Array.from({ length: 9 }, (_, i) => ({
+      uid: `fb_b${i}`,
+      unitId: "wol_squire",
+      star: 1 as const,
+      equipmentIds: [],
+    }));
+    fullBenchRun.items = [{ uid: "it_promo", itemId: "promotion_letter" }];
+    const fullPromoPreview = previewItemTarget(fullBenchRun, "it_promo");
+    expect(fullPromoPreview.get("fb_solo")?.error).toContain("备战席已满");
+    expect(fullPromoPreview.get("fb_pair1")?.error).toBeUndefined();
+
+    const glassPreview = previewItemTarget(run, "it_glass");
+    expect(glassPreview.get("b_front")?.error).toBeUndefined();
+    expect(glassPreview.get("bench_u")?.error).toBeUndefined();
+
+    const auraCells = computePrepIronAuraCells(run.board);
+    // Center (5,1) clamped within 1..5 yields (4,1), (4,2), (5,1), (5,2)
+    expect([...auraCells].sort()).toEqual(["ally:4-1", "ally:4-2", "ally:5-1", "ally:5-2"]);
   });
 });

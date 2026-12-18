@@ -6138,6 +6138,8 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at?: string | null;
+            /** Game Version */
+            game_version: string;
             /** Hp Remaining */
             hp_remaining: number;
             /** Is Endless */
@@ -6164,6 +6166,7 @@ export interface components {
         };
         /** AutochessBoardUnitIn */
         AutochessBoardUnitIn: {
+            buffs?: components["schemas"]["AutochessUnitBuffs"] | null;
             /** Col */
             col: number;
             /**
@@ -6192,6 +6195,11 @@ export interface components {
             /** Extrabuffs */
             extraBuffs?: components["schemas"]["AutochessModifier"][];
             freeMarketMod: components["schemas"]["AutochessModifier"];
+            /**
+             * Gold
+             * @default 0
+             */
+            gold: number;
             /** Versionansweruid */
             versionAnswerUid?: string | null;
         };
@@ -6237,6 +6245,8 @@ export interface components {
             display_name: string;
             /** Finished At */
             finished_at?: string | null;
+            /** Game Version */
+            game_version: string;
             /** Hp Remaining */
             hp_remaining: number;
             /** Is Endless */
@@ -6256,8 +6266,12 @@ export interface components {
         };
         /** AutochessLeaderboardOut */
         AutochessLeaderboardOut: {
+            /** Available Versions */
+            available_versions?: string[];
             /** Items */
             items?: components["schemas"]["AutochessLeaderboardEntryOut"][];
+            /** Version */
+            version: string;
         };
         /** AutochessMatchIn */
         AutochessMatchIn: {
@@ -6370,6 +6384,8 @@ export interface components {
             final_items?: string[];
             /** Finished At */
             finished_at?: string | null;
+            /** Game Version */
+            game_version: string;
             /** Hp Remaining */
             hp_remaining: number;
             /** Is Endless */
@@ -6396,6 +6412,8 @@ export interface components {
             created_at: string;
             /** Finished At */
             finished_at?: string | null;
+            /** Game Version */
+            game_version: string;
             /** Hp Remaining */
             hp_remaining: number;
             /** Is Endless */
@@ -6461,6 +6479,25 @@ export interface components {
             resume_if_active: boolean;
             /** Run Id */
             run_id?: string | null;
+        };
+        /** AutochessUnitBuffs */
+        AutochessUnitBuffs: {
+            /** Adpct */
+            adPct?: number | null;
+            /** Appct */
+            apPct?: number | null;
+            /** Armorpenpct */
+            armorPenPct?: number | null;
+            /** Critchance */
+            critChance?: number | null;
+            /** Critdamage */
+            critDamage?: number | null;
+            /** Irondiscipline */
+            ironDiscipline?: number | null;
+            /** Magicpenpct */
+            magicPenPct?: number | null;
+            /** Maxhppct */
+            maxHpPct?: number | null;
         };
         /** BindEmailRequest */
         BindEmailRequest: {
@@ -18320,6 +18357,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                version?: string;
             };
             header?: never;
             path?: never;

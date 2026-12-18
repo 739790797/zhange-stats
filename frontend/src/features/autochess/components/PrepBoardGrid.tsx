@@ -6,6 +6,7 @@ import { ITEM_TRIGGER_LABELS } from "../model/codexModel";
 import {
   computeAttackRangeTiles,
   computeEffectiveBoardUnitRange,
+  computePrepIronAuraCells,
   getEffectiveUnitTraitIds,
   type EffectiveBoardUnitRange,
   type GoodsTargets,
@@ -66,6 +67,7 @@ interface PrepBoardGridProps {
   selectedUnitUid: string | null;
   selectedBagIndex: number | null;
   selectedShardIndex: number | null;
+  selectedItemUid?: string | null;
   dragPayload: AutochessDragPayload | null;
   activeItemIds?: readonly string[];
   extraBuffs?: readonly StatModifier[];
@@ -117,6 +119,7 @@ export function PrepBoardGrid({
   populationFull,
   selectedBagIndex,
   selectedShardIndex,
+  selectedItemUid = null,
   dragPayload,
   activeItemIds = [],
   extraBuffs = [],
@@ -275,6 +278,7 @@ export function PrepBoardGrid({
   const enemyTileUrl = getTileAssetUrl("tile_enemy");
   const highlightTileUrl = getTileAssetUrl("tile_highlight");
   const merchantSprite = useMemo(() => resolveMerchantSpriteAsset(), []);
+  const ironAuraCells = useMemo(() => computePrepIronAuraCells(board), [board]);
 
   const isMergeHighlightFor = (unit: BoardUnitInstance | undefined): boolean => {
     if (!unit || !dragPayload) return false;
@@ -357,7 +361,11 @@ export function PrepBoardGrid({
                   const unit = unitAt(col, row);
                   const def = unit ? getUnitDef(unit.unitId) : undefined;
                   const isSelected = unit?.uid === selectedUnitUid;
-                  const gear = selectedBagIndex !== null || selectedShardIndex !== null;
+                  const gear =
+                    selectedBagIndex !== null ||
+                    selectedShardIndex !== null ||
+                    selectedItemUid !== null;
+                  const hasIronAura = ironAuraCells.has(`ally:${col}-${row}`);
                   const target = unit ? targets.get(unit.uid) : undefined;
                   const canReceiveAction = gear
                     ? !!target && !target.error
@@ -384,6 +392,7 @@ export function PrepBoardGrid({
                       tabIndex={0}
                       draggable={Boolean(unit)}
                       data-trait-ally={isTraitAlly ? "true" : undefined}
+                      data-iron-aura={hasIronAura ? "true" : undefined}
                       aria-label={unit ? `${displayName} (${col},${row})` : `空位 ${col}-${row}`}
                       onClick={() => onCellClick(col, row, unit)}
                       onKeyDown={(e) => {
@@ -445,6 +454,7 @@ export function PrepBoardGrid({
                         canReceiveAction ? styles.boardCellTarget : "",
                         mergeHighlight ? styles.boardCellMergeable : "",
                         isTraitAlly ? styles.boardCellTraitAlly : "",
+                        hasIronAura ? styles.ironAuraCell : "",
                         isHovered && canReceiveAction ? styles.boardCellDragOver : "",
                         attackRangeHighlight?.tiles.allyCells.has(`ally:${col}-${row}`)
                           ? rangeClassName
@@ -466,7 +476,9 @@ export function PrepBoardGrid({
                       (target?.combinedName
                         ? `可合成：${target.combinedName}`
                         : target
-                          ? "可穿戴"
+                          ? selectedItemUid || dragPayload?.kind === "item"
+                            ? "点击对其使用道具"
+                            : "可穿戴"
                           : undefined);
                     return (
                       <Tooltip
@@ -734,7 +746,8 @@ export function PrepBoardGrid({
                           <div className={styles.unitTooltipTitleRow}>
                             <strong style={{ color: rarityMeta.color }}>{def.name}</strong>
                             <span className={styles.unitTooltipMeta}>
-                              {rarityMeta.label} · {ITEM_TRIGGER_LABELS[def.trigger]}
+                              {rarityMeta.label} · {def.unique ? "独特" : "可叠加"} ·{" "}
+                              {ITEM_TRIGGER_LABELS[def.trigger]}
                             </span>
                           </div>
                           <div>
@@ -925,7 +938,7 @@ export function PrepBoardGrid({
                             title={
                               <div className={styles.unitTooltipBody}>
                                 <strong style={{ color: rarityMeta.color }}>
-                                  {def.name} ({rarityMeta.label})
+                                  {def.name} ({rarityMeta.label} · {def.unique ? "独特" : "可叠加"})
                                 </strong>
                                 <div>
                                   <RichStatText text={def.description} />

@@ -8,6 +8,17 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, FiniteFloat
 
 
+class AutochessUnitBuffs(BaseModel):
+    critChance: FiniteFloat | None = Field(default=None, ge=0, le=100)
+    critDamage: FiniteFloat | None = Field(default=None, ge=0, le=100)
+    armorPenPct: FiniteFloat | None = Field(default=None, ge=0, le=100)
+    magicPenPct: FiniteFloat | None = Field(default=None, ge=0, le=100)
+    adPct: FiniteFloat | None = Field(default=None, ge=-0.95, le=100)
+    apPct: FiniteFloat | None = Field(default=None, ge=-0.95, le=100)
+    maxHpPct: FiniteFloat | None = Field(default=None, ge=-0.95, le=100)
+    ironDiscipline: int | None = Field(default=None, ge=0, le=1000)
+
+
 class AutochessBoardUnitIn(BaseModel):
     uid: str = Field(max_length=64)
     unitId: str = Field(min_length=1, max_length=64)
@@ -17,6 +28,7 @@ class AutochessBoardUnitIn(BaseModel):
     equipmentIds: list[str] = Field(default_factory=list, max_length=12)
     constellation: int = Field(default=0, ge=0, le=6)
     growthStacks: int = Field(default=0, ge=0, le=2_147_483_647)
+    buffs: AutochessUnitBuffs | None = None
 
 
 class AutochessModifier(BaseModel):
@@ -37,6 +49,7 @@ class AutochessCombatContext(BaseModel):
     freeMarketMod: AutochessModifier
     extraBuffs: list[AutochessModifier] = Field(default_factory=list)
     versionAnswerUid: str | None = Field(default=None, max_length=64)
+    gold: int = Field(default=0, ge=0, le=999_999)
 
 
 class AutochessRoundResult(BaseModel):
@@ -53,6 +66,7 @@ class AutochessStartRunIn(BaseModel):
 
 class AutochessRunSummaryOut(BaseModel):
     run_id: str
+    game_version: str
     status: str
     round_reached: int
     hp_remaining: int
@@ -142,6 +156,7 @@ class AutochessFinishRunIn(BaseModel):
 class AutochessLeaderboardEntryOut(BaseModel):
     rank: int
     run_id: str
+    game_version: str
     user_id: int
     display_name: str
     avatar_url: str | None = None
@@ -155,12 +170,15 @@ class AutochessLeaderboardEntryOut(BaseModel):
 
 
 class AutochessLeaderboardOut(BaseModel):
+    version: str
+    available_versions: list[str] = Field(default_factory=list)
     items: list[AutochessLeaderboardEntryOut] = Field(default_factory=list)
 
 
 class AutochessRunDetailOut(BaseModel):
     final_context: AutochessCombatContext | None = None
     run_id: str
+    game_version: str
     user_id: int
     display_name: str
     avatar_url: str | None = None

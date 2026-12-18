@@ -1,6 +1,11 @@
 import { Button, Popconfirm, Tooltip } from "antd";
 import { CloseOutlined } from "@ant-design/icons";
-import type { BenchUnitInstance, FriendDisplayStrategy, UnitDefinition } from "../engine/types";
+import type {
+  BenchUnitInstance,
+  FriendDisplayStrategy,
+  StatModifier,
+  UnitDefinition,
+} from "../engine/types";
 import { formatUnitDisplayName, getUnitDef, isMihoyoUnit, unitSellPrice } from "../data/units";
 import {
   getEquipmentDisplayName,
@@ -11,9 +16,16 @@ import { COST_COLORS, ROLE_META, TRAIT_MAP } from "../data/traits";
 import { resolveUnitSpriteAsset, resolveRoleIconAsset } from "../engine/assetLoader";
 import { computeUnitPreviewStats } from "../model/codexModel";
 import { PixelAssetIcon } from "./PixelAssetIcon";
-import { EquipmentMark, EquipmentTooltipContent, Glyph, Stat, TraitMark } from "./BridgeIcons";
+import {
+  EquipmentMark,
+  EquipmentTooltipContent,
+  Glyph,
+  Modifiers,
+  Stat,
+  TraitMark,
+} from "./BridgeIcons";
 import { getEffectiveUnitTraitIds } from "../model/prepPreview";
-import { statInfo, statValue } from "../model/statInfo";
+import { modifierEntries, statInfo, statValue } from "../model/statInfo";
 import { RichStatText } from "./RichStatText";
 import { SkillDescription } from "./SkillDescription";
 import s from "./Bridge.module.css";
@@ -140,6 +152,9 @@ export function CrewDetail({
   if (!def) return null;
   const name = formatUnitDisplayName(def.name, unit.constellation);
   const mihoyo = isMihoyoUnit(unit.unitId);
+  const { ironDiscipline = 0, ...numericBuffRaw } = unit.buffs ?? {};
+  const numericBuffs: StatModifier = numericBuffRaw;
+  const hasNumericBuffs = modifierEntries(numericBuffs).length > 0;
   return (
     <section className={s.detail} aria-label="已选棋子">
       <div className={s.portrait}>
@@ -175,6 +190,21 @@ export function CrewDetail({
               {answer && " · 版本答案"}
             </div>
           </Tooltip>
+        )}
+        {(hasNumericBuffs || ironDiscipline > 0) && (
+          <div className={s.unitBuffBox} aria-label="棋子永久强化">
+            <small>本局永久强化（合星与合并继承）</small>
+            {hasNumericBuffs && (
+              <div>
+                <Modifiers stats={numericBuffs} />
+              </div>
+            )}
+            {ironDiscipline > 0 && (
+              <div className={s.buffAuraLine}>
+                <RichStatText text="铁血防线光环：每次开战使周围 8 格内友军 +20 护甲与魔法抗性" />
+              </div>
+            )}
+          </div>
         )}
         <div className={s.equipped}>
           {!unit.equipmentIds.length ? (

@@ -2,14 +2,16 @@
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { UNIT_DEFINITIONS } from "@/features/autochess/data/units";
+import { ROGUE_ITEM_DEFINITIONS } from "@/features/autochess/data/items";
+import { UNIT_DEFINITIONS, getUnitDef } from "@/features/autochess/data/units";
 import { CodexPanel } from "@/features/autochess/components/codex/CodexPanel";
+import styles from "@/features/autochess/components/codex/Codex.module.css";
 import {
   resolvePreviewClipMeta,
   resolveUnitAnimBadgeLabel,
 } from "@/features/autochess/components/codex/unitAnimPreviewMeta";
 import { resolveUnitAnimAsset } from "@/features/autochess/engine/assetLoader";
-import type { CodexSection } from "@/features/autochess/model/codexModel";
+import { computeUnitPreviewStats, type CodexSection } from "@/features/autochess/model/codexModel";
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -114,16 +116,16 @@ describe("CodexPanel", () => {
     expect(host.textContent).toContain("显示 20 项羁绊");
   });
 
-  it("renders interactive 7-component crafting workbench, roguelike soul filter, and system mechanics manual", () => {
+  it("renders interactive 9-component crafting workbench, roguelike soul filter, and system mechanics manual", () => {
     mount("equipment");
-    expect(host.textContent).toContain("显示 48 件装备");
+    expect(host.textContent).toContain("显示 65 件装备");
 
     act(() => findButton("金铲铲").click());
     expect(host.textContent).toContain("金铲铲冠冕");
     expect(host.textContent).toContain("华尔街席位证");
 
     act(() => findButton("肉鸽道具").click());
-    expect(host.textContent).toContain("显示 34 件道具");
+    expect(host.textContent).toContain("显示 42 件道具");
     act(() => findButton("仅看阵营之魂 (8)").click());
     expect(host.textContent).toContain("显示 8 件道具");
 
@@ -298,5 +300,163 @@ describe("CodexPanel", () => {
       expect(meta.attack.vfxId).toBeTruthy();
       expect(meta.cast.vfxId).toBeTruthy();
     }
+  });
+
+  it("renders Fig-3 sortable unit table with inline star toggle, Fig-2 8x8 crafting matrix, and Fig-1 item cards", () => {
+    mount("units");
+
+    const table = host.querySelector('table[aria-label="棋子图鉴列表"]') as HTMLTableElement;
+    expect(table).toBeTruthy();
+    const getBodyRows = () => [...table.querySelectorAll("tbody tr")];
+    expect(getBodyRows()).toHaveLength(UNIT_DEFINITIONS.length);
+
+    // Default order is cost ascending -> alphabetical, with 8 ordered base stat columns:
+    // 生命值, 初始法力值, 攻击力, 法术强度, 护甲, 魔抗, 攻击速度, 攻击距离
+    const statSubHeaders = [...table.querySelectorAll("thead tr:nth-child(2) th")].map((th) =>
+      th.textContent?.replace(/[⇅▲▼]/g, "").trim(),
+    );
+    expect(statSubHeaders).toEqual([
+      "生命值",
+      "初始法力值",
+      "攻击力",
+      "法术强度",
+      "护甲",
+      "魔抗",
+      "攻击速度",
+      "攻击距离",
+    ]);
+    const rowCosts = getBodyRows().map((tr) => {
+      const text = tr.children[3]?.textContent ?? "";
+      return Number.parseInt(text, 10);
+    });
+    for (let i = 1; i < rowCosts.length; i += 1) {
+      expect(rowCosts[i]).toBeGreaterThanOrEqual(rowCosts[i - 1]);
+    }
+    for (const tr of getBodyRows()) {
+      expect(tr.children[7]?.textContent?.trim()).toMatch(/^\d+\/\d+$/);
+      expect(tr.children[12]?.textContent?.trim()).toMatch(/^\d+(?:\.\d+)?\/s$/);
+      expect(tr.children[13]?.textContent?.trim()).toMatch(/^\d+(?:\.\d+)?\s*格$/);
+    }
+
+    // Inline 1★ / 2★ / 3★ toggle updates table stats and syncs Inspector
+    const selectedName =
+      getBodyRows().find((tr) => tr.getAttribute("aria-selected") === "true")?.children[1]
+        ?.textContent ?? "";
+    expect(selectedName).toBeTruthy();
+    const defaultUnit = getUnitDef("gongan_rookie")!;
+    const rookieRow = getBodyRows().find((tr) => tr.children[1]?.textContent?.includes("实习生"));
+    const rookieStats1 = computeUnitPreviewStats(defaultUnit, 1, 0);
+    expect(Number(rookieRow?.children[6]?.textContent)).toBe(rookieStats1.maxHp);
+    expect(rookieRow?.children[7]?.textContent?.trim()).toBe(
+      `${rookieStats1.startMana}/${rookieStats1.maxMana}`,
+    );
+    expect(Number(rookieRow?.children[8]?.textContent)).toBe(rookieStats1.ad);
+    expect(Number(rookieRow?.children[9]?.textContent)).toBe(rookieStats1.ap);
+    expect(Number(rookieRow?.children[10]?.textContent)).toBe(rookieStats1.armor);
+    expect(Number(rookieRow?.children[11]?.textContent)).toBe(rookieStats1.mr);
+    expect(rookieRow?.children[12]?.textContent?.trim()).toBe(`${rookieStats1.attackSpeed}/s`);
+    expect(rookieRow?.children[13]?.textContent?.trim()).toBe(
+      `${Number(rookieStats1.range.toFixed(2))} 格`,
+    );
+
+    const starGroup = table.querySelector('[aria-label="属性星级切换"]') as HTMLElement;
+    const star2Btn = [...starGroup.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "2★",
+    ) as HTMLButtonElement;
+    act(() => star2Btn.click());
+    expect(star2Btn.getAttribute("aria-pressed")).toBe("true");
+    const rookieStats2 = computeUnitPreviewStats(defaultUnit, 2, 0);
+    expect(Number(rookieRow?.children[6]?.textContent)).toBe(rookieStats2.maxHp);
+    expect(Number(rookieRow?.children[8]?.textContent)).toBe(rookieStats2.ad);
+    expect(Number(rookieRow?.children[9]?.textContent)).toBe(rookieStats2.ap);
+    expect(host.querySelector('aside[aria-label="棋子详情档案"]')?.textContent).toContain(
+      String(rookieStats2.maxHp),
+    );
+
+    // Sort cycle: asc -> desc -> none on 生命值
+    const hpHeader = [...table.querySelectorAll("th")].find((th) =>
+      th.textContent?.includes("生命值"),
+    ) as HTMLTableCellElement;
+    const hpSortBtn = hpHeader.querySelector("button") as HTMLButtonElement;
+    expect(hpHeader.getAttribute("aria-sort")).toBe("none");
+
+    act(() => hpSortBtn.click());
+    expect(hpHeader.getAttribute("aria-sort")).toBe("ascending");
+    const ascHps = getBodyRows().map((tr) => Number(tr.children[6]?.textContent));
+    for (let i = 1; i < ascHps.length; i += 1) {
+      expect(ascHps[i]).toBeGreaterThanOrEqual(ascHps[i - 1]);
+    }
+
+    act(() => hpSortBtn.click());
+    expect(hpHeader.getAttribute("aria-sort")).toBe("descending");
+    const descHps = getBodyRows().map((tr) => Number(tr.children[6]?.textContent));
+    for (let i = 1; i < descHps.length; i += 1) {
+      expect(descHps[i]).toBeLessThanOrEqual(descHps[i - 1]);
+    }
+
+    act(() => hpSortBtn.click());
+    expect(hpHeader.getAttribute("aria-sort")).toBe("none");
+
+    // Sort by 初始法力值 sorts by startMana, and sort by 攻击距离 sorts by range
+    const manaHeader = [...table.querySelectorAll("th")].find((th) =>
+      th.textContent?.includes("初始法力值"),
+    ) as HTMLTableCellElement;
+    const manaSortBtn = manaHeader.querySelector("button") as HTMLButtonElement;
+    act(() => manaSortBtn.click());
+    expect(manaHeader.getAttribute("aria-sort")).toBe("ascending");
+    const startManas = getBodyRows().map((tr) => {
+      const parts = (tr.children[7]?.textContent ?? "").split("/");
+      return Number(parts[0]?.trim());
+    });
+    for (let i = 1; i < startManas.length; i += 1) {
+      expect(startManas[i]).toBeGreaterThanOrEqual(startManas[i - 1]);
+    }
+
+    const rangeHeader = [...table.querySelectorAll("th")].find((th) =>
+      th.textContent?.includes("攻击距离"),
+    ) as HTMLTableCellElement;
+    const rangeSortBtn = rangeHeader.querySelector("button") as HTMLButtonElement;
+    act(() => rangeSortBtn.click());
+    expect(rangeHeader.getAttribute("aria-sort")).toBe("ascending");
+    const ranges = getBodyRows().map((tr) =>
+      Number.parseFloat(tr.children[13]?.textContent ?? "0"),
+    );
+    for (let i = 1; i < ranges.length; i += 1) {
+      expect(ranges[i]).toBeGreaterThanOrEqual(ranges[i - 1]);
+    }
+
+    // Fig-2: 8x8 standard completed equipment matrix
+    act(() => findButton("装备与配方").click());
+    const matrix = host.querySelector('section[aria-label="常规成装合成总表"]') as HTMLElement;
+    expect(matrix).toBeTruthy();
+    expect(matrix.querySelectorAll("tbody button")).toHaveLength(64);
+    const ieCellBtn = matrix.querySelector(
+      'button[aria-label="暴风大剑 + 拳套 = 无尽之刃"]',
+    ) as HTMLButtonElement;
+    expect(ieCellBtn).toBeTruthy();
+    act(() => ieCellBtn.click());
+    const highlightedCards = [...host.querySelectorAll(`.${styles.cardHighlighted}`)];
+    expect(highlightedCards.some((card) => card.textContent?.includes("无尽之刃"))).toBe(true);
+
+    // Fig-1: RogueItemCard cost badge & unique/stackable filters
+    act(() => findButton("肉鸽道具").click());
+    const pigeonCard = host.querySelector('[data-rogue-item-card="pigeon_fund"]') as HTMLElement;
+    expect(pigeonCard).toBeTruthy();
+    expect(pigeonCard.textContent).toContain("4 金");
+    expect(pigeonCard.textContent).toContain("可叠加");
+    expect(pigeonCard.textContent).toContain("利息上限 +2");
+
+    const uniqueCount = ROGUE_ITEM_DEFINITIONS.filter((i) => i.unique).length;
+    const stackableCount = ROGUE_ITEM_DEFINITIONS.filter((i) => !i.unique).length;
+
+    act(() => findButton("仅独特").click());
+    expect(host.textContent).toContain(`显示 ${uniqueCount} 件道具`);
+    expect(host.querySelector('[data-rogue-item-card="soul_mihoyo"]')).toBeTruthy();
+    expect(host.querySelector('[data-rogue-item-card="pigeon_fund"]')).toBeNull();
+
+    act(() => findButton("可叠加").click());
+    expect(host.textContent).toContain(`显示 ${stackableCount} 件道具`);
+    expect(host.querySelector('[data-rogue-item-card="pigeon_fund"]')).toBeTruthy();
+    expect(host.querySelector('[data-rogue-item-card="soul_mihoyo"]')).toBeNull();
   });
 });

@@ -420,6 +420,7 @@ export function settleFreeMarketAfterBattle(
     isTradingActive: boolean;
     winner: "ally" | "enemy" | "draw";
     settlementDamage: number;
+    preventDrop?: boolean;
   },
 ): FreeMarketSettlementReport {
   if (!params.isTradingActive) {
@@ -448,7 +449,11 @@ export function settleFreeMarketAfterBattle(
     1,
   );
   const direction: "up" | "down" | "flat" =
-    params.winner === "ally" ? "up" : params.winner === "enemy" ? "down" : "flat";
+    params.winner === "ally"
+      ? "up"
+      : params.winner === "enemy" && !params.preventDrop
+        ? "down"
+        : "flat";
 
   let minMoveSeen = Number.POSITIVE_INFINITY;
   let maxMoveSeen = Number.NEGATIVE_INFINITY;
@@ -501,7 +506,9 @@ export function settleFreeMarketAfterBattle(
 
   const pctRangeStr =
     direction === "flat"
-      ? "平盘 0%"
+      ? params.preventDrop && params.winner === "enemy"
+        ? "触发【保险】免除本轮下跌（平盘 0%）"
+        : "平盘 0%"
       : direction === "up"
         ? `全线普涨 +${Math.round(Math.max(0, minMoveSeen) * 100)}%~+${Math.round(Math.max(0, maxMoveSeen) * 100)}%（结算伤害 ${dmg}）`
         : `全线普跌 ${Math.round(Math.min(0, maxMoveSeen) * 100)}%~${Math.round(Math.min(0, minMoveSeen) * 100)}%（承受扣血 ${dmg}）`;

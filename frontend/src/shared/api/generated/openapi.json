@@ -2882,6 +2882,10 @@
             ],
             "title": "Finished At"
           },
+          "game_version": {
+            "title": "Game Version",
+            "type": "string"
+          },
           "hp_remaining": {
             "title": "Hp Remaining",
             "type": "integer"
@@ -2925,6 +2929,7 @@
         },
         "required": [
           "run_id",
+          "game_version",
           "status",
           "round_reached",
           "hp_remaining",
@@ -2955,6 +2960,16 @@
       },
       "AutochessBoardUnitIn": {
         "properties": {
+          "buffs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutochessUnitBuffs"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "col": {
             "maximum": 5.0,
             "minimum": 1.0,
@@ -3028,6 +3043,13 @@
           },
           "freeMarketMod": {
             "$ref": "#/components/schemas/AutochessModifier"
+          },
+          "gold": {
+            "default": 0,
+            "maximum": 999999.0,
+            "minimum": 0.0,
+            "title": "Gold",
+            "type": "integer"
           },
           "versionAnswerUid": {
             "anyOf": [
@@ -3198,6 +3220,10 @@
             ],
             "title": "Finished At"
           },
+          "game_version": {
+            "title": "Game Version",
+            "type": "string"
+          },
           "hp_remaining": {
             "title": "Hp Remaining",
             "type": "integer"
@@ -3234,6 +3260,7 @@
         "required": [
           "rank",
           "run_id",
+          "game_version",
           "user_id",
           "display_name",
           "score",
@@ -3248,14 +3275,28 @@
       },
       "AutochessLeaderboardOut": {
         "properties": {
+          "available_versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Versions",
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/AutochessLeaderboardEntryOut"
             },
             "title": "Items",
             "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
           }
         },
+        "required": [
+          "version"
+        ],
         "title": "AutochessLeaderboardOut",
         "type": "object"
       },
@@ -3668,6 +3709,10 @@
             ],
             "title": "Finished At"
           },
+          "game_version": {
+            "title": "Game Version",
+            "type": "string"
+          },
           "hp_remaining": {
             "title": "Hp Remaining",
             "type": "integer"
@@ -3699,6 +3744,7 @@
         },
         "required": [
           "run_id",
+          "game_version",
           "user_id",
           "display_name",
           "status",
@@ -3735,6 +3781,10 @@
             ],
             "title": "Finished At"
           },
+          "game_version": {
+            "title": "Game Version",
+            "type": "string"
+          },
           "hp_remaining": {
             "title": "Hp Remaining",
             "type": "integer"
@@ -3767,6 +3817,7 @@
         },
         "required": [
           "run_id",
+          "game_version",
           "status",
           "round_reached",
           "hp_remaining",
@@ -3900,6 +3951,116 @@
           }
         },
         "title": "AutochessStartRunIn",
+        "type": "object"
+      },
+      "AutochessUnitBuffs": {
+        "properties": {
+          "adPct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -0.95,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adpct"
+          },
+          "apPct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -0.95,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appct"
+          },
+          "armorPenPct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Armorpenpct"
+          },
+          "critChance": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critchance"
+          },
+          "critDamage": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Critdamage"
+          },
+          "ironDiscipline": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Irondiscipline"
+          },
+          "magicPenPct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Magicpenpct"
+          },
+          "maxHpPct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -0.95,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maxhppct"
+          }
+        },
+        "title": "AutochessUnitBuffs",
         "type": "object"
       },
       "BindEmailRequest": {
@@ -30354,6 +30515,18 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "default": "v0.2",
+              "maxLength": 16,
+              "minLength": 1,
+              "title": "Version",
+              "type": "string"
             }
           }
         ],

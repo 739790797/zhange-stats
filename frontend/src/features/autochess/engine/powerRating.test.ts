@@ -252,4 +252,33 @@ describe("autochess combat power evaluation system", () => {
     expect(withOmnivamp.totalEhp).toBeGreaterThan(baseline.totalEhp);
     expect(withOmnivamp.total).toBeGreaterThan(baseline.total);
   });
+
+  it("evaluates v0.2 roguelike items, unit buffs, Thief's Gloves, and Mihoyo virtual constellation", () => {
+    const baseBoard: BoardUnitInstance[] = [
+      { uid: "u1", unitId: "kaibao", star: 2, col: 5, row: 3, equipmentIds: [] },
+      { uid: "u2", unitId: "bingbing", star: 2, col: 1, row: 3, equipmentIds: [] },
+    ];
+    const basePower = computeTeamPowerRating(baseBoard, []);
+
+    expect(computeTeamPowerRating(baseBoard, ["shield_brooch"])).toBeGreaterThan(basePower);
+    expect(computeTeamPowerRating(baseBoard, ["crowbar"])).toBeGreaterThan(basePower);
+    expect(computeTeamPowerRating(baseBoard, ["will_o_wisp"])).toBeGreaterThan(basePower);
+    expect(computeTeamPowerRating(baseBoard, ["recruit_order_mihoyo"])).toBeGreaterThan(basePower);
+
+    const piggyLowGold = computeTeamPowerRating(baseBoard, ["piggy_bank"], { gold: 0 });
+    const piggyHighGold = computeTeamPowerRating(baseBoard, ["piggy_bank"], { gold: 100 });
+    expect(piggyHighGold).toBeGreaterThan(piggyLowGold);
+
+    const buffedBoard: BoardUnitInstance[] = [
+      { ...baseBoard[0], buffs: { ironDiscipline: 1 } },
+      baseBoard[1],
+    ];
+    expect(computeTeamPowerRating(buffedBoard, [])).toBeGreaterThan(basePower);
+
+    const tgBoard: BoardUnitInstance[] = [
+      { ...baseBoard[0], equipmentIds: ["thiefs_gloves"] },
+      baseBoard[1],
+    ];
+    expect(computeTeamPowerRating(tgBoard, [])).toBeGreaterThan(basePower);
+  });
 });

@@ -177,9 +177,10 @@ def finish_run(
 @router.get("/leaderboard", response_model=AutochessLeaderboardOut)
 def get_leaderboard(
     limit: int = Query(30, ge=1, le=100),
+    version: str = Query(autochess_svc.CURRENT_GAME_VERSION, min_length=1, max_length=16),
     db: Session = Depends(get_db),
 ) -> dict:
-    return {"items": autochess_svc.get_leaderboard(db, limit=limit)}
+    return autochess_svc.get_leaderboard(db, limit=limit, version=version)
 
 
 @router.get("/runs/{run_id}", response_model=AutochessRunDetailOut)

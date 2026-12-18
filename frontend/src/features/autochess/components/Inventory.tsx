@@ -30,6 +30,7 @@ interface GearProps {
   onDrag: (p: AutochessDragPayload | null) => void;
   preview: ReturnType<typeof previewGoods>;
   selectedUnit: string | null;
+  selectedItemUid?: string | null;
 }
 function begin(e: DragEvent, p: AutochessDragPayload, update: GearProps["onDrag"]) {
   const data = encodeDragPayload(p);
@@ -53,6 +54,7 @@ export function Bench({
   drag,
   onDrag,
   selectedUnit,
+  selectedItemUid = null,
   preview,
   hoveredTraitIds = [],
   onHoverTraits,
@@ -119,6 +121,8 @@ export function Bench({
                         <em>{target.error}</em>
                       ) : target?.combinedName ? (
                         <span className={s.recipeCombo}>可合成：{target.combinedName}</span>
+                      ) : target && (selectedItemUid || drag?.kind === "item") ? (
+                        <span className={s.recipeCombo}>点击对其使用道具</span>
                       ) : undefined
                     }
                   />
@@ -202,6 +206,7 @@ interface BagProps extends GearProps {
   onShard: (idx: number) => void;
   onSell: (idx: number) => void;
   onUse: (uid: string, name: string) => void;
+  onPickItem?: (ownedUid: string, itemId: string) => void;
   flash: boolean;
 }
 export function Inventory({
@@ -212,17 +217,38 @@ export function Inventory({
   preview,
   bagIndex,
   shardIndex,
+  selectedItemUid = null,
   selectedUnit,
   onPick,
   onCombine,
   onShard,
   onSell,
   onUse,
+  onPickItem,
   flash,
 }: BagProps) {
   const consumables = run.items.filter(
     (i) => !i.consumed && getRogueItemDef(i.itemId)?.trigger === "consumable",
   );
+  const consumableGroups: {
+    itemId: string;
+    first: (typeof consumables)[number];
+    count: number;
+    uids: string[];
+  }[] = [];
+  const consumableMap = new Map<string, (typeof consumableGroups)[number]>();
+  for (const item of consumables) {
+    const existing = consumableMap.get(item.itemId);
+    if (existing) {
+      existing.count += 1;
+      existing.uids.push(item.uid);
+    } else {
+      const group = { itemId: item.itemId, first: item, count: 1, uids: [item.uid] };
+      consumableMap.set(item.itemId, group);
+      consumableGroups.push(group);
+    }
+  }
+  const slotCount = run.equipmentBag.length + run.mihoyoShardBag.length + consumableGroups.length;
   const count = run.equipmentBag.length + consumables.length + run.mihoyoShardBag.length;
   return (
     <section className={s.bag} aria-label="装备背包" data-flash={flash}>
@@ -328,34 +354,68 @@ export function Inventory({
             </div>
           );
         })}
-        {consumables.map((owned) => {
-          const def = getRogueItemDef(owned.itemId)!;
+        {consumableGroups.map((group) => {
+          const def = getRogueItemDef(group.itemId)!;
+          const eff = def.consumableEffect;
+          const isUnitTarget = eff?.kind === "apply_unit_buff" || eff?.kind === "duplicate_unit";
+          const owned = group.first;
+          const liveGoldText =
+            eff?.kind === "grant_gold"
+              ? `（当前拆开可得 ${eff.amount + Math.max(0, owned.turnsHeld ?? 0) * (eff.perTurnBonus ?? 0)} 金币）`
+              : "";
+          const isSelected = Boolean(selectedItemUid && group.uids.includes(selectedItemUid));
+          const icon = resolveRogueItemIconAsset(group.itemId);
           return (
             <Tooltip
-              key={owned.uid}
+              key={group.itemId}
               title={
                 <>
-                  使用 {def.name}：<RichStatText text={def.description} />
+                  <strong>
+                    {isUnitTarget ? "指定使用 " : "使用 "}
+                    {def.name}
+                    {group.count >= 2 ? `（×${group.count}）` : ""}
+                  </strong>
+                  <div>
+                    <RichStatText text={def.description} />
+                    {liveGoldText}
+                  </div>
                 </>
               }
             >
               <button
                 type="button"
                 className={s.stashItem}
-                aria-label={`使用 ${def.name}`}
-                onClick={() => onUse(owned.uid, def.name)}
+                data-item-id={group.itemId}
+                data-selected={isSelected || undefined}
+                draggable={isUnitTarget}
+                onDragStart={(e) => {
+                  if (isUnitTarget) {
+                    begin(e, { kind: "item", ownedUid: owned.uid, itemId: group.itemId }, onDrag);
+                  }
+                }}
+                onDragEnd={() => isUnitTarget && onDrag(null)}
+                aria-label={`使用 ${def.name}${group.count >= 2 ? ` ×${group.count}` : ""}`}
+                onClick={() => {
+                  if (isUnitTarget && onPickItem) {
+                    onPickItem(owned.uid, group.itemId);
+                  } else {
+                    onUse(owned.uid, def.name);
+                  }
+                }}
               >
                 <PixelAssetIcon
-                  {...resolveRogueItemIconAsset(owned.itemId)}
+                  url={icon.url}
+                  secondaryUrl={icon.secondaryUrl}
                   alt={def.name}
                   size={34}
                 />
-                <i>用</i>
+                <span className={s.stashUseTag}>用</span>
+                {group.count >= 2 && <span className={s.stackBadge}>×{group.count}</span>}
               </button>
             </Tooltip>
           );
         })}
-        {Array.from({ length: Math.max(0, 12 - count) }, (_, i) => (
+        {Array.from({ length: Math.max(0, 12 - slotCount) }, (_, i) => (
           <span key={i} aria-hidden className={s.stashItem} />
         ))}
       </div>
@@ -366,9 +426,11 @@ export function Inventory({
             ? "选择高亮棋子穿戴 · Esc 取消"
             : shardIndex !== null
               ? "选择同名棋子提升命座"
-              : count
-                ? "点击或拖拽物品至棋子"
-                : "购买装备后可拖拽穿戴"}
+              : selectedItemUid !== null
+                ? "选择目标友方棋子使用道具 · Esc 取消"
+                : count
+                  ? "点击或拖拽物品至棋子"
+                  : "购买装备后可拖拽穿戴"}
       </small>
     </section>
   );

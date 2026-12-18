@@ -646,9 +646,7 @@ export function CodexMechanicsSection({
                   <Glyph id="growth" /> 1 费养成棋子与特工隐藏商店
                 </div>
                 <ul className={styles.mechList}>
-                  <li>
-                    以下 4 枚 1 费卡拥有永久跨回合成长能力，且可被遗物【萌新特训营】翻倍收益：
-                  </li>
+                  <li>以下 4 枚 1 费卡拥有永久跨回合成长能力：</li>
                 </ul>
                 <div className={styles.memberStrip}>
                   {GROWTH_UNIT_IDS.map((uid) => {

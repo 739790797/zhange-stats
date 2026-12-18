@@ -27,9 +27,11 @@ import {
   buyShopEquipment,
   buyShopNodeItem,
   buyShopUnit,
+  buyXp,
   cancelBlockedRecruit,
+  cancelForgeChoice,
   chooseCampfireAction,
-  chooseTargetedRecruit,
+  chooseForgeEquipment,
   clickRewardEntry,
   closeActiveRewardEntry,
   closeAllFreeMarketPositions,
@@ -62,6 +64,7 @@ import {
   skipCampfirePicker,
   toggleShopLock,
   unequipItemFromUnit,
+  applyItemToUnit,
 } from "@/features/autochess/engine/runManager";
 import type { BattleResult, OpponentSnapshotPayload } from "@/features/autochess/engine/types";
 
@@ -464,33 +467,47 @@ describe("autochess runManager state machine", () => {
     expect(guaranteed10.hits.length).toBe(10);
   });
 
-  it("supports roguelike Targeted Faction Recruit modal, 1-cost growth stacks, and V1->V2 save normalization", () => {
+  it("supports v0.2 Mihoyo invite relic (+1 virtual constellation, +6 win economy), Free Market insurance shatter, 1-cost growth stacks, and V1->V2 save normalization", () => {
     let state = createNewRun(4040);
-    state.items.push({ uid: "rec_1", itemId: "recruit_order_mihoyo" });
+    state.board = [
+      { uid: "m5", unitId: "kaibao", star: 1, col: 5, row: 1, constellation: 5, equipmentIds: [] },
+    ];
+    state.items.push({ uid: "inv_1", itemId: "recruit_order_mihoyo", consumed: false });
+    const winWithInvite = resolveRoundAfterBattle(state, makeBattleResult("ally"), dummyOpponent);
+    // kaibao +5 + recruit_order_mihoyo(+1) reaches +6 (+60% victory economy)
+    expect(winWithInvite.summary.mihoyoWinGold).toBeGreaterThan(0);
 
-    const opened = activateConsumableItem(state, "rec_1");
-    expect(opened.error).toBeUndefined();
-    expect(opened.state.pendingRecruit?.optionUnitIds.length).toBe(3);
+    // 保险 (recruit_order_free_market): prevents one Free Market drop on defeat when tier >= 2 and shatters once
+    let fmState = createNewRun(4041);
+    fmState.board = [
+      { uid: "fm1", unitId: "market_guard", star: 1, col: 5, row: 1, equipmentIds: [] },
+      { uid: "fm2", unitId: "market_analyst", star: 1, col: 1, row: 1, equipmentIds: [] },
+    ];
+    fmState.items = [
+      { uid: "ins_1", itemId: "recruit_order_free_market", consumed: false, shattered: false },
+    ];
+    const insuredLoss = resolveRoundAfterBattle(
+      fmState,
+      makeBattleResult("enemy", { enemySurvivors: 5, enemySurvivorStars: 8 }),
+      dummyOpponent,
+    );
+    expect(insuredLoss.summary.freeMarketInsured).toBe(true);
+    expect(insuredLoss.state.items[0].shattered).toBe(true);
+    expect(insuredLoss.state.freeMarket.quotes.stock_hp.price).toBe(
+      STOCK_MAP.stock_hp.initialPrice,
+    );
 
-    const chosenId = opened.state.pendingRecruit!.optionUnitIds[0];
-    expect(getUnitDef(chosenId)?.factions.includes("mihoyo")).toBe(true);
+    // Shattered insurance does not protect a second defeat
+    const secondLoss = resolveRoundAfterBattle(
+      insuredLoss.state,
+      makeBattleResult("enemy", { enemySurvivors: 5, enemySurvivorStars: 8 }),
+      dummyOpponent,
+    );
+    expect(secondLoss.summary.freeMarketInsured).toBe(false);
+    expect(secondLoss.state.freeMarket.quotes.stock_hp.price).toBeLessThan(
+      STOCK_MAP.stock_hp.initialPrice,
+    );
 
-    const recruited = chooseTargetedRecruit(opened.state, chosenId);
-    expect(recruited.error).toBeUndefined();
-    expect(recruited.state.pendingRecruit).toBeNull();
-    expect(recruited.state.bench.some((u) => u.unitId === chosenId)).toBe(true);
-
-    // Free Market targeted recruit consumable (华尔街猎头令)
-    const fmRecruitState = recruited.state;
-    fmRecruitState.items.push({ uid: "rec_fm", itemId: "recruit_order_free_market" });
-    const openedFm = activateConsumableItem(fmRecruitState, "rec_fm");
-    expect(openedFm.error).toBeUndefined();
-    expect(openedFm.state.pendingRecruit?.optionUnitIds.length).toBe(3);
-    expect(
-      openedFm.state.pendingRecruit!.optionUnitIds.every((id) =>
-        getUnitDef(id)?.factions.includes("free_market"),
-      ),
-    ).toBe(true);
     expect(formatStockOrderStatPreview("stock_hp", "long", 20)).toBe("+240 最大生命值");
     expect(formatStockOrderStatPreview("stock_pen", "short", 20)).toBe("-8% 造成伤害");
 
@@ -806,11 +823,13 @@ describe("autochess runManager state machine", () => {
     expect(winTotalRarity).toBeGreaterThan(lossTotalRarity);
   });
 
-  it("enforces 6-slot equipment shop caps, removes bottom shop.items, supports Shop Node Scheme A (4/3/2/1), cash net +2g, zero combat gold, +2 XP & per-round-only growth", () => {
+  it("enforces 6-slot equipment shop caps, removes bottom shop.items, supports Shop Node Scheme A (4/3/2/1), red_envelope win scaling, quick_cash_bag turnsHeld, zero combat gold, +2 XP & per-round-only growth", () => {
     const redEnv = getRogueItemDef("red_envelope")!;
     const cashBag = getRogueItemDef("quick_cash_bag")!;
-    expect(redEnv.cost).toBe(3);
+    expect(redEnv.cost).toBe(4);
+    expect(redEnv.trigger).toBe("passive");
     expect(cashBag.cost).toBe(4);
+    expect(cashBag.unique).toBe(true);
 
     let state = createNewRun(7474);
     expect(state.shop.items).toBeUndefined();
@@ -868,7 +887,7 @@ describe("autochess runManager state machine", () => {
     }
     expect(counts).toEqual({ common: 4, rare: 3, epic: 2, legendary: 1 });
 
-    // Cash items net +2g in shop node and stamp purchased=true (no re-buy)
+    // Buy red_envelope (passive win bonus) and quick_cash_bag (consumable: 5g base + turnsHeld)
     state.gold = 20;
     state.shopNodeOffers[0] = {
       slot: 0,
@@ -887,18 +906,39 @@ describe("autochess runManager state machine", () => {
 
     const r1 = buyShopNodeItem(state, 0);
     expect(r1.error).toBeUndefined();
-    expect(r1.state.gold).toBe(22);
+    expect(r1.state.gold).toBe(16);
     expect(r1.state.shopNodeOffers[0].purchased).toBe(true);
     expect(buyShopNodeItem(r1.state, 0).error).toContain("售罄");
 
     const r2 = buyShopNodeItem(r1.state, 1);
     expect(r2.error).toBeUndefined();
-    expect(r2.state.gold).toBe(18);
+    expect(r2.state.gold).toBe(12);
     const cashBagInst = r2.state.items.find((i) => i.itemId === "quick_cash_bag" && !i.consumed)!;
     const r3 = activateConsumableItem(r2.state, cashBagInst.uid);
     expect(r3.error).toBeUndefined();
-    expect(r3.state.gold).toBe(24);
+    expect(r3.state.gold).toBe(17); // 12 + 5 (0 turnsHeld)
     state = r3.state;
+
+    // Verify red_envelope counts into baseVictoryEconomy so Mihoyo +6 amplifies it
+    const envBattleRun = createNewRun(7475);
+    envBattleRun.gold = 0;
+    envBattleRun.board = [
+      { uid: "m6", unitId: "kaibao", star: 1, col: 5, row: 1, constellation: 6, equipmentIds: [] },
+    ];
+    envBattleRun.items = [{ uid: "env_1", itemId: "red_envelope", consumed: false }];
+    const withEnv = resolveRoundAfterBattle(envBattleRun, makeBattleResult("ally"), dummyOpponent);
+    const withoutEnv = resolveRoundAfterBattle(
+      { ...envBattleRun, items: [] },
+      makeBattleResult("ally"),
+      dummyOpponent,
+    );
+    expect(withEnv.summary.winBonusGold).toBe(2);
+    expect(withEnv.summary.mihoyoWinGold - withoutEnv.summary.mihoyoWinGold).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(withEnv.summary.totalGoldGained - withoutEnv.summary.totalGoldGained).toBe(
+      2 + (withEnv.summary.mihoyoWinGold - withoutEnv.summary.mihoyoWinGold),
+    );
 
     // Put pigeon_fund + all growth units on board to verify exact non-combat settlement
     state.gold = 50;
@@ -1362,7 +1402,7 @@ describe("autochess runManager state machine", () => {
     expect(placedWhilePurchased.state.shop.equipment[0].equipmentId).toBe("sword");
   });
 
-  it("lists all 7 crafting recipes per component, 1 recipe per craftable item, and empty for specials/signatures/non-craftable emblems", () => {
+  it("lists all 9 crafting recipes per component, 1 recipe per craftable item (including all emblems), and empty for specials/signatures", () => {
     for (const compId of COMPONENT_IDS) {
       const recipes = getEquipmentRecipesForItem(compId);
       expect(recipes).toHaveLength(COMPONENT_IDS.length);
@@ -1381,52 +1421,35 @@ describe("autochess runManager state machine", () => {
       "vest",
     ]);
 
+    const mihoyoEmblem = getEquipmentRecipesForItem("mihoyo_emblem");
+    expect(mihoyoEmblem).toHaveLength(1);
+    expect([mihoyoEmblem[0].left.id, mihoyoEmblem[0].partner.id].sort()).toEqual([
+      "gloves",
+      "spatula",
+    ]);
+
+    const fmEmblem = getEquipmentRecipesForItem("free_market_emblem");
+    expect(fmEmblem).toHaveLength(1);
+    expect([fmEmblem[0].left.id, fmEmblem[0].partner.id].sort()).toEqual(["spatula", "tear"]);
+
     expect(getEquipmentRecipesForItem("shd_exo_rifle")).toEqual([]);
     expect(getEquipmentRecipesForItem("sig_kaibao+3")).toEqual([]);
-    expect(getEquipmentRecipesForItem("mihoyo_emblem")).toEqual([]);
-    expect(getEquipmentRecipesForItem("free_market_emblem")).toEqual([]);
   });
 });
 
-describe("recruit recovery and banner economy", () => {
+describe("legacy recruit recovery, v0.2 items, forge, and banner economy", () => {
   function fullBench() {
     const run = createNewRun(71);
     run.board = [];
     run.bench = UNIT_DEFINITIONS.filter((u) => !u.factions.includes("mihoyo"))
       .slice(0, 9)
       .map((u, i) => ({ uid: `b${i}`, unitId: u.id, star: 1, equipmentIds: [] }));
-    run.items = [{ uid: "ticket", itemId: "recruit_order_mihoyo" }];
     return run;
   }
 
-  it("keeps the ticket and RNG when no choice fits on a full bench", () => {
+  it("clears legacy impossible pendingRecruit cleanly without restoring non-consumable relics", () => {
     const run = fullBench();
-    const before = structuredClone(run);
-    const denied = activateConsumableItem(run, "ticket");
-    expect(denied.error).toContain("备战席已满");
-    expect(denied.state).toEqual(before);
-    const afterSale = sellUnit(denied.state, "b0").state;
-    expect(
-      activateConsumableItem(afterSale, "ticket").state.pendingRecruit?.optionUnitIds,
-    ).toHaveLength(3);
-  });
-
-  it("allows a full-bench promotion but cannot reroll a playable recruitment", () => {
-    const run = fullBench();
-    run.bench[0].unitId = run.bench[1].unitId = "mihoyo_traveler";
-    const opened = activateConsumableItem(run, "ticket").state;
-    expect(opened.pendingRecruit?.optionUnitIds).toContain("mihoyo_traveler");
-    expect(cancelBlockedRecruit(opened).pendingRecruit).toEqual(opened.pendingRecruit);
-    const picked = chooseTargetedRecruit(opened, "mihoyo_traveler");
-    expect(picked.error).toBeUndefined();
-    expect(picked.state.bench).toHaveLength(8);
-    expect(picked.state.bench.find((u) => u.unitId === "mihoyo_traveler")?.star).toBe(2);
-  });
-
-  it("lets a saved impossible selection return to prep with just the consumed ticket", () => {
-    const run = fullBench();
-    run.items[0].consumed = true;
-    run.items.push({ uid: "other", itemId: "recruit_order_free_market", consumed: true });
+    run.items = [{ uid: "legacy_fm", itemId: "recruit_order_free_market", consumed: false }];
     run.pendingRecruit = {
       factionLabel: "米卫兵",
       optionUnitIds: ["mihoyo_geo_guard", "mihoyo_quick_archer", "mihoyo_traveler"],
@@ -1434,8 +1457,309 @@ describe("recruit recovery and banner economy", () => {
     expect(isRecruitBlocked(run)).toBe(true);
     const unblocked = cancelBlockedRecruit(normalizeRunState(run));
     expect(unblocked.pendingRecruit).toBeNull();
-    expect(unblocked.items.filter((i) => !i.consumed).map((i) => i.uid)).toEqual(["ticket"]);
     expect(cancelBlockedRecruit(unblocked)).toEqual(unblocked);
+  });
+
+  it("supports v0.2 unique pools, quick_cash_bag turn scaling, steel_nerve_shield revive, supply_crate, xp_scroll, black_card, golden_pigeon_statue, forge_voucher, unit consumables, and thiefs_gloves slot rule", () => {
+    // 1. Unique items never re-appear in rewards, explore, or shop_node even when consumed/shattered
+    const ownedUniqueState = createNewRun(501);
+    ownedUniqueState.gold = 200;
+    ownedUniqueState.items = [
+      { uid: "u_pig", itemId: "piggy_bank", consumed: false },
+      { uid: "u_cash", itemId: "quick_cash_bag", consumed: true },
+      { uid: "u_heart", itemId: "steel_nerve_shield", consumed: false, shattered: true },
+      { uid: "u_blk", itemId: "black_card", consumed: false },
+      { uid: "u_promo", itemId: "promotion_letter", consumed: true },
+      { uid: "u_gold", itemId: "golden_pigeon_statue", consumed: false },
+      { uid: "u_glass", itemId: "glass_cannon", consumed: true },
+    ];
+    for (let s = 0; s < 30; s += 1) {
+      const rWin = resolveRoundAfterBattle(
+        { ...ownedUniqueState, rngState: 100 + s },
+        makeBattleResult("ally"),
+        dummyOpponent,
+      );
+      const opts =
+        rWin.state.rewardHub?.entries.find((e) => e.kind === "rogue_item_choice")?.optionItemIds ??
+        [];
+      for (const forbidden of [
+        "piggy_bank",
+        "quick_cash_bag",
+        "steel_nerve_shield",
+        "black_card",
+        "promotion_letter",
+        "golden_pigeon_statue",
+        "glass_cannon",
+      ]) {
+        expect(opts).not.toContain(forbidden);
+      }
+    }
+
+    // 2. quick_cash_bag gains +1g across combat AND non-combat turns, excluding explore acquisition turn
+    let cashRun = createNewRun(502);
+    cashRun.items = [{ uid: "cb", itemId: "quick_cash_bag", consumed: false, turnsHeld: 0 }];
+    cashRun = resolveRoundAfterBattle(cashRun, makeBattleResult("ally"), dummyOpponent).state;
+    expect(cashRun.items.find((i) => i.uid === "cb")?.turnsHeld).toBe(1);
+    cashRun = skipAllRewards(cashRun).state;
+    const shopNextId = cashRun.currentMap.nodes.find((n) => n.kind === "shop")?.id;
+    if (shopNextId) {
+      cashRun.currentMap.nodes.find((n) => n.id === cashRun.currentMap.currentNodeId)!.nextIds = [
+        shopNextId,
+      ];
+      cashRun = enterMapNode(cashRun, shopNextId).state;
+      cashRun = leaveShopNode(cashRun).state;
+      expect(cashRun.items.find((i) => i.uid === "cb")?.turnsHeld).toBe(2);
+    }
+    cashRun.phase = "prep";
+    const goldBeforeOpen = cashRun.gold;
+    const turnsNow = cashRun.items.find((i) => i.uid === "cb")?.turnsHeld ?? 0;
+    const cashed = activateConsumableItem(cashRun, "cb");
+    expect(cashed.error).toBeUndefined();
+    expect(cashed.state.gold).toBe(goldBeforeOpen + 5 + turnsNow);
+
+    // 3. steel_nerve_shield heals on defeat reaching hp <= 0 once per run & shatters
+    let reviveRun = createNewRun(503);
+    reviveRun.items = [
+      { uid: "sn", itemId: "steel_nerve_shield", consumed: false, shattered: false },
+    ];
+    reviveRun.rules.maxHp = 120;
+    reviveRun.hp = 3;
+    const firstLethal = resolveRoundAfterBattle(
+      reviveRun,
+      makeBattleResult("enemy", { enemySurvivors: 5, enemySurvivorStars: 8 }),
+      dummyOpponent,
+    );
+    expect(firstLethal.summary.steelNerveRevived).toBe(true);
+    expect(firstLethal.state.hp).toBe(60);
+    expect(firstLethal.state.phase).not.toBe("game_over");
+    expect(firstLethal.state.items[0].shattered).toBe(true);
+
+    // Second lethal defeat finishes run normally
+    firstLethal.state.hp = 2;
+    const secondLethal = resolveRoundAfterBattle(
+      { ...firstLethal.state, phase: "prep" },
+      makeBattleResult("enemy", { enemySurvivors: 5, enemySurvivorStars: 8 }),
+      dummyOpponent,
+    );
+    expect(secondLethal.summary.steelNerveRevived).toBe(false);
+    expect(secondLethal.state.phase).toBe("game_over");
+
+    // 4. black_card reduces refresh cost (floor 1g), golden_pigeon_statue adds +3 cap & +3 round gold,
+    // xp_scroll gives +1 XP per buyXp, supply_crate grants 4 components
+    let econRun = createNewRun(504);
+    econRun.gold = 50;
+    econRun.phase = "reward";
+    econRun.rewardHub = {
+      act: 1,
+      stepInMap: 1,
+      totalSteps: 1,
+      nodeKind: "battle_pvp",
+      battleWinner: "ally",
+      entries: [
+        {
+          id: "rew_1",
+          kind: "rogue_item_choice",
+          title: "t",
+          subtitle: "s",
+          claimed: false,
+          rarityLabel: "r",
+          optionItemIds: ["black_card", "golden_pigeon_statue", "xp_scroll"],
+        },
+      ],
+      activeEntryId: "rew_1",
+    };
+    const bagStart = econRun.equipmentBag.length;
+    const rBlack = pickRewardOption(econRun, "black_card", "rew_1");
+    expect(rBlack.error).toBeUndefined();
+    econRun = rBlack.state;
+    expect(econRun.rules.shopRefreshCost).toBe(1);
+    econRun.rewardHub = {
+      act: 1,
+      stepInMap: 1,
+      totalSteps: 1,
+      nodeKind: "battle_pvp",
+      battleWinner: "ally",
+      entries: [
+        {
+          id: "rew_2",
+          kind: "rogue_item_choice",
+          title: "t",
+          subtitle: "s",
+          claimed: false,
+          rarityLabel: "r",
+          optionItemIds: ["golden_pigeon_statue", "xp_scroll", "supply_crate"],
+        },
+      ],
+      activeEntryId: "rew_2",
+    };
+    econRun.phase = "reward";
+    const rGold = pickRewardOption(econRun, "golden_pigeon_statue", "rew_2");
+    expect(rGold.error).toBeUndefined();
+    econRun = rGold.state;
+    expect(econRun.rules.interestCap).toBe(8);
+    expect(econRun.rules.roundBonusGold).toBe(3);
+
+    econRun.rewardHub = {
+      act: 1,
+      stepInMap: 1,
+      totalSteps: 1,
+      nodeKind: "battle_pvp",
+      battleWinner: "ally",
+      entries: [
+        {
+          id: "rew_3",
+          kind: "rogue_item_choice",
+          title: "t",
+          subtitle: "s",
+          claimed: false,
+          rarityLabel: "r",
+          optionItemIds: ["xp_scroll", "supply_crate", "focus_lens"],
+        },
+      ],
+      activeEntryId: "rew_3",
+    };
+    econRun.phase = "reward";
+    const rXp = pickRewardOption(econRun, "xp_scroll", "rew_3");
+    expect(rXp.error).toBeUndefined();
+    econRun = rXp.state;
+    expect(econRun.rules.xpBuyAmount).toBe(5);
+    const xpBeforeBuy = econRun.xp;
+    econRun = buyXp({ ...econRun, phase: "prep" }).state;
+    expect(econRun.xp).toBe(xpBeforeBuy + 5);
+
+    econRun.rewardHub = {
+      act: 1,
+      stepInMap: 1,
+      totalSteps: 1,
+      nodeKind: "battle_pvp",
+      battleWinner: "ally",
+      entries: [
+        {
+          id: "rew_4",
+          kind: "rogue_item_choice",
+          title: "t",
+          subtitle: "s",
+          claimed: false,
+          rarityLabel: "r",
+          optionItemIds: ["supply_crate", "focus_lens", "crowbar"],
+        },
+      ],
+      activeEntryId: "rew_4",
+    };
+    econRun.phase = "reward";
+    const rCrate = pickRewardOption(econRun, "supply_crate", "rew_4");
+    expect(rCrate.error).toBeUndefined();
+    econRun = rCrate.state;
+    expect(econRun.equipmentBag.length).toBe(bagStart + 4);
+
+    // 5. forge_voucher opens 36-completed selection, supports cancel & pick
+    let forgeRun = createNewRun(505);
+    forgeRun.items = [{ uid: "fg_1", itemId: "forge_voucher", consumed: false }];
+    const openedForge = activateConsumableItem(forgeRun, "fg_1");
+    expect(openedForge.error).toBeUndefined();
+    expect(openedForge.state.pendingForge?.optionEquipmentIds).toHaveLength(36);
+    const canceledForge = cancelForgeChoice(openedForge.state);
+    expect(canceledForge.pendingForge).toBeNull();
+    expect(canceledForge.items[0].consumed).toBe(false);
+    const reopenedForge = activateConsumableItem(canceledForge, "fg_1").state;
+    const bagBeforeForge = reopenedForge.equipmentBag.length;
+    const forged = chooseForgeEquipment(reopenedForge, "infinity_edge");
+    expect(forged.error).toBeUndefined();
+    expect(forged.state.pendingForge).toBeNull();
+    expect(forged.state.equipmentBag.length).toBe(bagBeforeForge + 1);
+    expect(forged.state.equipmentBag[forged.state.equipmentBag.length - 1]).toBe("infinity_edge");
+
+    // 6. Unit-targeted consumables (crit_dice, iron_discipline, glass_cannon, promotion_letter) & bench/merge inheritance
+    let buffRun = createNewRun(506);
+    buffRun.board = [
+      { uid: "u_b1", unitId: "dandan", star: 1, col: 5, row: 3, equipmentIds: [] },
+      { uid: "u_b2", unitId: "dandan", star: 1, col: 5, row: 2, equipmentIds: [] },
+      { uid: "u_turret", unitId: "mecha_turret", star: 1, col: 4, row: 3, equipmentIds: [] },
+    ];
+    buffRun.bench = [
+      { uid: "u_bench", unitId: "dandan", star: 1, equipmentIds: [] },
+      { uid: "u_3star", unitId: "kaibao", star: 3, equipmentIds: [] },
+    ];
+    buffRun.items = [
+      { uid: "i_cd", itemId: "crit_dice", consumed: false },
+      { uid: "i_iron", itemId: "iron_discipline", consumed: false },
+      { uid: "i_gc", itemId: "glass_cannon", consumed: false },
+      { uid: "i_promo", itemId: "promotion_letter", consumed: false },
+    ];
+    buffRun = applyItemToUnit(buffRun, "i_cd", "u_b1").state;
+    buffRun = applyItemToUnit(buffRun, "i_iron", "u_b1").state;
+    // Also works on bench copy & preserves buffs across 3-to-1 merge
+    buffRun = applyItemToUnit(buffRun, "i_gc", "u_bench").state;
+    expect(buffRun.bench[0].buffs).toEqual({ adPct: 0.5, apPct: 0.5, maxHpPct: -0.5 });
+
+    // Promotion letter (Champion Duplicator) rejects summon, spawns 1★ copy without consuming card pool,
+    // works even when pool is empty or target is 3★, and triggers 3-to-1 auto-merge even when bench is full
+    expect(applyItemToUnit(buffRun, "i_promo", "u_turret").error).toContain("召唤物");
+
+    // 1) Duplicate a 3★ target when its pool count is 0 -> spawns a bare 1★ copy on bench, pool remains 0,
+    //    and selling that non-pool copy does not inflate the pool above 0
+    buffRun.pool.kaibao = 0;
+    const dup3Star = applyItemToUnit(buffRun, "i_promo", "u_3star");
+    expect(dup3Star.error).toBeUndefined();
+    expect(dup3Star.state.pool.kaibao).toBe(0);
+    const clonedKaibao = dup3Star.state.bench.find((u) => u.unitId === "kaibao" && u.star === 1);
+    expect(clonedKaibao).toBeDefined();
+    expect(clonedKaibao?.nonPoolCopies).toBe(1);
+    expect(clonedKaibao?.equipmentIds).toEqual([]);
+    const soldClone = sellUnit(dup3Star.state, clonedKaibao!.uid);
+    expect(soldClone.error).toBeUndefined();
+    expect(soldClone.state.pool.kaibao).toBe(0);
+
+    // 2) Full bench rejects non-merging duplicate, but allows duplicating when 2× 1★ copies exist to auto-merge
+    let dupMergeRun = createNewRun(5061);
+    dupMergeRun.pool.dandan = 0;
+    dupMergeRun.board = [
+      { uid: "d_1", unitId: "dandan", star: 1, col: 5, row: 3, equipmentIds: ["sword"] },
+      { uid: "d_2", unitId: "dandan", star: 1, col: 5, row: 2, equipmentIds: [] },
+      { uid: "k_1", unitId: "kaibao", star: 1, col: 4, row: 3, equipmentIds: [] },
+    ];
+    dupMergeRun.bench = Array.from({ length: 9 }, (_, i) => ({
+      uid: `fill_${i}`,
+      unitId: "wol_squire",
+      star: 1 as const,
+      equipmentIds: [],
+    }));
+    dupMergeRun.items = [{ uid: "i_dup", itemId: "promotion_letter", consumed: false }];
+    expect(applyItemToUnit(dupMergeRun, "i_dup", "k_1").error).toContain("备战席已满");
+    const dupMerged = applyItemToUnit(dupMergeRun, "i_dup", "d_1");
+    expect(dupMerged.error).toBeUndefined();
+    expect(dupMerged.state.pool.dandan).toBe(0);
+    const mergedFromDup = dupMerged.state.board.find((u) => u.unitId === "dandan" && u.star === 2);
+    expect(mergedFromDup).toBeDefined();
+    expect(mergedFromDup?.nonPoolCopies).toBe(1);
+    // Selling a 2★ unit built from 2 pool copies + 1 non-pool duplicate returns exactly 2 copies to pool
+    const soldMerged = sellUnit(dupMerged.state, mergedFromDup!.uid);
+    expect(soldMerged.error).toBeUndefined();
+    expect(soldMerged.state.pool.dandan).toBe(2);
+
+    // Trigger 3-to-1 auto-merge of u_b1 + u_bench + new shop copy -> inherits both crit_dice/iron_discipline & glass_cannon
+    buffRun.shop.units[0] = { slot: 0, unitId: "dandan", cost: 3, purchased: false };
+    buffRun.gold = 20;
+    const mergedRun = buyShopUnit(buffRun, 0).state;
+    const mergedDandan = mergedRun.board.find((u) => u.unitId === "dandan" && u.star === 2)!;
+    expect(mergedDandan.buffs).toMatchObject({
+      critChance: 0.2,
+      critDamage: 0.5,
+      ironDiscipline: 1,
+      adPct: 0.5,
+      apPct: 0.5,
+      maxHpPct: -0.5,
+    });
+
+    // 7. Thief's Gloves 3-slot exclusivity on equip & merge
+    let tgRun = createNewRun(507);
+    tgRun.board = [
+      { uid: "t1", unitId: "dandan", star: 1, col: 5, row: 3, equipmentIds: ["sword"] },
+      { uid: "t2", unitId: "dandan", star: 1, col: 5, row: 2, equipmentIds: ["thiefs_gloves"] },
+    ];
+    tgRun.equipmentBag = ["thiefs_gloves", "bow"];
+    expect(equipItemToUnit(tgRun, 0, "t1").error).toContain("3 个装备栏");
+    expect(equipItemToUnit(tgRun, 1, "t2").error).toContain("窃贼手套");
   });
 
   function guaranteed() {

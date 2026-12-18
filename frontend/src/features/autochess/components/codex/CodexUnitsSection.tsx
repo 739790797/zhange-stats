@@ -1,6 +1,6 @@
 import { Glyph, Stat, Modifiers, TraitMark } from "../BridgeIcons";
 import { RichStatText } from "../RichStatText";
-import { statInfo, type StatId } from "../../model/statInfo";
+import { statInfo, statValue, type StatId } from "../../model/statInfo";
 import { useEffect, useMemo, useState } from "react";
 import { Input, Segmented, Select, Tag, Tooltip } from "antd";
 import { ArrowRightOutlined, SearchOutlined } from "@ant-design/icons";
@@ -37,9 +37,12 @@ import type {
 } from "@/features/autochess/engine/types";
 import {
   GROWTH_KIND_META,
+  type CodexSortDir,
+  type CodexUnitSortKey,
   type CodexUnitSpecialFilter,
   computeUnitPreviewStats,
   filterCodexUnits,
+  sortCodexUnits,
 } from "@/features/autochess/model/codexModel";
 import styles from "@/features/autochess/components/codex/Codex.module.css";
 
@@ -59,6 +62,26 @@ const ROLE_ORDER: readonly RoleId[] = [
   "support",
 ] as const;
 
+interface UnitTableStatColumn {
+  readonly key: Extract<
+    CodexUnitSortKey,
+    "maxHp" | "startMana" | "ad" | "ap" | "armor" | "mr" | "attackSpeed" | "range"
+  >;
+  readonly label: string;
+  readonly headerTooltip?: string;
+}
+
+const UNIT_TABLE_STAT_COLUMNS: readonly UnitTableStatColumn[] = [
+  { key: "maxHp", label: "生命值" },
+  { key: "startMana", label: "初始法力值", headerTooltip: "括号内为满蓝释放技能所需最大法力值" },
+  { key: "ad", label: "攻击力" },
+  { key: "ap", label: "法术强度" },
+  { key: "armor", label: "护甲" },
+  { key: "mr", label: "魔抗" },
+  { key: "attackSpeed", label: "攻击速度", headerTooltip: "每秒攻击次数 (/s)" },
+  { key: "range", label: "攻击距离", headerTooltip: "可命中目标的最大格子距离" },
+] as const;
+
 export function CodexUnitsSection({
   friendDisplayStrategy,
   focusedUnitId,
@@ -75,6 +98,8 @@ export function CodexUnitsSection({
   );
   const [previewStar, setPreviewStar] = useState<UnitStar>(1);
   const [previewConstellation, setPreviewConstellation] = useState<number>(0);
+  const [sortKey, setSortKey] = useState<CodexUnitSortKey | null>(null);
+  const [sortDir, setSortDir] = useState<CodexSortDir>("none");
 
   useEffect(() => {
     if (focusedUnitId && getUnitDef(focusedUnitId)) {
@@ -100,10 +125,37 @@ export function CodexUnitsSection({
     [search, costFilter, traitFilter, roleFilter, specialFilter],
   );
 
+  const sortedUnits = useMemo(
+    () => sortCodexUnits(filteredUnits, sortKey, sortDir, previewStar),
+    [filteredUnits, sortKey, sortDir, previewStar],
+  );
+
+  const handleToggleSort = (key: CodexUnitSortKey) => {
+    if (sortKey !== key) {
+      setSortKey(key);
+      setSortDir("asc");
+    } else if (sortDir === "asc") {
+      setSortDir("desc");
+    } else {
+      setSortKey(null);
+      setSortDir("none");
+    }
+  };
+
+  const renderSortArrow = (key: CodexUnitSortKey) => {
+    if (sortKey !== key || sortDir === "none") return <span className={styles.sortArrow}>⇅</span>;
+    return <span className={styles.sortArrow}>{sortDir === "asc" ? "▲" : "▼"}</span>;
+  };
+
+  const getAriaSort = (key: CodexUnitSortKey): "ascending" | "descending" | "none" => {
+    if (sortKey !== key || sortDir === "none") return "none";
+    return sortDir === "asc" ? "ascending" : "descending";
+  };
+
   const activeUnit = useMemo(() => {
-    const matched = filteredUnits.find((u) => u.id === selectedUnitId);
-    return matched ?? filteredUnits[0] ?? getUnitDef(selectedUnitId) ?? null;
-  }, [filteredUnits, selectedUnitId]);
+    const matched = sortedUnits.find((u) => u.id === selectedUnitId);
+    return matched ?? sortedUnits[0] ?? getUnitDef(selectedUnitId) ?? null;
+  }, [sortedUnits, selectedUnitId]);
 
   const traitSelectOptions = useMemo(() => {
     const groups = (["faction", "class", "high"] as const).map((cat) => ({
@@ -229,123 +281,281 @@ export function CodexUnitsSection({
       </div>
 
       <div className={styles.unitsWorkspace}>
-        <div className={styles.unitsGrid}>
-          {filteredUnits.length === 0 ? (
+        <div className={styles.unitsTableWrap}>
+          {sortedUnits.length === 0 ? (
             <div className={styles.inspectorBlock}>
               <span className={styles.inspectorBodyText}>
                 没有符合当前筛选条件的棋子，请尝试清空搜索词或放宽筛选条件。
               </span>
             </div>
           ) : (
-            filteredUnits.map((unit) => {
-              const isSelected = activeUnit?.id === unit.id;
-              const sprite = resolveUnitSpriteAsset({
-                unitId: unit.id,
-                role: unit.role,
-                isFriendUnit: unit.isFriendUnit,
-                spriteKey: unit.spriteKey,
-                avatarUrl: unit.avatarUrl,
-                strategy: friendDisplayStrategy,
-              });
-              const hasAnim = Boolean(
-                resolveUnitAnimAsset({
-                  unitId: unit.id,
-                  role: unit.role,
-                  isFriendUnit: unit.isFriendUnit,
-                  spriteKey: unit.spriteKey,
-                  avatarUrl: unit.avatarUrl,
-                  strategy: friendDisplayStrategy,
-                }),
-              );
-              const roleMeta = ROLE_META[unit.role];
-              const roleIcon = resolveRoleIconAsset(unit.role);
-              return (
-                <button
-                  key={unit.id}
-                  type="button"
-                  className={`${styles.unitCard} ${isSelected ? styles.unitCardSelected : ""}`}
-                  style={{ borderTopColor: COST_COLORS[unit.cost] }}
-                  aria-pressed={isSelected}
-                  title={unit.name}
-                  onClick={() => {
+            <table className={styles.unitsTable} aria-label="棋子图鉴列表">
+              <thead>
+                <tr>
+                  <th rowSpan={2}>形象</th>
+                  <th rowSpan={2} aria-sort={getAriaSort("name")}>
+                    <button
+                      type="button"
+                      className={`${styles.sortHeaderBtn} ${sortKey === "name" && sortDir !== "none" ? styles.sortHeaderBtnActive : ""}`}
+                      onClick={() => handleToggleSort("name")}
+                    >
+                      <span>名称</span>
+                      {renderSortArrow("name")}
+                    </button>
+                  </th>
+                  <th rowSpan={2} aria-sort={getAriaSort("role")}>
+                    <button
+                      type="button"
+                      className={`${styles.sortHeaderBtn} ${sortKey === "role" && sortDir !== "none" ? styles.sortHeaderBtnActive : ""}`}
+                      onClick={() => handleToggleSort("role")}
+                    >
+                      <span>职业定位</span>
+                      {renderSortArrow("role")}
+                    </button>
+                  </th>
+                  <th rowSpan={2} aria-sort={getAriaSort("cost")}>
+                    <button
+                      type="button"
+                      className={`${styles.sortHeaderBtn} ${sortKey === "cost" && sortDir !== "none" ? styles.sortHeaderBtnActive : ""}`}
+                      onClick={() => handleToggleSort("cost")}
+                    >
+                      <span>费用</span>
+                      {renderSortArrow("cost")}
+                    </button>
+                  </th>
+                  <th rowSpan={2}>羁绊</th>
+                  <th rowSpan={2}>技能</th>
+                  <th
+                    colSpan={UNIT_TABLE_STAT_COLUMNS.length}
+                    className={styles.unitsGroupHeaderCell}
+                  >
+                    <div className={styles.unitsGroupHeaderInner}>
+                      <span>基础属性</span>
+                      <span
+                        className={styles.starToggleGroup}
+                        role="group"
+                        aria-label="属性星级切换"
+                      >
+                        {([1, 2, 3] as const).map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            className={`${styles.starToggleBtn} ${previewStar === star ? styles.starToggleBtnActive : ""}`}
+                            aria-pressed={previewStar === star}
+                            onClick={() => setPreviewStar(star)}
+                          >
+                            {star}★
+                          </button>
+                        ))}
+                      </span>
+                    </div>
+                  </th>
+                </tr>
+                <tr>
+                  {UNIT_TABLE_STAT_COLUMNS.map((col) => {
+                    const headerBtn = (
+                      <button
+                        type="button"
+                        className={`${styles.sortHeaderBtn} ${sortKey === col.key && sortDir !== "none" ? styles.sortHeaderBtnActive : ""}`}
+                        onClick={() => handleToggleSort(col.key)}
+                      >
+                        <span>{col.label}</span>
+                        {renderSortArrow(col.key)}
+                      </button>
+                    );
+                    return (
+                      <th
+                        key={col.key}
+                        aria-sort={getAriaSort(col.key)}
+                        className={styles.unitStatHeaderCell}
+                      >
+                        {col.headerTooltip ? (
+                          <Tooltip title={col.headerTooltip}>{headerBtn}</Tooltip>
+                        ) : (
+                          headerBtn
+                        )}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {sortedUnits.map((unit) => {
+                  const isSelected = activeUnit?.id === unit.id;
+                  const sprite = resolveUnitSpriteAsset({
+                    unitId: unit.id,
+                    role: unit.role,
+                    isFriendUnit: unit.isFriendUnit,
+                    spriteKey: unit.spriteKey,
+                    avatarUrl: unit.avatarUrl,
+                    strategy: friendDisplayStrategy,
+                  });
+                  const hasAnim = Boolean(
+                    resolveUnitAnimAsset({
+                      unitId: unit.id,
+                      role: unit.role,
+                      isFriendUnit: unit.isFriendUnit,
+                      spriteKey: unit.spriteKey,
+                      avatarUrl: unit.avatarUrl,
+                      strategy: friendDisplayStrategy,
+                    }),
+                  );
+                  const roleMeta = ROLE_META[unit.role];
+                  const roleIcon = resolveRoleIconAsset(unit.role);
+                  const rowStats = computeUnitPreviewStats(unit, previewStar, 0);
+                  const selectRow = () => {
                     setSelectedUnitId(unit.id);
                     if (!isMihoyoUnit(unit.id)) setPreviewConstellation(0);
-                  }}
-                >
-                  <div className={styles.unitCardTop}>
-                    <PixelAssetIcon
-                      url={sprite.url}
-                      alt={unit.name}
-                      size={82}
-                      isUnitSprite
-                      fallbackLabel={unit.name.slice(0, 1)}
-                      accentColor={COST_COLORS[unit.cost]}
-                    />
-                    <div className={styles.unitCardTitleBox}>
-                      <div className={styles.unitCardNameRow}>
-                        <span className={styles.unitCardName}>{unit.name}</span>
-                        <span
-                          className={styles.unitCardCost}
-                          style={{ color: COST_COLORS[unit.cost] }}
+                  };
+                  return (
+                    <tr
+                      key={unit.id}
+                      className={`${styles.unitRow} ${isSelected ? styles.unitRowSelected : ""}`}
+                      aria-selected={isSelected}
+                      onClick={selectRow}
+                    >
+                      <td>
+                        <PixelAssetIcon
+                          url={sprite.url}
+                          alt={unit.name}
+                          size={40}
+                          isUnitSprite
+                          fallbackLabel={unit.name.slice(0, 1)}
+                          accentColor={COST_COLORS[unit.cost]}
+                        />
+                      </td>
+                      <td className={styles.unitRowNameCell}>
+                        <button
+                          type="button"
+                          className={styles.unitRowNameBtn}
+                          aria-pressed={isSelected}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectRow();
+                          }}
                         >
-                          {unit.cost}金
+                          {unit.name}
+                        </button>
+                        {(unit.isFriendUnit ||
+                          unit.growthKind ||
+                          unit.shopRequiresTrait ||
+                          hasAnim) && (
+                          <div className={styles.unitRowTags}>
+                            {unit.isFriendUnit && (
+                              <Tag
+                                color="cyan"
+                                style={{ margin: 0, fontSize: 11, lineHeight: "15px" }}
+                              >
+                                群友
+                              </Tag>
+                            )}
+                            {unit.growthKind && (
+                              <Tag
+                                color="green"
+                                style={{ margin: 0, fontSize: 11, lineHeight: "15px" }}
+                              >
+                                养成
+                              </Tag>
+                            )}
+                            {unit.shopRequiresTrait && (
+                              <Tag
+                                color="orange"
+                                style={{ margin: 0, fontSize: 11, lineHeight: "15px" }}
+                              >
+                                隐藏
+                              </Tag>
+                            )}
+                            {hasAnim && (
+                              <Tag
+                                color="geekblue"
+                                style={{ margin: 0, fontSize: 11, lineHeight: "15px" }}
+                              >
+                                实装动作
+                              </Tag>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          <PixelAssetIcon url={roleIcon.url} alt={roleMeta.label} size={18} />
+                          <span>{roleMeta.label}</span>
                         </span>
-                      </div>
-                      <div className={styles.unitCardSubRow}>
-                        <PixelAssetIcon url={roleIcon.url} alt={roleMeta.label} size={18} />
-                        <span>{roleMeta.label}</span>
-                        {unit.isFriendUnit && (
-                          <Tag color="cyan" style={{ margin: 0, fontSize: 12, lineHeight: "16px" }}>
-                            群友
-                          </Tag>
-                        )}
-                        {unit.growthKind && (
-                          <Tag
-                            color="green"
-                            style={{ margin: 0, fontSize: 12, lineHeight: "16px" }}
-                          >
-                            <Glyph id="growth" size={18} />
-                            养成
-                          </Tag>
-                        )}
-                        {unit.shopRequiresTrait && (
-                          <Tag
-                            color="orange"
-                            style={{ margin: 0, fontSize: 12, lineHeight: "16px" }}
-                          >
-                            隐藏
-                          </Tag>
-                        )}
-                        {hasAnim && (
-                          <Tag
-                            color="geekblue"
-                            style={{ margin: 0, fontSize: 12, lineHeight: "16px" }}
-                          >
-                            实装动作
-                          </Tag>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className={styles.unitCardTraits}>
-                    {unit.factions.map((fid) => {
-                      const tr = TRAIT_MAP[fid];
-                      return (
-                        <span key={fid} className={styles.miniTraitBadge}>
-                          <TraitMark id={fid} size={18} />
-                          <span>{tr?.name ?? fid}</span>
+                      </td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <span style={{ color: COST_COLORS[unit.cost], fontWeight: 700 }}>
+                          {unit.cost} 金
                         </span>
-                      );
-                    })}
-                  </div>
-
-                  <div className={styles.unitCardSkillLine} title={unit.skill.summary}>
-                    <Glyph id={unit.skill.kind} size={15} /> {unit.skill.name}
-                  </div>
-                </button>
-              );
-            })
+                      </td>
+                      <td>
+                        <div className={styles.unitCardTraits}>
+                          {unit.factions.map((fid) => {
+                            const tr = TRAIT_MAP[fid];
+                            return (
+                              <span key={fid} className={styles.miniTraitBadge}>
+                                <TraitMark id={fid} size={16} />
+                                <span>{tr?.name ?? fid}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </td>
+                      <td>
+                        <Tooltip
+                          zIndex={980}
+                          title={
+                            <div style={{ maxWidth: 320 }}>
+                              <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                                {unit.skill.name}
+                              </div>
+                              <SkillDescription skill={unit.skill} activeStar={previewStar} />
+                            </div>
+                          }
+                        >
+                          <button
+                            type="button"
+                            className={styles.skillHoverTarget}
+                            aria-label={`${unit.name} 技能：${unit.skill.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              selectRow();
+                            }}
+                          >
+                            <Glyph id={unit.skill.kind} size={15} />
+                            <span>{unit.skill.name}</span>
+                          </button>
+                        </Tooltip>
+                      </td>
+                      <td className={styles.unitStatCell}>{rowStats.maxHp}</td>
+                      <td
+                        className={styles.unitStatCell}
+                        title={`初始法力值 ${rowStats.startMana} / 最大法力值 ${rowStats.maxMana}`}
+                      >
+                        {rowStats.startMana}
+                        <span className={styles.unitStatManaMax}>/{rowStats.maxMana}</span>
+                      </td>
+                      <td className={styles.unitStatCell}>{rowStats.ad}</td>
+                      <td className={styles.unitStatCell}>{rowStats.ap}</td>
+                      <td className={styles.unitStatCell}>{rowStats.armor}</td>
+                      <td className={styles.unitStatCell}>{rowStats.mr}</td>
+                      <td className={styles.unitStatCell}>
+                        {statValue("attackSpeed", rowStats.attackSpeed)}
+                      </td>
+                      <td className={styles.unitStatCell}>
+                        {Number(rowStats.range.toFixed(2))} 格
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           )}
         </div>
 
@@ -386,7 +596,7 @@ export function CodexUnitsSection({
                       <PixelAssetIcon
                         url={sprite.url}
                         alt={displayName}
-                        size={118}
+                        size={106}
                         isUnitSprite
                         fallbackLabel={activeUnit.name.slice(0, 1)}
                         accentColor={COST_COLORS[activeUnit.cost]}

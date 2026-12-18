@@ -1666,7 +1666,7 @@
       ],
       "chromaMode": "green",
       "status": "approved",
-      "reviewedAt": "2026-12-14"
+      "reviewedAt": "2026-12-18"
     },
     "equipment:bloodthirster": {
       "category": "equipment",
@@ -6777,6 +6777,486 @@
         0.79,
         0.47
       ]
+    },
+    "equipment:tear": {
+      "category": "equipment",
+      "id": "tear",
+      "path": "equipment/tear.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:gloves": {
+      "category": "equipment",
+      "id": "gloves",
+      "path": "equipment/gloves.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:spear_of_shojin": {
+      "category": "equipment",
+      "id": "spear_of_shojin",
+      "path": "equipment/spear_of_shojin.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:infinity_edge": {
+      "category": "equipment",
+      "id": "infinity_edge",
+      "path": "equipment/infinity_edge.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:red_buff": {
+      "category": "equipment",
+      "id": "red_buff",
+      "path": "equipment/red_buff.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:void_staff": {
+      "category": "equipment",
+      "id": "void_staff",
+      "path": "equipment/void_staff.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:krakens_fury": {
+      "category": "equipment",
+      "id": "krakens_fury",
+      "path": "equipment/krakens_fury.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:nashors_tooth": {
+      "category": "equipment",
+      "id": "nashors_tooth",
+      "path": "equipment/nashors_tooth.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:last_whisper": {
+      "category": "equipment",
+      "id": "last_whisper",
+      "path": "equipment/last_whisper.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:archangels_staff": {
+      "category": "equipment",
+      "id": "archangels_staff",
+      "path": "equipment/archangels_staff.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:crownguard": {
+      "category": "equipment",
+      "id": "crownguard",
+      "path": "equipment/crownguard.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:jeweled_gauntlet": {
+      "category": "equipment",
+      "id": "jeweled_gauntlet",
+      "path": "equipment/jeweled_gauntlet.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:blue_buff": {
+      "category": "equipment",
+      "id": "blue_buff",
+      "path": "equipment/blue_buff.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:protectors_vow": {
+      "category": "equipment",
+      "id": "protectors_vow",
+      "path": "equipment/protectors_vow.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:adaptive_helm": {
+      "category": "equipment",
+      "id": "adaptive_helm",
+      "path": "equipment/adaptive_helm.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:hand_of_justice": {
+      "category": "equipment",
+      "id": "hand_of_justice",
+      "path": "equipment/hand_of_justice.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:steadfast_heart": {
+      "category": "equipment",
+      "id": "steadfast_heart",
+      "path": "equipment/steadfast_heart.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:evenshroud": {
+      "category": "equipment",
+      "id": "evenshroud",
+      "path": "equipment/evenshroud.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:quicksilver": {
+      "category": "equipment",
+      "id": "quicksilver",
+      "path": "equipment/quicksilver.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:strikers_flail": {
+      "category": "equipment",
+      "id": "strikers_flail",
+      "path": "equipment/strikers_flail.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "equipment:thiefs_gloves": {
+      "category": "equipment",
+      "id": "thiefs_gloves",
+      "path": "equipment/thiefs_gloves.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:shield_brooch": {
+      "category": "item",
+      "id": "shield_brooch",
+      "path": "items/shield_brooch.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:focus_lens": {
+      "category": "item",
+      "id": "focus_lens",
+      "path": "items/focus_lens.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:first_aid_spray": {
+      "category": "item",
+      "id": "first_aid_spray",
+      "path": "items/first_aid_spray.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:crowbar": {
+      "category": "item",
+      "id": "crowbar",
+      "path": "items/crowbar.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:will_o_wisp": {
+      "category": "item",
+      "id": "will_o_wisp",
+      "path": "items/will_o_wisp.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:glass_cannon": {
+      "category": "item",
+      "id": "glass_cannon",
+      "path": "items/glass_cannon.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:piggy_bank": {
+      "category": "item",
+      "id": "piggy_bank",
+      "path": "items/piggy_bank.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:black_card": {
+      "category": "item",
+      "id": "black_card",
+      "path": "items/black_card.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:promotion_letter": {
+      "category": "item",
+      "id": "promotion_letter",
+      "path": "items/promotion_letter.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:steel_nerve_shield_shattered": {
+      "category": "item",
+      "id": "steel_nerve_shield_shattered",
+      "path": "items/steel_nerve_shield_shattered.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
+    },
+    "item:recruit_order_free_market_shattered": {
+      "category": "item",
+      "id": "recruit_order_free_market_shattered",
+      "path": "items/recruit_order_free_market_shattered.png",
+      "width": 64,
+      "height": 64,
+      "frames": 1,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "chromaMode": "green",
+      "status": "approved",
+      "reviewedAt": "2026-12-18"
     }
   }
 }

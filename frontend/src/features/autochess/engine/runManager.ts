@@ -18,9 +18,10 @@ import {
   getStreakBonus,
 } from "@/features/autochess/data/economy";
 import {
-  COMPONENT_IDS,
+  BASE_COMPONENT_IDS,
   EQUIPMENT_DEFINITIONS,
   MAX_CONSTELLATION,
+  STANDARD_COMPLETED_EQUIPMENT_IDS,
   findEquipmentRecipe,
   formatEquipmentToken,
   getEquipmentDef,
@@ -118,6 +119,7 @@ import type {
   ThreeColumnShop,
   TraitId,
   UnitCost,
+  UnitPermanentBuffs,
   UnitStar,
 } from "@/features/autochess/engine/types";
 
@@ -161,6 +163,10 @@ const LEGACY_UNIT_ID_MAP: Readonly<Record<string, string>> = {
 
 const LEGACY_EQUIP_ID_MAP: Readonly<Record<string, string>> = {
   endfield_emblem: "free_market_emblem",
+  locket_plate: "crownguard",
+  rapid_firecannon: "red_buff",
+  runaans_bolt: "krakens_fury",
+  nashors_belt: "nashors_tooth",
 };
 
 const LEGACY_ITEM_ID_MAP: Readonly<Record<string, string>> = {
@@ -353,7 +359,7 @@ function normalizeShopEquipment(
   });
   if (mapped.length >= 6) return mapped;
 
-  const activeItemIds = items.filter((i) => !i.consumed).map((i) => i.itemId);
+  const activeItemIds = items.filter((i) => !i.consumed && !i.shattered).map((i) => i.itemId);
   const activeTraits = getActiveShopTraits(board, activeItemIds);
   const rng = new DeterministicRng(
     mixSeed(raw.rngState || raw.seed || 1, act, stepInMap, totalSteps, "norm_eq"),
@@ -363,7 +369,7 @@ function normalizeShopEquipment(
     activeTraits,
     rng,
   );
-  const basicComponents = COMPONENT_IDS.filter((id) => id !== "spatula");
+  const basicComponents = BASE_COMPONENT_IDS;
   let spatulaCount = mapped.filter((o) => o.equipmentId === "spatula").length;
 
   for (let slot = mapped.length; slot < 6; slot += 1) {
@@ -471,13 +477,20 @@ export function normalizeRunState(raw: RunState): RunState {
     ...u,
     unitId: mapUnitId(u.unitId),
     equipmentIds: u.equipmentIds.map(mapEqId),
+    ...(u.buffs ? { buffs: { ...u.buffs } } : {}),
   }));
   const normalizedBench = raw.bench.map((u) => ({
     ...u,
     unitId: mapUnitId(u.unitId),
     equipmentIds: u.equipmentIds.map(mapEqId),
+    ...(u.buffs ? { buffs: { ...u.buffs } } : {}),
   }));
-  const normalizedItems = raw.items.map((it) => ({ ...it, itemId: mapItemId(it.itemId) }));
+  const normalizedItems = raw.items.map((it) => ({
+    ...it,
+    itemId: mapItemId(it.itemId),
+    shattered: Boolean(it.shattered),
+    turnsHeld: typeof it.turnsHeld === "number" ? Math.max(0, Math.floor(it.turnsHeld)) : 0,
+  }));
   const normalizedEquipmentShop = normalizeShopEquipment(
     raw,
     mapEqId,
@@ -539,9 +552,19 @@ export function normalizeRunState(raw: RunState): RunState {
           optionUnitIds: raw.campfireState.optionUnitIds?.map(mapUnitId),
         }
       : null,
-    rules: { ...DEFAULT_RUN_RULES, ...raw.rules },
+    rules: {
+      ...DEFAULT_RUN_RULES,
+      ...raw.rules,
+      shopRefreshCost: Math.max(1, raw.rules?.shopRefreshCost ?? DEFAULT_RUN_RULES.shopRefreshCost),
+    },
     pendingReward: raw.pendingReward ?? null,
     pendingRecruit: raw.pendingRecruit ?? null,
+    pendingForge: raw.pendingForge
+      ? {
+          sourceUid: raw.pendingForge.sourceUid,
+          optionEquipmentIds: raw.pendingForge.optionEquipmentIds.map(mapEqId),
+        }
+      : null,
     mihoyoGacha: raw.mihoyoGacha
       ? { ...createDefaultMihoyoGacha(), ...raw.mihoyoGacha }
       : createDefaultMihoyoGacha(),
@@ -571,8 +594,16 @@ function cloneState(state: RunState): RunState {
     ...state,
     rules: { ...state.rules },
     pool: { ...state.pool },
-    board: state.board.map((u) => ({ ...u, equipmentIds: [...u.equipmentIds] })),
-    bench: state.bench.map((u) => ({ ...u, equipmentIds: [...u.equipmentIds] })),
+    board: state.board.map((u) => ({
+      ...u,
+      equipmentIds: [...u.equipmentIds],
+      ...(u.buffs ? { buffs: { ...u.buffs } } : {}),
+    })),
+    bench: state.bench.map((u) => ({
+      ...u,
+      equipmentIds: [...u.equipmentIds],
+      ...(u.buffs ? { buffs: { ...u.buffs } } : {}),
+    })),
     equipmentBag: [...state.equipmentBag],
     items: state.items.map((i) => ({ ...i })),
     nextBattleBuffs: state.nextBattleBuffs.map((m) => ({ ...m })),
@@ -616,6 +647,12 @@ function cloneState(state: RunState): RunState {
     pendingRecruit: state.pendingRecruit
       ? { ...state.pendingRecruit, optionUnitIds: [...state.pendingRecruit.optionUnitIds] }
       : null,
+    pendingForge: state.pendingForge
+      ? {
+          sourceUid: state.pendingForge.sourceUid,
+          optionEquipmentIds: [...state.pendingForge.optionEquipmentIds],
+        }
+      : null,
     mihoyoGacha: { ...(state.mihoyoGacha ?? createDefaultMihoyoGacha()) },
     freeMarket: normalizeFreeMarketState(state.freeMarket),
     mihoyoShardBag: [...(state.mihoyoShardBag ?? [])],
@@ -657,13 +694,13 @@ export function getEffectiveMaxPopulation(state: RunState): number {
 }
 
 export function getActiveItemIds(state: RunState): string[] {
-  return state.items.filter((i) => !i.consumed).map((i) => i.itemId);
+  return state.items.filter((i) => !i.consumed && !i.shattered).map((i) => i.itemId);
 }
 
 export function isMihoyoIntelActive(state: Pick<RunState, "board" | "items">): boolean {
   const counts = computeBoardTraitCounts(
     state.board,
-    state.items.filter((i) => !i.consumed).map((i) => i.itemId),
+    state.items.filter((i) => !i.consumed && !i.shattered).map((i) => i.itemId),
   );
   return counts.mihoyo >= 2;
 }
@@ -815,7 +852,7 @@ function rollShopEquipment(
   rng: DeterministicRng,
 ): ShopEquipmentOffer[] {
   const offers: ShopEquipmentOffer[] = [];
-  const basicComponents = COMPONENT_IDS.filter((id) => id !== "spatula");
+  const basicComponents = BASE_COMPONENT_IDS;
   const progressionStep = state.totalSteps ?? state.round;
   const spatulaChance = progressionStep >= 6 ? 0.14 : 0.05;
   const agentCandidates = activeTraits.has("agent")
@@ -919,7 +956,7 @@ function addXpMut(state: RunState, amount: number): void {
 }
 
 function grantRandomComponentsMut(state: RunState, count: number, rng: DeterministicRng): void {
-  const basicComponents = COMPONENT_IDS.filter((id) => id !== "spatula");
+  const basicComponents = BASE_COMPONENT_IDS;
   for (let i = 0; i < count; i += 1) {
     state.equipmentBag.push(rng.pick(basicComponents));
   }
@@ -975,9 +1012,21 @@ function applyItemOnAcquireMut(state: RunState, itemId: string, rng: Determinist
   if (!def) return;
 
   if (def.trigger === "passive" || def.trigger === "consumable") {
-    state.items.push({ uid: nextUid(rng, "item"), itemId: def.id, consumed: false });
+    state.items.push({
+      uid: nextUid(rng, "item"),
+      itemId: def.id,
+      consumed: false,
+      shattered: false,
+      turnsHeld: 0,
+    });
   } else {
-    state.items.push({ uid: nextUid(rng, "item"), itemId: def.id, consumed: true });
+    state.items.push({
+      uid: nextUid(rng, "item"),
+      itemId: def.id,
+      consumed: true,
+      shattered: false,
+      turnsHeld: 0,
+    });
   }
 
   const eff = def.runEffect;
@@ -1011,6 +1060,15 @@ function applyItemOnAcquireMut(state: RunState, itemId: string, rng: Determinist
     state.rules.freeRefreshPerRound += eff.freeRefreshPerRound;
     state.freeRefreshesLeft += eff.freeRefreshPerRound;
   }
+  if (eff.shopRefreshDiscount) {
+    state.rules.shopRefreshCost = Math.max(
+      1,
+      state.rules.shopRefreshCost - eff.shopRefreshDiscount,
+    );
+  }
+  if (eff.xpBuyBonus) {
+    state.rules.xpBuyAmount += eff.xpBuyBonus;
+  }
   if (eff.grantRandomComponent) {
     grantRandomComponentsMut(state, eff.grantRandomComponent, rng);
   }
@@ -1025,6 +1083,66 @@ function applyItemOnAcquireMut(state: RunState, itemId: string, rng: Determinist
     openTargetedRecruitMut(state, eff.openTargetedRecruitFaction, rng);
   }
   syncAgentSlotZeroOfferMut(state);
+}
+
+function mergeUnitBuffs(
+  list: readonly (UnitPermanentBuffs | undefined)[],
+): UnitPermanentBuffs | undefined {
+  const acc: UnitPermanentBuffs = {};
+  let hasAny = false;
+  const round6 = (v: number) => Math.round(v * 1_000_000) / 1_000_000;
+  for (const b of list) {
+    if (!b) continue;
+    if (b.adPct) {
+      acc.adPct = round6((acc.adPct ?? 0) + b.adPct);
+      hasAny = true;
+    }
+    if (b.apPct) {
+      acc.apPct = round6((acc.apPct ?? 0) + b.apPct);
+      hasAny = true;
+    }
+    if (b.maxHpPct) {
+      acc.maxHpPct = round6((acc.maxHpPct ?? 0) + b.maxHpPct);
+      hasAny = true;
+    }
+    if (b.critChance) {
+      acc.critChance = round6((acc.critChance ?? 0) + b.critChance);
+      hasAny = true;
+    }
+    if (b.critDamage) {
+      acc.critDamage = round6((acc.critDamage ?? 0) + b.critDamage);
+      hasAny = true;
+    }
+    if (b.armorPenPct) {
+      acc.armorPenPct = round6((acc.armorPenPct ?? 0) + b.armorPenPct);
+      hasAny = true;
+    }
+    if (b.magicPenPct) {
+      acc.magicPenPct = round6((acc.magicPenPct ?? 0) + b.magicPenPct);
+      hasAny = true;
+    }
+    if (b.ironDiscipline) {
+      acc.ironDiscipline = (acc.ironDiscipline ?? 0) + b.ironDiscipline;
+      hasAny = true;
+    }
+  }
+  return hasAny ? acc : undefined;
+}
+
+function assignMergedEquipmentRespectingSlotRules(
+  keepUnit: { equipmentIds: string[] },
+  consolidatedEquip: string[],
+  equipmentBag: string[],
+): void {
+  const exclusive = consolidatedEquip.filter((id) => getEquipmentDef(id)?.occupiesAllSlots);
+  const regular = consolidatedEquip.filter((id) => !getEquipmentDef(id)?.occupiesAllSlots);
+  if (exclusive.length > 0 && regular.length === 0) {
+    keepUnit.equipmentIds = [exclusive[0]];
+    equipmentBag.push(...exclusive.slice(1));
+  } else {
+    keepUnit.equipmentIds = regular.slice(0, DEFAULT_EQUIPMENT_SLOTS);
+    equipmentBag.push(...regular.slice(DEFAULT_EQUIPMENT_SLOTS), ...exclusive);
+  }
 }
 
 /** Merges any duplicate signature weapons inside an equipment list automatically. */
@@ -1090,8 +1208,10 @@ function resolveAutoMergesMut(state: RunState): void {
         }
 
         const mergedEquipRaw: string[] = [];
+        const mergedBuffSources: (UnitPermanentBuffs | undefined)[] = [];
         let mergedConstellation = 0;
         let mergedGrowth = 0;
+        let mergedNonPoolCopies = 0;
         let hadAnswerUid = false;
         const targetIsBoard = chosenBoard.length > 0;
         const nextStar = (star + 1) as UnitStar;
@@ -1100,22 +1220,28 @@ function resolveAutoMergesMut(state: RunState): void {
           const keepIdx = chosenBoard[0];
           const keepUnit = state.board[keepIdx];
           mergedEquipRaw.push(...keepUnit.equipmentIds);
+          mergedBuffSources.push(keepUnit.buffs);
           mergedConstellation += keepUnit.constellation ?? 0;
           mergedGrowth += keepUnit.growthStacks ?? 0;
+          mergedNonPoolCopies += keepUnit.nonPoolCopies ?? 0;
           if (state.mihoyoVersionAnswerUid === keepUnit.uid) hadAnswerUid = true;
 
           for (const bi of chosenBoard.slice(1)) {
             const u = state.board[bi];
             mergedEquipRaw.push(...u.equipmentIds);
+            mergedBuffSources.push(u.buffs);
             mergedConstellation += u.constellation ?? 0;
             mergedGrowth += u.growthStacks ?? 0;
+            mergedNonPoolCopies += u.nonPoolCopies ?? 0;
             if (state.mihoyoVersionAnswerUid === u.uid) hadAnswerUid = true;
           }
           for (const bni of chosenBench) {
             const u = state.bench[bni];
             mergedEquipRaw.push(...u.equipmentIds);
+            mergedBuffSources.push(u.buffs);
             mergedConstellation += u.constellation ?? 0;
             mergedGrowth += u.growthStacks ?? 0;
+            mergedNonPoolCopies += u.nonPoolCopies ?? 0;
           }
 
           const consolidatedEquip = consolidateSignatureEquipment(mergedEquipRaw);
@@ -1126,10 +1252,14 @@ function resolveAutoMergesMut(state: RunState): void {
           if (mergedGrowth > 0) {
             keepUnit.growthStacks = mergedGrowth;
           }
-          keepUnit.equipmentIds = consolidatedEquip.slice(0, DEFAULT_EQUIPMENT_SLOTS);
-          if (consolidatedEquip.length > DEFAULT_EQUIPMENT_SLOTS) {
-            state.equipmentBag.push(...consolidatedEquip.slice(DEFAULT_EQUIPMENT_SLOTS));
+          if (mergedNonPoolCopies > 0) {
+            keepUnit.nonPoolCopies = Math.min(unitCopiesForStar(nextStar), mergedNonPoolCopies);
           }
+          const mergedBuffs = mergeUnitBuffs(mergedBuffSources);
+          if (mergedBuffs) {
+            keepUnit.buffs = mergedBuffs;
+          }
+          assignMergedEquipmentRespectingSlotRules(keepUnit, consolidatedEquip, state.equipmentBag);
           if (hadAnswerUid) {
             state.mihoyoVersionAnswerUid = keepUnit.uid;
           }
@@ -1143,13 +1273,17 @@ function resolveAutoMergesMut(state: RunState): void {
           const keepIdx = chosenBench[0];
           const keepUnit = state.bench[keepIdx];
           mergedEquipRaw.push(...keepUnit.equipmentIds);
+          mergedBuffSources.push(keepUnit.buffs);
           mergedConstellation += keepUnit.constellation ?? 0;
           mergedGrowth += keepUnit.growthStacks ?? 0;
+          mergedNonPoolCopies += keepUnit.nonPoolCopies ?? 0;
           for (const bni of chosenBench.slice(1)) {
             const u = state.bench[bni];
             mergedEquipRaw.push(...u.equipmentIds);
+            mergedBuffSources.push(u.buffs);
             mergedConstellation += u.constellation ?? 0;
             mergedGrowth += u.growthStacks ?? 0;
+            mergedNonPoolCopies += u.nonPoolCopies ?? 0;
           }
           const consolidatedEquip = consolidateSignatureEquipment(mergedEquipRaw);
           keepUnit.star = nextStar;
@@ -1159,10 +1293,14 @@ function resolveAutoMergesMut(state: RunState): void {
           if (mergedGrowth > 0) {
             keepUnit.growthStacks = mergedGrowth;
           }
-          keepUnit.equipmentIds = consolidatedEquip.slice(0, DEFAULT_EQUIPMENT_SLOTS);
-          if (consolidatedEquip.length > DEFAULT_EQUIPMENT_SLOTS) {
-            state.equipmentBag.push(...consolidatedEquip.slice(DEFAULT_EQUIPMENT_SLOTS));
+          if (mergedNonPoolCopies > 0) {
+            keepUnit.nonPoolCopies = Math.min(unitCopiesForStar(nextStar), mergedNonPoolCopies);
           }
+          const mergedBuffs = mergeUnitBuffs(mergedBuffSources);
+          if (mergedBuffs) {
+            keepUnit.buffs = mergedBuffs;
+          }
+          assignMergedEquipmentRespectingSlotRules(keepUnit, consolidatedEquip, state.equipmentBag);
           for (const bni of [...chosenBench.slice(1)].sort((a, b) => b - a)) {
             state.bench.splice(bni, 1);
           }
@@ -1229,7 +1367,7 @@ export function createNewRun(seed: number, runId: string | null = null): RunStat
     pool,
     board: initialBoard,
     bench: [],
-    equipmentBag: [rng.pick(["sword", "rod", "bow", "vest", "cloak", "belt"])],
+    equipmentBag: [rng.pick(BASE_COMPONENT_IDS)],
     items: [],
     nextBattleBuffs: [],
     shop: { units: [], equipment: [], locked: false, equipmentLocked: false },
@@ -1239,6 +1377,7 @@ export function createNewRun(seed: number, runId: string | null = null): RunStat
     campfireState: null,
     pendingReward: null,
     pendingRecruit: null,
+    pendingForge: null,
     mihoyoGacha: createDefaultMihoyoGacha(),
     freeMarket: createInitialFreeMarketState(),
     mihoyoShardBag: [],
@@ -1424,8 +1563,18 @@ export function buyShopNodeItem(
  * - ONLY per-round growth traits (`hp_per_round`, `ad_per_round`) advance
  * - Respects shop lock / refreshes bottom shop and advances to `map_choice`
  */
-export function settleNonCombatNodeAndAdvanceMut(next: RunState, rng: DeterministicRng): void {
+export function settleNonCombatNodeAndAdvanceMut(
+  next: RunState,
+  rng: DeterministicRng,
+  excludeItemUid?: string,
+): void {
   addXpMut(next, PASSIVE_XP_PER_ROUND);
+
+  for (const item of next.items) {
+    if (!item.consumed && !item.shattered && item.uid !== excludeItemUid) {
+      item.turnsHeld = (item.turnsHeld ?? 0) + 1;
+    }
+  }
 
   const catalystMult = 1 + (next.rules.growthCatalystLevel ?? 0);
   for (const u of next.board) {
@@ -1569,8 +1718,11 @@ export function pickCampfireOption(
     }
     const next = cloneState(state);
     const rng = new DeterministicRng(next.rngState);
+    const prevItemCount = next.items.length;
     applyItemOnAcquireMut(next, optionId, rng);
-    settleNonCombatNodeAndAdvanceMut(next, rng);
+    const acquiredUid =
+      next.items.length > prevItemCount ? next.items[next.items.length - 1]?.uid : undefined;
+    settleNonCombatNodeAndAdvanceMut(next, rng, acquiredUid);
     return { state: next };
   }
 
@@ -1622,22 +1774,31 @@ export function activateConsumableItem(
   ownedUid: string,
 ): { state: RunState; error?: string } {
   if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法使用消耗品" };
-  const idx = state.items.findIndex((i) => i.uid === ownedUid && !i.consumed);
+  const idx = state.items.findIndex((i) => i.uid === ownedUid && !i.consumed && !i.shattered);
   if (idx < 0) return { state, error: "未找到可用道具" };
   const def = getRogueItemDef(state.items[idx].itemId);
   if (!def || def.trigger !== "consumable" || !def.consumableEffect) {
     return { state, error: "该道具不是可主动使用的消耗品" };
   }
 
+  const eff = def.consumableEffect;
+  if (eff.kind === "apply_unit_buff" || eff.kind === "duplicate_unit") {
+    return { state, error: "请选择目标友方棋子使用" };
+  }
+  if (eff.kind === "open_forge" && state.pendingForge) {
+    return { state, error: "请先完成当前的铁匠铺锻造选择" };
+  }
+
   const next = cloneState(state);
   const rng = new DeterministicRng(next.rngState);
   next.items[idx].consumed = true;
 
-  const eff = def.consumableEffect;
   switch (eff.kind) {
-    case "grant_gold":
-      next.gold += eff.amount;
+    case "grant_gold": {
+      const bonus = Math.max(0, next.items[idx].turnsHeld ?? 0) * (eff.perTurnBonus ?? 0);
+      next.gold += eff.amount + bonus;
       break;
+    }
     case "heal_player":
       next.hp = Math.min(next.rules.maxHp, next.hp + eff.amount);
       break;
@@ -1650,6 +1811,12 @@ export function activateConsumableItem(
     case "next_battle_buff":
       next.nextBattleBuffs.push({ ...eff.stats });
       break;
+    case "open_forge":
+      next.pendingForge = {
+        sourceUid: ownedUid,
+        optionEquipmentIds: [...STANDARD_COMPLETED_EQUIPMENT_IDS],
+      };
+      break;
     case "targeted_recruit":
       if (state.pendingRecruit) return { state, error: "请先完成当前招募" };
       openTargetedRecruitMut(next, eff.faction, rng, ownedUid);
@@ -1659,8 +1826,98 @@ export function activateConsumableItem(
         return { state, error: "备战席已满，请先腾出 1 个位置，道具未消耗" };
       break;
   }
+  next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
   next.rngState = rng.getState();
   return { state: next };
+}
+
+export function applyItemToUnit(
+  state: RunState,
+  ownedUid: string,
+  targetUid: string,
+): { state: RunState; error?: string } {
+  if (!isPrepManagementPhase(state.phase)) return { state, error: "当前阶段无法对棋子使用道具" };
+  const idx = state.items.findIndex((i) => i.uid === ownedUid && !i.consumed && !i.shattered);
+  if (idx < 0) return { state, error: "未找到可用道具" };
+  const def = getRogueItemDef(state.items[idx].itemId);
+  const eff = def?.consumableEffect;
+  if (!def || def.trigger !== "consumable" || !eff) {
+    return { state, error: "该道具不是可对棋子使用的消耗品" };
+  }
+  if (eff.kind !== "apply_unit_buff" && eff.kind !== "duplicate_unit") {
+    return { state, error: "该消耗品不需要指定棋子目标" };
+  }
+
+  const next = cloneState(state);
+  const boardTarget = next.board.find((u) => u.uid === targetUid);
+  const benchTarget = next.bench.find((u) => u.uid === targetUid);
+  const target = boardTarget ?? benchTarget;
+  if (!target) return { state, error: "未找到目标棋子" };
+
+  if (eff.kind === "apply_unit_buff") {
+    if (eff.allowBench === false && !boardTarget) {
+      return { state, error: "该道具仅可用于场上棋子" };
+    }
+    target.buffs = mergeUnitBuffs([target.buffs, eff.buffs]);
+    next.items[idx].consumed = true;
+    next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
+    return { state: next };
+  }
+
+  // duplicate_unit: create a 1★ copy on bench without consuming card pool stock
+  if (target.unitId === "mecha_turret" || !getUnitDef(target.unitId)) {
+    return { state, error: "无法对召唤物使用高级调度函" };
+  }
+  if (!canAddRecruit(next, target.unitId)) {
+    return { state, error: "备战席已满，请先腾出 1 个位置" };
+  }
+
+  const rng = new DeterministicRng(next.rngState);
+  next.bench.push({
+    uid: nextUid(rng, "u"),
+    unitId: target.unitId,
+    star: 1,
+    equipmentIds: [],
+    nonPoolCopies: 1,
+  });
+  next.items[idx].consumed = true;
+  resolveAutoMergesMut(next);
+  syncAgentSlotZeroOfferMut(next);
+  next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
+  next.rngState = rng.getState();
+  return { state: next };
+}
+
+export function chooseForgeEquipment(
+  state: RunState,
+  equipmentId: string,
+): { state: RunState; error?: string } {
+  if (!isPrepManagementPhase(state.phase) || !state.pendingForge) {
+    return { state, error: "当前没有待选择的铁匠铺锻造" };
+  }
+  if (!state.pendingForge.optionEquipmentIds.includes(equipmentId)) {
+    return { state, error: "无效的锻造装备选项" };
+  }
+  const eqDef = getEquipmentDef(equipmentId);
+  if (!eqDef || eqDef.kind !== "completed") {
+    return { state, error: "只能选择常规合成成装" };
+  }
+  const next = cloneState(state);
+  next.equipmentBag.push(equipmentId);
+  next.pendingForge = null;
+  next.entryPower = estimateMatchmakingEntryPower(next, combatContext(next));
+  return { state: next };
+}
+
+export function cancelForgeChoice(state: RunState): RunState {
+  if (!isPrepManagementPhase(state.phase) || !state.pendingForge) return state;
+  const next = cloneState(state);
+  const ticket = [...next.items]
+    .reverse()
+    .find((item) => item.consumed && item.uid === next.pendingForge!.sourceUid);
+  if (ticket) ticket.consumed = false;
+  next.pendingForge = null;
+  return next;
 }
 
 export function canChooseRecruit(state: RunState, unitId: string): boolean {
@@ -1893,6 +2150,10 @@ export function mergeMihoyoUnits(
   if (src.unit.growthStacks) {
     dst.unit.growthStacks = (dst.unit.growthStacks ?? 0) + src.unit.growthStacks;
   }
+  const mergedBuffs = mergeUnitBuffs([dst.unit.buffs, src.unit.buffs]);
+  if (mergedBuffs) {
+    dst.unit.buffs = mergedBuffs;
+  }
   if (src.unit.equipmentIds.length > 0) {
     next.equipmentBag.push(...src.unit.equipmentIds);
   }
@@ -1975,7 +2236,10 @@ export function sellUnit(state: RunState, uid: string): { state: RunState; error
     const def = getUnitDef(unit.unitId);
     next.board.splice(boardIdx, 1);
     next.gold += unitSellPrice(def?.cost ?? 1, unit.star);
-    next.pool[unit.unitId] = (next.pool[unit.unitId] ?? 0) + unitCopiesForStar(unit.star);
+    const copiesToReturn = Math.max(0, unitCopiesForStar(unit.star) - (unit.nonPoolCopies ?? 0));
+    if (copiesToReturn > 0) {
+      next.pool[unit.unitId] = (next.pool[unit.unitId] ?? 0) + copiesToReturn;
+    }
     next.equipmentBag.push(...unit.equipmentIds);
     if (next.mihoyoVersionAnswerUid === uid) next.mihoyoVersionAnswerUid = null;
     return { state: next };
@@ -1987,7 +2251,10 @@ export function sellUnit(state: RunState, uid: string): { state: RunState; error
     const def = getUnitDef(unit.unitId);
     next.bench.splice(benchIdx, 1);
     next.gold += unitSellPrice(def?.cost ?? 1, unit.star);
-    next.pool[unit.unitId] = (next.pool[unit.unitId] ?? 0) + unitCopiesForStar(unit.star);
+    const copiesToReturn = Math.max(0, unitCopiesForStar(unit.star) - (unit.nonPoolCopies ?? 0));
+    if (copiesToReturn > 0) {
+      next.pool[unit.unitId] = (next.pool[unit.unitId] ?? 0) + copiesToReturn;
+    }
     next.equipmentBag.push(...unit.equipmentIds);
     return { state: next };
   }
@@ -2028,6 +2295,8 @@ export function placeBenchUnitOnBoard(
       equipmentIds: replaced.equipmentIds,
       constellation: replaced.constellation,
       growthStacks: replaced.growthStacks,
+      ...(replaced.buffs ? { buffs: { ...replaced.buffs } } : {}),
+      ...(replaced.nonPoolCopies ? { nonPoolCopies: replaced.nonPoolCopies } : {}),
     });
   }
 
@@ -2040,6 +2309,8 @@ export function placeBenchUnitOnBoard(
     equipmentIds: fromBench.equipmentIds,
     constellation: fromBench.constellation,
     growthStacks: fromBench.growthStacks,
+    ...(fromBench.buffs ? { buffs: { ...fromBench.buffs } } : {}),
+    ...(fromBench.nonPoolCopies ? { nonPoolCopies: fromBench.nonPoolCopies } : {}),
   });
   syncAgentSlotZeroOfferMut(next);
   return { state: next };
@@ -2092,6 +2363,8 @@ export function moveBoardUnitToBench(
     equipmentIds: removed.equipmentIds,
     constellation: removed.constellation,
     growthStacks: removed.growthStacks,
+    ...(removed.buffs ? { buffs: { ...removed.buffs } } : {}),
+    ...(removed.nonPoolCopies ? { nonPoolCopies: removed.nonPoolCopies } : {}),
   });
   return { state: next };
 }
@@ -2152,11 +2425,24 @@ export function equipItemToUnit(
     );
     if (existingCompIdx >= 0) {
       const combined = findEquipmentRecipe(target.equipmentIds[existingCompIdx], eqToken)!;
+      if (combined.occupiesAllSlots && target.equipmentIds.length > 1) {
+        return { state, error: `【${combined.name}】需占用全部 3 个装备栏，请先卸下其它装备` };
+      }
       target.equipmentIds[existingCompIdx] = combined.id;
       next.equipmentBag.splice(bagIndex, 1);
       syncAgentSlotZeroOfferMut(next);
       return { state: next, combinedName: combined.name };
     }
+  }
+
+  const hasExclusiveEquipped = target.equipmentIds.some(
+    (id) => getEquipmentDef(id)?.occupiesAllSlots,
+  );
+  if (hasExclusiveEquipped) {
+    return { state, error: "该棋子已装备独占全格装备（如窃贼手套），无法再装备其它装备" };
+  }
+  if (eqDef?.occupiesAllSlots && target.equipmentIds.length > 0) {
+    return { state, error: `【${eqDef.name}】需占用全部 3 个装备栏，请先清空该棋子装备栏` };
   }
 
   if (target.equipmentIds.length >= DEFAULT_EQUIPMENT_SLOTS) {
@@ -2252,6 +2538,7 @@ export interface RoundSettlementSummary {
   streakGold: number;
   interestGold: number;
   bonusGold: number;
+  winBonusGold: number;
   milestoneGold: number;
   mihoyoWinGold: number;
   tarkovGold: number;
@@ -2264,6 +2551,9 @@ export interface RoundSettlementSummary {
   totalGoldGained: number;
   openedRewardModal: boolean;
   retryingR20: boolean;
+  steelNerveRevived: boolean;
+  steelNerveHeal: number;
+  freeMarketInsured: boolean;
 }
 
 // =========================================================================
@@ -2274,7 +2564,7 @@ export interface RoundSettlementSummary {
 export function getFreeMarketTier(state: Pick<RunState, "board" | "items">): number {
   const counts = computeBoardTraitCounts(
     state.board,
-    state.items.filter((i) => !i.consumed).map((i) => i.itemId),
+    state.items.filter((i) => !i.consumed && !i.shattered).map((i) => i.itemId),
   );
   return getActiveTraitTier("free_market", counts.free_market);
 }
@@ -2291,6 +2581,7 @@ export function combatContext(run: RunState): CombatContext {
     freeMarketMod: getFreeMarketEffectsForRun(run).modifier,
     extraBuffs: run.nextBattleBuffs,
     versionAnswerUid: run.mihoyoVersionAnswerUid,
+    gold: run.gold,
   };
 }
 
@@ -2408,10 +2699,14 @@ export function closeAllFreeMarketPositions(state: RunState): {
 /**
  * Counts active +6 constellation sources on the deployed board (Mihoyo units +6 and equipped signature weapons +6).
  */
-export function countMihoyoSixConstellationSources(board: readonly BoardUnitInstance[]): number {
+export function countMihoyoSixConstellationSources(
+  board: readonly BoardUnitInstance[],
+  virtualConstellation = 0,
+): number {
   let count = 0;
   for (const u of board) {
-    if (isMihoyoUnit(u.unitId) && (u.constellation ?? 0) >= MAX_CONSTELLATION) {
+    const effC = Math.min(MAX_CONSTELLATION, (u.constellation ?? 0) + virtualConstellation);
+    if (isMihoyoUnit(u.unitId) && effC >= MAX_CONSTELLATION) {
       count += 1;
     }
     for (const eqToken of u.equipmentIds) {
@@ -2494,6 +2789,19 @@ export function resolveRoundAfterBattle(
 
   // Free Market stock quote settlement & forced liquidations
   const freeMarketTier = getActiveTraitTier("free_market", activeTraits.free_market);
+  let freeMarketInsured = false;
+  if (result.winner === "enemy" && freeMarketTier >= 2) {
+    const insItem = next.items.find(
+      (i) =>
+        !i.consumed &&
+        !i.shattered &&
+        Boolean(getRogueItemDef(i.itemId)?.runEffect?.preventFreeMarketDropOnce),
+    );
+    if (insItem) {
+      insItem.shattered = true;
+      freeMarketInsured = true;
+    }
+  }
   const settlementDamage =
     result.winner === "ally"
       ? Math.max(
@@ -2509,6 +2817,7 @@ export function resolveRoundAfterBattle(
     isTradingActive: freeMarketTier >= 2,
     winner: result.winner,
     settlementDamage,
+    preventDrop: freeMarketInsured,
   });
   next.freeMarket = marketReport.nextMarket;
 
@@ -2566,13 +2875,26 @@ export function resolveRoundAfterBattle(
   const baseIncome = BASE_ROUND_INCOME;
   const bonusGold = next.rules.roundBonusGold;
 
+  let winBonusGold = 0;
+  let mihoyoVirtualConstellation = 0;
+  for (const owned of next.items) {
+    if (owned.consumed || owned.shattered) continue;
+    const itemDef = getRogueItemDef(owned.itemId);
+    if (result.winner === "ally" && itemDef?.runEffect?.winBonusGold) {
+      winBonusGold += itemDef.runEffect.winBonusGold;
+    }
+    if (itemDef?.runEffect?.mihoyoVirtualConstellation) {
+      mihoyoVirtualConstellation += itemDef.runEffect.mihoyoVirtualConstellation;
+    }
+  }
+
   const baseVictoryEconomy =
-    baseIncome + resultGold + streakGold + interestGold + bonusGold + milestoneGold;
+    baseIncome + resultGold + streakGold + interestGold + bonusGold + winBonusGold + milestoneGold;
 
   // Mihoyo +6 Constellation: +60% victory economy income per active +6 unit / +6 signature weapon on board
   let mihoyoWinGold = 0;
   if (result.winner === "ally") {
-    const sixSources = countMihoyoSixConstellationSources(next.board);
+    const sixSources = countMihoyoSixConstellationSources(next.board, mihoyoVirtualConstellation);
     if (sixSources > 0) {
       mihoyoWinGold = Math.round(baseVictoryEconomy * 0.6 * sixSources);
     }
@@ -2585,6 +2907,34 @@ export function resolveRoundAfterBattle(
   addXpMut(next, PASSIVE_XP_PER_ROUND);
   next.freeRefreshesLeft = next.rules.freeRefreshPerRound + gachaFreeRefreshes;
 
+  for (const item of next.items) {
+    if (!item.consumed && !item.shattered) {
+      item.turnsHeld = (item.turnsHeld ?? 0) + 1;
+    }
+  }
+
+  let steelNerveRevived = false;
+  let steelNerveHeal = 0;
+  if (next.hp <= 0) {
+    const reviveItem = next.items.find(
+      (i) =>
+        !i.consumed &&
+        !i.shattered &&
+        (getRogueItemDef(i.itemId)?.runEffect?.lethalRevivePct ?? 0) > 0,
+    );
+    if (reviveItem) {
+      const revivePct = getRogueItemDef(reviveItem.itemId)!.runEffect!.lethalRevivePct!;
+      reviveItem.shattered = true;
+      const revivedHp = Math.max(
+        1,
+        Math.min(next.rules.maxHp, Math.round(next.rules.maxHp * revivePct)),
+      );
+      next.hp = revivedHp;
+      steelNerveRevived = true;
+      steelNerveHeal = revivedHp;
+    }
+  }
+
   const summary: RoundSettlementSummary = {
     hpDelta,
     baseIncome,
@@ -2592,6 +2942,7 @@ export function resolveRoundAfterBattle(
     streakGold,
     interestGold,
     bonusGold,
+    winBonusGold,
     milestoneGold,
     mihoyoWinGold,
     tarkovGold,
@@ -2604,6 +2955,9 @@ export function resolveRoundAfterBattle(
     totalGoldGained,
     openedRewardModal: false,
     retryingR20: false,
+    steelNerveRevived,
+    steelNerveHeal,
+    freeMarketInsured,
   };
 
   if (next.hp <= 0) {

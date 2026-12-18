@@ -338,6 +338,94 @@ export interface StatModifier {
   startMana?: number;
 }
 
+/** Periodic/on-hit/on-combat-start hooks handled cleanly by engine. */
+export type EquipmentEffectSpec =
+  | { kind: "thorns"; damage: number; critDmgReductionPct?: number }
+  | { kind: "start_shield"; shieldPctMaxHp: number; durationSec: number; postShieldAp?: number }
+  | { kind: "heal_on_attack"; flatHeal: number }
+  | { kind: "bonus_true_hit"; damage: number }
+  | { kind: "spell_amp_on_cast"; apGain: number }
+  | {
+      kind: "burn_on_hit";
+      dps?: number;
+      pctMaxHpPerSec?: number;
+      woundPct?: number;
+      durationSec: number;
+    }
+  | { kind: "high_hp_dmg_amp"; thresholdPct: number; dmgAmp: number }
+  | {
+      kind: "threshold_shield";
+      hpThresholdPct: number;
+      shieldPctMaxHp: number;
+      shieldDurationSec: number;
+      armor?: number;
+      mr?: number;
+      adPct?: number;
+      lifesteal?: number;
+      bonusMana?: number;
+      untargetableSec?: number;
+      cleanse?: boolean;
+    }
+  | { kind: "mana_on_attack"; extraMana: number }
+  | { kind: "mana_refund_on_cast"; mana: number }
+  | { kind: "stacking_as_on_attack"; asPct: number; maxStacks?: number }
+  | {
+      kind: "stacking_ad_on_attack";
+      adPct: number;
+      apPerStack?: number;
+      maxStacks: number;
+      maxStackAsPct?: number;
+      maxStackArmor?: number;
+      maxStackMr?: number;
+    }
+  | {
+      kind: "sunder_on_hit";
+      damageType: "physical" | "magic";
+      shredPct: number;
+      durationSec: number;
+    }
+  | { kind: "on_cast_as"; asPct: number; durationSec: number }
+  | { kind: "spell_crit"; critDmgIfAlreadyCrit?: number }
+  | { kind: "periodic_ap"; intervalSec: number; apGain: number }
+  | {
+      kind: "aura_shred";
+      radius: number;
+      armorShredPct?: number;
+      magicShredPct?: number;
+      armor?: number;
+      mr?: number;
+      bonusDurationSec?: number;
+    }
+  | { kind: "armor_mr_per_attacker"; resistPerTarget: number }
+  | { kind: "regen_pct_max_hp"; pctPerInterval: number; intervalSec: number }
+  | {
+      kind: "healthy_dmg_reduction";
+      hpThresholdPct: number;
+      baseReductionPct: number;
+      healthyReductionPct: number;
+    }
+  | { kind: "adaptive_helm" }
+  | { kind: "hand_of_justice" }
+  | {
+      kind: "cc_immune";
+      durationSec: number;
+      periodicAsIntervalSec?: number;
+      periodicAsPct?: number;
+    }
+  | { kind: "amp_on_crit"; dmgPct: number; durationSec: number; maxStacks: number }
+  | { kind: "thiefs_gloves" };
+
+export interface UnitPermanentBuffs {
+  adPct?: number;
+  apPct?: number;
+  maxHpPct?: number;
+  critChance?: number;
+  critDamage?: number;
+  armorPenPct?: number;
+  magicPenPct?: number;
+  ironDiscipline?: number;
+}
+
 export interface EquipmentDefinition {
   id: string;
   name: string;
@@ -349,25 +437,29 @@ export interface EquipmentDefinition {
   stats: StatModifier;
   grantsFaction?: TraitId;
   bonusPopulation?: number;
+  occupiesAllSlots?: boolean;
   /** If set, this equipment can appear in the shop when the specified trait is active. */
   shopRequiresTrait?: TraitId;
   /** If set, this signature weapon can ONLY be equipped on the specified Mihoyo unit. */
   exclusiveUnitId?: string;
   /** Periodic/on-hit/on-combat-start hooks handled cleanly by engine. */
-  effect?:
-    | { kind: "thorns"; damage: number }
-    | { kind: "start_shield"; shieldPctMaxHp: number; durationSec: number }
-    | { kind: "heal_on_attack"; flatHeal: number }
-    | { kind: "bonus_true_hit"; damage: number }
-    | { kind: "spell_amp_on_cast"; apGain: number }
-    | { kind: "burn_on_hit"; dps: number; durationSec: number };
+  effect?: EquipmentEffectSpec;
+  effects?: readonly EquipmentEffectSpec[];
 }
+
+export type RogueCombatEffectSpec =
+  | { kind: "start_shield"; shieldPctMaxHp: number; durationSec: number; postShieldAp?: number }
+  | { kind: "high_hp_dmg_amp"; thresholdPct: number; dmgAmp: number }
+  | { kind: "will_o_wisp"; radius: number; pctMaxHp: number }
+  | { kind: "piggy_bank"; dmgPer10Gold: number; maxDmgPct: number }
+  | { kind: "rookie_camp"; maxCostExclusive: number; maxHpBonus: number };
 
 export interface RogueItemDefinition {
   id: string;
   name: string;
   rarity: ItemRarity;
   trigger: RogueItemTrigger;
+  unique?: boolean;
   cost: number;
   description: string;
   iconUrl?: string;
@@ -383,8 +475,14 @@ export interface RogueItemDefinition {
     interestCapDelta?: number;
     lossDamageReduction?: number;
     roundBonusGold?: number;
+    winBonusGold?: number;
     freeRefreshPerRound?: number;
     shopDiscount?: number;
+    shopRefreshDiscount?: number;
+    xpBuyBonus?: number;
+    lethalRevivePct?: number;
+    preventFreeMarketDropOnce?: boolean;
+    mihoyoVirtualConstellation?: number;
     grantRandomComponent?: number;
     grantEquipmentId?: string;
     /** Triggers a 3-choice targeted faction recruit modal on acquire. */
@@ -394,14 +492,19 @@ export interface RogueItemDefinition {
   };
   /** Team-wide combat stat modifier (passive items). */
   teamStats?: StatModifier;
+  /** Dynamic passive combat hook. */
+  combatEffect?: RogueCombatEffectSpec;
   /** Consumable single-use effect. */
   consumableEffect?:
-    | { kind: "grant_gold"; amount: number }
+    | { kind: "grant_gold"; amount: number; perTurnBonus?: number }
     | { kind: "heal_player"; amount: number }
     | { kind: "grant_xp"; amount: number }
     | { kind: "grant_random_component"; count: number }
     | { kind: "next_battle_buff"; stats: StatModifier }
-    | { kind: "targeted_recruit"; faction: MainFactionId | "any" };
+    | { kind: "targeted_recruit"; faction: MainFactionId | "any" }
+    | { kind: "apply_unit_buff"; buffs: UnitPermanentBuffs; allowBench?: boolean }
+    | { kind: "duplicate_unit" }
+    | { kind: "open_forge" };
 }
 
 export interface TraitTier {
@@ -431,6 +534,10 @@ export interface BoardUnitInstance {
   constellation?: number;
   /** Permanent stacks accumulated by 1-cost growth units. */
   growthStacks?: number;
+  /** Permanent per-unit buff stacks applied by consumables (inherited across merges). */
+  buffs?: UnitPermanentBuffs;
+  /** Number of 1★ copies inside this unit created outside the finite card pool (e.g. 高级调度函). */
+  nonPoolCopies?: number;
   /** Non-roster enemies (PVE mobs/bosses) can provide inline override stats/name/role. */
   spriteKey?: string;
   customName?: string;
@@ -448,6 +555,8 @@ export interface BenchUnitInstance {
   equipmentIds: string[];
   constellation?: number;
   growthStacks?: number;
+  buffs?: UnitPermanentBuffs;
+  nonPoolCopies?: number;
 }
 
 export interface ShopUnitOffer {
@@ -487,6 +596,8 @@ export interface OwnedRogueItem {
   uid: string;
   itemId: string;
   consumed?: boolean;
+  shattered?: boolean;
+  turnsHeld?: number;
 }
 
 export interface DynamicRunRules {
@@ -514,6 +625,11 @@ export interface TargetedRecruitModal {
   sourceUid?: string;
   factionLabel: string;
   optionUnitIds: string[];
+}
+
+export interface PendingForgeModal {
+  sourceUid: string;
+  optionEquipmentIds: string[];
 }
 
 export type StockId =
@@ -625,6 +741,7 @@ export interface CombatContext {
   freeMarketMod: StatModifier;
   extraBuffs: StatModifier[];
   versionAnswerUid: string | null;
+  gold?: number;
 }
 
 export interface OpponentSnapshotPayload {
@@ -685,6 +802,8 @@ export interface RunState {
   pendingReward: MilestoneChoiceModal | null;
   /** Targeted faction recruit 3-choice modal triggered by roguelike recruit items. */
   pendingRecruit: TargetedRecruitModal | null;
+  /** Blacksmith voucher forge selection modal. */
+  pendingForge?: PendingForgeModal | null;
   /** Mihoyo dual-banner gacha pity & pull stats. */
   mihoyoGacha: MihoyoGachaState;
   /** Independent Free Market stock brokerage account & quotes. */

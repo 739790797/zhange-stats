@@ -78,7 +78,7 @@ def test_autochess_requires_auth_and_respects_feature_toggle(tmp_path: Path) -> 
         # Enabled by default
         r_ok = client.get("/api/autochess/leaderboard", headers=headers)
         assert r_ok.status_code == 200
-        assert r_ok.json() == {"items": []}
+        assert r_ok.json() == {"version": "v0.2", "available_versions": ["v0.2"], "items": []}
 
         # Master toggle off -> 403
         with SessionLocal() as db:
@@ -289,10 +289,14 @@ def test_autochess_alembic_migration_creates_tables_cleanly(tmp_path: Path, monk
             assert "AUTOINCREMENT" in ddl_runs
             assert "AUTOINCREMENT" in ddl_snaps
             assert "revision" in {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(autochess_runs)")}
+            assert "game_version" in {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(autochess_runs)")}
             assert "pool_version" in {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(autochess_snapshots)")}
             snap_indexes = {row[1] for row in conn.exec_driver_sql("PRAGMA index_list(autochess_snapshots)")}
             assert "ix_autochess_snapshots_pool_round_power" in snap_indexes
 
+        command.downgrade(cfg, "20261215_0142")
+        with engine.connect() as conn:
+            assert "game_version" not in {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(autochess_runs)")}
         command.downgrade(cfg, "20261214_0141")
         with engine.connect() as conn:
             assert "pool_version" not in {
@@ -336,12 +340,14 @@ def test_fixed_opponent_round_trip_and_final_board(tmp_path: Path) -> None:
                 "equipmentIds": ["sig_traveler+3"],
                 "constellation": 3,
                 "growthStacks": 8,
+                "buffs": {"critChance": 0.2, "adPct": 0.5, "apPct": 0.5, "maxHpPct": -0.5, "ironDiscipline": 1},
             }
         ]
         context = {
             "freeMarketMod": {"ad": 30, "armorPenPct": -0.18},
             "extraBuffs": [{"damageDealtPct": 0.2}],
             "versionAnswerUid": "x",
+            "gold": 42,
         }
 
         def match(headers, name, **kw):
@@ -372,8 +378,14 @@ def test_fixed_opponent_round_trip_and_final_board(tmp_path: Path) -> None:
         )
         assert client.get("/api/autochess/runs/active", headers=a).json()["run"]["active_state"] == saved["state"]
         second = match(b, "two")
-        assert second["board"] == board
+        assert len(second["board"]) == 1
+        assert second["board"][0]["uid"] == board[0]["uid"]
+        assert second["board"][0]["buffs"]["critChance"] == 0.2
+        assert second["board"][0]["buffs"]["adPct"] == 0.5
+        assert second["board"][0]["buffs"]["maxHpPct"] == -0.5
+        assert second["board"][0]["buffs"]["ironDiscipline"] == 1
         assert second["combat_context"]["versionAnswerUid"] == "x"
+        assert second["combat_context"]["gold"] == 42
         assert second["combat_context"]["freeMarketMod"]["armorPenPct"] == -0.18
         assert second["combat_context"]["extraBuffs"][0]["damageDealtPct"] == 0.2
         assert "positions" not in second["combat_context"]
@@ -413,7 +425,7 @@ def test_fixed_opponent_round_trip_and_final_board(tmp_path: Path) -> None:
             json={"round_reached": 4, "hp_remaining": 0, "final_board": board, "final_context": context},
         ).is_success
         detail = client.get("/api/autochess/runs/one", headers=b).json()
-        assert detail["final_board"] == board
+        assert detail["final_board"][0]["buffs"]["ironDiscipline"] == 1
         assert detail["final_context"] == second["combat_context"]
     finally:
         engine.dispose()
@@ -1258,4 +1270,127 @@ def test_autochess_short_window_rate_limits_and_retry_after(tmp_path: Path, monk
         assert blocked_match.headers["Retry-After"] == "50"
     finally:
         platform_limiter.reset()
+        engine.dispose()
+
+
+def test_v02_migration_backfills_v01_clears_snapshots_and_filters_leaderboard(tmp_path: Path, monkeypatch) -> None:
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+    from app.core.config import get_settings
+    from app.core.migrate import compare_server_default
+    from app.models.autochess import AutochessRun
+
+    platform_limiter.reset()
+    invalidate_feature_cache()
+    db_path = tmp_path / "v02_upgrade.sqlite"
+    url = f"sqlite:///{db_path}"
+    engine = create_engine(url, connect_args={"check_same_thread": False})
+    try:
+        Base.metadata.create_all(bind=engine)
+        monkeypatch.setenv("DATABASE_URL", url)
+        get_settings.cache_clear()
+        cfg = _alembic_config()
+        command.stamp(cfg, "head")
+        command.downgrade(cfg, "20261215_0142")
+
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "INSERT INTO users (id, username, display_name, password_hash, role, email_verified, token_version) "
+                "VALUES (1, 'old_u', '旧玩家', 'x', 'user', 1, 0)"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO autochess_runs "
+                "(run_id, user_id, status, round_reached, hp_remaining, cleared, is_endless, score, "
+                "created_at, updated_at, finished_at, active_state_json) VALUES "
+                "('v01_fin', 1, 'finished', 20, 50, 1, 0, 3250, '2026-12-10 10:00:00', '2026-12-10 10:30:00', "
+                "'2026-12-10 10:30:00', NULL), "
+                "('v01_act', 1, 'active', 5, 80, 0, 0, 0, '2026-12-10 11:00:00', '2026-12-10 11:05:00', NULL, "
+                "'{\"round\": 5}')"
+            )
+            conn.exec_driver_sql(
+                "INSERT INTO autochess_snapshots "
+                "(run_id, user_id, pool_version, round_num, power_rating, board_json, items_json, "
+                "defender_wins, defender_losses, created_at) VALUES "
+                "('v01_fin', 1, 2, 4, 300, '[]', '[]', 0, 0, '2026-12-10 10:00:00')"
+            )
+
+        command.upgrade(cfg, "head")
+
+        with engine.connect() as conn:
+            ctx = MigrationContext.configure(
+                conn,
+                opts={
+                    "compare_type": True,
+                    "compare_server_default": compare_server_default,
+                    "target_metadata": Base.metadata,
+                },
+            )
+            assert compare_metadata(ctx, Base.metadata) == []
+            assert conn.exec_driver_sql("SELECT COUNT(*) FROM autochess_snapshots").scalar_one() == 0
+            rows = conn.exec_driver_sql(
+                "SELECT run_id, game_version, status, active_state_json FROM autochess_runs ORDER BY id"
+            ).fetchall()
+            assert [tuple(r) for r in rows] == [
+                ("v01_fin", "v0.1", "finished", None),
+                ("v01_act", "v0.1", "abandoned", None),
+            ]
+            ddl_runs = conn.exec_driver_sql(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'autochess_runs'"
+            ).scalar_one()
+            assert "AUTOINCREMENT" in ddl_runs
+
+        SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+        app = FastAPI()
+        app.include_router(autochess_router, prefix="/api")
+        app.dependency_overrides[get_db] = lambda: (db := SessionLocal()) and (yield from [db])
+        with SessionLocal() as db:
+            u = db.get(User, 1)
+            assert u is not None
+            token = create_user_access_token(u)
+            db.add(
+                AutochessRun(
+                    run_id="v02_fin",
+                    user_id=u.id,
+                    game_version="v0.2",
+                    status="finished",
+                    round_reached=18,
+                    hp_remaining=20,
+                    cleared=False,
+                    is_endless=False,
+                    score=1900,
+                )
+            )
+            db.commit()
+
+        # Rebind cleanly with a generator dependency
+        def _db_dep():
+            db = SessionLocal()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = _db_dep
+        client = TestClient(app)
+        h = {"Authorization": f"Bearer {token}"}
+
+        # Active v0.1 was abandoned; no active run returned
+        assert client.get("/api/autochess/runs/active", headers=h).json()["run"] is None
+
+        # Default leaderboard filters v0.2 only
+        lb_default = client.get("/api/autochess/leaderboard", headers=h).json()
+        assert lb_default["version"] == "v0.2"
+        assert lb_default["available_versions"] == ["v0.2", "v0.1"]
+        assert [r["run_id"] for r in lb_default["items"]] == ["v02_fin"]
+        assert lb_default["items"][0]["game_version"] == "v0.2"
+
+        # Can inspect v0.1 or all
+        lb_v01 = client.get("/api/autochess/leaderboard?version=v0.1", headers=h).json()
+        assert [r["run_id"] for r in lb_v01["items"]] == ["v01_fin"]
+        assert lb_v01["items"][0]["game_version"] == "v0.1"
+
+        lb_all = client.get("/api/autochess/leaderboard?version=all", headers=h).json()
+        assert [r["run_id"] for r in lb_all["items"]] == ["v01_fin", "v02_fin"]
+    finally:
+        get_settings.cache_clear()
         engine.dispose()

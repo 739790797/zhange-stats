@@ -495,12 +495,35 @@
   margin-top: 9px;
 }
 .relics > div > button {
+  position: relative;
   border-bottom: 2px solid var(--line);
   background: #081122;
   display: grid;
   place-items: center;
   width: 38px;
   height: 38px;
+}
+.relicItem[data-shattered="true"] {
+  border-color: #475569 !important;
+}
+.relicItem[data-shattered="true"] img {
+  filter: grayscale(1) contrast(0.86);
+  opacity: 0.72;
+}
+.stackBadge {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(7, 19, 35, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 13px;
+  pointer-events: none;
+  z-index: 2;
 }
 .log {
   max-height: 27vh;
@@ -943,6 +966,24 @@
   gap: 6px;
   font-size: 12px;
   color: #fef08a;
+}
+.unitPanelBuffs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(143, 186, 225, 0.2);
+}
+.unitBuffBox {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(143, 186, 225, 0.2);
+}
+.buffAuraLine {
+  font-size: 12px;
+  color: #7dd3fc;
 }
 .unitPanelFooter {
   display: grid;
@@ -1526,6 +1567,20 @@
   color: var(--ice);
   font: normal 12px/1 var(--zhange-font-display);
   background: #071323;
+}
+.stashUseTag {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  padding: 0 2px;
+  border-radius: 2px;
+  background: rgba(7, 19, 35, 0.9);
+  color: var(--ice);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 12px;
+  pointer-events: none;
+  z-index: 2;
 }
 span.stashItem {
   cursor: default;

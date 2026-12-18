@@ -20,13 +20,14 @@ class AutochessRun(Base):
     __table_args__ = (
         UniqueConstraint("run_id", name="uq_autochess_runs_run_id"),
         Index("ix_autochess_runs_user_status", "user_id", "status"),
-        Index("ix_autochess_runs_leaderboard", "status", "score", "finished_at"),
+        Index("ix_autochess_runs_leaderboard", "status", "game_version", "score", "finished_at"),
         {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run_id: Mapped[str] = mapped_column(String(64), nullable=False)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    game_version: Mapped[str] = mapped_column(String(16), default="v0.2", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
     round_reached: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     hp_remaining: Mapped[int] = mapped_column(Integer, default=100, nullable=False)

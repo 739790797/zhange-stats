@@ -1381,4 +1381,170 @@ describe("autochess deterministic combat engine", () => {
     expect(hunterAfter.hp).toBeCloseTo(1200, 1);
     expect(hunterAfter.shield).toBeCloseTo(435, 1);
   });
+
+  it("applies v0.2 roguelike combat items, unit permanent buffs, Thief's Gloves, excess crit conversion, and Mihoyo virtual constellation", () => {
+    // 1. shield_brooch, focus_lens, first_aid_spray, crowbar (>75% HP), piggy_bank (gold scaling capped at 100g),
+    //    iron_discipline (3x3 aura + ironAuraCells), glass_cannon (-50% maxHp, +50% AD/AP), excess critChance -> critDamage
+    const sim = createCombatSimulation({
+      allyBoard: [
+        {
+          uid: "front",
+          unitId: "dandan",
+          star: 1,
+          col: 5,
+          row: 3,
+          equipmentIds: [],
+          buffs: { ironDiscipline: 1, adPct: 0.5, apPct: 0.5, maxHpPct: -0.5, critChance: 1.2 },
+          customStats: makeCustomStats({
+            maxHp: 1000,
+            ad: 100,
+            ap: 100,
+            armor: 20,
+            mr: 20,
+            critChance: 0.1,
+            critDamage: 2.0,
+            range: 5.0,
+          }),
+        },
+        {
+          uid: "adj",
+          unitId: "uesugi_apprentice",
+          star: 1,
+          col: 4,
+          row: 2,
+          equipmentIds: [],
+          customStats: makeCustomStats({ maxHp: 1000, ad: 50, armor: 20, mr: 20, range: 5.0 }),
+        },
+        {
+          uid: "far",
+          unitId: "rhodes_ranger",
+          star: 1,
+          col: 1,
+          row: 1,
+          equipmentIds: [],
+          customStats: makeCustomStats({ maxHp: 1000, ad: 50, armor: 20, mr: 20, range: 5.0 }),
+        },
+      ],
+      enemyBoard: [
+        {
+          uid: "dummy",
+          unitId: "dandan",
+          star: 1,
+          col: 5,
+          row: 3,
+          equipmentIds: ["thiefs_gloves"],
+          customStats: makeCustomStats({ maxHp: 2000, ad: 10, armor: 0, mr: 0, range: 1.0 }),
+        },
+      ],
+      allyItemIds: [
+        "shield_brooch",
+        "focus_lens",
+        "first_aid_spray",
+        "crowbar",
+        "piggy_bank",
+        "will_o_wisp",
+      ],
+      allyGold: 150, // piggy_bank caps at 100g = +20% damageDealtPct
+      seed: 9101,
+    });
+    const snap = sim.getRenderSnapshot();
+    const front = snap.units.find((u) => u.uid === "ally:front")!;
+    const adj = snap.units.find((u) => u.uid === "ally:adj")!;
+    const far = snap.units.find((u) => u.uid === "ally:far")!;
+    const dummy = snap.units.find((u) => u.uid === "enemy:dummy")!;
+
+    // glass_cannon (-50% maxHp, +50% AD/AP), focus_lens (+5% crit), first_aid_spray (+10% hsp -> shield 20% * 1.1)
+    expect(front.maxHp).toBe(500);
+    expect(front.ad).toBeCloseTo(150, 1);
+    expect(front.ap).toBeCloseTo(150, 1);
+    expect(front.shield).toBeCloseTo(500 * 0.2 * 1.1, 1);
+    // excess crit: 0.10 + 1.20 + 0.05 = 1.35 -> 1.0 critChance & +0.35 critDamage (2.35)
+    expect(front.critChance).toBeCloseTo(1.0, 4);
+    expect(front.critDamage).toBeCloseTo(2.35, 4);
+    expect(front.damageDealtPct).toBeCloseTo(0.2, 4);
+
+    // iron_discipline 3x3 aura buffs front (5,3) and adj (4,2), but NOT far (1,1)
+    expect(front.armor).toBeCloseTo(40, 1);
+    expect(adj.armor).toBeCloseTo(40, 1);
+    expect(far.armor).toBeCloseTo(20, 1);
+    expect(snap.ironAuraCells).toContainEqual({ side: "ally", col: 4, row: 2 });
+    expect(snap.ironAuraCells).not.toContainEqual({ side: "ally", col: 0, row: 0 });
+
+    // Thief's Gloves generates 2 virtual completed items into effectiveEquipmentIds on enemy dummy, increasing stats above base
+    expect(dummy.effectiveEquipmentIds.length).toBe(3);
+    expect(dummy.effectiveEquipmentIds[0]).toBe("thiefs_gloves");
+    expect(dummy.maxHp).toBeGreaterThan(2000);
+
+    // 2. will_o_wisp deals 12% dead non-summon enemy maxHp magic splash within 1.5 cells (including final kill)
+    const wispSim = createCombatSimulation({
+      allyBoard: [
+        {
+          uid: "killer",
+          unitId: "bingbing",
+          star: 1,
+          col: 5,
+          row: 3,
+          equipmentIds: [],
+          customStats: makeCustomStats({ maxHp: 2000, ad: 500, armor: 0, mr: 0, range: 6.0 }),
+        },
+      ],
+      enemyBoard: [
+        {
+          uid: "fragile",
+          unitId: "gongan_rookie",
+          star: 1,
+          col: 5,
+          row: 3,
+          equipmentIds: [],
+          customFactions: ["gongan"],
+          customStats: makeCustomStats({ maxHp: 1000, ad: 1, armor: 0, mr: 0, range: 1.0 }),
+        },
+        {
+          uid: "neighbor",
+          unitId: "uesugi_apprentice",
+          star: 1,
+          col: 5,
+          row: 4,
+          equipmentIds: [],
+          customFactions: ["uesugi"],
+          customStats: makeCustomStats({ maxHp: 2000, ad: 1, armor: 0, mr: 0, range: 1.0 }),
+        },
+        {
+          uid: "distant",
+          unitId: "rhodes_ranger",
+          star: 1,
+          col: 1,
+          row: 1,
+          equipmentIds: [],
+          customFactions: ["rhodes"],
+          customStats: makeCustomStats({ maxHp: 2000, ad: 1, armor: 0, mr: 0, range: 1.0 }),
+        },
+      ],
+      allyItemIds: ["will_o_wisp"],
+      seed: 9102,
+    });
+    for (let t = 0; t < TPS * 3; t += 1) {
+      wispSim.step();
+      if (wispSim.getRenderSnapshot().units.find((u) => u.uid === "enemy:fragile")!.hp <= 0) break;
+    }
+    const afterKill = wispSim.getRenderSnapshot();
+    const neighbor = afterKill.units.find((u) => u.uid === "enemy:neighbor")!;
+    const distant = afterKill.units.find((u) => u.uid === "enemy:distant")!;
+    // neighbor takes 12% of 1000 = 120 magic damage; distant (>1.5 cells) takes 0
+    expect(neighbor.damageTaken).toBeGreaterThanOrEqual(120);
+    expect(distant.damageTaken).toBe(0);
+
+    // 3. recruit_order_mihoyo grants +1 virtual constellation capped at +6
+    const invSim = createCombatSimulation({
+      allyBoard: [
+        { uid: "m", unitId: "kaibao", star: 1, col: 5, row: 3, constellation: 0, equipmentIds: [] },
+      ],
+      enemyBoard: [{ uid: "e", unitId: "dandan", star: 1, col: 5, row: 3, equipmentIds: [] }],
+      allyItemIds: ["recruit_order_mihoyo"],
+      seed: 9103,
+    });
+    const mUnit = invSim.getRenderSnapshot().units.find((u) => u.uid === "ally:m")!;
+    expect(mUnit.name).toContain("+1");
+    expect(mUnit.maxHp).toBeGreaterThan(getUnitDef("kaibao")!.stats.maxHp);
+  });
 });

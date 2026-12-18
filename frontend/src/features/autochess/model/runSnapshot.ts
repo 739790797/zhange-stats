@@ -21,7 +21,27 @@ import type {
   OpponentSnapshotPayload,
   RunState,
   StatModifier,
+  UnitPermanentBuffs,
 } from "../engine/types";
+
+type AutochessBoardUnitSchema = NonNullable<AutochessMatchOut["board"]>[number];
+
+function serializeCombatContext(ctx: CombatContext): AutochessCombatContext {
+  return {
+    freeMarketMod: { ...ctx.freeMarketMod },
+    extraBuffs: ctx.extraBuffs.map((m) => ({ ...m })),
+    versionAnswerUid: ctx.versionAnswerUid,
+    gold: Math.max(0, Math.round(ctx.gold ?? 0)),
+  };
+}
+
+function readUnitBuffs(raw?: AutochessBoardUnitSchema["buffs"]): UnitPermanentBuffs | undefined {
+  if (!raw) return undefined;
+  const entries = Object.entries(raw).filter(
+    ([, v]) => typeof v === "number" && Number.isFinite(v),
+  );
+  return entries.length ? (Object.fromEntries(entries) as UnitPermanentBuffs) : undefined;
+}
 
 /** Only combat inputs leave the player's private save. Keep repeated passives and equipment tokens. */
 export function teamSnapshot(run: RunState) {
@@ -34,7 +54,17 @@ export function teamSnapshot(run: RunState) {
   });
   return {
     board: run.board.map(
-      ({ uid, unitId, star, col, row, equipmentIds, constellation = 0, growthStacks = 0 }) => ({
+      ({
+        uid,
+        unitId,
+        star,
+        col,
+        row,
+        equipmentIds,
+        constellation = 0,
+        growthStacks = 0,
+        buffs,
+      }) => ({
         uid,
         unitId,
         star,
@@ -43,10 +73,11 @@ export function teamSnapshot(run: RunState) {
         equipmentIds,
         constellation,
         growthStacks,
+        ...(buffs ? { buffs: { ...buffs } } : {}),
       }),
     ),
     items,
-    combat_context: context,
+    combat_context: serializeCombatContext(context),
   };
 }
 
@@ -58,6 +89,7 @@ export function readCombatContext(raw?: AutochessCombatContext | null): CombatCo
     freeMarketMod: values(raw.freeMarketMod),
     extraBuffs: (raw.extraBuffs ?? []).map(values),
     versionAnswerUid: raw.versionAnswerUid ?? null,
+    ...(typeof raw.gold === "number" ? { gold: raw.gold } : {}),
   };
 }
 
@@ -117,11 +149,20 @@ export function lockFromResponse(
       opponentName: res.opponent_name || "神秘群友",
       opponentAvatarUrl: res.opponent_avatar_url,
       powerRating: res.power_rating,
-      board: res.board.map((u) => ({
-        ...u,
-        star: u.star as 1 | 2 | 3,
-        equipmentIds: u.equipmentIds ?? [],
-      })),
+      board: res.board.map((u) => {
+        const buffs = readUnitBuffs(u.buffs);
+        return {
+          uid: u.uid,
+          unitId: u.unitId,
+          star: u.star as 1 | 2 | 3,
+          col: u.col,
+          row: u.row,
+          equipmentIds: u.equipmentIds ?? [],
+          constellation: u.constellation ?? 0,
+          growthStacks: u.growthStacks ?? 0,
+          ...(buffs ? { buffs } : {}),
+        };
+      }),
       itemIds: res.items ?? [],
       combatContext: readCombatContext(res.combat_context),
     },
@@ -146,6 +187,8 @@ export function battleInput(
     allyFreeMarketMod: market.modifier,
     enemyFreeMarketMod: enemy?.freeMarketMod,
     allyFreeMarketBadges: market.summaryBadges,
+    allyGold: run.gold,
+    enemyGold: enemy?.gold,
     allyMihoyoVersionAnswerUid: run.mihoyoVersionAnswerUid,
     enemyMihoyoVersionAnswerUid: enemy?.versionAnswerUid,
   };

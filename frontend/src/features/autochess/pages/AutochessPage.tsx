@@ -8,6 +8,7 @@ import { Bench, Inventory } from "../components/Inventory";
 import {
   computeEffectiveBoardUnitRange,
   previewGoods,
+  previewItemTarget,
   previewUnitSell,
 } from "../model/prepPreview";
 import s from "../components/Bridge.module.css";
@@ -47,11 +48,13 @@ import { MapRouteOverlay } from "@/features/autochess/components/MapRouteOverlay
 import { calculateScoreBreakdown } from "@/features/autochess/data/economy";
 import {
   findEquipmentRecipe,
+  getEquipmentDef,
   getEquipmentDisplayName,
   isComponentEquipment,
   isSignatureEquipment,
   parseEquipmentToken,
 } from "@/features/autochess/data/equipment";
+import { getRogueItemDef } from "@/features/autochess/data/items";
 import {
   COST_COLORS,
   MAIN_FACTION_IDS,
@@ -67,6 +70,7 @@ import {
   preloadUnitAnimAssets,
   readFriendDisplayStrategy,
   resolveEquipmentIconAsset,
+  resolveRogueItemIconAsset,
   resolveRoleIconAsset,
   resolveTraitIconAsset,
   resolveUnitSpriteAsset,
@@ -86,16 +90,19 @@ import {
   MIHOYO_WEAPON_SINGLE_COST,
   MIHOYO_WEAPON_TEN_COST,
   activateConsumableItem,
+  applyItemToUnit,
   applyMihoyoShard,
   buyShopEquipment,
   buyShopNodeItem,
   buyShopUnit,
   buyXp,
+  cancelBlockedRecruit,
+  cancelForgeChoice,
   chooseCampfireAction,
+  chooseForgeEquipment,
   chooseTargetedRecruit,
   canChooseRecruit,
   isRecruitBlocked,
-  cancelBlockedRecruit,
   clickRewardEntry,
   closeActiveRewardEntry,
   closeAllFreeMarketPositions,
@@ -235,6 +242,7 @@ function GameSession({ owner }: { owner: number }) {
   const [selectedUnitUid, setSelectedUnitUid] = useState<string | null>(null);
   const [selectedBagIndex, setSelectedBagIndex] = useState<number | null>(null);
   const [selectedShardIndex, setSelectedShardIndex] = useState<number | null>(null);
+  const [selectedItemUid, setSelectedItemUid] = useState<string | null>(null);
   const [dragPayload, setDragPayload] = useState<AutochessDragPayload | null>(null);
   const [hoveredTraitIds, setHoveredTraitIds] = useState<readonly TraitId[]>([]);
 
@@ -391,6 +399,7 @@ function GameSession({ owner }: { owner: number }) {
     setSelectedUnitUid(null);
     setSelectedBagIndex(null);
     setSelectedShardIndex(null);
+    setSelectedItemUid(null);
     setDragPayload(null);
     setMapPreviewOpen(false);
     setSystemPanel(null);
@@ -458,7 +467,7 @@ function GameSession({ owner }: { owner: number }) {
     if (successMsg) antdMessage.success(successMsg);
   };
 
-  const detectAndCelebrateStarUp = (prevState: RunState, nextState: RunState) => {
+  const detectAndCelebrateStarUp = (prevState: RunState, nextState: RunState): boolean => {
     const prevStarByUid = new Map<string, number>();
     for (const u of [...prevState.board, ...prevState.bench]) {
       prevStarByUid.set(u.uid, u.star);
@@ -467,7 +476,7 @@ function GameSession({ owner }: { owner: number }) {
       const oldStar = prevStarByUid.get(u.uid);
       return oldStar !== undefined && u.star > oldStar;
     });
-    if (upgraded.length === 0) return;
+    if (upgraded.length === 0) return false;
 
     const effects: Record<string, PrepUnitEffectKind> = {};
     for (const u of upgraded) effects[u.uid] = "star_up";
@@ -476,6 +485,37 @@ function GameSession({ owner }: { owner: number }) {
     const first = upgraded[0];
     const name = getUnitDef(first.unitId)?.name ?? first.unitId;
     showCeremonyBanner(`升星成功：${name} 升至 ${"★".repeat(first.star)}！`, "gold");
+    return true;
+  };
+
+  const handleApplyUnitItem = (ownedUid: string, targetUid: string) => {
+    if (!run || !isPrepManagementPhase(run.phase)) return;
+    const itemRecord = run.items.find((i) => i.uid === ownedUid && !i.consumed && !i.shattered);
+    const itemDef = itemRecord ? getRogueItemDef(itemRecord.itemId) : undefined;
+    const targetUnit = [...run.board, ...run.bench].find((u) => u.uid === targetUid);
+    const targetName = targetUnit
+      ? (getUnitDef(targetUnit.unitId)?.name ?? targetUnit.unitId)
+      : "棋子";
+    const res = applyItemToUnit(run, ownedUid, targetUid);
+    setSelectedItemUid(null);
+    let successMsg = !res.error && itemDef ? `已对棋子使用：${itemDef.name}` : undefined;
+    if (!res.error) {
+      const upgraded = detectAndCelebrateStarUp(run, res.state);
+      if (itemDef?.consumableEffect?.kind === "apply_unit_buff") {
+        flashUnitEffects({ [targetUid]: "forge" });
+        playAutochessSfx("equip_combine");
+        if (itemDef.id === "iron_discipline") {
+          showCeremonyBanner(`铁血防线已绑定：${targetName}！`, "forge");
+        }
+      } else if (itemDef?.consumableEffect?.kind === "duplicate_unit") {
+        if (!upgraded) {
+          playAutochessSfx("equip_combine");
+          showCeremonyBanner(`高级调度函：获得 1★ ${targetName} 复制体！`, "gold");
+        }
+        successMsg = `已复制 ${targetName}（1★ 至备战席，不占用卡池）`;
+      }
+    }
+    applyRunResult(res, successMsg);
   };
 
   const handleCellClick = (col: number, row: number, occupant: BoardUnitInstance | undefined) => {
@@ -511,6 +551,16 @@ function GameSession({ owner }: { owner: number }) {
         showCeremonyBanner(`锻造合成：${res.combinedName}！`, "forge");
       }
       applyRunResult(res, res.combinedName ? `合成/升命装备：${res.combinedName}！` : undefined);
+      return;
+    }
+
+    // 2.5 If a unit-targeted consumable item is selected -> apply or cancel on empty tile
+    if (selectedItemUid !== null) {
+      if (occupant) {
+        handleApplyUnitItem(selectedItemUid, occupant.uid);
+      } else {
+        setSelectedItemUid(null);
+      }
       return;
     }
 
@@ -578,6 +628,12 @@ function GameSession({ owner }: { owner: number }) {
       return;
     }
 
+    if (payload.kind === "item") {
+      if (!occupant) return;
+      handleApplyUnitItem(payload.ownedUid, occupant.uid);
+      return;
+    }
+
     // Unit drag: identical Mihoyo unit -> merge constellation (+1..+6)
     if (
       occupant &&
@@ -636,6 +692,10 @@ function GameSession({ owner }: { owner: number }) {
         showCeremonyBanner(`锻造合成：${res.combinedName}！`, "forge");
       }
       applyRunResult(res, res.combinedName ? `合成/升命装备：${res.combinedName}！` : undefined);
+      return;
+    }
+    if (selectedItemUid !== null) {
+      handleApplyUnitItem(selectedItemUid, uid);
       return;
     }
     setSelectedUnitUid((prev) => (prev === uid ? null : uid));
@@ -698,6 +758,12 @@ function GameSession({ owner }: { owner: number }) {
       return;
     }
 
+    if (payload.kind === "item") {
+      if (!targetBenchUnit) return;
+      handleApplyUnitItem(payload.ownedUid, targetBenchUnit.uid);
+      return;
+    }
+
     if (
       targetBenchUnit &&
       targetBenchUnit.uid !== payload.uid &&
@@ -731,6 +797,7 @@ function GameSession({ owner }: { owner: number }) {
   const handleBagItemClick = (idx: number) => {
     if (!run || !isPrepManagementPhase(run.phase)) return;
     setSelectedShardIndex(null);
+    setSelectedItemUid(null);
 
     // If a unit is already selected, equip directly onto that unit
     if (selectedUnitUid) {
@@ -880,6 +947,7 @@ function GameSession({ owner }: { owner: number }) {
     setSelectedUnitUid(null);
     setSelectedBagIndex(null);
     setSelectedShardIndex(null);
+    setSelectedItemUid(null);
     setDragPayload(null);
     setHoveredTraitIds([]);
     await startBattle();
@@ -914,6 +982,7 @@ function GameSession({ owner }: { owner: number }) {
 
       const extras: string[] = [];
       if (summary.milestoneGold > 0) extras.push(`节点奖 +${summary.milestoneGold}`);
+      if (summary.winBonusGold > 0) extras.push(`红包奖 +${summary.winBonusGold}`);
       if (summary.mihoyoWinGold > 0) extras.push(`+6命座收益 +${summary.mihoyoWinGold}`);
       if (summary.tarkovGold > 0) extras.push(`塔科夫箱 +${summary.tarkovGold}`);
       if (summary.tarkovComponentGranted) extras.push("塔科夫撤离获 1 散件");
@@ -921,6 +990,15 @@ function GameSession({ owner }: { owner: number }) {
       if (summary.gachaBonusGold > 0) extras.push(`欧皇奖 +${summary.gachaBonusGold}`);
       if (summary.gachaFreeRefreshes > 0) extras.push(`免费刷新×${summary.gachaFreeRefreshes}`);
       if (summary.freeMarketSummary) extras.push(summary.freeMarketSummary);
+      if (summary.freeMarketInsured) extras.push("保险触发：免除本次自由市场下跌（已碎裂）");
+      if (summary.steelNerveRevived) {
+        extras.push(`大心脏护符碎裂复活：玩家生命值恢复至 ${summary.steelNerveHeal}`);
+        showCeremonyBanner(
+          `大心脏护符碎裂生效：恢复至 ${summary.steelNerveHeal} 生命值！`,
+          "gold",
+          3000,
+        );
+      }
       const extraStr = extras.length > 0 ? `，${extras.join("、")}` : "";
 
       const banner =
@@ -982,6 +1060,7 @@ function GameSession({ owner }: { owner: number }) {
     setSelectedUnitUid(null);
     setSelectedBagIndex(null);
     setSelectedShardIndex(null);
+    setSelectedItemUid(null);
     setDragPayload(null);
     setDragGhost(null);
   }, []);
@@ -1010,11 +1089,17 @@ function GameSession({ owner }: { owner: number }) {
       ? dragPayload.shardIndex
       : null
     : selectedShardIndex;
-  const preview = useMemo(
-    () =>
-      run ? previewGoods(run, bagIndex, shardIndex) : { targets: new Map(), recipes: new Map() },
-    [run, bagIndex, shardIndex],
-  );
+  const activeItemUid = dragPayload
+    ? dragPayload.kind === "item"
+      ? dragPayload.ownedUid
+      : null
+    : selectedItemUid;
+  const preview = useMemo(() => {
+    if (!run) return { targets: new Map(), recipes: new Map() };
+    const goods = previewGoods(run, bagIndex, shardIndex);
+    if (bagIndex !== null || shardIndex !== null || !activeItemUid) return goods;
+    return { targets: previewItemTarget(run, activeItemUid), recipes: goods.recipes };
+  }, [run, bagIndex, shardIndex, activeItemUid]);
   const selected = selectedBoardUnit ?? run?.bench.find((u) => u.uid === selectedUnitUid);
   const answerUid = teamPowerEval?.versionAnswerUid ?? null;
   const canHoverPrepTraits = Boolean(
@@ -1044,6 +1129,7 @@ function GameSession({ owner }: { owner: number }) {
     onDrag: setDragPayload,
     strategy: friendDisplayStrategy,
     selectedUnit: selectedUnitUid,
+    selectedItemUid,
   };
   return (
     <div className={s.bridge}>
@@ -1190,6 +1276,7 @@ function GameSession({ owner }: { owner: number }) {
                     selectedUnitUid={selectedUnitUid}
                     selectedBagIndex={bagIndex}
                     selectedShardIndex={shardIndex}
+                    selectedItemUid={activeItemUid}
                     dragPayload={dragPayload}
                     activeItemIds={getActiveItemIds(run)}
                     extraBuffs={run.nextBattleBuffs}
@@ -1295,6 +1382,7 @@ function GameSession({ owner }: { owner: number }) {
                       onShard={(idx) => {
                         setSelectedUnitUid(null);
                         setSelectedBagIndex(null);
+                        setSelectedItemUid(null);
                         setSelectedShardIndex((prev) => (prev === idx ? null : idx));
                       }}
                       onSell={(idx) => {
@@ -1305,9 +1393,22 @@ function GameSession({ owner }: { owner: number }) {
                           res.goldGained ? `分解命座 +${res.goldGained} 金` : undefined,
                         );
                       }}
-                      onUse={(uid, name) =>
-                        applyRunResult(activateConsumableItem(run, uid), `已使用：${name}`)
-                      }
+                      onUse={(uid, name) => {
+                        clearSelection();
+                        applyRunResult(
+                          activateConsumableItem(run, uid),
+                          name === "铁匠铺兑换券" ? undefined : `已使用：${name}`,
+                        );
+                      }}
+                      onPickItem={(ownedUid) => {
+                        setSelectedBagIndex(null);
+                        setSelectedShardIndex(null);
+                        if (selectedUnitUid) {
+                          handleApplyUnitItem(ownedUid, selectedUnitUid);
+                          return;
+                        }
+                        setSelectedItemUid((prev) => (prev === ownedUid ? null : ownedUid));
+                      }}
                     />
                   }
                   launch={
@@ -1462,6 +1563,68 @@ function GameSession({ owner }: { owner: number }) {
                         {def.skill.name}：<SkillDescription skill={def.skill} activeStar={1} />
                       </Text>
                     </Space>
+                  </button>
+                );
+              })}
+            </div>
+          </Modal>
+
+          {/* Forge Voucher 36-choice Completed Equipment Modal */}
+          <Modal
+            className={s.consoleModal}
+            open={
+              activeTab === "play" && isPrepManagementPhase(run.phase) && Boolean(run.pendingForge)
+            }
+            onCancel={() => setRun(cancelForgeChoice(run))}
+            footer={
+              <Button onClick={() => setRun(cancelForgeChoice(run))}>取消（退回兑换券）</Button>
+            }
+            width={920}
+            title={
+              <Space>
+                <Glyph id="craft" color="#56d9f4" />
+                <span>
+                  铁匠铺兑换券 · 自选 1 件常规合成成装（
+                  {run.pendingForge?.optionEquipmentIds.length ?? 0} 件）
+                </span>
+              </Space>
+            }
+          >
+            <div className={styles.forgeGrid} aria-label="铁匠铺成装自选列表">
+              {(run.pendingForge?.optionEquipmentIds ?? []).map((eqId) => {
+                const eq = getEquipmentDef(eqId);
+                if (!eq) return null;
+                const eqIcon = resolveEquipmentIconAsset(eq.id);
+                return (
+                  <button
+                    key={eq.id}
+                    type="button"
+                    className={styles.forgeOptionBtn}
+                    aria-label={`锻造选择 ${eq.name}`}
+                    onClick={() => {
+                      const res = chooseForgeEquipment(run, eq.id);
+                      if (!res.error) {
+                        triggerBagForgeFlash();
+                        playAutochessSfx("equip_combine");
+                      }
+                      applyRunResult(res, `已锻造并放入背包：${eq.name}`);
+                    }}
+                  >
+                    <PixelAssetIcon
+                      url={eqIcon.url}
+                      secondaryUrl={eqIcon.secondaryUrl}
+                      accentColor={eqIcon.accentColor}
+                      alt={eq.name}
+                      size={38}
+                    />
+                    <span className={styles.forgeOptionBody}>
+                      <span className={styles.forgeOptionHead}>
+                        <span className={styles.forgeOptionTitle}>{eq.name}</span>
+                      </span>
+                      <span className={styles.forgeOptionDesc}>
+                        <RichStatText text={eq.description} />
+                      </span>
+                    </span>
                   </button>
                 );
               })}
@@ -1657,7 +1820,7 @@ function GameSession({ owner }: { owner: number }) {
               ：铁卫、狂战、强袭、狙击、神射、秘术、影刃、支援。
               <br />• <strong>4 高阶特殊职业 (1/2/3，以 4~5 费为主)</strong>
               ：群主威压、通宵战神（含 3 费旅行者）、欧皇赌狗、机械飞升。
-              <br />• 战后战利品、神秘商店与营火探索提供常规强化道具与「定向招募令」，Boss
+              <br />• 战后战利品、神秘商店与营火探索提供可叠加与独特强化道具，Boss
               战利品额外独占掉落「+1 阵营之魂」与阵营转职礼盒，助你平滑成型。
             </Text>
             <div className={styles.rulesTraitRow}>
@@ -1772,33 +1935,50 @@ function GameSession({ owner }: { owner: number }) {
                   </>
                 );
               })()
-            : (() => {
-                const def = getUnitDef(dragPayload.unitId);
-                const sprite = resolveUnitSpriteAsset({
-                  unitId: dragPayload.unitId,
-                  role: def?.role,
-                  isFriendUnit: def?.isFriendUnit,
-                  spriteKey: def?.spriteKey,
-                  avatarUrl: def?.avatarUrl,
-                  strategy: friendDisplayStrategy,
-                });
-                const isShard = dragPayload.kind === "shard";
-                const label = `${def?.name ?? dragPayload.unitId}${isShard ? "·命座" : ""}`;
-                return (
-                  <>
-                    <PixelAssetIcon
-                      url={sprite.url}
-                      alt={label}
-                      size={isShard ? 30 : 64}
-                      isUnitSprite
-                      badgeText={isShard ? "命" : undefined}
-                      accentColor={isShard ? "#ec4899" : def ? COST_COLORS[def.cost] : undefined}
-                      fallbackLabel={(def?.name ?? dragPayload.unitId).slice(0, 1)}
-                    />
-                    <span className={styles.dragGhostMeta}>{label}</span>
-                  </>
-                );
-              })()}
+            : dragPayload.kind === "item"
+              ? (() => {
+                  const itemDef = getRogueItemDef(dragPayload.itemId);
+                  const itemIcon = resolveRogueItemIconAsset(dragPayload.itemId);
+                  const itemName = itemDef?.name ?? dragPayload.itemId;
+                  return (
+                    <>
+                      <PixelAssetIcon
+                        url={itemIcon.url}
+                        secondaryUrl={itemIcon.secondaryUrl}
+                        alt={itemName}
+                        size={44}
+                      />
+                      <span className={styles.dragGhostMeta}>{itemName}</span>
+                    </>
+                  );
+                })()
+              : (() => {
+                  const def = getUnitDef(dragPayload.unitId);
+                  const sprite = resolveUnitSpriteAsset({
+                    unitId: dragPayload.unitId,
+                    role: def?.role,
+                    isFriendUnit: def?.isFriendUnit,
+                    spriteKey: def?.spriteKey,
+                    avatarUrl: def?.avatarUrl,
+                    strategy: friendDisplayStrategy,
+                  });
+                  const isShard = dragPayload.kind === "shard";
+                  const label = `${def?.name ?? dragPayload.unitId}${isShard ? "·命座" : ""}`;
+                  return (
+                    <>
+                      <PixelAssetIcon
+                        url={sprite.url}
+                        alt={label}
+                        size={isShard ? 30 : 64}
+                        isUnitSprite
+                        badgeText={isShard ? "命" : undefined}
+                        accentColor={isShard ? "#ec4899" : def ? COST_COLORS[def.cost] : undefined}
+                        fallbackLabel={(def?.name ?? dragPayload.unitId).slice(0, 1)}
+                      />
+                      <span className={styles.dragGhostMeta}>{label}</span>
+                    </>
+                  );
+                })()}
         </div>
       )}
     </div>

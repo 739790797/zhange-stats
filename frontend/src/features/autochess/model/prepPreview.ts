@@ -15,6 +15,7 @@ import {
   equipItemToUnit,
   isPrepManagementPhase,
   sellUnit,
+  applyItemToUnit,
 } from "../engine/runManager";
 import type {
   BenchUnitInstance,
@@ -90,6 +91,36 @@ export function previewGoods(run: RunState, bag: number | null, shard: number | 
   return { targets, recipes };
 }
 export type GoodsTargets = ReturnType<typeof previewGoods>["targets"];
+
+export function previewItemTarget(
+  run: RunState,
+  ownedUid: string | null,
+): Map<string, { error?: string }> {
+  const targets = new Map<string, { error?: string }>();
+  if (!ownedUid || !isPrepManagementPhase(run.phase)) return targets;
+  for (const unit of [...run.bench, ...run.board]) {
+    const { error } = applyItemToUnit(run, ownedUid, unit.uid);
+    targets.set(unit.uid, { error });
+  }
+  return targets;
+}
+
+export function computePrepIronAuraCells(board: readonly BoardUnitInstance[]): Set<string> {
+  const cells = new Set<string>();
+  for (const unit of board) {
+    if ((unit.buffs?.ironDiscipline ?? 0) <= 0) continue;
+    for (const dc of [-1, 0, 1]) {
+      for (const dr of [-1, 0, 1]) {
+        const nc = unit.col + dc;
+        const nr = unit.row + dr;
+        if (nc >= 1 && nc <= 5 && nr >= 1 && nr <= 5) {
+          cells.add(`ally:${nc}-${nr}`);
+        }
+      }
+    }
+  }
+  return cells;
+}
 export function previewRecruit(
   run: RunState,
   offer: ShopUnitOffer,

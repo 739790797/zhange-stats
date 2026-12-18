@@ -19,103 +19,305 @@ export const RARITY_META: Readonly<Record<ItemRarity, { label: string; color: st
 };
 
 export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
-  // Passive relics (permanent team/rule buffs)
+  // ========== 普通（Common）==========
   {
     id: "pigeon_fund",
     name: "战鸽理财基金",
-    rarity: "rare",
+    rarity: "common",
     trigger: "passive",
-    cost: 6,
-    description: "利息上限 +2（常规 +5 → +7），每回合额外获得 1 金币",
-    runEffect: { interestCapDelta: 2, roundBonusGold: 1 },
+    unique: false,
+    cost: 4,
+    description: "利息上限 +2（常规 +5 → +7，可叠加）",
+    runEffect: { interestCapDelta: 2 },
   },
   {
     id: "late_night_ramen",
     name: "深夜拉面馆",
     rarity: "common",
     trigger: "passive",
+    unique: false,
     cost: 4,
-    description: "全体友军 +120 最大生命值",
+    description: "全体友军 +120 最大生命值（可叠加）",
     teamStats: { maxHp: 120 },
   },
   {
     id: "voice_channel_hype",
-    name: "语音频道起哄",
+    name: "耳机",
     rarity: "common",
     trigger: "passive",
+    unique: false,
     cost: 4,
-    description: "全体友军 +12% 攻击速度",
-    teamStats: { attackSpeedPct: 0.12 },
+    description: "全体友军 +10% 攻击速度（可叠加）",
+    teamStats: { attackSpeedPct: 0.1 },
   },
   {
     id: "keyboard_warrior_aura",
-    name: "青轴键盘战吼",
-    rarity: "rare",
+    name: "键盘",
+    rarity: "common",
     trigger: "passive",
-    cost: 6,
-    description: "全体友军 +14 攻击力、+14 法术强度",
-    teamStats: { ad: 14, ap: 14 },
+    unique: false,
+    cost: 4,
+    description: "全体友军 +10% 攻击力（可叠加）",
+    teamStats: { adPct: 0.1 },
   },
+  {
+    id: "red_envelope",
+    name: "红包",
+    rarity: "common",
+    trigger: "passive",
+    unique: false,
+    cost: 4,
+    description: "战斗获胜时额外 +2 金币（计入基础胜场金币，可叠加）",
+    runEffect: { winBonusGold: 2 },
+  },
+  {
+    id: "shield_brooch",
+    name: "护盾胸针",
+    rarity: "common",
+    trigger: "passive",
+    unique: false,
+    cost: 4,
+    description: "开战时全体友军获得 20% 最大生命值的护盾值（持续 8 秒，可叠加）",
+    combatEffect: { kind: "start_shield", shieldPctMaxHp: 0.2, durationSec: 8 },
+  },
+  {
+    id: "focus_lens",
+    name: "聚能透镜",
+    rarity: "common",
+    trigger: "passive",
+    unique: false,
+    cost: 4,
+    description: "全体友军 +5% 暴击率（可叠加）",
+    teamStats: { critChance: 0.05 },
+  },
+  {
+    id: "first_aid_spray",
+    name: "急救喷雾",
+    rarity: "common",
+    trigger: "passive",
+    unique: false,
+    cost: 4,
+    description: "全体友军 +10% 治疗与护盾强度（可叠加）",
+    teamStats: { healShieldPower: 0.1 },
+  },
+  {
+    id: "emergency_medkit",
+    name: "能量饮料",
+    rarity: "common",
+    trigger: "consumable",
+    unique: false,
+    cost: 4,
+    description: "【主动使用】恢复玩家 15 点生命值",
+    consumableEffect: { kind: "heal_player", amount: 15 },
+  },
+  {
+    id: "quick_cash_bag",
+    name: "备用金",
+    rarity: "common",
+    trigger: "consumable",
+    unique: true,
+    cost: 4,
+    description:
+      "【主动使用】拆开获得 5 金币（持有期间每经过 1 个战斗或非战斗回合，拆开可获得的金币数 +1）",
+    consumableEffect: { kind: "grant_gold", amount: 5, perTurnBonus: 1 },
+  },
+  {
+    id: "boot_camp_manual",
+    name: "速成上分手册",
+    rarity: "common",
+    trigger: "consumable",
+    unique: false,
+    cost: 4,
+    description: "【主动使用】获得 8 点经验值",
+    consumableEffect: { kind: "grant_xp", amount: 8 },
+  },
+
+  // ========== 稀有（Rare）==========
   {
     id: "rookie_training_camp",
     name: "萌新特训营",
     rarity: "rare",
     trigger: "passive",
+    unique: false,
     cost: 6,
-    description: "1 费养成棋子（🌱）每回合/击杀永久成长收益翻倍，全体友军 +80 最大生命值",
-    runEffect: { growthCatalystBonus: 1 },
-    teamStats: { maxHp: 80 },
+    description: "场上费用低于 3 费的友军棋子 +200 最大生命值（可叠加）",
+    combatEffect: { kind: "rookie_camp", maxCostExclusive: 3, maxHpBonus: 200 },
   },
   {
     id: "steel_nerve_shield",
     name: "大心脏护符",
     rarity: "rare",
     trigger: "passive",
+    unique: true,
     cost: 6,
-    description: "玩家最大生命值上限 +20 并立刻恢复 20 点生命值；战败扣血固定减免 2 点",
-    runEffect: { maxHpDelta: 20, healHp: 20, lossDamageReduction: 2 },
+    description:
+      "玩家最大生命值上限 +20 并立刻恢复 20 点生命值；战斗失败导致游戏结束时，恢复 50% 玩家最大生命值并碎裂（每局仅触发一次）",
+    runEffect: { maxHpDelta: 20, healHp: 20, lethalRevivePct: 0.5 },
   },
   {
     id: "coupon_vip",
     name: "小卖部熟客卡",
     rarity: "rare",
     trigger: "passive",
+    unique: false,
     cost: 5,
-    description: "每回合获得 1 次免费刷新商店机会",
+    description: "每回合获得 1 次免费刷新商店机会（可叠加）",
     runEffect: { freeRefreshPerRound: 1 },
   },
+  {
+    id: "xp_scroll",
+    name: "通宵冲分卷轴",
+    rarity: "rare",
+    trigger: "passive",
+    unique: true,
+    cost: 5,
+    description: "每次在商店购买经验值时额外 +1 经验值",
+    runEffect: { xpBuyBonus: 1 },
+  },
+  {
+    id: "crowbar",
+    name: "撬棍",
+    rarity: "rare",
+    trigger: "passive",
+    unique: false,
+    cost: 5,
+    description: "全体友军对当前生命值高于 75% 的敌人 +20% 造成伤害（可叠加）",
+    combatEffect: { kind: "high_hp_dmg_amp", thresholdPct: 0.75, dmgAmp: 0.2 },
+  },
+  {
+    id: "will_o_wisp",
+    name: "鬼火",
+    rarity: "rare",
+    trigger: "passive",
+    unique: false,
+    cost: 5,
+    description:
+      "敌方棋子阵亡时，对其周围 1.5 格内敌人造成该阵亡棋子 12% 最大生命值的魔法伤害（可叠加）",
+    combatEffect: { kind: "will_o_wisp", radius: 1.5, pctMaxHp: 0.12 },
+  },
+  {
+    id: "piggy_bank",
+    name: "小猪存钱罐",
+    rarity: "rare",
+    trigger: "passive",
+    unique: true,
+    cost: 6,
+    description: "每持有 10 金币，全体友军 +2% 造成伤害（最多计 100 金币，即 +20%）",
+    combatEffect: { kind: "piggy_bank", dmgPer10Gold: 0.02, maxDmgPct: 0.2 },
+  },
+  {
+    id: "supply_crate",
+    name: "随机散件空投",
+    rarity: "rare",
+    trigger: "instant",
+    unique: false,
+    cost: 5,
+    description: "获取即刻发放 4 件随机基础散件装备",
+    runEffect: { grantRandomComponent: 4 },
+  },
+  {
+    id: "overclock_espresso",
+    name: "超频冰美式",
+    rarity: "rare",
+    trigger: "consumable",
+    unique: false,
+    cost: 5,
+    description: "【主动使用】仅下一场战斗全体友军 +25% 攻击速度、+20% 造成伤害（可叠加使用）",
+    consumableEffect: {
+      kind: "next_battle_buff",
+      stats: { attackSpeedPct: 0.25, damageDealtPct: 0.2 },
+    },
+  },
+
+  // ========== 史诗（Epic）==========
   {
     id: "crit_dice",
     name: "暴击骰子",
     rarity: "epic",
-    trigger: "passive",
+    trigger: "consumable",
+    unique: false,
     cost: 8,
-    description: "全体友军 +15% 暴击率、+25% 暴击伤害",
-    teamStats: { critChance: 0.15, critDamage: 0.25 },
+    description:
+      "【主动使用】指定一名友方棋子（含备战席），本局永久 +20% 暴击率、+50% 暴击伤害（合星与合并时继承）",
+    consumableEffect: {
+      kind: "apply_unit_buff",
+      buffs: { critChance: 0.2, critDamage: 0.5 },
+      allowBench: true,
+    },
   },
   {
     id: "armor_shred_directive",
-    name: "破防指令",
+    name: "穿针引线",
     rarity: "epic",
-    trigger: "passive",
+    trigger: "consumable",
+    unique: false,
     cost: 8,
-    description: "全体友军 +18% 护甲穿透、+18% 法术穿透",
-    teamStats: { armorPenPct: 0.18, magicPenPct: 0.18 },
+    description:
+      "【主动使用】指定一名友方棋子（含备战席），本局永久 +20% 护甲穿透、+20% 法术穿透（合星与合并时继承）",
+    consumableEffect: {
+      kind: "apply_unit_buff",
+      buffs: { armorPenPct: 0.2, magicPenPct: 0.2 },
+      allowBench: true,
+    },
   },
   {
     id: "iron_discipline",
     name: "铁血防线",
     rarity: "epic",
-    trigger: "passive",
+    trigger: "consumable",
+    unique: false,
     cost: 8,
-    description: "全体友军 +22 护甲、+22 魔法抗性、+15% 韧性",
-    teamStats: { armor: 22, mr: 22, tenacity: 0.15 },
+    description:
+      "【主动使用】绑定一名友方棋子（含备战席，本局永久并随合星/合并继承）；每次开战使当时周围 8 格内友军（含自身）+20 护甲与魔法抗性",
+    consumableEffect: {
+      kind: "apply_unit_buff",
+      buffs: { ironDiscipline: 1 },
+      allowBench: true,
+    },
   },
+  {
+    id: "glass_cannon",
+    name: "玻璃大炮",
+    rarity: "epic",
+    trigger: "consumable",
+    unique: true,
+    cost: 6,
+    description:
+      "【主动使用】指定一名友方棋子（含备战席），本局永久 +50% 攻击力与 +50% 法术强度，同时 -50% 最大生命值（合星与合并时继承）",
+    consumableEffect: {
+      kind: "apply_unit_buff",
+      buffs: { adPct: 0.5, apPct: 0.5, maxHpPct: -0.5 },
+      allowBench: true,
+    },
+  },
+  {
+    id: "forge_voucher",
+    name: "铁匠铺兑换券",
+    rarity: "epic",
+    trigger: "consumable",
+    unique: false,
+    cost: 7,
+    description: "【主动使用】从全部 36 件常规合成大件中自选 1 件放入装备背包",
+    consumableEffect: { kind: "open_forge" },
+  },
+  {
+    id: "recruit_order_free_market",
+    name: "保险",
+    rarity: "epic",
+    trigger: "passive",
+    unique: true,
+    cost: 7,
+    description: "战斗失败时，免除一次自由市场指数下跌并在结算后碎裂（每局仅触发一次）",
+    runEffect: { preventFreeMarketDropOnce: true },
+  },
+
+  // ========== 传说（Legendary）==========
   {
     id: "extra_seat_pass",
     name: "开黑加座通行证",
     rarity: "legendary",
     trigger: "passive",
+    unique: true,
     cost: 12,
     description: "永久 +1 上场人口上限，全体友军 +8% 造成伤害",
     runEffect: { populationCapDelta: 1 },
@@ -123,21 +325,53 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
   },
   {
     id: "golden_pigeon_statue",
-    name: "黄金战鸽雕像",
+    name: "黄金雕像",
     rarity: "legendary",
     trigger: "passive",
+    unique: true,
     cost: 12,
-    description: "每回合额外 +3 金币、利息上限 +3，全体友军 +18 攻击力、+18 法术强度",
+    description: "每回合额外 +3 金币、利息上限 +3",
     runEffect: { roundBonusGold: 3, interestCapDelta: 3 },
-    teamStats: { ad: 18, ap: 18 },
+  },
+  {
+    id: "recruit_order_mihoyo",
+    name: "限定角色邀请函",
+    rarity: "legendary",
+    trigger: "passive",
+    unique: true,
+    cost: 11,
+    description: "场上的所有【米卫兵】棋子视为额外 +1 命座（上限 +6 命）",
+    runEffect: { mihoyoVirtualConstellation: 1 },
+  },
+  {
+    id: "black_card",
+    name: "黑卡",
+    rarity: "legendary",
+    trigger: "passive",
+    unique: true,
+    cost: 11,
+    description: "刷新棋子商店或装备商店费用永久减 1 金币（最低 1 金币）",
+    runEffect: { shopRefreshDiscount: 1 },
+  },
+  {
+    id: "promotion_letter",
+    name: "高级调度函",
+    rarity: "legendary",
+    trigger: "consumable",
+    unique: true,
+    cost: 12,
+    description:
+      "【主动使用】指定一名非召唤友方棋子（含备战席），在备战席生成 1 名该棋子的 1★ 复制体（不占用卡池数量）",
+    consumableEffect: { kind: "duplicate_unit" },
   },
 
-  // ========== 8 大核心主阵营「羁绊之魂」常驻遗物（替代传统转职书，不占装备槽） ==========
+  // ========== 8 大核心主阵营「羁绊之魂」常驻遗物（首领战利品，全部独特） ==========
   {
     id: "soul_gongan",
     name: "公安编制之魂",
     rarity: "epic",
     trigger: "passive",
+    unique: true,
     cost: 9,
     grantsTraitPoint: "gongan",
     description: "【羁绊之魂】我方【公安兄弟】羁绊计数永久 +1（不占装备槽）",
@@ -148,6 +382,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     name: "上杉血脉之魂",
     rarity: "epic",
     trigger: "passive",
+    unique: true,
     cost: 9,
     grantsTraitPoint: "uesugi",
     description: "【羁绊之魂】我方【上杉家族】羁绊计数永久 +1（不占装备槽）",
@@ -158,6 +393,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     name: "国土战略局认证",
     rarity: "epic",
     trigger: "passive",
+    unique: true,
     cost: 9,
     grantsTraitPoint: "agent",
     description: "【羁绊之魂】我方【特工】羁绊计数永久 +1（不占装备槽，可触发特工商店）",
@@ -168,6 +404,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     name: "罗德岛精英印记",
     rarity: "epic",
     trigger: "passive",
+    unique: true,
     cost: 9,
     grantsTraitPoint: "rhodes",
     description: "【羁绊之魂】我方【罗德岛】羁绊计数永久 +1（不占装备槽）",
@@ -178,6 +415,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     name: "水晶传承之魂",
     rarity: "epic",
     trigger: "passive",
+    unique: true,
     cost: 9,
     grantsTraitPoint: "wol",
     description: "【羁绊之魂】我方【光之战士】羁绊计数永久 +1（不占装备槽）",
@@ -188,6 +426,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     name: "塔科夫跑刀证",
     rarity: "epic",
     trigger: "passive",
+    unique: true,
     cost: 9,
     grantsTraitPoint: "tarkov",
     description: "【羁绊之魂】我方【塔科夫】羁绊计数永久 +1（不占装备槽）",
@@ -198,6 +437,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     name: "无形之手之魂",
     rarity: "epic",
     trigger: "passive",
+    unique: true,
     cost: 9,
     grantsTraitPoint: "free_market",
     description: "【羁绊之魂】我方【自由市场】羁绊计数永久 +1（不占装备槽，可激活自由市场交易所）",
@@ -208,18 +448,20 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     name: "648 大保底凭证",
     rarity: "legendary",
     trigger: "passive",
+    unique: true,
     cost: 11,
     grantsTraitPoint: "mihoyo",
     description: "【羁绊之魂】我方【米卫兵】羁绊计数永久 +1（解锁 8 米卫兵必出货关键道具）",
     teamStats: { ad: 16 },
   },
 
-  // Legendary emblem crates (still available for ultra-high synergy builds)
+  // Legendary emblem crates (首领战利品，全部独特)
   {
     id: "gongan_secret_warrant",
     name: "公安特批编制",
     rarity: "legendary",
     trigger: "instant",
+    unique: true,
     cost: 11,
     description: "立刻获得 1 件【公安兄弟警徽】与 4 金币",
     runEffect: { grantEquipmentId: "gongan_emblem", goldGrant: 4 },
@@ -229,6 +471,7 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     name: "首充双倍大礼包",
     rarity: "legendary",
     trigger: "instant",
+    unique: true,
     cost: 11,
     description: "立刻获得 1 件【原石纠缠之缘】（米卫兵转职）与 4 金币",
     runEffect: { grantEquipmentId: "mihoyo_emblem", goldGrant: 4 },
@@ -238,115 +481,10 @@ export const ROGUE_ITEM_DEFINITIONS: readonly RogueItemDefinition[] = [
     name: "IPO 敲钟礼盒",
     rarity: "legendary",
     trigger: "instant",
+    unique: true,
     cost: 11,
     description: "立刻获得 1 件【华尔街席位证】（自由市场转职）与 4 金币",
     runEffect: { grantEquipmentId: "free_market_emblem", goldGrant: 4 },
-  },
-
-  // Instant items
-  {
-    id: "red_envelope",
-    name: "群主大红包",
-    rarity: "common",
-    trigger: "instant",
-    cost: 3,
-    description: "获取即刻返还 5 金币（净赚 2 金币）",
-    runEffect: { goldGrant: 5 },
-  },
-  {
-    id: "boot_camp_manual",
-    name: "速成上分手册",
-    rarity: "common",
-    trigger: "instant",
-    cost: 4,
-    description: "获取即刻获得 8 点经验值",
-    runEffect: { xpGrant: 8 },
-  },
-  {
-    id: "supply_crate",
-    name: "随机散件空投",
-    rarity: "rare",
-    trigger: "instant",
-    cost: 5,
-    description: "获取即刻发放 2 件随机基础散件装备",
-    runEffect: { grantRandomComponent: 2 },
-  },
-
-  // Consumables (usable in prep phase, including Targeted Faction Recruits)
-  {
-    id: "recruit_order_any",
-    name: "阵营定向招募令",
-    rarity: "rare",
-    trigger: "consumable",
-    cost: 5,
-    description: "【主动使用】按场上主阵营开启 3 选 1 定向招募，免费获得 1 枚同阵营棋子",
-    consumableEffect: { kind: "targeted_recruit", faction: "any" },
-  },
-  {
-    id: "recruit_order_mihoyo",
-    name: "限定角色邀请函",
-    rarity: "epic",
-    trigger: "consumable",
-    cost: 7,
-    description: "【主动使用】开启 3 选 1 米卫兵定向招募，免费获得 1 枚米卫兵棋子",
-    consumableEffect: { kind: "targeted_recruit", faction: "mihoyo" },
-  },
-  {
-    id: "recruit_order_free_market",
-    name: "华尔街猎头令",
-    rarity: "epic",
-    trigger: "consumable",
-    cost: 7,
-    description: "【主动使用】开启 3 选 1 自由市场定向招募，免费获得 1 枚自由市场棋子",
-    consumableEffect: { kind: "targeted_recruit", faction: "free_market" },
-  },
-  {
-    id: "emergency_medkit",
-    name: "救急能量饮料",
-    rarity: "common",
-    trigger: "consumable",
-    cost: 4,
-    description: "【主动使用】恢复玩家 14 点生命值",
-    consumableEffect: { kind: "heal_player", amount: 14 },
-  },
-  {
-    id: "quick_cash_bag",
-    name: "备用私房钱",
-    rarity: "common",
-    trigger: "consumable",
-    cost: 4,
-    description: "【主动使用】随时拆开获得 6 金币（净赚 2 金币，适合凑利息或爆发 D 牌）",
-    consumableEffect: { kind: "grant_gold", amount: 6 },
-  },
-  {
-    id: "xp_scroll",
-    name: "通宵冲分卷轴",
-    rarity: "rare",
-    trigger: "consumable",
-    cost: 5,
-    description: "【主动使用】立刻获得 10 点经验值",
-    consumableEffect: { kind: "grant_xp", amount: 10 },
-  },
-  {
-    id: "overclock_espresso",
-    name: "超频冰美式",
-    rarity: "rare",
-    trigger: "consumable",
-    cost: 5,
-    description: "【主动使用】仅下一场战斗全体友军 +25% 攻击速度、+20% 造成伤害",
-    consumableEffect: {
-      kind: "next_battle_buff",
-      stats: { attackSpeedPct: 0.25, damageDealtPct: 0.2 },
-    },
-  },
-  {
-    id: "forge_voucher",
-    name: "铁匠铺兑换券",
-    rarity: "epic",
-    trigger: "consumable",
-    cost: 7,
-    description: "【主动使用】立刻获得 2 件随机基础散件",
-    consumableEffect: { kind: "grant_random_component", count: 2 },
   },
 ] as const;
 
@@ -369,7 +507,7 @@ export function getMilestoneRarityPool(round: number): {
 
 /**
  * Strictly the 11 trait-granting relics (8 faction souls + 3 emblem crates) reserved for Boss victories.
- * The 3 targeted recruit consumables (`recruit_order_*`) remain in the normal pool.
+ * Non-boss items (including unique and stackable pool items) appear in regular rewards and Shop Node.
  */
 export const BOSS_ONLY_TRAIT_ITEM_IDS: ReadonlySet<string> = new Set([
   "soul_gongan",
@@ -385,10 +523,10 @@ export const BOSS_ONLY_TRAIT_ITEM_IDS: ReadonlySet<string> = new Set([
   "free_market_ipo_crate",
 ]);
 
-/** Hard per-run ownership caps preventing infinite snowball relics (e.g. multiple +1 pop passes). */
-export const UNIQUE_RELIC_CAPS: Readonly<Record<string, number>> = {
-  extra_seat_pass: 1,
-};
+/** Hard per-run ownership caps: every item marked `unique: true` can be acquired at most once per run. */
+export const UNIQUE_RELIC_CAPS: Readonly<Record<string, number>> = Object.fromEntries(
+  ROGUE_ITEM_DEFINITIONS.filter((item) => item.unique).map((item) => [item.id, 1]),
+);
 
 /** Shop Node uses Scheme A: 4 Common / 3 Rare / 2 Epic / 1 Legendary across 10 tiles. */
 export const SHOP_NODE_RARITY_QUOTA: readonly { rarity: ItemRarity; count: number }[] = [
@@ -400,6 +538,11 @@ export const SHOP_NODE_RARITY_QUOTA: readonly { rarity: ItemRarity; count: numbe
 
 export function isBossOnlyTraitItem(itemId: string): boolean {
   return BOSS_ONLY_TRAIT_ITEM_IDS.has(itemId);
+}
+
+export function isRogueItemUnique(itemOrId: string | RogueItemDefinition): boolean {
+  const def = typeof itemOrId === "string" ? ROGUE_ITEM_MAP[itemOrId] : itemOrId;
+  return Boolean(def?.unique);
 }
 
 export function countOwnedItemCopies(ownedItemIds: readonly string[]): Record<string, number> {
@@ -425,6 +568,12 @@ export function getRogueItemAffinityFaction(item: RogueItemDefinition): MainFact
     (MAIN_FACTION_IDS as readonly string[]).includes(item.grantsTraitPoint)
   ) {
     return item.grantsTraitPoint as MainFactionId;
+  }
+  if (item.runEffect?.mihoyoVirtualConstellation) {
+    return "mihoyo";
+  }
+  if (item.runEffect?.preventFreeMarketDropOnce) {
+    return "free_market";
   }
   if (
     item.consumableEffect?.kind === "targeted_recruit" &&
@@ -470,8 +619,10 @@ export function getAvailableRogueItemPool(params: {
   return ROGUE_ITEM_DEFINITIONS.filter((it) => {
     if (!params.includeBossOnly && BOSS_ONLY_TRAIT_ITEM_IDS.has(it.id)) return false;
     if (params.allowedRarities && !params.allowedRarities.includes(it.rarity)) return false;
+    // Unique items never re-appear once acquired, even during fallback pool relaxation.
+    if (it.unique && (ownedCounts[it.id] ?? 0) > 0) return false;
     if (isItemUnderRunCap(it.id, ownedCounts)) return true;
-    return Boolean(params.ignoreNonPassCaps && it.id !== "extra_seat_pass");
+    return Boolean(params.ignoreNonPassCaps && !it.unique && it.id !== "extra_seat_pass");
   });
 }
 

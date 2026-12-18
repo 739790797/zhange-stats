@@ -561,6 +561,10 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
   const enemyTileImg = getCachedAssetImage(getTileAssetUrl("tile_enemy"));
   const highlightTileImg = getCachedAssetImage(getTileAssetUrl("tile_highlight"));
 
+  const ironAuraCellSet = new Set<string>(
+    (snap.ironAuraCells ?? []).map((cell) => `${cell.col}:${cell.row}`),
+  );
+
   for (let r = 0; r < ARENA_ROWS; r += 1) {
     for (let c = 0; c < ARENA_COLS; c += 1) {
       const rect = getTileLogicalRect(c, r);
@@ -577,6 +581,15 @@ export function renderBattleFrame(ctx: CanvasRenderingContext2D, opts: RenderFra
       }
 
       const cellKey = `${c}:${r}`;
+      if (ironAuraCellSet.has(cellKey)) {
+        ctx.save();
+        ctx.fillStyle = "rgba(45, 212, 191, 0.16)";
+        ctx.fillRect(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.62)";
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4);
+        ctx.restore();
+      }
       if (highlightedCells.has(cellKey)) {
         if (highlightTileImg) {
           ctx.save();

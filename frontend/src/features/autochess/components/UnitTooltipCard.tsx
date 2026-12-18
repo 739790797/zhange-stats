@@ -13,6 +13,7 @@ import type {
   BoardUnitInstance,
   FriendDisplayStrategy,
   RoleId,
+  StatModifier,
   TraitId,
   UnitCost,
   UnitDefinition,
@@ -20,8 +21,8 @@ import type {
 } from "../engine/types";
 import { computeUnitPreviewStats } from "../model/codexModel";
 import { getEffectiveUnitTraitIds, type EffectiveBoardUnitRange } from "../model/prepPreview";
-import { statInfo, statValue, type StatId } from "../model/statInfo";
-import { EquipmentMark, Glyph, TraitMark } from "./BridgeIcons";
+import { modifierEntries, statInfo, statValue, type StatId } from "../model/statInfo";
+import { EquipmentMark, Glyph, Modifiers, TraitMark } from "./BridgeIcons";
 import { PixelAssetIcon } from "./PixelAssetIcon";
 import { RichStatText } from "./RichStatText";
 import { SkillDescription } from "./SkillDescription";
@@ -152,6 +153,9 @@ export function UnitTooltipCard({
 
   const rangeDiffers =
     rangeInfo !== undefined && Math.abs(rangeInfo.effectiveRange - rangeInfo.baseRange) > 1e-4;
+  const { ironDiscipline = 0, ...numericBuffRaw } = unit?.buffs ?? {};
+  const numericBuffs: StatModifier = numericBuffRaw;
+  const hasNumericBuffs = modifierEntries(numericBuffs).length > 0;
 
   return (
     <div
@@ -327,6 +331,21 @@ export function UnitTooltipCard({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {(hasNumericBuffs || ironDiscipline > 0) && (
+        <div className={s.unitPanelBuffs} aria-label="棋子永久强化">
+          {hasNumericBuffs && (
+            <div>
+              <Modifiers stats={numericBuffs} />
+            </div>
+          )}
+          {ironDiscipline > 0 && (
+            <div className={s.buffAuraLine}>
+              <RichStatText text="铁血防线光环（开战使周围 8 格内友军 +20 护甲与魔法抗性）" />
+            </div>
+          )}
         </div>
       )}
 

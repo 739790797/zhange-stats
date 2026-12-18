@@ -54,6 +54,10 @@
 .codexNavBtn:focus-visible,
 .filterPill:focus-visible,
 .unitCard:focus-visible,
+.unitRowNameBtn:focus-visible,
+.sortHeaderBtn:focus-visible,
+.starToggleBtn:focus-visible,
+.craftMatrixCellBtn:focus-visible,
 .clickableChipBtn:focus-visible,
 .workbenchCompBtn:focus-visible,
 .workbenchResultCard:focus-visible {
@@ -160,9 +164,180 @@
 /* ==================== Units Section ==================== */
 .unitsWorkspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(394px, 29vw, 540px);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 24.5vw, 440px);
+  gap: 10px;
   align-items: start;
+}
+
+.unitsTableWrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(12, 24, 42, 0.9);
+}
+
+.unitsTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.unitsTable thead th {
+  background: rgba(18, 36, 62, 0.96);
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 5px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.24);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.unitsGroupHeaderCell {
+  text-align: center !important;
+  border-left: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.unitStatHeaderCell {
+  text-align: right !important;
+  border-left: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.unitsGroupHeaderInner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.starToggleGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.starToggleBtn {
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.starToggleBtn:hover {
+  border-color: #38bdf8;
+  color: #f8fafc;
+}
+
+.starToggleBtnActive {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde68a;
+}
+
+.sortHeaderBtn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sortHeaderBtn:hover,
+.sortHeaderBtnActive {
+  color: #7dd3fc;
+}
+
+.sortArrow {
+  font-size: 11px;
+  opacity: 0.78;
+}
+
+.unitsTable tbody td {
+  padding: 5px 5px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  vertical-align: middle;
+  color: #e2e8f0;
+}
+
+.unitRow {
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.unitRow:hover {
+  background: rgba(30, 58, 95, 0.45);
+}
+
+.unitRowSelected {
+  background: linear-gradient(90deg, rgba(14, 165, 233, 0.24), rgba(30, 58, 95, 0.55));
+  box-shadow: inset 3px 0 0 #38bdf8;
+}
+
+.unitRowNameCell {
+  min-width: 78px;
+}
+
+.unitRowNameBtn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.unitRowSelected .unitRowNameBtn {
+  color: #7dd3fc;
+}
+
+.unitRowTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.skillHoverTarget {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #a6dff7;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.unitStatCell {
+  text-align: right;
+  font-weight: 600;
+  white-space: nowrap;
+  border-left: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+.unitStatManaMax {
+  color: #64748b;
+  font-weight: 500;
+  font-size: 11px;
 }
 
 .unitsGrid {
@@ -260,7 +435,7 @@
 .unitCardTraits {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 3px;
 }
 
 .miniTraitBadge {
@@ -273,6 +448,7 @@
   background: #0c1a2efc;
   border: 1px solid rgba(148, 163, 184, 0.22);
   color: #cbd5e1;
+  white-space: nowrap;
 }
 
 .unitCardSkillLine {
@@ -303,17 +479,16 @@
     linear-gradient(to right, #09172e60, #101d34e6 57%),
     url("../../assets/ui/orbit.webp") center 40% / cover;
   border-radius: 4px;
-  padding: 12px;
+  padding: 10px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding-bottom: 10px;
+  gap: 10px;
   border-bottom: 1px solid rgba(148, 163, 184, 0.16);
 }
 
 .inspectorHeroSprite {
-  width: 126px;
-  height: 126px;
+  width: 112px;
+  height: 112px;
   border-radius: 4px;
   background: linear-gradient(0deg, #1c4668c2, #1e293b40);
   border: 1px solid rgba(148, 163, 184, 0.28);
@@ -597,6 +772,82 @@
   transition: border-color 0.12s ease;
 }
 
+.craftMatrixSection {
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.craftMatrixWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.craftMatrixTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.craftMatrixTable th,
+.craftMatrixTable td {
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  padding: 5px 6px;
+  vertical-align: middle;
+}
+
+.craftMatrixTable th {
+  background: rgba(18, 36, 62, 0.92);
+  color: #f8fafc;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.craftMatrixCorner {
+  color: #94a3b8 !important;
+  text-align: left;
+}
+
+.craftMatrixCompHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.craftMatrixCellBtn {
+  width: 100%;
+  min-width: 102px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #dbe9fa;
+  border-radius: 4px;
+  padding: 3px 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+
+.craftMatrixCellBtn:hover {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  color: #f8fafc;
+}
+
+.craftMatrixDiagCell {
+  background: rgba(250, 204, 21, 0.08);
+}
+
 .workbenchResultCard:hover {
   border-color: #38bdf8;
 }
@@ -839,6 +1090,8 @@
   .codexNavBtn,
   .filterPill,
   .unitCard,
+  .unitRow,
+  .craftMatrixCellBtn,
   .clickableChipBtn,
   .workbenchCompBtn,
   .workbenchResultCard {

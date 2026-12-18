@@ -66,9 +66,16 @@ export async function finishAutochessRun(
   return data;
 }
 
-export async function fetchAutochessLeaderboard(limit = 30): Promise<AutochessLeaderboardOut> {
+export async function fetchAutochessLeaderboard(
+  limit = 30,
+  version?: string,
+): Promise<AutochessLeaderboardOut> {
+  const params: Record<string, string | number> = { limit };
+  if (version) {
+    params.version = version;
+  }
   const { data } = await client.get<AutochessLeaderboardOut>("/autochess/leaderboard", {
-    params: { limit },
+    params,
   });
   return data;
 }

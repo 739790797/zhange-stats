@@ -1,6 +1,8 @@
 import {
+  THIEFS_GLOVES_ELIGIBLE_IDS,
   getConstellationStatModifier,
   getEquipmentDef,
+  getEquipmentEffects,
   parseEquipmentToken,
 } from "@/features/autochess/data/equipment";
 import { buildFreeMarketMirrorFallbackModifier } from "@/features/autochess/data/freeMarket";
@@ -47,6 +49,8 @@ import type {
   RunState,
   StatModifier,
   TraitId,
+  UnitCost,
+  UnitPermanentBuffs,
   UnitSkillSpec,
   UnitStar,
 } from "@/features/autochess/engine/types";
@@ -130,6 +134,7 @@ interface EvaluatedUnit {
   uid: string;
   unitId: string;
   name: string;
+  cost: UnitCost;
   role: RoleId;
   col: number;
   row: number;
@@ -163,6 +168,7 @@ interface EvaluatedUnit {
   damageTakenPct: number;
   equipmentIds: readonly string[];
   isVersionAnswer: boolean;
+  buffs?: UnitPermanentBuffs;
 }
 
 function applyModifier(unit: EvaluatedUnit, mod: StatModifier): void {
@@ -173,7 +179,7 @@ function applyModifier(unit: EvaluatedUnit, mod: StatModifier): void {
   if (mod.ap) unit.ap += mod.ap;
   if (mod.apPct) unit.ap *= 1 + mod.apPct;
   if (mod.attackSpeedPct) unit.bonusAttackSpeedPct += mod.attackSpeedPct;
-  if (mod.critChance) unit.critChance = clamp01(unit.critChance + mod.critChance);
+  if (mod.critChance) unit.critChance += mod.critChance;
   if (mod.critDamage) unit.critDamage += mod.critDamage;
   if (mod.armor) unit.armor += mod.armor;
   if (mod.armorPct) unit.armor *= 1 + mod.armorPct;
@@ -198,12 +204,12 @@ function buildEvaluatedUnit(
   inst: BoardUnitInstance,
   teamMods: readonly StatModifier[],
   includeEquipment: boolean,
+  mihoyoVirtualConstellation = 0,
 ): EvaluatedUnit {
   const def = getUnitDef(inst.unitId);
   const starMult = inst.customStats ? 1.0 : starStatMultiplier(inst.star);
   const base = inst.customStats ?? def?.stats ?? DEFAULT_STATS;
   const col = Math.max(1, Math.min(5, Math.round(inst.col)));
-  const constellation = Math.max(0, Math.min(6, Math.floor(inst.constellation ?? 0)));
   const growthStacks = Math.max(0, Math.floor(inst.growthStacks ?? 0));
 
   const factions = new Set<FactionId>();
@@ -214,6 +220,10 @@ function buildEvaluatedUnit(
         ? [inst.customFaction]
         : (def?.factions ?? (def?.faction ? [def.faction] : []));
   for (const f of baseFactions) factions.add(f);
+  const baseConstellation = Math.max(0, Math.min(6, Math.floor(inst.constellation ?? 0)));
+  const constellation = factions.has("mihoyo")
+    ? Math.max(0, Math.min(6, baseConstellation + mihoyoVirtualConstellation))
+    : baseConstellation;
 
   let maxHp = Math.round(base.maxHp * starMult);
   let ad = base.ad * starMult;
@@ -229,6 +239,7 @@ function buildEvaluatedUnit(
     uid: inst.uid,
     unitId: inst.unitId,
     name: formatUnitDisplayName(inst.customName ?? def?.name ?? inst.unitId, constellation),
+    cost: inst.customCost ?? def?.cost ?? 1,
     role: inst.customRole ?? def?.role ?? "warrior",
     col,
     row: inst.row,
@@ -262,6 +273,7 @@ function buildEvaluatedUnit(
     damageTakenPct: 0,
     equipmentIds: includeEquipment ? inst.equipmentIds : [],
     isVersionAnswer: false,
+    buffs: inst.buffs,
   };
 
   if (constellation > 0) {
@@ -274,11 +286,46 @@ function buildEvaluatedUnit(
       if (!eq) continue;
       if (eq.grantsFaction) unit.factions.add(eq.grantsFaction);
       applyModifier(unit, eq.stats);
+      for (const ef of getEquipmentEffects(eq)) {
+        if (ef.kind === "adaptive_helm") {
+          if (col >= 4) {
+            applyModifier(unit, { armor: 35, mr: 35 });
+            unit.manaOnHit += 2;
+          } else {
+            applyModifier(unit, { ap: 25, attackSpeedPct: 0.15 });
+          }
+        } else if (ef.kind === "aura_shred" && (ef.armor || ef.mr)) {
+          applyModifier(unit, { armor: ef.armor, mr: ef.mr });
+        } else if (ef.kind === "thiefs_gloves" && THIEFS_GLOVES_ELIGIBLE_IDS.length > 0) {
+          // Expected value of 2 random completed items (approx +350 maxHp, +25 AD, +25 AP, +20% AS, +25 armor/mr)
+          applyModifier(unit, {
+            maxHp: 350,
+            ad: 25,
+            ap: 25,
+            attackSpeedPct: 0.2,
+            armor: 25,
+            mr: 25,
+          });
+        }
+      }
       const { constellation: eqConst } = parseEquipmentToken(eqToken);
       if (eq.kind === "signature" && eqConst > 0) {
         applyModifier(unit, getConstellationStatModifier(eqConst));
       }
     }
+  }
+
+  if (inst.buffs) {
+    const b = inst.buffs;
+    applyModifier(unit, {
+      adPct: b.adPct,
+      apPct: b.apPct,
+      maxHpPct: b.maxHpPct,
+      critChance: b.critChance,
+      critDamage: b.critDamage,
+      armorPenPct: b.armorPenPct,
+      magicPenPct: b.magicPenPct,
+    });
   }
 
   const preTeamMaxHp = unit.maxHp;
@@ -308,6 +355,7 @@ function buildMechaTurret(mechaTier: number): EvaluatedUnit {
     uid: "mecha_turret",
     unitId: "mecha_turret",
     name: `机甲炮台 ${mkLabel}`,
+    cost: 5,
     role: "marksman",
     col: 5,
     row: 3,
@@ -438,12 +486,31 @@ function evaluateCore(
     ALL_TRAIT_IDS.map((t) => [t, traitCounts ? getActiveTraitTier(t, traitCounts[t]) : 0]),
   ) as Record<TraitId, number>;
 
+  let mihoyoVirtualConstellation = 0;
+  let itemStartShieldPct = 0;
+  let itemHighHpAmp = 0;
+  let itemWispPct = 0;
   const teamMods: StatModifier[] = [];
   if (opts.includeItemsAndContext) {
     for (const id of itemIds) {
       const def = getRogueItemDef(id);
-      if (def?.trigger === "passive" && def.teamStats) {
+      if (!def) continue;
+      if (def.trigger === "passive" && def.teamStats) {
         teamMods.push(def.teamStats);
+      }
+      if (def.runEffect?.mihoyoVirtualConstellation) {
+        mihoyoVirtualConstellation += def.runEffect.mihoyoVirtualConstellation;
+      }
+      if (def.combatEffect?.kind === "piggy_bank") {
+        const stacks = Math.floor(Math.max(0, context?.gold ?? 0) / 10);
+        const dmg = Math.min(def.combatEffect.maxDmgPct, stacks * def.combatEffect.dmgPer10Gold);
+        if (dmg > 0) teamMods.push({ damageDealtPct: dmg });
+      } else if (def.combatEffect?.kind === "start_shield") {
+        itemStartShieldPct += def.combatEffect.shieldPctMaxHp;
+      } else if (def.combatEffect?.kind === "high_hp_dmg_amp") {
+        itemHighHpAmp += def.combatEffect.dmgAmp * 0.28;
+      } else if (def.combatEffect?.kind === "will_o_wisp") {
+        itemWispPct += def.combatEffect.pctMaxHp;
       }
     }
     if (context?.extraBuffs) {
@@ -475,8 +542,32 @@ function evaluateCore(
   }
 
   const units: EvaluatedUnit[] = input.board.map((inst) =>
-    buildEvaluatedUnit(inst, teamMods, opts.includeEquipment),
+    buildEvaluatedUnit(inst, teamMods, opts.includeEquipment, mihoyoVirtualConstellation),
   );
+
+  if (opts.includeItemsAndContext) {
+    for (const itemId of itemIds) {
+      const ce = getRogueItemDef(itemId)?.combatEffect;
+      if (ce?.kind === "rookie_camp") {
+        for (const u of units) {
+          if (u.cost < ce.maxCostExclusive) {
+            applyModifier(u, { maxHp: ce.maxHpBonus });
+          }
+        }
+      }
+    }
+  }
+
+  // Iron Discipline 3x3 aura (+20 armor & mr per stack)
+  for (const bearer of units) {
+    const stacks = bearer.buffs?.ironDiscipline ?? 0;
+    if (stacks <= 0) continue;
+    for (const ally of units) {
+      if (Math.abs(ally.col - bearer.col) <= 1 && Math.abs(ally.row - bearer.row) <= 1) {
+        applyModifier(ally, { armor: 20 * stacks, mr: 20 * stacks });
+      }
+    }
+  }
 
   if (opts.includeTraits) {
     for (const u of units) {
@@ -557,6 +648,15 @@ function evaluateCore(
     }
   }
 
+  for (const u of units) {
+    if (u.critChance > 1) {
+      u.critDamage += u.critChance - 1;
+      u.critChance = 1;
+    } else {
+      u.critChance = clamp01(u.critChance);
+    }
+  }
+
   // Uesugi cascade statistics across living Uesugi units
   const uesugiUnits = units.filter((u) => u.factions.has("uesugi"));
   const avgUesugiEquip =
@@ -612,29 +712,90 @@ function evaluateCore(
     const effArmor = u.armor >= 0 ? u.armor * uesugiStatMult : u.armor;
     const effMr = u.mr >= 0 ? u.mr * uesugiStatMult : u.mr;
     const rMult = resistEhpMultiplier(effArmor, effMr);
-    const takenMult = 1 / Math.max(0.25, 1 + u.damageTakenPct);
     const hspMult = 1 + Math.max(0, u.healShieldPower);
-    sumResistMult += rMult * takenMult;
     sumMaxHp += u.maxHp;
     sumHspWeightedHp += u.maxHp * hspMult;
 
     // Equipment passive aggregation
-    let startShieldPct = 0;
+    let startShieldPct = itemStartShieldPct;
     let healOnAttackFlat = 0;
     let bonusTrueHit = 0;
     let maxBurnDps = 0;
     let thornsDmg = 0;
     let spellAmpPerCast = 0;
+    let manaOnAttackExtra = 0;
+    let manaRefundOnCast = 0;
+    let highHpEquipAmp = 0;
+    let periodicApGain = 0;
+    let stackAsGain = 0;
+    let stackAdGain = 0;
+    let stackApGain = 0;
+    let onCastAsBonus = 0;
+    let hasSpellCrit = false;
+    let hasHandOfJustice = false;
+    let hasHealthyReduction = false;
+    let gargoyleResist = 0;
+    let auraShredArmor = 0;
+    let auraShredMagic = 0;
+    let regenPctPerSec = 0;
+    let thresholdBonusResist = 0;
+    let thresholdAdPct = 0;
+    let critAmpDmgPct = 0;
+
     for (const eqToken of u.equipmentIds) {
       const eq = getEquipmentDef(eqToken);
-      if (!eq?.effect) continue;
-      if (eq.effect.kind === "start_shield") startShieldPct += eq.effect.shieldPctMaxHp;
-      else if (eq.effect.kind === "heal_on_attack") healOnAttackFlat += eq.effect.flatHeal;
-      else if (eq.effect.kind === "bonus_true_hit") bonusTrueHit += eq.effect.damage;
-      else if (eq.effect.kind === "burn_on_hit") maxBurnDps = Math.max(maxBurnDps, eq.effect.dps);
-      else if (eq.effect.kind === "thorns") thornsDmg += eq.effect.damage;
-      else if (eq.effect.kind === "spell_amp_on_cast") spellAmpPerCast += eq.effect.apGain;
+      for (const ef of getEquipmentEffects(eq)) {
+        if (ef.kind === "start_shield") startShieldPct += ef.shieldPctMaxHp;
+        else if (ef.kind === "heal_on_attack") healOnAttackFlat += ef.flatHeal;
+        else if (ef.kind === "bonus_true_hit") bonusTrueHit += ef.damage;
+        else if (ef.kind === "burn_on_hit") {
+          maxBurnDps = Math.max(maxBurnDps, (ef.dps ?? 0) + (ef.pctMaxHpPerSec ?? 0) * 900);
+        } else if (ef.kind === "thorns") thornsDmg += ef.damage;
+        else if (ef.kind === "spell_amp_on_cast") spellAmpPerCast += ef.apGain;
+        else if (ef.kind === "mana_on_attack") manaOnAttackExtra += ef.extraMana;
+        else if (ef.kind === "mana_refund_on_cast") manaRefundOnCast += ef.mana;
+        else if (ef.kind === "high_hp_dmg_amp") highHpEquipAmp += ef.dmgAmp * 0.28;
+        else if (ef.kind === "periodic_ap") periodicApGain += (ef.apGain / ef.intervalSec) * 4.5;
+        else if (ef.kind === "stacking_as_on_attack") stackAsGain += ef.asPct * 6.5;
+        else if (ef.kind === "stacking_ad_on_attack") {
+          stackAdGain += ef.adPct * 8;
+          stackApGain += (ef.apPerStack ?? 0) * 8;
+        } else if (ef.kind === "on_cast_as") onCastAsBonus += ef.asPct * 0.48;
+        else if (ef.kind === "spell_crit") hasSpellCrit = true;
+        else if (ef.kind === "hand_of_justice") hasHandOfJustice = true;
+        else if (ef.kind === "healthy_dmg_reduction") hasHealthyReduction = true;
+        else if (ef.kind === "armor_mr_per_attacker") {
+          gargoyleResist +=
+            ef.resistPerTarget * (u.role === "tank" || u.role === "warrior" ? 2.2 : 0.7);
+        } else if (ef.kind === "aura_shred") {
+          if (ef.armorShredPct) auraShredArmor = Math.max(auraShredArmor, ef.armorShredPct * 0.75);
+          if (ef.magicShredPct) auraShredMagic = Math.max(auraShredMagic, ef.magicShredPct * 0.75);
+        } else if (ef.kind === "sunder_on_hit") {
+          if (ef.damageType === "physical")
+            auraShredArmor = Math.max(auraShredArmor, ef.shredPct * 0.75);
+          else auraShredMagic = Math.max(auraShredMagic, ef.shredPct * 0.75);
+        } else if (ef.kind === "regen_pct_max_hp") {
+          regenPctPerSec += ef.pctPerInterval / Math.max(0.5, ef.intervalSec);
+        } else if (ef.kind === "threshold_shield") {
+          startShieldPct += ef.shieldPctMaxHp * 0.8;
+          if (ef.armor || ef.mr) thresholdBonusResist += ((ef.armor ?? 0) + (ef.mr ?? 0)) * 0.25;
+          if (ef.adPct) thresholdAdPct += ef.adPct * 0.4;
+        } else if (ef.kind === "amp_on_crit") {
+          critAmpDmgPct += ef.dmgPct * Math.min(ef.maxStacks, Math.max(1, u.critChance * 4));
+        }
+      }
     }
+
+    const rMultEff =
+      gargoyleResist > 0 || thresholdBonusResist > 0
+        ? resistEhpMultiplier(
+            effArmor + gargoyleResist + thresholdBonusResist,
+            effMr + gargoyleResist + thresholdBonusResist,
+          )
+        : rMult;
+    const takenMultEff =
+      1 / Math.max(0.25, (1 + u.damageTakenPct) * (hasHealthyReduction ? 0.89 : 1));
+    sumResistMult += rMultEff * takenMultEff;
 
     if (tiers.tarkov >= 2 && u.factions.has("tarkov")) {
       startShieldPct +=
@@ -644,7 +805,10 @@ function evaluateCore(
     // Effective attack speed & expected survival window
     const nightowlAs =
       tiers.nightowl >= 1 && u.factions.has("nightowl") ? avgNightowlStacks * nightowlPerStack : 0;
-    const effAs = computeAttackSpeed(u.baseAttackSpeed, u.bonusAttackSpeedPct + nightowlAs);
+    const effAs = computeAttackSpeed(
+      u.baseAttackSpeed,
+      u.bonusAttackSpeedPct + nightowlAs + stackAsGain + onCastAsBonus,
+    );
 
     const isFrontRole = u.role === "tank" || u.role === "warrior";
     const survivalSec =
@@ -662,12 +826,13 @@ function evaluateCore(
     const hitManaRate =
       u.manaOnHit > 0 ? u.manaOnHit * (isFrontRole && u.col >= 4 ? 1.55 : 0.55) : 0;
     const rhodesBattery = tiers.rhodes >= 10 ? 5.2 : tiers.rhodes >= 4 ? 2.9 : 0;
-    const manaRate = effAs * u.manaPerAttack + hitManaRate + rhodesBattery;
+    const manaRate = effAs * (u.manaPerAttack + manaOnAttackExtra) + hitManaRate + rhodesBattery;
+    const effMaxMana = Math.max(20, u.maxMana - Math.min(manaRefundOnCast, u.maxMana * 0.6));
     const tFirst = Math.max(
       0.4,
       (u.maxMana - Math.min(u.maxMana, u.startMana)) / Math.max(1, manaRate),
     );
-    const tCycle = u.maxMana / Math.max(1, manaRate);
+    const tCycle = effMaxMana / Math.max(1, manaRate);
     const expCasts = Math.min(
       5.5,
       survivalSec > tFirst
@@ -697,16 +862,28 @@ function evaluateCore(
         : 0;
     const xiaoMult = 1 + xiaoStacks * MIHOYO_XIAO_AD_PER_STACK;
 
-    const effAd = u.ad * uesugiStatMult * modeMult * xiaoMult;
+    const hojStatBonus = hasHandOfJustice ? 7.5 : 0;
+    const effAd =
+      (u.ad * (1 + thresholdAdPct + stackAdGain) * uesugiStatMult + hojStatBonus) *
+      modeMult *
+      xiaoMult;
     const effAp =
-      (u.ap * uesugiStatMult + spellAmpPerCast * expCasts * 0.5) * modeMult * rhodesApMult;
+      (u.ap * uesugiStatMult +
+        spellAmpPerCast * expCasts * 0.5 +
+        periodicApGain +
+        stackApGain +
+        hojStatBonus) *
+      modeMult *
+      rhodesApMult;
     sumTeamAp += effAp;
     if (u.factions.has("wol")) sumWolAp += effAp;
 
-    const physPen = penMultiplier(u.armorPenPct, u.armorPenFlat);
-    const magPen = penMultiplier(u.magicPenPct, u.magicPenFlat);
+    const physPen = penMultiplier(clamp01(u.armorPenPct + auraShredArmor), u.armorPenFlat);
+    const magPen = penMultiplier(clamp01(u.magicPenPct + auraShredMagic), u.magicPenFlat);
     const critMult = 1 + clamp01(u.critChance) * Math.max(0, u.critDamage - 1);
-    const critMultSkill25 = 1 + clamp01(u.critChance + 0.25) * Math.max(0, u.critDamage - 1);
+    const effOverflow25 = Math.max(0, u.critChance + 0.25 - 1);
+    const critMultSkill25 =
+      1 + clamp01(u.critChance + 0.25) * Math.max(0, u.critDamage + effOverflow25 - 1);
 
     // Basic Attack EDPS
     const isMagicAttacker = u.role === "mage" || u.role === "support";
@@ -754,7 +931,8 @@ function evaluateCore(
       }
       case "arcane_blast": {
         const aoe = aoeTargetFactor(sk.radius ?? 1.65);
-        rawDps += castsPerSec * effAp * (sk.ratio ?? 2.1) * aoe * magPen;
+        rawDps +=
+          castsPerSec * effAp * (sk.ratio ?? 2.1) * aoe * magPen * (hasSpellCrit ? critMult : 1);
         break;
       }
       case "fortify_shield": {
@@ -804,18 +982,22 @@ function evaluateCore(
 
     const unitEdps =
       rawDps *
-      Math.max(0.15, 1 + u.damageDealtPct + nightowlDmg) *
+      Math.max(
+        0.15,
+        1 + u.damageDealtPct + nightowlDmg + itemHighHpAmp + highHpEquipAmp + critAmpDmgPct,
+      ) *
       sniperMult *
       agentScanMult *
       gachaMult *
       uesugiEquipTransferMult;
 
-    // Effective HP (base HP + shields + sustain + Tarkov 6 insurance + Uesugi 4 heal + Agent 6 hive)
+    // Effective HP (base HP + shields + sustain + regen + Tarkov 6 insurance + Uesugi 4 heal + Agent 6 hive)
     const startShieldRaw = u.maxHp * startShieldPct * hspMult * 0.85;
     const healOnAttackRaw = healOnAttackFlat * effAs * survivalSec * 0.68 * hspMult;
+    const regenRaw = u.maxHp * regenPctPerSec * survivalSec * 0.65 * hspMult;
     const totalDmgMult = rawDps > 0 ? unitEdps / rawDps : 1;
     const lifestealRate = Math.max(0, u.lifesteal);
-    const omnivampRate = Math.max(0, u.omnivamp);
+    const omnivampRate = Math.max(0, u.omnivamp + (hasHandOfJustice ? 0.06 : 0));
     const lifestealRaw =
       lifestealRate > 0 ? aaDps * REF_MITIGATION * lifestealRate * survivalSec * 0.68 * hspMult : 0;
     const nonThornsRawDps = Math.max(0, rawDps - thornsRawDps);
@@ -842,12 +1024,13 @@ function evaluateCore(
       startShieldRaw +
       selfSkillShieldRaw +
       healOnAttackRaw +
+      regenRaw +
       lifestealRaw +
       omnivampRaw +
       tarkovInsuranceRaw +
       agentHiveRaw +
       uesugiHealRaw;
-    const unitEhp = rawHp * rMult * takenMult * (1 + clamp01(u.tenacity) * 0.1);
+    const unitEhp = rawHp * rMultEff * takenMultEff * (1 + clamp01(u.tenacity) * 0.1);
 
     teamEhp += unitEhp;
     teamEdps += unitEdps;
@@ -901,6 +1084,10 @@ function evaluateCore(
     const burstTargets = Math.max(2.8, teamSize * 0.75);
     const burstBonus = tiers.rhodes >= 10 ? 1.18 : 1.0;
     teamEdps += avgAp * RHODES_ORIGINIUM_BURST_AP_RATIO * burstTargets * burstsPerSec * burstBonus;
+  }
+  if (itemWispPct > 0 && teamSize > 0) {
+    const expectedEnemyKillsPerSec = Math.max(0.25, teamSize * 0.055);
+    teamEdps += avgMaxHp * itemWispPct * expectedEnemyKillsPerSec * 1.45;
   }
 
   // Lanchester combat power aggregation:
@@ -997,7 +1184,7 @@ export function estimateMatchmakingEntryPower(
   state: Pick<RunState, "round" | "gold" | "board" | "equipmentBag" | "items">,
   context?: Partial<CombatContext> | null,
 ): number {
-  const activeItemIds = state.items.filter((i) => !i.consumed).map((i) => i.itemId);
+  const activeItemIds = state.items.filter((i) => !i.consumed && !i.shattered).map((i) => i.itemId);
   const currentPower = computeTeamPowerRating(state.board, activeItemIds, context);
   if (currentPower <= 0) return 0;
 

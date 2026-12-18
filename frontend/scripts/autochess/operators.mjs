@@ -16,7 +16,10 @@ import {
   getActiveTraitTier,
 } from "@/features/autochess/data/traits";
 import { UNIT_MAP } from "@/features/autochess/data/units";
-import { getEquipmentDef } from "@/features/autochess/data/equipment";
+import {
+  STANDARD_COMPLETED_EQUIPMENT_IDS,
+  getEquipmentDef,
+} from "@/features/autochess/data/equipment";
 import { getRogueItemDef } from "@/features/autochess/data/items";
 import { buildPveOpponentForNode } from "@/features/autochess/data/pveWaves";
 
@@ -106,8 +109,13 @@ function equip(s, f) {
       const role = UNIT_MAP[u.unitId].role;
       let n = unitScore(u, f);
       if (["belt", "cloak", "vest"].includes(id) && role === "tank") n += 6;
-      if (["bow", "sword"].includes(id) && ["marksman", "warrior"].includes(role)) n += 6;
-      if (id === "rod" && ["mage", "support"].includes(role)) n += 6;
+      if (
+        ["bow", "sword", "gloves"].includes(id) &&
+        ["marksman", "warrior", "assassin"].includes(role)
+      )
+        n += 6;
+      if (["rod", "tear"].includes(id) && ["mage", "support"].includes(role)) n += 6;
+      if (eq.occupiesAllSlots && u.equipmentIds.length > 0) n -= 100;
       if (eq.grantsFaction && preferred(u.unitId, eq.grantsFaction)) n -= 10;
       return n;
     };
@@ -124,15 +132,28 @@ function equip(s, f) {
 function itemValue(id, f) {
   if (!id) return 0;
   if (id === "red_envelope" || id === "quick_cash_bag") return 20;
-  if (id === "golden_pigeon_statue") return 16;
-  if (id === `soul_${f}` || id === `recruit_order_${f}`) return 12;
+  if (id === "golden_pigeon_statue" || id === "promotion_letter") return 16;
+  if (id === "black_card" || id === "forge_voucher") return 13;
+  if (id === `soul_${f}`) return 12;
+  if (id === "recruit_order_mihoyo") return f === "mihoyo" ? 16 : 6;
+  if (id === "recruit_order_free_market") return f === "free_market" ? 13 : 5;
   if (
     (f === "mihoyo" && id === "mihoyo_emblem_pack") ||
     (f === "gongan" && id === "gongan_secret_warrant") ||
     (f === "free_market" && id === "free_market_ipo_crate")
   )
     return 12;
-  if (id === "steel_nerve_shield" || id === "iron_discipline") return 11;
+  if (
+    [
+      "steel_nerve_shield",
+      "iron_discipline",
+      "shield_brooch",
+      "piggy_bank",
+      "crowbar",
+      "will_o_wisp",
+    ].includes(id)
+  )
+    return 11;
   if (
     [
       "pigeon_fund",
@@ -148,22 +169,72 @@ function itemValue(id, f) {
       "late_night_ramen",
       "supply_crate",
       "armor_shred_directive",
+      "focus_lens",
+      "first_aid_spray",
+      "glass_cannon",
     ].includes(id)
   )
     return 8;
   return getRogueItemDef(id)?.trigger === "passive" ? 4 : 2;
 }
 function consume(s, f) {
-  for (const it of s.items) {
-    if (it.consumed) continue;
+  for (const it of [...s.items]) {
+    if (it.consumed || it.shattered) continue;
     const effect = getRogueItemDef(it.itemId)?.consumableEffect;
-    if (
-      !effect ||
-      (effect.kind === "heal_player" && s.hp > s.rules.maxHp - 12) ||
-      (effect.kind === "targeted_recruit" && s.bench.length >= 8)
-    )
+    if (!effect) continue;
+    if (effect.kind === "heal_player" && s.hp > s.rules.maxHp - 12) continue;
+    if (effect.kind === "targeted_recruit" && s.bench.length >= 8) continue;
+
+    if (effect.kind === "apply_unit_buff") {
+      const pool = [...s.board, ...s.bench].filter((u) =>
+        it.itemId === "glass_cannon" ? UNIT_MAP[u.unitId]?.role !== "tank" : true,
+      );
+      const target = pool.sort((a, b) => unitScore(b, f) - unitScore(a, f))[0];
+      if (!target) continue;
+      const res = run.applyItemToUnit(s, it.uid, target.uid);
+      if (!res.error) s = res.state;
       continue;
+    }
+
+    if (effect.kind === "duplicate_unit") {
+      const allOwned = [...s.board, ...s.bench];
+      const oneStarCounts = new Map();
+      const twoStarCounts = new Map();
+      for (const u of allOwned) {
+        if (u.star === 1) oneStarCounts.set(u.unitId, (oneStarCounts.get(u.unitId) ?? 0) + 1);
+        if (u.star === 2) twoStarCounts.set(u.unitId, (twoStarCounts.get(u.unitId) ?? 0) + 1);
+      }
+      const dupScore = (u) => {
+        const oneC = oneStarCounts.get(u.unitId) ?? 0;
+        const twoC = twoStarCounts.get(u.unitId) ?? 0;
+        const cost = UNIT_MAP[u.unitId]?.cost ?? 1;
+        const completesThreeStar = oneC >= 2 && twoC >= 2 ? 30 : 0;
+        const completesTwoStar = oneC >= 2 ? 18 : 0;
+        return completesThreeStar + completesTwoStar + cost * 2 + (preferred(u.unitId, f) ? 5 : 0);
+      };
+      const pool = allOwned
+        .filter((u) => u.unitId !== "mecha_turret" && UNIT_MAP[u.unitId])
+        .sort((a, b) => dupScore(b) - dupScore(a));
+      for (const target of pool) {
+        const res = run.applyItemToUnit(s, it.uid, target.uid);
+        if (!res.error) {
+          s = res.state;
+          break;
+        }
+      }
+      continue;
+    }
+
     s = run.activateConsumableItem(s, it.uid).state;
+    if (s.pendingForge) {
+      const pick =
+        s.pendingForge.optionEquipmentIds.find((eqId) =>
+          ["warmogs_armor", "infinity_edge", "rabadons_cap", "bloodthirster"].includes(eqId),
+        ) ??
+        s.pendingForge.optionEquipmentIds[0] ??
+        STANDARD_COMPLETED_EQUIPMENT_IDS[0];
+      if (pick) s = run.chooseForgeEquipment(s, pick).state;
+    }
     if (s.pendingRecruit) {
       const pick = [...s.pendingRecruit.optionUnitIds].sort(
         (a, b) =>

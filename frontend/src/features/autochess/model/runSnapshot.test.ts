@@ -257,6 +257,7 @@ describe("auto-save revision reconciliation", () => {
   const local = { ...remote, gold: remote.gold - 3 };
   const active = {
     run_id: "session-A",
+    game_version: "v0.2",
     active_state: { ...remote },
     revision: base,
     status: "active",
@@ -346,4 +347,52 @@ describe("version answer consistency", () => {
       expect(next.lastCombatContext?.versionAnswerUid).toBe(uid);
     },
   );
+});
+
+describe("v0.2 snapshot & legacy equipment preservation", () => {
+  it("preserves unit buffs, gold context, item state, pendingForge, and migrates v0.1 equipment IDs", () => {
+    const run = sample();
+    run.gold = 65;
+    run.board[1].buffs = { adPct: 0.5, apPct: 0.5, maxHpPct: -0.5, ironDiscipline: 1 };
+    run.equipmentBag = ["locket_plate", "rapid_firecannon", "runaans_bolt", "nashors_belt"];
+    run.items = [
+      { uid: "i_pig", itemId: "piggy_bank", consumed: false, shattered: false, turnsHeld: 4 },
+      {
+        uid: "i_rev",
+        itemId: "steel_nerve_shield",
+        consumed: false,
+        shattered: true,
+        turnsHeld: 7,
+      },
+    ];
+    run.pendingForge = { sourceUid: "f1", optionEquipmentIds: ["infinity_edge", "rabadons_cap"] };
+
+    const restored = restoreState(JSON.parse(JSON.stringify(saveBody(run).state)))!;
+    expect(restored.equipmentBag).toEqual([
+      "crownguard",
+      "red_buff",
+      "krakens_fury",
+      "nashors_tooth",
+    ]);
+    expect(restored.board[1].buffs).toEqual({
+      adPct: 0.5,
+      apPct: 0.5,
+      maxHpPct: -0.5,
+      ironDiscipline: 1,
+    });
+    expect(restored.items[1].shattered).toBe(true);
+    expect(restored.items[0].turnsHeld).toBe(4);
+    expect(restored.pendingForge?.optionEquipmentIds).toEqual(["infinity_edge", "rabadons_cap"]);
+
+    const snap = teamSnapshot(restored);
+    expect(snap.combat_context.gold).toBe(65);
+    expect(snap.board[1].buffs).toEqual({
+      adPct: 0.5,
+      apPct: 0.5,
+      maxHpPct: -0.5,
+      ironDiscipline: 1,
+    });
+    // Shattered relic is excluded from active battle items
+    expect(snap.items).toEqual(["piggy_bank"]);
+  });
 });

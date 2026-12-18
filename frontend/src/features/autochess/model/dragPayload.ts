@@ -2,7 +2,8 @@ export type AutochessDragPayload =
   | { kind: "board_unit"; uid: string; unitId: string }
   | { kind: "bench_unit"; uid: string; unitId: string }
   | { kind: "equip"; bagIndex: number; token: string }
-  | { kind: "shard"; shardIndex: number; unitId: string };
+  | { kind: "shard"; shardIndex: number; unitId: string }
+  | { kind: "item"; ownedUid: string; itemId: string };
 
 export const DRAG_MIME_TYPE = "application/x-zhange-autochess";
 

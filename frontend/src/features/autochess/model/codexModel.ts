@@ -70,6 +70,20 @@ export function parseCodexSection(raw: string | null | undefined): CodexSection 
 }
 
 export type CodexUnitSpecialFilter = "all" | "friend" | "growth" | "mihoyo" | "hidden";
+export type CodexUnitSortKey =
+  | "name"
+  | "role"
+  | "cost"
+  | "maxHp"
+  | "startMana"
+  | "maxMana"
+  | "ad"
+  | "ap"
+  | "armor"
+  | "mr"
+  | "attackSpeed"
+  | "range";
+export type CodexSortDir = "asc" | "desc" | "none";
 
 export interface CodexUnitFilter {
   search?: string;
@@ -104,22 +118,19 @@ export const GROWTH_KIND_META: Readonly<Record<GrowthUnitKind, { label: string; 
   {
     hp_per_round: {
       label: "每回合生长生命",
-      detail:
-        "每回合结束时（含商店与营火节点），永久 +25 最大生命值（含【萌新特训营】每件额外翻倍）。",
+      detail: "每回合结束时（含商店与营火节点），永久 +25 最大生命值。",
     },
     ad_per_kill: {
       label: "击杀叠加攻击",
-      detail:
-        "每次在战斗中完成击杀后，永久 +4 攻击力（含【萌新特训营】每件额外翻倍；非战斗节点不触发）。",
+      detail: "每次在战斗中完成击杀后，永久 +4 攻击力（非战斗节点不触发）。",
     },
     gold_every_2_rounds: {
       label: "战后打金机器",
-      detail:
-        "每经历 2 场战斗后，战后额外产出 1 金币（含【萌新特训营】每件额外 +1 金；商店/营火节点不计场次）。",
+      detail: "每经历 2 场战斗后，战后额外产出 1 金币（商店与营火节点不计场次）。",
     },
     ad_per_round: {
       label: "每回合生长攻击",
-      detail: "每回合结束时（含商店与营火节点），永久 +3 攻击力（含【萌新特训营】每件额外翻倍）。",
+      detail: "每回合结束时（含商店与营火节点），永久 +3 攻击力。",
     },
   };
 
@@ -220,9 +231,38 @@ export function filterCodexUnits(filter: CodexUnitFilter): UnitDefinition[] {
   });
 
   return [...list].sort((a, b) => {
-    const aHidden = a.shopRequiresTrait ? 1 : 0;
-    const bHidden = b.shopRequiresTrait ? 1 : 0;
-    if (aHidden !== bHidden) return aHidden - bHidden;
+    if (a.cost !== b.cost) return a.cost - b.cost;
+    return a.name.localeCompare(b.name, "zh-Hans-CN");
+  });
+}
+
+export function sortCodexUnits(
+  units: readonly UnitDefinition[],
+  sortKey: CodexUnitSortKey | null,
+  sortDir: CodexSortDir,
+  star: UnitStar = 1,
+): UnitDefinition[] {
+  if (!sortKey || sortDir === "none") {
+    return [...units].sort((a, b) => {
+      if (a.cost !== b.cost) return a.cost - b.cost;
+      return a.name.localeCompare(b.name, "zh-Hans-CN");
+    });
+  }
+  const factor = sortDir === "asc" ? 1 : -1;
+  return [...units].sort((a, b) => {
+    let cmp = 0;
+    if (sortKey === "name") {
+      cmp = a.name.localeCompare(b.name, "zh-Hans-CN");
+    } else if (sortKey === "role") {
+      cmp = a.role.localeCompare(b.role, "en");
+    } else if (sortKey === "cost") {
+      cmp = a.cost - b.cost;
+    } else {
+      const sa = computeUnitPreviewStats(a, star, 0);
+      const sb = computeUnitPreviewStats(b, star, 0);
+      cmp = sa[sortKey] - sb[sortKey];
+    }
+    if (cmp !== 0) return cmp * factor;
     if (a.cost !== b.cost) return a.cost - b.cost;
     return a.name.localeCompare(b.name, "zh-Hans-CN");
   });
@@ -248,9 +288,6 @@ export function filterCodexTraits(params: {
 
 export function getUnitsForTrait(traitId: TraitId): UnitDefinition[] {
   return UNIT_DEFINITIONS.filter((u) => u.factions.includes(traitId)).sort((a, b) => {
-    const aHidden = a.shopRequiresTrait ? 1 : 0;
-    const bHidden = b.shopRequiresTrait ? 1 : 0;
-    if (aHidden !== bHidden) return aHidden - bHidden;
     if (a.cost !== b.cost) return a.cost - b.cost;
     return a.name.localeCompare(b.name, "zh-Hans-CN");
   });
@@ -332,6 +369,7 @@ export function filterCodexEquipment(params: {
 export interface CodexItemFilter {
   trigger?: RogueItemTrigger | "all";
   rarity?: ItemRarity | "all";
+  unique?: "all" | "unique" | "stackable";
   soulsOnly?: boolean;
   search?: string;
 }
@@ -343,6 +381,12 @@ export function filterCodexItems(filter: CodexItemFilter): RogueItemDefinition[]
       return false;
     }
     if (filter.rarity && filter.rarity !== "all" && item.rarity !== filter.rarity) {
+      return false;
+    }
+    if (filter.unique === "unique" && !item.unique) {
+      return false;
+    }
+    if (filter.unique === "stackable" && item.unique) {
       return false;
     }
     if (filter.soulsOnly && !item.grantsTraitPoint) {
@@ -366,31 +410,69 @@ export function formatEquipmentEffectBadge(
 ): string {
   switch (effect.kind) {
     case "start_shield":
-      return `开战获得 ${Math.round(effect.shieldPctMaxHp * 100)}% 最大生命值的护盾值 (${effect.durationSec}s)`;
+      return `开战获得 ${Math.round(effect.shieldPctMaxHp * 100)}% 最大生命值的护盾值 (${effect.durationSec}秒)`;
     case "heal_on_attack":
       return `普攻回复 ${effect.flatHeal} 点生命值`;
     case "bonus_true_hit":
       return `普攻附带 ${effect.damage} 点真实伤害`;
     case "burn_on_hit":
-      return `攻击灼烧（每秒 ${effect.dps} 点魔法伤害，持续 ${effect.durationSec} 秒）`;
+      return effect.pctMaxHpPerSec
+        ? `灼烧与重伤（每秒 ${Math.round(effect.pctMaxHpPerSec * 100)}% 最大生命值的魔法伤害）`
+        : `攻击灼烧（每秒 ${effect.dps ?? 0} 点魔法伤害，持续 ${effect.durationSec} 秒）`;
     case "thorns":
-      return `受击反伤 ${effect.damage} 点魔法伤害`;
+      return `受击反伤 ${effect.damage} 点魔法伤害${effect.critDmgReductionPct ? `，暴击减伤 ${Math.round(effect.critDmgReductionPct * 100)}%` : ""}`;
     case "spell_amp_on_cast":
       return `施法叠加 +${effect.apGain} 法术强度`;
+    case "high_hp_dmg_amp":
+      return `对生命值高于 ${Math.round(effect.thresholdPct * 100)}% 的敌人 +${Math.round(effect.dmgAmp * 100)}% 造成伤害`;
+    case "threshold_shield":
+      return `低生命值触发 ${Math.round(effect.shieldPctMaxHp * 100)}% 最大生命值的护盾值`;
+    case "mana_on_attack":
+      return `普攻额外回复 ${effect.extraMana} 点法力值`;
+    case "mana_refund_on_cast":
+      return `施法后返还 ${effect.mana} 点法力值`;
+    case "stacking_as_on_attack":
+      return `每次普攻 +${Math.round(effect.asPct * 100)}% 攻击速度`;
+    case "stacking_ad_on_attack":
+      return `普攻叠层（每层 +${Math.round(effect.adPct * 100)}% 攻击力，上限 ${effect.maxStacks} 层）`;
+    case "sunder_on_hit":
+      return `攻击削减目标 ${Math.round(effect.shredPct * 100)}% ${effect.damageType === "physical" ? "护甲" : "魔法抗性"}`;
+    case "on_cast_as":
+      return `施法后 +${Math.round(effect.asPct * 100)}% 攻击速度`;
+    case "spell_crit":
+      return "技能可触发暴击";
+    case "periodic_ap":
+      return `每 ${effect.intervalSec} 秒 +${effect.apGain} 法术强度`;
+    case "aura_shred":
+      return `光环削减周围敌人 ${Math.round((effect.armorShredPct ?? effect.magicShredPct ?? 0.3) * 100)}% 抗性`;
+    case "armor_mr_per_attacker":
+      return `每被 1 名敌人瞄准 +${effect.resistPerTarget} 护甲与魔法抗性`;
+    case "regen_pct_max_hp":
+      return `每 ${effect.intervalSec} 秒回复 ${Math.round(effect.pctPerInterval * 100)}% 最大生命值`;
+    case "healthy_dmg_reduction":
+      return `半血以上减伤 ${Math.round(effect.healthyReductionPct * 100)}%`;
+    case "adaptive_helm":
+      return "随初始前后排站位自适应强化";
+    case "hand_of_justice":
+      return "随当前生命值强化双攻或吸取生命";
+    case "cc_immune":
+      return `开战免疫控制 ${effect.durationSec} 秒并持续提升攻击速度`;
+    case "amp_on_crit":
+      return `暴击后 +${Math.round(effect.dmgPct * 100)}% 造成伤害（可叠 ${effect.maxStacks} 层）`;
+    case "thiefs_gloves":
+      return "占用全部 3 格，每回合随机佩戴 2 件常规成装";
   }
 }
 
 export function getRogueItemKindSummary(item: RogueItemDefinition): string {
+  const uniqueTag = item.unique ? "独特" : "可叠加";
   if (item.grantsTraitPoint) {
     const tr = TRAIT_MAP[item.grantsTraitPoint];
-    return `阵营之魂 · ${tr?.name ?? item.grantsTraitPoint} +1`;
+    return `${uniqueTag} · ${tr?.name ?? item.grantsTraitPoint} +1`;
   }
   if (item.runEffect?.grantEquipmentId) {
     const eq = EQUIPMENT_MAP[item.runEffect.grantEquipmentId];
-    return `直赠装备 · ${eq?.name ?? item.runEffect.grantEquipmentId}`;
+    return `${uniqueTag} · ${eq?.name ?? item.runEffect.grantEquipmentId}`;
   }
-  if (item.consumableEffect?.kind === "targeted_recruit") {
-    return "定向招募 3 选 1";
-  }
-  return ITEM_TRIGGER_LABELS[item.trigger];
+  return `${uniqueTag} · ${ITEM_TRIGGER_LABELS[item.trigger]}`;
 }

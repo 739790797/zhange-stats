@@ -5,9 +5,11 @@ import { Input, Tag } from "antd";
 import { ArrowRightOutlined, SearchOutlined } from "@ant-design/icons";
 import { PixelAssetIcon } from "@/features/autochess/components/PixelAssetIcon";
 import {
+  BASE_COMPONENT_IDS,
   COMPONENT_IDS,
   CONSTELLATION_TIER_LABELS,
   EQUIPMENT_MAP,
+  findEquipmentRecipe,
   type ComponentId,
 } from "@/features/autochess/data/equipment";
 import { TRAIT_MAP } from "@/features/autochess/data/traits";
@@ -90,13 +92,106 @@ export function CodexEquipmentSection({
 
   return (
     <div className={styles.codexShell}>
-      {/* Interactive 7-Component Recipe Workbench */}
+      {/* Fig-2: 8x8 Standard Completed Equipment Matrix */}
+      <section className={styles.craftMatrixSection} aria-label="常规成装合成总表">
+        <div className={styles.workbenchHeader}>
+          <span className={styles.workbenchTitle}>
+            <Glyph id="craft" color="#ffc65c" size={20} /> 一、常规成装合成总表（8 种基础散件）
+          </span>
+          <span className={styles.statName}>点击矩阵单元格即可定位对应成装详情</span>
+        </div>
+        <div className={styles.craftMatrixWrap}>
+          <table className={styles.craftMatrixTable}>
+            <thead>
+              <tr>
+                <th className={styles.craftMatrixCorner}>散件1 \ 散件2</th>
+                {BASE_COMPONENT_IDS.map((colId) => {
+                  const colDef = EQUIPMENT_MAP[colId];
+                  const colIcon = resolveEquipmentIconAsset(colId);
+                  return (
+                    <th key={colId}>
+                      <span className={styles.craftMatrixCompHead}>
+                        <PixelAssetIcon
+                          url={colIcon.url}
+                          alt={colDef?.name ?? colId}
+                          size={18}
+                          accentColor={colIcon.accentColor}
+                        />
+                        <span>{colDef?.name ?? colId}</span>
+                      </span>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {BASE_COMPONENT_IDS.map((rowId) => {
+                const rowDef = EQUIPMENT_MAP[rowId];
+                const rowIcon = resolveEquipmentIconAsset(rowId);
+                return (
+                  <tr key={rowId}>
+                    <th>
+                      <span className={styles.craftMatrixCompHead}>
+                        <PixelAssetIcon
+                          url={rowIcon.url}
+                          alt={rowDef?.name ?? rowId}
+                          size={18}
+                          accentColor={rowIcon.accentColor}
+                        />
+                        <span>{rowDef?.name ?? rowId}</span>
+                      </span>
+                    </th>
+                    {BASE_COMPONENT_IDS.map((colId) => {
+                      const result = findEquipmentRecipe(rowId, colId);
+                      if (!result) {
+                        return <td key={`${rowId}-${colId}`}>—</td>;
+                      }
+                      const resIcon = resolveEquipmentIconAsset(result.id);
+                      const isDiag = rowId === colId;
+                      return (
+                        <td
+                          key={`${rowId}-${colId}`}
+                          className={isDiag ? styles.craftMatrixDiagCell : undefined}
+                        >
+                          <button
+                            type="button"
+                            className={styles.craftMatrixCellBtn}
+                            aria-label={`${rowDef?.name ?? rowId} + ${EQUIPMENT_MAP[colId]?.name ?? colId} = ${result.name}`}
+                            onClick={() => {
+                              setCategory("all");
+                              setComponentFilter("all");
+                              setSearch("");
+                              focusEquipmentCard(result.id);
+                            }}
+                          >
+                            <PixelAssetIcon
+                              url={resIcon.url}
+                              alt={result.name}
+                              size={20}
+                              accentColor={resIcon.accentColor}
+                            />
+                            <span>{result.name}</span>
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Interactive 9-Component Recipe Workbench */}
       <div className={styles.workbenchCard}>
         <div className={styles.workbenchHeader}>
           <span className={styles.workbenchTitle}>
             <Glyph id="craft" color="#ffc65c" size={21} /> 散件合成工作台
           </span>
-          <span className={styles.statName}>选择散件查看配方 · 部分纹章仅限礼盒获取</span>
+          <span className={styles.statName}>
+            选择散件或金铲铲查看配方 · 全部 8 个阵营纹章均支持金铲铲合成
+          </span>
         </div>
 
         <div className={styles.workbenchCompRow}>
@@ -188,9 +283,9 @@ export function CodexEquipmentSection({
             <span className={styles.filterLabel}>类别：</span>
             {(
               [
-                ["all", "全部 48"],
-                ["component", "散件与铲 (7)"],
-                ["completed", "合成大件 (21)"],
+                ["all", "全部 65"],
+                ["component", "散件与铲 (9)"],
+                ["completed", "合成大件 (36)"],
                 ["emblem_crown", "纹章与冠冕 (9)"],
                 ["special", "特工专属 (4)"],
                 ["signature", "米卫兵专武 (7)"],
@@ -238,9 +333,9 @@ export function CodexEquipmentSection({
       </div>
 
       <div className={styles.noteBanner}>
-        特殊装备获取说明：
-        <strong>【华尔街席位证】</strong>（自由市场转职）与<strong>【原石纠缠之缘】</strong>
-        （米卫兵转职）无金铲铲合成公式，仅可通过道具栏/里程碑传说礼盒获取；
+        装备合成与获取说明：8 种基础散件两两自由合成 36 件常规成装，全部 8
+        种阵营纹章均已补齐金铲铲合成公式（含<strong>【华尔街席位证】</strong>= 金铲铲 + 女神之泪、
+        <strong>【原石纠缠之缘】</strong>= 金铲铲 + 拳套）；
         <strong>【奇特系列】</strong>需场上激活 2 特工后在商店装备栏刷出；
         <strong>【专武】</strong>由米卫兵专武卡池抽取，且同名专武可拖拽合并提升至 +6 命座（
         <RichStatText text={CONSTELLATION_TIER_LABELS.join(" / ")} />
@@ -317,7 +412,7 @@ export function CodexEquipmentSection({
                   })}
                 </div>
               ) : eq.kind === "emblem" ? (
-                <span className={styles.statName}>获取途径：传说礼盒限定（不可用金铲铲合成）</span>
+                <span className={styles.statName}>获取途径：金铲铲合成或 Boss 转职礼盒</span>
               ) : null}
 
               {statChips.length > 0 && (

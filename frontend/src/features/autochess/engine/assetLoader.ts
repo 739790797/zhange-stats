@@ -511,10 +511,12 @@ const COMPONENT_DOT_COLORS: Readonly<Record<string, string>> = {
   sword: "#f87171",
   rod: "#a78bfa",
   bow: "#fbbf24",
+  tear: "#38bdf8",
   vest: "#94a3b8",
   cloak: "#2dd4bf",
   belt: "#4ade80",
   spatula: "#facc15",
+  gloves: "#f59e0b",
 };
 
 export function resolveEquipmentDotSpec(token: string): ResolvedEquipmentDot {
@@ -593,18 +595,29 @@ const ROGUE_ITEM_FALLBACK_MAP: Readonly<
   free_market_ipo_crate: { assetKey: "trait:free_market", secondaryAssetKey: "equipment:spatula" },
   boot_camp_manual: { assetKey: "trait:rhodes" },
   supply_crate: { assetKey: "equipment:spatula", secondaryAssetKey: "item:pigeon_fund" },
-  recruit_order_mihoyo: { assetKey: "trait:mihoyo", secondaryAssetKey: "item:recruit_order_any" },
-  recruit_order_free_market: {
-    assetKey: "trait:free_market",
-    secondaryAssetKey: "item:recruit_order_any",
-  },
+  recruit_order_mihoyo: { assetKey: "trait:mihoyo" },
+  recruit_order_free_market: { assetKey: "trait:free_market" },
   emergency_medkit: { assetKey: "trait:role_support" },
   quick_cash_bag: { assetKey: "item:red_envelope" },
   xp_scroll: { assetKey: "trait:role_mage" },
   forge_voucher: { assetKey: "equipment:spatula" },
 };
 
-export function resolveRogueItemIconAsset(itemId: string): ResolvedIconAsset {
+export function resolveRogueItemIconAsset(
+  itemId: string,
+  options?: { shattered?: boolean },
+): ResolvedIconAsset {
+  if (options?.shattered) {
+    const shatteredKey = `item:${itemId}_shattered`;
+    const shatteredUrl = getAssetUrlByKey(shatteredKey);
+    if (shatteredUrl) {
+      return {
+        assetKey: shatteredKey,
+        url: shatteredUrl,
+      };
+    }
+  }
+
   if (getAssetUrlByKey(`item:${itemId}`)) {
     const assetKey = `item:${itemId}`;
     return {

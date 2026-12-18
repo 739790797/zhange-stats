@@ -23,6 +23,7 @@ import {
   clearRunBackup,
   nextRevision,
   readBackupRecord,
+  readCombatContext,
   resumeRun,
   type SaveProgress,
   saveBody,
@@ -453,7 +454,11 @@ export function useAutochessSession(owner: number) {
                 round_num: run.battlesFought ?? run.round,
                 node_kind: battleNode?.kind,
                 pool_version: 2,
-                power_rating: computeTeamPowerRating(run.board, team.items, team.combat_context),
+                power_rating: computeTeamPowerRating(
+                  run.board,
+                  team.items,
+                  readCombatContext(team.combat_context),
+                ),
                 ...team,
                 battle_save: saveBody(battle, progress.current.base, revision),
               },
@@ -555,10 +560,19 @@ export function useAutochessSession(owner: number) {
                 act: run.act ?? run.stage ?? 1,
                 final_board: team.board,
                 final_items: team.items,
-                final_context:
-                  run.hp === 0 || !run.isEndless
+                final_context: {
+                  ...(run.hp === 0 || !run.isEndless
                     ? (run.lastCombatContext ?? team.combat_context)
-                    : team.combat_context,
+                    : team.combat_context),
+                  gold: Math.max(
+                    0,
+                    Math.round(
+                      (run.hp === 0 || !run.isEndless
+                        ? (run.lastCombatContext?.gold ?? team.combat_context.gold)
+                        : team.combat_context.gold) ?? 0,
+                    ),
+                  ),
+                },
                 round_results: run.pendingResults,
               },
               s,

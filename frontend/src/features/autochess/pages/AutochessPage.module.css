@@ -261,6 +261,7 @@
   .boardCellTarget,
   .boardCellMergeable,
   .boardCellTraitAlly,
+  .ironAuraCell,
   .rangeHighlightCell,
   .enemyRangeHighlightCell,
   :hover,
@@ -298,6 +299,19 @@
 .invalidTarget {
   filter: brightness(0.48);
   cursor: not-allowed;
+}
+.ironAuraCell {
+  border-color: rgba(56, 189, 248, 0.72);
+  box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.22);
+}
+.ironAuraCell::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  pointer-events: none;
+  border: 1px solid rgba(125, 211, 252, 0.56);
+  background: rgba(56, 189, 248, 0.14);
+  z-index: 0;
 }
 .boardCellTarget {
   box-shadow: inset 0 0 14px #56d9f44a;
@@ -1990,6 +2004,75 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.rewardRogueBtn {
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+}
+
+.rewardRogueCard {
+  width: 100%;
+  height: 100%;
+}
+
+.forgeGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.forgeOptionBtn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #35526f;
+  background: linear-gradient(145deg, #1b314d, #0f1f34 72%);
+  color: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
+}
+
+.forgeOptionBtn:hover,
+.forgeOptionBtn:focus-visible {
+  border-color: #56d9f4;
+  background: #234061;
+}
+
+.forgeOptionBody {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+
+.forgeOptionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.forgeOptionTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.forgeOptionDesc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #cbd5e1;
 }
 
 /* ================= V5 Branching Act Map Route Overlay ================= */
