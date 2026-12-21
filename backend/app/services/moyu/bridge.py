@@ -68,8 +68,22 @@ BRIDGE_JS = r"""(function () {
   var saveUrl = "/api/moyu/saves/" + encodeURIComponent(gameId);
   var csrfCookieName = boot.csrfCookieName || "zhange_csrf";
   var revision = typeof boot.revision === "number" ? boot.revision : 0;
+  var localExists = Boolean(boot.exists || revision > 0);
   var lastSavedBytes = typeof boot.saveBytes === "number" ? boot.saveBytes : 0;
   var lastUpdatedAt = boot.updatedAt || null;
+
+  var launchParams = null;
+  try {
+    launchParams = new URLSearchParams(window.location.search || "");
+  } catch (_) {}
+  var noSyncMode = Boolean(launchParams && launchParams.get("_nosync") === "1");
+  var expectedLaunchRev = null;
+  if (launchParams && launchParams.has("_expected_rev")) {
+    var parsedExpected = parseInt(launchParams.get("_expected_rev") || "", 10);
+    if (!isNaN(parsedExpected) && parsedExpected >= 0) {
+      expectedLaunchRev = parsedExpected;
+    }
+  }
 
   var store = new Map();
   if (boot.storage && typeof boot.storage === "object") {
@@ -83,12 +97,51 @@ BRIDGE_JS = r"""(function () {
       ? boot.indexeddb
       : null;
 
+  // Steam Cloud-style sync state machine:
+  // checking -> synced | cloud_newer | sync_error | paused
+  // synced   -> conflict (on 409 or remote revision change on refocus)
+  var syncState = noSyncMode ? "paused" : "checking";
+  var autoSaveEnabled = false;
   var dirty = false;
+  var hasPendingWrites = false;
   var saving = false;
   var queuedSave = false;
   var conflict = false;
   var saveTimer = null;
+  var lastCheckAt = 0;
+  var checkInFlight = false;
+  var cloudMeta = null;
+  var standaloneBanner = null;
   var SAVE_INTERVAL_MS = 60000;
+  var CHECK_TIMEOUT_MS = 10000;
+  var VISIBILITY_CHECK_COOLDOWN_MS = 10000;
+  var isEmbedded = false;
+  try {
+    isEmbedded = Boolean(window.parent && window.parent !== window);
+  } catch (_) {
+    isEmbedded = true;
+  }
+
+  // Clean up any legacy game Service Workers (e.g. Kittens cache-first SW) that could serve stale HTML.
+  function cleanupLegacyServiceWorkers() {
+    try {
+      if (navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === "function") {
+        navigator.serviceWorker
+          .getRegistrations()
+          .then(function (regs) {
+            regs.forEach(function (reg) {
+              if (reg && typeof reg.scope === "string" && reg.scope.indexOf("/api/moyu/play/") !== -1) {
+                reg.unregister().catch(function () {});
+              }
+            });
+          })
+          .catch(function () {});
+      }
+      if (window.caches && typeof window.caches.delete === "function") {
+        window.caches.delete("likexiaCat").catch(function () {});
+      }
+    } catch (_) {}
+  }
 
   function readCookie(name) {
     var parts = (document.cookie || "").split(";");
@@ -101,23 +154,104 @@ BRIDGE_JS = r"""(function () {
     return "";
   }
 
+  function clearSaveTimer() {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+  }
+
+  function buildStatusPayload(status, extra) {
+    var base = {
+      type: "zhange-moyu-save-status",
+      gameId: gameId,
+      status: status,
+      syncState: syncState,
+      autoSaveEnabled: autoSaveEnabled,
+      revision: revision,
+      saveBytes: lastSavedBytes,
+      updatedAt: lastUpdatedAt,
+    };
+    if (cloudMeta) {
+      base.cloudRevision = cloudMeta.revision;
+      base.cloudSaveBytes = cloudMeta.saveBytes;
+      base.cloudUpdatedAt = cloudMeta.updatedAt;
+      base.cloudExists = cloudMeta.exists;
+    }
+    return Object.assign(base, extra || {});
+  }
+
+  function removeStandaloneBanner() {
+    if (standaloneBanner && standaloneBanner.parentNode) {
+      standaloneBanner.parentNode.removeChild(standaloneBanner);
+    }
+    standaloneBanner = null;
+  }
+
+  function renderStandaloneBanner(status, text) {
+    if (isEmbedded || !document.body) return;
+    if (status !== "cloud_newer" && status !== "conflict" && status !== "sync_error") {
+      removeStandaloneBanner();
+      return;
+    }
+    removeStandaloneBanner();
+    var box = document.createElement("div");
+    box.style.cssText =
+      "position:fixed;top:12px;right:12px;z-index:2147483647;max-width:340px;" +
+      "background:#fff;border:1px solid #d9d9d9;border-radius:8px;padding:12px 14px;" +
+      "box-shadow:0 8px 24px rgba(15,23,42,0.16);color:#1f2329;" +
+      "font:13px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC',sans-serif;";
+    var msg = document.createElement("div");
+    msg.style.marginBottom = "8px";
+    msg.textContent = text;
+    box.appendChild(msg);
+
+    var row = document.createElement("div");
+    row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
+
+    var reloadBtn = document.createElement("button");
+    reloadBtn.type = "button";
+    reloadBtn.textContent = status === "sync_error" ? "重试同步" : "下载并载入云存档";
+    reloadBtn.style.cssText =
+      "background:#1677ff;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;";
+    reloadBtn.onclick = function () {
+      if (status === "sync_error") {
+        checkCloudSync(false);
+        return;
+      }
+      var url = new URL(window.location.href);
+      url.searchParams.delete("_nosync");
+      url.searchParams.delete("_expected_rev");
+      url.searchParams.set("_r", String(Date.now()));
+      window.location.replace(url.toString());
+    };
+    row.appendChild(reloadBtn);
+
+    var pauseBtn = document.createElement("button");
+    pauseBtn.type = "button";
+    pauseBtn.textContent = "暂不同步（暂停自动存档）";
+    pauseBtn.style.cssText =
+      "background:#fff;color:#1f2329;border:1px solid #d9d9d9;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;";
+    pauseBtn.onclick = function () {
+      pauseSync("已暂停自动存档，当前会话不会覆盖云存档");
+    };
+    row.appendChild(pauseBtn);
+
+    box.appendChild(row);
+    document.body.appendChild(box);
+    standaloneBanner = box;
+  }
+
   function postStatus(status, extra) {
+    var payload = buildStatusPayload(status, extra);
+    if (status === "cloud_newer" || status === "conflict" || status === "sync_error") {
+      renderStandaloneBanner(status, payload.message || "云存档状态需要处理，自动存档已暂停");
+    } else if (status === "saved" || status === "empty" || status === "paused") {
+      removeStandaloneBanner();
+    }
     try {
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage(
-          Object.assign(
-            {
-              type: "zhange-moyu-save-status",
-              gameId: gameId,
-              status: status,
-              revision: revision,
-              saveBytes: lastSavedBytes,
-              updatedAt: lastUpdatedAt,
-            },
-            extra || {}
-          ),
-          window.location.origin
-        );
+      if (isEmbedded) {
+        window.parent.postMessage(payload, window.location.origin);
       }
     } catch (_) {}
   }
@@ -130,21 +264,158 @@ BRIDGE_JS = r"""(function () {
     return out;
   }
 
-  function buildPayload() {
+  function buildPayload(overrideExpectedRevision) {
+    var expRev =
+      typeof overrideExpectedRevision === "number" ? overrideExpectedRevision : revision;
     return JSON.stringify({
       storage: serializeStorage(),
       indexeddb: idbSnapshot,
-      expected_revision: revision,
+      expected_revision: expRev,
     });
   }
 
-  function scheduleSave(delayMs) {
-    if (conflict) return;
-    var wasDirty = dirty;
-    dirty = true;
-    if (!wasDirty) {
-      postStatus("dirty");
+  function fetchCloudSave() {
+    var url = saveUrl + "?_t=" + Date.now();
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = controller
+      ? setTimeout(function () {
+          try {
+            controller.abort();
+          } catch (_) {}
+        }, CHECK_TIMEOUT_MS)
+      : null;
+
+    var opts = {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache" },
+    };
+    if (controller) opts.signal = controller.signal;
+
+    return fetch(url, opts)
+      .then(function (resp) {
+        if (!resp.ok) {
+          throw new Error("云存档读取失败 (" + resp.status + ")");
+        }
+        return resp.json();
+      })
+      .finally(function () {
+        if (timer) clearTimeout(timer);
+      });
+  }
+
+  function pauseSync(reason) {
+    syncState = "paused";
+    autoSaveEnabled = false;
+    clearSaveTimer();
+    queuedSave = false;
+    postStatus("paused", {
+      message: reason || "已暂停自动存档，当前会话不会覆盖云存档",
+    });
+  }
+
+  function enterConflictState(status, message, remoteData) {
+    syncState = status;
+    autoSaveEnabled = false;
+    conflict = true;
+    clearSaveTimer();
+    queuedSave = false;
+    if (remoteData) {
+      cloudMeta = {
+        exists: Boolean(remoteData.exists),
+        revision: typeof remoteData.revision === "number" ? remoteData.revision : 0,
+        saveBytes: typeof remoteData.save_bytes === "number" ? remoteData.save_bytes : 0,
+        updatedAt: remoteData.updated_at || null,
+      };
     }
+    postStatus(status, { message: message });
+  }
+
+  function refreshCloudMetaOnConflict(message) {
+    fetchCloudSave()
+      .then(function (data) {
+        enterConflictState("conflict", message, data);
+      })
+      .catch(function () {
+        enterConflictState("conflict", message, null);
+      });
+  }
+
+  function checkCloudSync(isRecheck) {
+    if (checkInFlight) return;
+    if (noSyncMode && !isRecheck) {
+      pauseSync("已按仅本地模式启动，自动存档已禁用");
+      return;
+    }
+    if (!isRecheck) {
+      syncState = "checking";
+      autoSaveEnabled = false;
+      clearSaveTimer();
+      postStatus("checking");
+    }
+    checkInFlight = true;
+    lastCheckAt = Date.now();
+
+    fetchCloudSave()
+      .then(function (data) {
+        var remoteExists = Boolean(data && data.exists);
+        var remoteRev = data && typeof data.revision === "number" ? data.revision : 0;
+        cloudMeta = {
+          exists: remoteExists,
+          revision: remoteRev,
+          saveBytes: data && typeof data.save_bytes === "number" ? data.save_bytes : 0,
+          updatedAt: data && data.updated_at ? data.updated_at : null,
+        };
+
+        // If the launcher passed an expected revision and our embedded HTML is OLDER,
+        // the HTML came from a stale cache. Allow higher revisions after an in-game
+        // location.reload() as long as remote matches our embedded snapshot.
+        var htmlStale = expectedLaunchRev !== null && revision < expectedLaunchRev;
+        var remoteMismatch = remoteExists !== localExists || remoteRev !== revision;
+
+        if (htmlStale || remoteMismatch) {
+          var nextStatus = isRecheck && (dirty || hasPendingWrites) ? "conflict" : "cloud_newer";
+          var msg =
+            nextStatus === "conflict"
+              ? "其他设备已上传新存档，为避免覆盖进度，自动存档已暂停"
+              : "检测到云端有更新的存档，已暂停自动存档，请先下载云存档";
+          enterConflictState(nextStatus, msg, data);
+          return;
+        }
+
+        // Exact match with the cloud snapshot!
+        if (!isRecheck) {
+          syncState = "synced";
+          autoSaveEnabled = true;
+          conflict = false;
+          if (hasPendingWrites) {
+            dirty = true;
+            hasPendingWrites = false;
+            postStatus("dirty");
+            scheduleSaveTimer(SAVE_INTERVAL_MS);
+          } else {
+            postStatus(localExists || revision > 0 ? "saved" : "empty");
+          }
+        }
+      })
+      .catch(function () {
+        if (!isRecheck) {
+          syncState = "sync_error";
+          autoSaveEnabled = false;
+          clearSaveTimer();
+          postStatus("sync_error", {
+            message: "无法检查云存档，已暂时禁用自动存档以避免覆盖云端进度",
+          });
+        }
+      })
+      .finally(function () {
+        checkInFlight = false;
+      });
+  }
+
+  function scheduleSaveTimer(delayMs) {
+    if (!autoSaveEnabled || conflict || syncState !== "synced") return;
     if (saveTimer) return;
     saveTimer = setTimeout(function () {
       saveTimer = null;
@@ -152,19 +423,28 @@ BRIDGE_JS = r"""(function () {
     }, typeof delayMs === "number" ? delayMs : SAVE_INTERVAL_MS);
   }
 
-  function flushSave(keepalive) {
-    if (conflict) return;
-    if (saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
+  function scheduleSave(delayMs) {
+    if (!autoSaveEnabled || conflict || syncState !== "synced") {
+      // Hold local changes only in memory while sync is checking, paused, errored, or conflicted.
+      hasPendingWrites = true;
+      return;
     }
-    if (!dirty && !queuedSave) return;
+    var wasDirty = dirty;
+    dirty = true;
+    if (!wasDirty) {
+      postStatus("dirty");
+    }
+    scheduleSaveTimer(delayMs);
+  }
+
+  function executePut(keepalive, overrideExpectedRevision) {
     if (saving) {
       queuedSave = true;
       return;
     }
     saving = true;
     dirty = false;
+    hasPendingWrites = false;
     queuedSave = false;
     postStatus("saving");
 
@@ -172,7 +452,7 @@ BRIDGE_JS = r"""(function () {
     var csrf = readCookie(csrfCookieName);
     if (csrf) headers["X-CSRF-Token"] = csrf;
 
-    var body = buildPayload();
+    var body = buildPayload(overrideExpectedRevision);
     fetch(saveUrl, {
       method: "PUT",
       credentials: "same-origin",
@@ -182,9 +462,8 @@ BRIDGE_JS = r"""(function () {
     })
       .then(function (resp) {
         if (resp.status === 409) {
-          conflict = true;
           dirty = false;
-          postStatus("conflict", { message: "其他标签页或设备已更新存档，请刷新游戏" });
+          refreshCloudMetaOnConflict("其他标签页或设备已更新存档，自动存档已暂停");
           return null;
         }
         if (resp.status === 429) {
@@ -214,12 +493,22 @@ BRIDGE_JS = r"""(function () {
           if (data && typeof data.revision === "number") {
             revision = data.revision;
           }
+          localExists = true;
           if (data && typeof data.save_bytes === "number") {
             lastSavedBytes = data.save_bytes;
           }
           if (data && data.updated_at) {
             lastUpdatedAt = data.updated_at;
           }
+          cloudMeta = {
+            exists: true,
+            revision: revision,
+            saveBytes: lastSavedBytes,
+            updatedAt: lastUpdatedAt,
+          };
+          syncState = "synced";
+          autoSaveEnabled = true;
+          conflict = false;
           postStatus(dirty || queuedSave ? "dirty" : "saved");
         });
       })
@@ -229,10 +518,17 @@ BRIDGE_JS = r"""(function () {
       })
       .finally(function () {
         saving = false;
-        if (queuedSave && !conflict) {
+        if (queuedSave && autoSaveEnabled && !conflict && syncState === "synced") {
           flushSave(false);
         }
       });
+  }
+
+  function flushSave(keepalive) {
+    if (!autoSaveEnabled || conflict || syncState !== "synced") return;
+    clearSaveTimer();
+    if (!dirty && !queuedSave) return;
+    executePut(keepalive, undefined);
   }
 
   // ---- Replace window.localStorage with DB-backed in-memory Storage ----
@@ -270,6 +566,11 @@ BRIDGE_JS = r"""(function () {
   var memoryStorage = new Proxy(reservedMethods, {
     get: function (target, prop) {
       if (prop === "length") return store.size;
+      if (prop === "hasOwnProperty") {
+        return function (key) {
+          return typeof key === "string" && store.has(key);
+        };
+      }
       if (Object.prototype.hasOwnProperty.call(target, prop)) {
         return target[prop];
       }
@@ -490,7 +791,16 @@ BRIDGE_JS = r"""(function () {
 
   // ---- Lifecycle & parent messaging ----
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "hidden") flushSave(true);
+    if (document.visibilityState === "hidden") {
+      flushSave(true);
+    } else if (
+      document.visibilityState === "visible" &&
+      syncState === "synced" &&
+      !saving &&
+      Date.now() - lastCheckAt >= VISIBILITY_CHECK_COOLDOWN_MS
+    ) {
+      checkCloudSync(true);
+    }
   });
   window.addEventListener("pagehide", function () {
     flushSave(true);
@@ -503,14 +813,50 @@ BRIDGE_JS = r"""(function () {
     var data = event.data;
     if (!data || data.gameId !== gameId) return;
     if (data.type === "zhange-moyu-flush-save") {
+      if (!autoSaveEnabled || conflict || syncState !== "synced") {
+        postStatus(syncState === "synced" ? (localExists || revision > 0 ? "saved" : "empty") : syncState);
+        return;
+      }
       if (dirty || queuedSave) {
         flushSave(false);
       } else {
-        postStatus(boot.exists || revision > 0 ? "saved" : "empty");
+        postStatus(localExists || revision > 0 ? "saved" : "empty");
       }
+      return;
+    }
+    if (data.type === "zhange-moyu-retry-sync") {
+      checkCloudSync(false);
+      return;
+    }
+    if (data.type === "zhange-moyu-pause-sync") {
+      pauseSync(typeof data.reason === "string" ? data.reason : undefined);
+      return;
+    }
+    if (data.type === "zhange-moyu-force-upload") {
+      var expRev =
+        typeof data.expectedRevision === "number"
+          ? data.expectedRevision
+          : cloudMeta
+            ? cloudMeta.revision
+            : revision;
+      clearSaveTimer();
+      executePut(false, expRev);
+      return;
+    }
+    if (data.type === "zhange-moyu-request-status") {
+      var currentStatus =
+        syncState === "synced"
+          ? dirty || queuedSave
+            ? "dirty"
+            : localExists || revision > 0
+              ? "saved"
+              : "empty"
+          : syncState;
+      postStatus(currentStatus);
     }
   });
 
-  postStatus(boot.exists || revision > 0 ? "saved" : "empty");
+  cleanupLegacyServiceWorkers();
+  checkCloudSync(false);
 })();
 """

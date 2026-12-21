@@ -59,6 +59,8 @@ def test_moyu_catalog_registers_all_four_games_in_upstream_repos() -> None:
         assert game.repo_id in upstream_repos.MOYU_REPO_IDS
     assert build_play_url(get_game_spec("adarkroom")) == "/api/moyu/play/adarkroom/index.html?lang=zh_cn"
     assert build_play_url(get_game_spec("evolve")) == "/api/moyu/play/evolve/index.html"
+    assert build_play_url(get_game_spec("paperclips")) == "/api/moyu/play/paperclips/public/index.html"
+    assert get_game_spec("paperclips").entry_path == "public/index.html"
     assert upstream_repos.get_repo(upstream_repos.REPO_MOYU_KITTENS).url == "https://github.com/g8hh/cat-zh.git"
     assert get_game_spec("kittens").language_status == "社区汉化"
     with pytest.raises(MoyuGameNotFoundError):
@@ -117,7 +119,11 @@ def test_list_games_payload_resolves_repo_logos_and_fallbacks(tmp_path: Path, mo
         tmp_path,
         monkeypatch,
         upstream_repos.REPO_MOYU_PAPERCLIPS,
-        {"index.html": "<title>Paperclips</title>", "public/favicon.png": "png"},
+        {
+            "index.html": '<meta http-equiv="refresh" content="0; url=public/index.html">',
+            "public/index.html": "<title>Paperclips</title>",
+            "public/favicon.png": "png",
+        },
         head=commit,
     )
 
@@ -227,7 +233,48 @@ def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: 
     assert bridge_resp.status_code == 200
     assert "javascript" in bridge_resp.headers["content-type"]
     assert "var SAVE_INTERVAL_MS = 60000;" in bridge_resp.text
-    assert "if (saveTimer) return;" in bridge_resp.text
+    assert "autoSaveEnabled" in bridge_resp.text
+    assert "zhange-moyu-pause-sync" in bridge_resp.text
+    assert "zhange-moyu-force-upload" in bridge_resp.text
+    assert "zhange-moyu-retry-sync" in bridge_resp.text
+    assert "cleanupLegacyServiceWorkers" in bridge_resp.text
+
+    sw_resp = client.get("/api/moyu/play/adarkroom/serviceWorker.js")
+    assert sw_resp.status_code == 200
+    assert sw_resp.headers["cache-control"] == "private, no-store"
+    assert sw_resp.headers["service-worker-allowed"] == "/api/moyu/play/"
+    assert "registration.unregister()" in sw_resp.text
+    assert "likexiaCat" in sw_resp.text
+
+    _setup_fake_repo(
+        tmp_path,
+        monkeypatch,
+        upstream_repos.REPO_MOYU_PAPERCLIPS,
+        {
+            "index.html": '<!doctype html><head><meta http-equiv="refresh" content="0; url=public/index.html"></head>',
+            "public/index.html": "<!doctype html><html><head><title>Paperclips</title></head><body>ok</body></html>",
+            "public/interface.css": "body { color: #000; }",
+        },
+        head="2222222222222222222222222222222222222222",
+    )
+    for legacy_url in (
+        "/api/moyu/play/paperclips?_r=9&_expected_rev=3",
+        "/api/moyu/play/paperclips/?_r=9&_expected_rev=3",
+        "/api/moyu/play/paperclips/index.html?_r=9&_expected_rev=3",
+    ):
+        redir = client.get(legacy_url, follow_redirects=False)
+        assert redir.status_code == 307
+        assert redir.headers["location"] == "/api/moyu/play/paperclips/public/index.html?_r=9&_expected_rev=3"
+
+    pc_html = client.get("/api/moyu/play/paperclips/public/index.html?_r=9&_expected_rev=3")
+    assert pc_html.status_code == 200
+    assert pc_html.headers["cache-control"] == "private, no-store"
+    assert "window.__ZHANGE_MOYU_BOOTSTRAP__" in pc_html.text
+    assert "/api/moyu/bridge.js" in pc_html.text
+
+    pc_css = client.get("/api/moyu/play/paperclips/public/interface.css")
+    assert pc_css.status_code == 200
+    assert "text/css" in pc_css.headers["content-type"]
 
     js_resp = client.get("/api/moyu/play/adarkroom/script/app.js")
     assert js_resp.status_code == 200
@@ -274,10 +321,19 @@ def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: 
 
     games_resp = client.get("/api/moyu/games")
     assert games_resp.status_code == 200
+    assert games_resp.headers["cache-control"] == "private, no-store"
     adr_item = next(g for g in games_resp.json()["games"] if g["id"] == "adarkroom")
     assert adr_item["has_save"] is True
     assert adr_item["save_revision"] == 1
     assert adr_item["save_bytes"] > 0
+
+    game_resp = client.get("/api/moyu/games/adarkroom")
+    assert game_resp.status_code == 200
+    assert game_resp.headers["cache-control"] == "private, no-store"
+
+    save_resp = client.get("/api/moyu/saves/adarkroom")
+    assert save_resp.status_code == 200
+    assert save_resp.headers["cache-control"] == "private, no-store"
 
     del_resp = client.delete("/api/moyu/saves/adarkroom")
     assert del_resp.status_code == 200
@@ -285,6 +341,7 @@ def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: 
 
     empty_save = client.get("/api/moyu/saves/adarkroom")
     assert empty_save.status_code == 200
+    assert empty_save.headers["cache-control"] == "private, no-store"
     assert empty_save.json()["exists"] is False
 
     engine.dispose()

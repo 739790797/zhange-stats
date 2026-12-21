@@ -17,7 +17,10 @@ export async function fetchMoyuGame(gameId: string): Promise<MoyuGameItem> {
 }
 
 export async function fetchMoyuSave(gameId: string): Promise<MoyuGameSave> {
-  const { data } = await client.get<MoyuGameSave>(`/moyu/saves/${encodeURIComponent(gameId)}`);
+  const { data } = await client.get<MoyuGameSave>(`/moyu/saves/${encodeURIComponent(gameId)}`, {
+    headers: { "Cache-Control": "no-cache" },
+    params: { _t: Date.now() },
+  });
   return data;
 }
 

@@ -30,6 +30,7 @@ from app.services.moyu.catalog import (
     RepoNotSyncedError,
     RepoPathError,
     build_game_item,
+    build_play_url,
     get_game_spec,
     list_games_payload,
     resolve_game_asset,
@@ -168,11 +169,48 @@ def get_moyu_bridge_js() -> Response:
     return resp
 
 
+def _apply_no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+
+
+def _kill_switch_service_worker_response() -> Response:
+    """注销旧版游戏注册的缓存型 Service Worker，避免缓存包含内联存档快照的入口 HTML。"""
+    script = (
+        '"use strict";\n'
+        "self.addEventListener('install', function () { self.skipWaiting(); });\n"
+        "self.addEventListener('activate', function (event) {\n"
+        "  event.waitUntil(\n"
+        "    caches.keys().then(function (keys) {\n"
+        "      return Promise.all(keys.filter(function (k) {\n"
+        "        return k === 'likexiaCat' || k === 'cdn' || k.indexOf('moyu') !== -1;\n"
+        "      }).map(function (k) { return caches.delete(k); }));\n"
+        "    }).then(function () {\n"
+        "      return self.registration.unregister();\n"
+        "    }).then(function () {\n"
+        "      return self.clients.matchAll({ type: 'window' });\n"
+        "    }).then(function (clients) {\n"
+        "      clients.forEach(function (client) {\n"
+        "        try { client.postMessage({ type: 'zhange-moyu-sw-cleared' }); } catch (_) {}\n"
+        "      });\n"
+        "    })\n"
+        "  );\n"
+        "});\n"
+    )
+    resp = Response(content=script, media_type="application/javascript; charset=utf-8")
+    resp.headers["Cache-Control"] = "private, no-store"
+    resp.headers["Service-Worker-Allowed"] = "/api/moyu/play/"
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
+
+
 @router.get("/games", response_model=MoyuGamesResponse)
 def list_moyu_games(
+    response: Response,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict[str, object]:
+    _apply_no_store(response)
     summaries = get_user_save_summaries(db, user.id)
     return list_games_payload(save_summaries=summaries)
 
@@ -180,9 +218,11 @@ def list_moyu_games(
 @router.get("/games/{game_id}", response_model=MoyuGameItem)
 def get_moyu_game(
     game_id: str,
+    response: Response,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict[str, object]:
+    _apply_no_store(response)
     try:
         spec = get_game_spec(game_id)
     except MoyuGameNotFoundError as exc:
@@ -194,9 +234,11 @@ def get_moyu_game(
 @router.get("/saves/{game_id}", response_model=MoyuGameSaveOut)
 def read_moyu_save(
     game_id: str,
+    response: Response,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict[str, object]:
+    _apply_no_store(response)
     try:
         return get_game_save(db, user.id, game_id)
     except MoyuGameNotFoundError as exc:
@@ -239,12 +281,25 @@ def remove_moyu_save(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+def _redirect_to_play_entry(spec, query: str) -> RedirectResponse:
+    target = build_play_url(spec)
+    if query:
+        sep = "&" if "?" in target else "?"
+        existing = {part.split("=", 1)[0] for part in target.split("?", 1)[1].split("&")} if "?" in target else set()
+        extra = "&".join(part for part in query.split("&") if part and part.split("=", 1)[0] not in existing)
+        if extra:
+            target = f"{target}{sep}{extra}"
+    return RedirectResponse(url=target, status_code=307)
+
+
 @router.get("/play/{game_id}", include_in_schema=False)
 def redirect_moyu_play_root(game_id: str, request: Request) -> RedirectResponse:
     try:
         spec = get_game_spec(game_id)
     except MoyuGameNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if "/" in spec.entry_path.lstrip("/"):
+        return _redirect_to_play_entry(spec, request.url.query)
     target = f"/api/moyu/play/{spec.id}/"
     if request.url.query:
         target = f"{target}?{request.url.query}"
@@ -265,6 +320,10 @@ def serve_moyu_asset(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     normalized_req = (file_path or "").replace("\\", "/").strip().lstrip("/")
+    if normalized_req.rsplit("/", 1)[-1].lower() in ("serviceworker.js", "sw.js"):
+        return _kill_switch_service_worker_response()
+    if "/" in spec.entry_path.lstrip("/") and normalized_req in ("", "index.html"):
+        return _redirect_to_play_entry(spec, request.url.query)
     is_entry_request = not normalized_req or normalized_req.endswith("/") or normalized_req == spec.entry_path
 
     try:
