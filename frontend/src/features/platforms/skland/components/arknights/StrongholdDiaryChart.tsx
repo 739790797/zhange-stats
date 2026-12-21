@@ -1,67 +1,40 @@
-import { FlagOutlined } from "@ant-design/icons";
+import { FlagOutlined, UserOutlined } from "@ant-design/icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from "react";
 import type { StrongholdCommunity } from "@/features/platforms/skland/api/strongholdApi";
-import { BattleIcon, VersionBadge } from "./StrongholdBattleUI";
+import { gameImageSrc } from "./assets";
+import { BattleIcon } from "./StrongholdBattleUI";
 import { StrongholdDiaryEffectPopup } from "./StrongholdDiaryEffectPopup";
-import { EffectCaption } from "./StrongholdEffectPopup";
 import { diaryEffectVersion } from "./strongholdVersion";
 import diaryStyles from "./StrongholdDiary.module.css";
 import styles from "./StrongholdDiaryChart.module.css";
 
-type Effect = StrongholdCommunity["strategies" | "covenants"][number];
-type Kind = "strategy" | "bond";
-type Contribution = { id: number | "unattributed"; name: string; count: number; color: string };
-export type DiaryMemberPalette = ReadonlyMap<number, { id: number; name: string; color: string }>;
+type Effect =
+  | StrongholdCommunity["strategies"][number]
+  | StrongholdCommunity["covenants"][number]
+  | NonNullable<StrongholdCommunity["operators"]>[number];
+type Kind = "strategy" | "bond" | "operator";
 type EffectColumn = {
   key: string;
   id: string;
   effect: Effect;
   name: string;
   version: string;
-  stack: Contribution[];
-  details?: ReactNode;
 };
 type RangePart = "window" | "start" | "end";
 
 const countFormat = new Intl.NumberFormat("zh-CN");
-const shareFormat = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
-const unattributed = { id: "unattributed", name: "未归属视角", color: "#787e84" } as const;
 const chartLabels = {
   strategy: { name: "策略", action: "使用", axis: "场次（按战报视角）" },
   bond: { name: "盟约", action: "激活", axis: "激活场次（按战报视角）" },
+  operator: { name: "干员", action: "使用", axis: "使用次数（按棋子出现累加）" },
 };
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-function ChartTotals({ column, total, kind }: { column: EffectColumn; total: number; kind: Kind }) {
-  const { effect, stack, details } = column;
-  return (
-    <>
-      <EffectCaption>
-        {countFormat.format(effect.count)} 次{kind === "bond" ? "激活" : ""} ·{" "}
-        {kind === "bond" ? "占全部激活的 " : ""}
-        {shareFormat.format(total ? effect.count / total : 0)}
-      </EffectCaption>
-      {stack.length > 0 && (
-        <ul className={diaryStyles.contributions} aria-label="成员提供的场次">
-          {stack.map(({ id, name, count, color }) => (
-            <li key={id}>
-              <span className={styles.memberLabel}>
-                <i
-                  className={styles.swatch}
-                  style={{ backgroundColor: color }}
-                  aria-hidden="true"
-                />
-                {name}
-              </span>
-              <span>{countFormat.format(count)} 次</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {details}
-    </>
-  );
+function entryId(effect: Effect) {
+  if ("strategy_id" in effect) return effect.strategy_id;
+  if ("bond_id" in effect) return effect.bond_id;
+  return effect.char_id;
 }
 
 function ChartRange({
@@ -212,17 +185,7 @@ function ChartRange({
   );
 }
 
-function ChartPlot({
-  kind,
-  columns,
-  total,
-  showVersions,
-}: {
-  kind: Kind;
-  columns: EffectColumn[];
-  total: number;
-  showVersions: boolean;
-}) {
+function ChartPlot({ kind, columns }: { kind: Kind; columns: EffectColumn[] }) {
   const viewport = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [range, setRange] = useState<{ first: number; visible?: number }>({ first: 0 });
@@ -254,7 +217,7 @@ function ChartPlot({
   const ticks = Array.from({ length: axisMax / step + 1 }, (_, index) => index * step).reverse();
 
   return (
-    <div className={styles.plot} role="group" aria-label={`${chartName}${action}堆叠柱状图`}>
+    <div className={styles.plot} role="group" aria-label={`${chartName}${action}柱状图`}>
       <div className={styles.ticks} aria-hidden="true">
         {ticks.map((tick) => (
           <span key={tick}>{countFormat.format(tick)}</span>
@@ -283,18 +246,17 @@ function ChartPlot({
           }}
         >
           {columns.map((column) => {
-            const { key, id, name, effect, version, stack } = column;
+            const { key, id, name, effect, version } = column;
             const count = countFormat.format(effect.count);
             return (
               <StrongholdDiaryEffectPopup
                 key={key}
                 className={styles.column}
-                label={`${name}${showVersions ? ` · ${version}` : ""}，${count} 次`}
+                label={`${name}，${count} 次`}
                 kind={kind}
                 effect={effect}
                 fallbackName={id}
                 fallbackVersion={version}
-                totals={<ChartTotals column={column} total={total} kind={kind} />}
               >
                 <span className={styles.bar} aria-hidden="true">
                   <span
@@ -302,20 +264,11 @@ function ChartPlot({
                     style={{ height: `${(100 * effect.count) / axisMax}%` }}
                   >
                     <span className={styles.value}>{count}</span>
-                    {stack.map(({ id, color, count }) => (
-                      <span
-                        key={id}
-                        className={styles.segment}
-                        style={{ flexGrow: count, backgroundColor: color }}
-                      />
-                    ))}
+                    {effect.count > 0 && <span className={styles.segment} />}
                   </span>
                 </span>
                 <span className={styles.category} aria-hidden="true">
                   <span>{name}</span>
-                  {showVersions && (
-                    <VersionBadge className={styles.columnVersion} label={version} />
-                  )}
                 </span>
               </StrongholdDiaryEffectPopup>
             );
@@ -343,51 +296,27 @@ function ChartPlot({
 export function StrongholdDiaryChart<T extends Effect>({
   kind,
   effects,
-  palette,
   versionFor,
-  detailsFor,
   footer,
 }: {
   kind: Kind;
   effects: readonly T[];
-  palette: DiaryMemberPalette;
   versionFor: (key?: string | null) => string;
-  detailsFor?: (effect: T) => ReactNode;
   footer?: ReactNode;
 }) {
   const { name: chartName, action, axis } = chartLabels[kind];
   const total = effects.reduce((sum, effect) => sum + effect.count, 0);
-  const showVersions = new Set(effects.map(({ version_key }) => version_key)).size > 1;
-  const contributingMembers = new Set<number>();
-  let hasUnattributed = false;
   const columns = effects.map((effect): EffectColumn => {
-    const id = "strategy_id" in effect ? effect.strategy_id : effect.bond_id;
-    const stack: Contribution[] = [...(effect.contributors ?? [])]
-      .sort((a, b) => a.member.id - b.member.id)
-      .map(({ member, count }) => {
-        contributingMembers.add(member.id);
-        return { ...palette.get(member.id)!, count };
-      });
-    const shared = effect.unattributed_count ?? effect.count;
-    if (shared > 0) {
-      stack.push({ ...unattributed, count: shared });
-      hasUnattributed = true;
-    }
+    const id = entryId(effect);
     return {
-      key: JSON.stringify([effect.version_key, id]),
+      key: id,
       id,
       name: effect.name || id,
       version: diaryEffectVersion(effect, versionFor),
       effect,
-      stack,
-      details: detailsFor?.(effect),
     };
   });
   columns.sort((a, b) => b.effect.count - a.effect.count);
-  const legend = [
-    ...[...palette.values()].filter(({ id }) => contributingMembers.has(id)),
-    ...(hasUnattributed ? [unattributed] : []),
-  ];
 
   return (
     <section className={diaryStyles.band} aria-label={`${chartName}统计`}>
@@ -404,52 +333,44 @@ export function StrongholdDiaryChart<T extends Effect>({
           <div className={styles.main}>
             <div className={styles.chartHeader}>
               <span>{axis}</span>
-              {legend.length > 0 && (
-                <ul className={styles.legend} aria-label="用户堆叠图例">
-                  {legend.map(({ id, name, color }) => (
-                    <li key={id} className={styles.memberLabel}>
-                      <i
-                        className={styles.swatch}
-                        style={{ backgroundColor: color }}
-                        aria-hidden="true"
-                      />
-                      {name}
-                    </li>
-                  ))}
-                </ul>
-              )}
             </div>
-            <ChartPlot kind={kind} columns={columns} total={total} showVersions={showVersions} />
+            <ChartPlot kind={kind} columns={columns} />
           </div>
           <div className={styles.ranking}>
             <h4>{action}次数前五</h4>
             <ol aria-label={`${chartName}${action}前五名`}>
               {columns.slice(0, 5).map((column, index) => {
                 const { key, id, effect, name, version } = column;
+                const iconSrc =
+                  kind === "operator"
+                    ? (effect.icon_url ?? gameImageSrc("avatar", id))
+                    : effect.icon_url;
                 return (
                   <li key={key}>
                     <StrongholdDiaryEffectPopup
                       className={styles.rankEntry}
-                      label={`第 ${index + 1} 名，${name}${showVersions ? ` · ${version}` : ""}，${countFormat.format(effect.count)} 次`}
+                      label={`第 ${index + 1} 名，${name}，${countFormat.format(effect.count)} 次`}
                       kind={kind}
                       effect={effect}
                       fallbackName={id}
                       fallbackVersion={version}
-                      totals={<ChartTotals column={column} total={total} kind={kind} />}
                     >
                       <span className={styles.place}>{index + 1}</span>
                       <BattleIcon
-                        kind={kind}
-                        src={effect.icon_url}
-                        fallback={kind === "strategy" ? <FlagOutlined /> : undefined}
+                        kind={kind === "operator" ? "bond" : kind}
+                        src={iconSrc}
+                        fallback={
+                          kind === "strategy" ? (
+                            <FlagOutlined />
+                          ) : kind === "operator" ? (
+                            <UserOutlined />
+                          ) : undefined
+                        }
                       />
                       <strong className={styles.rankName}>{name}</strong>
                       <span className={styles.rankCount}>
                         {countFormat.format(effect.count)} <small>次</small>
                       </span>
-                      {showVersions && (
-                        <VersionBadge className={styles.rankVersion} label={version} />
-                      )}
                     </StrongholdDiaryEffectPopup>
                   </li>
                 );

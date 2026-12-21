@@ -10511,6 +10511,8 @@ export interface components {
             layers: components["schemas"]["StrongholdLayerOut"][];
             /** Matches */
             matches: components["schemas"]["StrongholdMatchOut"][];
+            /** Operators */
+            operators?: components["schemas"]["StrongholdDiaryOperatorOut"][];
             /** Popular Bonds */
             popular_bonds: components["schemas"]["StrongholdPopularBondOut"][];
             /** Ranking */
@@ -10615,16 +10617,37 @@ export interface components {
              */
             versions: components["schemas"]["StrongholdDiaryEffectVersionOut"][];
         };
+        /** StrongholdDiaryEffectRevisionOut */
+        StrongholdDiaryEffectRevisionOut: {
+            resource_revision?: components["schemas"]["StrongholdResourceRevisionOut"] | null;
+            /**
+             * Revision At
+             * @description Revision timestamp in Beijing time, when known.
+             */
+            revision_at?: string | null;
+            /** Version Id */
+            version_id: string;
+        };
         /** StrongholdDiaryEffectVersionOut */
         StrongholdDiaryEffectVersionOut: {
             /** Added Operators */
             added_operators?: components["schemas"]["StrongholdBondOperatorOut"][];
+            /** Bonds */
+            bonds?: components["schemas"]["StrongholdDiaryOperatorBondOut"][] | null;
+            /** Branch Id */
+            branch_id?: string | null;
+            /** Branch Name */
+            branch_name?: string | null;
             /** Description */
             description?: string | null;
+            /** Elite Traits */
+            elite_traits?: components["schemas"]["StrongholdTraitOut"][] | null;
             /** Icon Url */
             icon_url?: string | null;
             /** Name */
             name?: string | null;
+            /** Normal Traits */
+            normal_traits?: components["schemas"]["StrongholdTraitOut"][] | null;
             /** Operators */
             operators?: components["schemas"]["StrongholdBondOperatorOut"][] | null;
             /**
@@ -10632,6 +10655,8 @@ export interface components {
              * @description At least one expected resource source is unverified for this revision.
              */
             partial: boolean;
+            /** Profession */
+            profession?: string | null;
             /** Removed Operators */
             removed_operators?: components["schemas"]["StrongholdBondOperatorOut"][];
             resource_revision?: components["schemas"]["StrongholdResourceRevisionOut"] | null;
@@ -10640,10 +10665,53 @@ export interface components {
              * @description Revision timestamp in Beijing time, when known.
              */
             revision_at?: string | null;
+            /**
+             * Revisions
+             * @description Merged version revisions sharing identical content, newest first.
+             */
+            revisions?: components["schemas"]["StrongholdDiaryEffectRevisionOut"][];
             /** Show Operators */
             show_operators?: boolean | null;
+            /** Tier */
+            tier?: number | null;
             /** Version Id */
             version_id: string;
+        };
+        /** StrongholdDiaryOperatorBondOut */
+        StrongholdDiaryOperatorBondOut: {
+            /** Bond Id */
+            bond_id: string;
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** StrongholdDiaryOperatorOut */
+        StrongholdDiaryOperatorOut: {
+            /** Branch Id */
+            branch_id?: string | null;
+            /** Branch Name */
+            branch_name?: string | null;
+            /** Char Id */
+            char_id: string;
+            /**
+             * Count
+             * @description Number of chess appearances across distinct role views in the diary scope.
+             */
+            count: number;
+            effect_history?: components["schemas"]["StrongholdDiaryEffectHistoryOut"] | null;
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Profession */
+            profession?: string | null;
+            /** Tier */
+            tier?: number | null;
+            /** Version Key */
+            version_key?: string | null;
+            /** Version Label */
+            version_label?: string | null;
         };
         /** StrongholdDiaryStrategyOut */
         StrongholdDiaryStrategyOut: {

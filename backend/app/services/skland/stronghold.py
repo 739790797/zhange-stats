@@ -54,8 +54,8 @@ from app.services.skland.arknights_identity import (
 )
 from app.services.skland.client import SklandRole
 from app.services.skland.stronghold_catalog_archive import CatalogSnapshot, catalog_periods, snapshot_for_battle
-from app.services.skland.stronghold_diary import aggregate_diary
-from app.services.skland.stronghold_diary_effects import diary_effects
+from app.services.skland.stronghold_diary import _collect_diary_operators, aggregate_diary
+from app.services.skland.stronghold_diary_effects import merge_diary_effects
 from app.services.skland.stronghold_resources import (
     catalog_entry_ids,
     display_entry,
@@ -799,18 +799,21 @@ def _page_outcomes(db, match_ids, result: StrongholdResult | None = None):
     return {match_id: success for match_id, success in db.execute(_match_outcomes(candidates))}
 
 
-def _diary_metrics(db, scoped, contributor, version_labels, effects):
+def _diary_metrics(db, scoped, contributor, version_labels, version_periods):
     records = (
         _visible_views(
             StrongholdRecord.id,
             StrongholdRecord.match_id,
             scoped.c.season_id,
             scoped.c.version_id,
+            StrongholdRecord.ended_at,
+            StrongholdRecord.source_view_key,
             StrongholdRecord.complete_state,
             StrongholdRecord.pass_round,
             StrongholdRecord.bonds_known,
             StrongholdRecord.strategy_id,
             StrongholdRecord.strategy_name,
+            StrongholdRecord.roster,
             StrongholdRecord.details["strategy_icon_url"].as_string().label("strategy_icon_url"),
             StrongholdRecord.details["strategy_description"].as_string().label("strategy_description"),
             StrongholdRole.channel_id,
@@ -839,45 +842,66 @@ def _diary_metrics(db, scoped, contributor, version_labels, effects):
         ).join(records, records.c.id == StrongholdRecordBond.view_id)
     )
 
-    def catalog_entries(group):
-        return {
-            (activity, version_id, entry_id)
-            for (activity, version_id), histories in effects.items()
-            for entry_id in histories[group]
-        }
-
-    unavailable = StrongholdDiaryEffectHistoryOut(versions=[], older_count=0, has_gap=True, reference=False)
-
-    def entry_history(identity, group):
-        activity, version_id, entry_id = identity
-        histories = effects.get((activity, version_id))
-        return histories[group].get(entry_id, unavailable) if histories else unavailable
-
-    def entry_display(identity, group):
-        activity, version_id, entry_id = identity
-        history = entry_history(identity, group)
-        entry = (
-            history.versions[0].model_dump(include={"name", "icon_url", "description"}, exclude_none=True)
-            if history.versions
-            else {}
-        )
-        return {
-            **entry,
-            "version_key": version_key(activity, version_id),
-            "version_label": version_labels.get((activity, version_id), version_id),
-        }
-
     views = db.execute(select(records)).all()
     names = resolve_game_role_names(db, {(row.member_id, row.channel_id, row.uid): row.role_name for row in views})
+    role_rosters: dict[tuple, tuple[tuple, str | None, list[dict]]] = {}
+    for row in views:
+        if row.roster:
+            identity = (row.match_id, row.channel_id, row.uid)
+            order = (to_naive(row.ended_at), row.source_view_key or "")
+            previous = role_rosters.get(identity)
+            if previous is None or order > previous[0]:
+                role_rosters[identity] = (order, row.version_id, row.roster)
+    operator_counts, operator_chess, operator_fallbacks = _collect_diary_operators(role_rosters)
+    effects = merge_diary_effects(
+        version_periods,
+        operator_ids=operator_counts.keys(),
+        operator_chess=operator_chess,
+    )
+    season_by_version = {version_id: activity for activity, version_id in version_labels}
+    unavailable = StrongholdDiaryEffectHistoryOut(versions=[], older_count=0, has_gap=True, reference=False)
+
+    def entry_history(entry_id, group):
+        return effects[group].get(entry_id, unavailable)
+
+    def entry_display(entry_id, group):
+        history = entry_history(entry_id, group)
+        latest = history.versions[0] if history.versions else None
+        entry = latest.model_dump(include={"name", "icon_url", "description"}, exclude_none=True) if latest else {}
+        if latest and (activity := season_by_version.get(latest.version_id)):
+            entry["version_key"] = version_key(activity, latest.version_id)
+            entry["version_label"] = version_labels.get((activity, latest.version_id), latest.version_id)
+        return entry
+
+    def operator_display(char_id):
+        history = entry_history(char_id, "operator")
+        latest = history.versions[0] if history.versions else None
+        entry = (
+            latest.model_dump(
+                include={"name", "icon_url", "profession", "branch_id", "branch_name", "tier"},
+                exclude_none=True,
+            )
+            if latest
+            else {}
+        )
+        if latest and (activity := season_by_version.get(latest.version_id)):
+            entry["version_key"] = version_key(activity, latest.version_id)
+            entry["version_label"] = version_labels.get((activity, latest.version_id), latest.version_id)
+        return entry
+
     metrics = aggregate_diary(
         views,
         bonds,
         entry_display,
         entry_history=entry_history,
-        catalog_bonds=catalog_entries("bond"),
-        catalog_strategies=catalog_entries("strategy"),
+        catalog_bonds=set(effects["bond"]),
+        catalog_strategies=set(effects["strategy"]),
         selected_member=contributor,
         names=names,
+        operator_counts=operator_counts,
+        operator_fallbacks=operator_fallbacks,
+        operator_display=operator_display,
+        operator_history=lambda char_id: entry_history(char_id, "operator"),
     )
     return metrics, names
 
@@ -964,7 +988,7 @@ def community(
     as_of = range_end - tick
     snapshots = {}
     version_labels = {}
-    effects = {}
+    version_periods = []
     for row, _ in versions:
         if no_latest or (selected_version and version_key(row.season_id, row.version_id) != selected_version):
             continue
@@ -982,8 +1006,8 @@ def community(
         periods = (
             catalog_periods(row, cutoff, cutoff + tick) if reference else catalog_periods(row, range_start, range_end)
         )
-        effects[identity] = diary_effects(row, periods, reference=reference)
-    metrics, names = _diary_metrics(db, scoped.subquery(), contributor, version_labels, effects)
+        version_periods.append((row, list(periods), reference))
+    metrics, names = _diary_metrics(db, scoped.subquery(), contributor, version_labels, version_periods)
     matches = list(
         db.scalars(
             matching.order_by(StrongholdMatch.ended_at.desc(), StrongholdMatch.id.desc()).offset(offset).limit(limit)

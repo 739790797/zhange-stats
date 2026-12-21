@@ -326,6 +326,9 @@ def catalog_periods(row: StrongholdVersion, start: datetime, end: datetime) -> I
         start = max(start, to_naive(row.starts_at))
     if row.ends_at:
         end = min(end, to_naive(row.ends_at))
+    if _v31(row) and row.ends_at is not None and to_naive(row.ends_at) <= _V31_PLANNED_OPENING:
+        # V3_1 closed at the Dec 2 maintenance window before V3_1_1 opened; don't emit a bogus trailing empty period.
+        end = min(end, _V31_MAINTENANCE)
     if start >= end:
         return
 

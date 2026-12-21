@@ -145,8 +145,9 @@
 }
 
 .segment {
-  flex-basis: 0;
+  flex: 1 1 auto;
   min-block-size: 0;
+  background-color: #20896f;
   box-shadow: inset 0 1px rgb(255 255 255 / 28%);
 }
 

@@ -14319,6 +14319,13 @@
             "title": "Matches",
             "type": "array"
           },
+          "operators": {
+            "items": {
+              "$ref": "#/components/schemas/StrongholdDiaryOperatorOut"
+            },
+            "title": "Operators",
+            "type": "array"
+          },
           "popular_bonds": {
             "items": {
               "$ref": "#/components/schemas/StrongholdPopularBondOut"
@@ -14591,6 +14598,42 @@
         "title": "StrongholdDiaryEffectHistoryOut",
         "type": "object"
       },
+      "StrongholdDiaryEffectRevisionOut": {
+        "properties": {
+          "resource_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdResourceRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Revision timestamp in Beijing time, when known.",
+            "title": "Revision At"
+          },
+          "version_id": {
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_id"
+        ],
+        "title": "StrongholdDiaryEffectRevisionOut",
+        "type": "object"
+      },
       "StrongholdDiaryEffectVersionOut": {
         "properties": {
           "added_operators": {
@@ -14599,6 +14642,42 @@
             },
             "title": "Added Operators",
             "type": "array"
+          },
+          "bonds": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StrongholdDiaryOperatorBondOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bonds"
+          },
+          "branch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Id"
+          },
+          "branch_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Name"
           },
           "description": {
             "anyOf": [
@@ -14610,6 +14689,20 @@
               }
             ],
             "title": "Description"
+          },
+          "elite_traits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StrongholdTraitOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elite Traits"
           },
           "icon_url": {
             "anyOf": [
@@ -14633,6 +14726,20 @@
             ],
             "title": "Name"
           },
+          "normal_traits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StrongholdTraitOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normal Traits"
+          },
           "operators": {
             "anyOf": [
               {
@@ -14651,6 +14758,17 @@
             "description": "At least one expected resource source is unverified for this revision.",
             "title": "Partial",
             "type": "boolean"
+          },
+          "profession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profession"
           },
           "removed_operators": {
             "items": {
@@ -14682,6 +14800,14 @@
             "description": "Revision timestamp in Beijing time, when known.",
             "title": "Revision At"
           },
+          "revisions": {
+            "description": "Merged version revisions sharing identical content, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/StrongholdDiaryEffectRevisionOut"
+            },
+            "title": "Revisions",
+            "type": "array"
+          },
           "show_operators": {
             "anyOf": [
               {
@@ -14693,6 +14819,17 @@
             ],
             "title": "Show Operators"
           },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
           "version_id": {
             "title": "Version Id",
             "type": "string"
@@ -14703,6 +14840,158 @@
           "partial"
         ],
         "title": "StrongholdDiaryEffectVersionOut",
+        "type": "object"
+      },
+      "StrongholdDiaryOperatorBondOut": {
+        "properties": {
+          "bond_id": {
+            "title": "Bond Id",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "bond_id"
+        ],
+        "title": "StrongholdDiaryOperatorBondOut",
+        "type": "object"
+      },
+      "StrongholdDiaryOperatorOut": {
+        "properties": {
+          "branch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Id"
+          },
+          "branch_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Name"
+          },
+          "char_id": {
+            "title": "Char Id",
+            "type": "string"
+          },
+          "count": {
+            "description": "Number of chess appearances across distinct role views in the diary scope.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "effect_history": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrongholdDiaryEffectHistoryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "profession": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profession"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tier"
+          },
+          "version_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Key"
+          },
+          "version_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Label"
+          }
+        },
+        "required": [
+          "char_id",
+          "count"
+        ],
+        "title": "StrongholdDiaryOperatorOut",
         "type": "object"
       },
       "StrongholdDiaryStrategyOut": {

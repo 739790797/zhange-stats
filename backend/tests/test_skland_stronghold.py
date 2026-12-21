@@ -980,18 +980,16 @@ def test_diary_strategy_counts_and_attributes_distinct_views_across_pages(env):
     diary = env.get(4, params={"limit": 1})
     assert len(diary["matches"]) == 1 and diary["coverage"]["matches"] == 18
     assert diary["ranking"][0]["member"]["avatar_url"] == "/site-avatar.png"
-    main, duplicated, old, unused = diary["strategies"]
-    assert [(row["version_key"], row["strategy_id"], row["count"]) for row in diary["strategies"]] == [
-        ("s1:V3_1", "frequent", 15),
-        ("s1:V3_1", "rare", 1),
-        ("s1:old", "frequent", 1),
-        ("s1:V3_1", "unused", 0),
+    main, duplicated, unused = diary["strategies"]
+    assert [(row["strategy_id"], row["count"]) for row in diary["strategies"]] == [
+        ("frequent", 16),
+        ("rare", 1),
+        ("unused", 0),
     ]
     assert (main["name"], main["description"], main["icon_url"]) == (label, "版本效果说明", ICON)
-    assert [(item["member"]["id"], item["count"]) for item in main["contributors"]] == [(1, 14), (2, 1)]
+    assert [(item["member"]["id"], item["count"]) for item in main["contributors"]] == [(1, 15), (2, 1)]
     assert main["unattributed_count"] == 0
     assert duplicated["contributors"] == [] and duplicated["unattributed_count"] == 1
-    assert old["contributors"][0]["member"]["id"] == 1
     assert unused["name"] == "未使用策略" and unused["contributors"] == []
     assert all(
         row["count"] == sum(item["count"] for item in row["contributors"]) + row["unattributed_count"]
@@ -1055,14 +1053,14 @@ def test_diary_covenants_include_version_catalog_and_distinguish_zero_from_missi
     assert empty_day["coverage"]["matches"] == 0
     assert [(row["bond_id"], row["layers"]) for row in empty_day["covenants"]] == [
         ("active", 0),
+        ("archived", 0),
         ("catalog-only", 0),
         ("inactive", 0),
-        ("archived", 0),
     ]
     assert all(row["count"] == 0 and row["contributors"] == [] for row in empty_day["covenants"])
 
 
-def test_diary_covenant_counts_attribute_activated_views_across_pages_and_keep_versions_separate(env):
+def test_diary_covenant_counts_merge_by_id_and_attribute_activated_views_across_pages(env):
     env.enable()
     env.rows[A] = [
         _battle(A, bonds=[_bond("active", 20), _bond("high-layers", 500)]),
@@ -1082,11 +1080,11 @@ def test_diary_covenant_counts_attribute_activated_views_across_pages_and_keep_v
     assert len(initial["matches"]) == len(next_page["matches"]) == 1
     assert initial["matches"] != next_page["matches"]
     assert initial["covenants"] == next_page["covenants"]
-    covenants = {(row["version_key"], row["bond_id"]): row for row in initial["covenants"]}
-    active = covenants["s1:V3_1", "active"]
-    assert (active["count"], active["matches"], active["layers"], active["unattributed_count"]) == (4, 2, 50, 1)
-    assert [(item["member"]["id"], item["count"]) for item in active["contributors"]] == [(1, 2), (3, 1)]
-    assert covenants["s1:V3_1", "high-layers"]["count"] == covenants["s1:old", "active"]["count"] == 1
+    covenants = {row["bond_id"]: row for row in initial["covenants"]}
+    active = covenants["active"]
+    assert (active["count"], active["matches"], active["layers"], active["unattributed_count"]) == (5, 3, 150, 1)
+    assert [(item["member"]["id"], item["count"]) for item in active["contributors"]] == [(1, 3), (3, 1)]
+    assert covenants["high-layers"]["count"] == 1
     assert all(
         row["count"] == sum(item["count"] for item in row["contributors"]) + row["unattributed_count"]
         for row in covenants.values()
@@ -1315,7 +1313,7 @@ def test_version_scope_groups_daily_statistics_and_retains_archived_effects(env)
         save_resources(db, "s1", {"old": {"bondInfo": {"a": {"desc": "新的说明"}}}}, now)
         db.commit()
     all_versions = env.get(4)
-    assert [(row["version_key"], row["layers"]) for row in all_versions["layers"]] == [("s1:old", 90), ("s1:new", 30)]
+    assert [(row["bond_id"], row["layers"]) for row in all_versions["layers"]] == [("a", 120)]
     old = env.get(4, params={"version": "s1:old"})
     assert old["total"] == 1 and old["ranking"][0]["wins"] == 1
     assert old["layers"][0]["description"] == "效果 old"
@@ -2251,3 +2249,216 @@ def test_diary_effect_history_follows_the_date_range_and_preserves_range_totals(
     reference_main = histories(reference, "strategies", "strategy_id")["main"]
     assert reference_main["reference"] is True
     assert [row["description"] for row in reference_main["versions"]] == ["区间外效果"]
+
+
+def test_cross_version_diary_merges_identical_effects_and_tracks_revisions(env, tmp_path, monkeypatch):
+    from app.services.skland import stronghold_catalog_archive as archive
+
+    monkeypatch.setattr(archive, "_directory", lambda: tmp_path)
+    env.enable()
+    env.rows[A] = [
+        _battle(A, "v1", scene="v1", version="V1", strategy_id="same"),
+        _battle(A, "v2", scene="v2", version="V2", strategy_id="same"),
+        _battle(A, "v3", scene="v3", version="V3", strategy_id="changed"),
+        _battle(A, "v4", scene="v4", version="V4", strategy_id="changed"),
+    ]
+    env.persist(1, *A)
+    versions_spec = [
+        ("V1", datetime(2026, 11, 20, 12), datetime(2026, 11, 21, 12), "旧版", "未变效果", True),
+        ("V2", datetime(2026, 11, 21, 12), datetime(2026, 11, 22, 12), "新版", "未变效果", False),
+        ("V3", datetime(2026, 11, 22, 12), datetime(2026, 11, 23, 12), "三版", "变化三", True),
+        ("V4", datetime(2026, 11, 23, 12), datetime(2026, 11, 24, 12), "四版", "变化四", False),
+    ]
+    with Session(env.engine, autoflush=False) as db:
+        for vid, start, end, label, changed_desc, has_only_old in versions_spec:
+            row = stronghold_resources.ensure_version(db, "s1", vid)
+            row.label = label
+            row.starts_at = start
+            row.ends_at = end
+            strategies = {
+                "same": {"name": "二重奏", "description": "跨版本相同效果", "icon_url": ICON},
+                "changed": {"name": f"策略{vid}", "description": changed_desc, "icon_url": ICON},
+            }
+            if has_only_old:
+                strategies["only_odd"] = {"name": "限定策略", "description": f"仅{vid}", "icon_url": ICON}
+            archive.remember_catalog(row, "game", {"strategy": strategies}, start)
+        db.commit()
+
+    diary = env.get(4, params={"start_date": "2026-11-20", "end_date": "2026-11-23"})
+    by_id = {row["strategy_id"]: row for row in diary["strategies"]}
+    same = by_id["same"]
+    assert same["count"] == 2
+    assert same["version_key"] == "s1:V4"
+    same_cards = same["effect_history"]["versions"]
+    assert len(same_cards) == 1
+    assert [rev["version_id"] for rev in same_cards[0]["revisions"]] == ["V4", "V3", "V2", "V1"]
+
+    changed = by_id["changed"]
+    assert changed["count"] == 2
+    assert changed["name"] == "策略V4"
+    changed_cards = changed["effect_history"]["versions"]
+    assert [card["version_id"] for card in changed_cards] == ["V4", "V3", "V2"]
+    assert changed["effect_history"]["older_count"] == 1
+
+    odd = by_id["only_odd"]
+    assert [card["version_id"] for card in odd["effect_history"]["versions"]] == ["V3", "V1"]
+
+
+def test_diary_operators_accumulate_chess_occurrences_and_extract_base_info(env, tmp_path, monkeypatch):
+    from app.services.skland import stronghold_catalog_archive as archive
+
+    monkeypatch.setattr(archive, "_directory", lambda: tmp_path)
+    env.enable()
+    op_normal = StrongholdOperatorOut(id="chess_irene", char_id="char_4009_irene", name="艾琳", tier=5)
+    op_elite = StrongholdOperatorOut(id="chess_irene_g", char_id="char_4009_irene", name="艾琳", tier=5)
+    op_other = StrongholdOperatorOut(id="chess_other", char_id="char_1001_other", name="其他干员", tier=3)
+    env.rows[A] = [_battle(A, "m1").model_copy(update={"roster": [op_normal, op_elite, op_other]})]
+    env.rows[B] = [_battle(B, "m1").model_copy(update={"roster": [op_normal]})]
+    env.persist(1, *A)
+    env.persist(2, *B)
+    # Duplicate sync of role B for the same match must not double count.
+    env.persist(5, *B)
+
+    start = datetime(2026, 11, 20, 12)
+    with Session(env.engine, autoflush=False) as db:
+        row = stronghold_resources.ensure_version(db, "s1", "V3_1")
+        row.starts_at = start
+        archive.remember_catalog(
+            row,
+            "game",
+            {
+                "operator": {
+                    "chess_irene": {
+                        "is_elite": False,
+                        "normal_chess_id": "chess_irene",
+                        "char_id": "char_4009_irene",
+                        "primary_char_id": "char_4009_irene",
+                        "name": "艾琳",
+                        "profession": "WARRIOR",
+                        "tier": 5,
+                        "traits": ["t_normal"],
+                    },
+                    "chess_irene_g": {
+                        "is_elite": True,
+                        "normal_chess_id": "chess_irene",
+                        "char_id": "char_4009_irene",
+                        "primary_char_id": "char_4009_irene",
+                        "name": "艾琳",
+                        "profession": "WARRIOR",
+                        "tier": 5,
+                        "traits": ["t_elite"],
+                    },
+                    "chess_other": {
+                        "is_elite": False,
+                        "normal_chess_id": "chess_other",
+                        "char_id": "char_1001_other",
+                        "primary_char_id": "char_1001_other",
+                        "name": "其他干员",
+                        "profession": "SNIPER",
+                        "tier": 3,
+                        "traits": [],
+                    },
+                    "chess_unused": {
+                        "is_elite": False,
+                        "normal_chess_id": "chess_unused",
+                        "char_id": "char_9999_unused",
+                        "primary_char_id": "char_9999_unused",
+                        "name": "未出场",
+                        "profession": "CASTER",
+                        "tier": 2,
+                        "traits": [],
+                    },
+                },
+                "operator_branch": {
+                    "char_4009_irene": {"branch_id": "sword", "branch_name": "剑豪"},
+                },
+                "bond": {
+                    "iberia": {
+                        "name": "伊比利亚",
+                        "icon_url": ICON,
+                        "operators": [{"id": "chess_irene", "char_id": "char_4009_irene", "name": "艾琳"}],
+                    }
+                },
+                "trait": {
+                    "t_normal": {"name": "普通特质", "description": "普通效果"},
+                    "t_elite": {"name": "精锐特质", "description": "精锐效果"},
+                },
+            },
+            start,
+        )
+        db.commit()
+
+    diary = env.get(4)
+    operators = diary["operators"]
+    assert [(row["char_id"], row["count"]) for row in operators] == [
+        ("char_4009_irene", 3),
+        ("char_1001_other", 1),
+    ]
+    irene = operators[0]
+    assert (irene["name"], irene["profession"], irene["branch_name"], irene["tier"]) == ("艾琳", "WARRIOR", "剑豪", 5)
+    card = irene["effect_history"]["versions"][0]
+    assert [(b["bond_id"], b["name"]) for b in card["bonds"]] == [("iberia", "伊比利亚")]
+    assert [t["name"] for t in card["normal_traits"]] == ["普通特质"]
+    assert [t["name"] for t in card["elite_traits"]] == ["精锐特质"]
+
+
+def test_diary_operator_cards_do_not_reuse_reassigned_chess_id_across_versions(env, tmp_path, monkeypatch):
+    from app.services.skland import stronghold_catalog_archive as archive
+
+    monkeypatch.setattr(archive, "_directory", lambda: tmp_path)
+    env.enable()
+    op_old = StrongholdOperatorOut(id="chess_slot_1", char_id="char_old_op", name="旧干员", tier=3)
+    env.rows[A] = [_battle(A, "m_old", version="V1").model_copy(update={"roster": [op_old]})]
+    env.persist(1, *A)
+
+    v1_start, v2_start = datetime(2026, 11, 20, 12), datetime(2026, 11, 22, 12)
+    with Session(env.engine, autoflush=False) as db:
+        v1 = stronghold_resources.ensure_version(db, "s1", "V1")
+        v1.starts_at, v1.ends_at = v1_start, v2_start
+        archive.remember_catalog(
+            v1,
+            "game",
+            {
+                "operator": {
+                    "chess_slot_1": {
+                        "is_elite": False,
+                        "normal_chess_id": "chess_slot_1",
+                        "char_id": "char_old_op",
+                        "primary_char_id": "char_old_op",
+                        "name": "旧干员",
+                        "profession": "SPECIAL",
+                        "tier": 3,
+                        "traits": [],
+                    }
+                }
+            },
+            v1_start,
+        )
+        v2 = stronghold_resources.ensure_version(db, "s1", "V2")
+        v2.starts_at = v2_start
+        archive.remember_catalog(
+            v2,
+            "game",
+            {
+                "operator": {
+                    "chess_slot_1": {
+                        "is_elite": False,
+                        "normal_chess_id": "chess_slot_1",
+                        "char_id": "char_new_op",
+                        "primary_char_id": "char_new_op",
+                        "name": "新干员",
+                        "profession": "PIONEER",
+                        "tier": 3,
+                        "traits": [],
+                    }
+                }
+            },
+            v2_start,
+        )
+        db.commit()
+
+    diary = env.get(4, params={"start_date": "2026-11-20", "end_date": "2026-11-23"})
+    (old_op,) = diary["operators"]
+    assert old_op["char_id"] == "char_old_op"
+    assert [card["version_id"] for card in old_op["effect_history"]["versions"]] == ["V1"]
+    assert old_op["name"] == "旧干员"

@@ -418,6 +418,18 @@ class StrongholdStrategyMemberOut(BaseModel):
     count: int = Field(description="Number of distinct role views attributed to this site member.")
 
 
+class StrongholdDiaryEffectRevisionOut(BaseModel):
+    version_id: str
+    resource_revision: StrongholdResourceRevisionOut | None = None
+    revision_at: datetime | None = Field(default=None, description="Revision timestamp in Beijing time, when known.")
+
+
+class StrongholdDiaryOperatorBondOut(BaseModel):
+    bond_id: str
+    name: str | None = None
+    icon_url: str | None = None
+
+
 class StrongholdDiaryEffectVersionOut(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -425,11 +437,22 @@ class StrongholdDiaryEffectVersionOut(BaseModel):
     version_id: str
     resource_revision: StrongholdResourceRevisionOut | None = None
     revision_at: datetime | None = Field(default=None, description="Revision timestamp in Beijing time, when known.")
+    revisions: list[StrongholdDiaryEffectRevisionOut] = Field(
+        default_factory=list,
+        description="Merged version revisions sharing identical content, newest first.",
+    )
     partial: bool = Field(description="At least one expected resource source is unverified for this revision.")
     operators: list[StrongholdBondOperatorOut] | None = None
     show_operators: bool | None = None
     added_operators: list[StrongholdBondOperatorOut] = Field(default_factory=list)
     removed_operators: list[StrongholdBondOperatorOut] = Field(default_factory=list)
+    profession: str | None = None
+    branch_id: str | None = None
+    branch_name: str | None = None
+    tier: int | None = None
+    bonds: list[StrongholdDiaryOperatorBondOut] | None = None
+    normal_traits: list[StrongholdTraitOut] | None = None
+    elite_traits: list[StrongholdTraitOut] | None = None
 
 
 class StrongholdDiaryEffectHistoryOut(BaseModel):
@@ -437,6 +460,20 @@ class StrongholdDiaryEffectHistoryOut(BaseModel):
     older_count: int = Field(description="Number of older content runs omitted from versions.")
     has_gap: bool = Field(description="Part of the applicable date range lacks catalog or roster evidence.")
     reference: bool = Field(description="The selected native version opened after the queried date range.")
+
+
+class StrongholdDiaryOperatorOut(BaseModel):
+    char_id: str
+    name: str | None = None
+    icon_url: str | None = None
+    profession: str | None = None
+    branch_id: str | None = None
+    branch_name: str | None = None
+    tier: int | None = None
+    version_key: str | None = None
+    version_label: str | None = None
+    count: int = Field(description="Number of chess appearances across distinct role views in the diary scope.")
+    effect_history: StrongholdDiaryEffectHistoryOut | None = None
 
 
 class StrongholdDiaryStrategyOut(BaseModel):
@@ -504,6 +541,7 @@ class StrongholdCommunityOut(BaseModel):
     coverage: StrongholdCoverageOut
     strategies: list[StrongholdDiaryStrategyOut]
     covenants: list[StrongholdDiaryBondOut]
+    operators: list[StrongholdDiaryOperatorOut] = Field(default_factory=list)
 
 
 class StrongholdOwnOut(BaseModel):

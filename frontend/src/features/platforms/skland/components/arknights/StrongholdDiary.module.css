@@ -174,22 +174,208 @@
 .effectCardVersion {
   display: flex;
   flex-wrap: wrap;
-  justify-content: end;
+  justify-content: flex-end;
   align-items: center;
-  gap: 4px 8px;
-  margin-block-end: 4px;
+  gap: 4px 6px;
+  margin-block-start: 8px;
   color: var(--sh-muted);
 }
 
+.effectCardVersion > * {
+  margin-inline-start: 0;
+}
+
 .effectRoster {
-  margin-block-start: 6px;
+  display: grid;
+  gap: 7px;
+  margin-block-start: 8px;
   color: var(--sh-muted);
   font-size: 12px;
 }
 
-.effectRoster strong {
-  margin-inline-end: 3px;
+.effectRosterGroup > strong {
+  display: block;
+  margin-block-end: 4px;
   color: var(--ark-ink);
+}
+
+.effectRosterList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.effectRosterChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 6px 2px 2px;
+  border-radius: 3px;
+  background: #f2efe8;
+  color: var(--ark-ink);
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.effectRosterChip[data-change="added"] {
+  background: #e6f0e8;
+  color: #1b5140;
+}
+
+.effectRosterChip[data-change="removed"] {
+  background: #fbefe7;
+  color: #a4382d;
+}
+
+.effectRosterAvatar {
+  display: inline-grid;
+  inline-size: 22px;
+  block-size: 22px;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #dedad0;
+  color: #575e65;
+}
+
+.effectRosterAvatar img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.operatorMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-block-start: 2px;
+  color: var(--sh-muted);
+  font-size: 12px;
+}
+
+.operatorMetaItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.operatorMetaIcon {
+  inline-size: 16px;
+  block-size: 16px;
+  object-fit: contain;
+  filter: brightness(0);
+  opacity: 0.84;
+}
+
+.operatorRankIcon {
+  block-size: 16px;
+  width: auto;
+  object-fit: contain;
+}
+
+.operatorSection {
+  margin-block-start: 7px;
+  font-size: 12px;
+}
+
+.operatorSection > strong {
+  display: block;
+  margin-block-end: 4px;
+  color: var(--ark-ink);
+}
+
+.operatorBonds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.operatorBondTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 3px;
+  border: 1px solid var(--sh-line);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--ark-ink);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.operatorBondIcon {
+  display: inline-grid;
+  inline-size: 18px;
+  block-size: 18px;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #266453;
+  color: #fff;
+  font-size: 11px;
+}
+
+.operatorBondIcon img {
+  inline-size: 78%;
+  block-size: 78%;
+  object-fit: contain;
+}
+
+.operatorTraits {
+  display: grid;
+  gap: 5px;
+}
+
+.operatorTrait {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 6px;
+}
+
+.operatorTraitIcon {
+  display: inline-grid;
+  inline-size: 22px;
+  block-size: 22px;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #30363a;
+  color: #fff;
+  padding: 2px;
+  margin-block-start: 1px;
+}
+
+.operatorTraitIcon img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+
+.operatorTrait strong {
+  color: var(--ark-ink);
+  font-size: 12px;
+}
+
+.operatorTrait p {
+  margin: 1px 0 0;
+  color: var(--sh-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-line;
+}
+
+.operatorEmpty {
+  color: var(--sh-muted);
+  font-size: 12px;
 }
 
 .effectOmitted {
