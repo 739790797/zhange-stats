@@ -13,6 +13,7 @@ from app.core.security import bump_token_version, hash_password
 from app.core.timeutil import now_naive
 from app.models.articles import Article, ArticleAuthor
 from app.models.autochess import AutochessRun
+from app.models.moyu import MoyuGameSave
 from app.models.arknights_gacha import (
     ArknightsGachaOfficialPull,
     ArknightsGachaProfile,
@@ -191,6 +192,8 @@ def anonymize_user_account(
         )
         .execution_options(synchronize_session=False)
     )
+    # 摸鱼合集：注销账号删除该用户的云端游戏存档
+    db.execute(delete(MoyuGameSave).where(MoyuGameSave.user_id == user.id).execution_options(synchronize_session=False))
     target_user_id = user.id
 
     def _post_commit_cleanup() -> None:

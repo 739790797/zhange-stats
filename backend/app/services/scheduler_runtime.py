@@ -42,7 +42,9 @@ from app.services.skland.arknights_gacha_sync import gacha_sync_job_wrapper
 from app.services.skland.stronghold_sync import stronghold_sync_job, stronghold_sync_job_wrapper
 from app.services.upstream_repos import (
     HOURLY_REPO_JOBS,
+    MOYU_REPOS_JOB_ID,
     REPO_SYNC_JOB_IDS,
+    moyu_repos_sync_job,
     upstream_repo_sync_job,
 )
 from app.services.tarkov.sync import full_sync_job_wrapper as tarkov_full_sync_job_wrapper
@@ -77,6 +79,7 @@ SYSTEM_CRON_HANDLERS: dict[str, Callable[[], None]] = {
     "arknights_box_sync": arknights_box_sync_job_wrapper,
     RELEASE_JOB_KEY: operator_release_sync_job,
     **{job_id: partial(upstream_repo_sync_job, repo_id) for repo_id, job_id in REPO_SYNC_JOB_IDS.items()},
+    MOYU_REPOS_JOB_ID: moyu_repos_sync_job,
     "game_schedule_arknights_sync": game_schedule_arknights_sync_job_wrapper,
     "game_schedule_endfield_sync": game_schedule_endfield_sync_job_wrapper,
     "tarkov_full_sync": tarkov_full_sync_job_wrapper,

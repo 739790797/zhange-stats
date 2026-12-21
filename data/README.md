@@ -10,7 +10,7 @@
 | `runtime/` | `DATA_DIR`：`.secret_key`、应用 JSONL 日志、更新锁 / `update-tmp`（下载校验与解包）、安装令牌 `setup-token`（向导完成即删）、SQLite 时的 `zhange.sqlite` |
 | `uploads/` | `UPLOAD_DIR`：站内头像 `avatars/`、酒馆配图/附件 `articles/` |
 | `models/` | 下载权重：TexTeller（公式识别）。截图识别下线后，旧的 RapidOCR / EasyOCR 权重与 `ocr_REVISION` / `key_ocr_REVISION` 启动时自动删除 |
-| `repos/` | 上游仓的浅克隆，包括 EndfieldData、明日方舟游戏表和图片、Tarkov overlay 和 SVG。任务管理可按仓同步，周期和超时见[部署文档](../docs/deploy.md#上游数据仓)。此目录由 Git 忽略，备份排除 |
+| `repos/` | 上游仓的浅克隆，包括 EndfieldData、明日方舟游戏表和图片、Tarkov overlay 和 SVG、摸鱼合集外部游戏仓（`moyu-*`）。任务管理可按仓同步，周期和超时见[部署文档](../docs/deploy.md#上游数据仓)。此目录由 Git 忽略，备份排除 |
 | `run/` | `run` / `restart` 的 pid 与 stdout（Windows 与无 systemd 的 Linux） |
 | `backups/` | `backup` 默认输出目录 |
 | `mariadb/` | Windows 便携 MariaDB（发行包 `dist/`、数据目录 `data/`、`provision.json`） |

@@ -32,6 +32,13 @@ REPO_ARKNIGHTS_ASSETS = "arknights-game-resource"
 REPO_TARKOV_OVERLAY = "tarkov-data-overlay"
 REPO_TARKOV_SVG = "tarkov-dev-svg-maps"
 
+REPO_MOYU_ADARKROOM = "moyu-adarkroom"
+REPO_MOYU_KITTENS = "moyu-kittens"
+REPO_MOYU_EVOLVE = "moyu-evolve"
+REPO_MOYU_PAPERCLIPS = "moyu-paperclips"
+
+MOYU_REPOS_JOB_ID = "moyu_repos_sync"
+
 REPO_SYNC_JOB_IDS = {
     REPO_ENDFIELD: "endfield_repo_sync",
     REPO_ARKNIGHTS: "arknights_repo_sync",
@@ -63,12 +70,21 @@ class UpstreamRepo:
     branch: str = "main"
 
 
+MOYU_REPOS: tuple[UpstreamRepo, ...] = (
+    UpstreamRepo(REPO_MOYU_ADARKROOM, "https://github.com/doublespeakgames/adarkroom.git", branch="main"),
+    UpstreamRepo(REPO_MOYU_KITTENS, "https://github.com/g8hh/cat-zh.git", branch="master"),
+    UpstreamRepo(REPO_MOYU_EVOLVE, "https://github.com/g8hh/evolve.git", branch="main"),
+    UpstreamRepo(REPO_MOYU_PAPERCLIPS, "https://github.com/zhang-astronaut/paperclips-zh.git", branch="main"),
+)
+MOYU_REPO_IDS: frozenset[str] = frozenset(spec.repo_id for spec in MOYU_REPOS)
+
 REPOS: tuple[UpstreamRepo, ...] = (
     UpstreamRepo(REPO_ENDFIELD, "https://github.com/rmxlinux/EndfieldData.git"),
     UpstreamRepo(REPO_ARKNIGHTS, "https://github.com/Kengxxiao/ArknightsGameData.git", branch="master"),
     UpstreamRepo(REPO_ARKNIGHTS_ASSETS, "https://github.com/yuanyan3060/ArknightsGameResource.git"),
     UpstreamRepo(REPO_TARKOV_OVERLAY, "https://github.com/MiwiDots/tarkov-data-overlay.git"),
     UpstreamRepo(REPO_TARKOV_SVG, "https://github.com/the-hideout/tarkov-dev-svg-maps.git"),
+    *MOYU_REPOS,
 )
 
 
@@ -530,6 +546,60 @@ def _clone(dest: Path, spec: UpstreamRepo, run) -> str:
         raise
 
 
+def _replace_repo(dest: Path, spec: UpstreamRepo, run) -> str:
+    """当已同步的摸鱼仓切换了上游 URL 时，先克隆到临时目录再原子替换，失败保留旧仓。"""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    staging = dest.with_name(dest.name + ".clone")
+    backup = dest.with_name(dest.name + ".old")
+    if _is_link(staging) or _is_link(backup):
+        raise RepoPathError("临时克隆目录不能是符号链接")
+    if staging.exists():
+        _remove_staging(staging)
+    if backup.exists():
+        _remove_staging(backup)
+    try:
+        _check(
+            run(
+                [
+                    "git",
+                    "clone",
+                    "--depth",
+                    "1",
+                    "--branch",
+                    spec.branch,
+                    "--single-branch",
+                    "--progress",
+                    spec.url,
+                    str(staging),
+                ]
+            )
+        )
+        commit = _head(staging, run)
+        if not commit:
+            raise RepoError("无法验证克隆的提交")
+        with _repo_write_lock(spec.repo_id):
+            current = repo_dir(spec.repo_id)
+            current.rename(backup)
+            try:
+                staging.rename(current)
+            except Exception:
+                if backup.exists() and not current.exists():
+                    backup.rename(current)
+                raise
+        try:
+            _remove_staging(backup)
+        except Exception:
+            logger.warning("failed to remove replaced repo backup path=%s", backup)
+        return commit
+    except Exception:
+        if staging.exists():
+            try:
+                _remove_staging(staging)
+            except Exception:
+                pass
+        raise
+
+
 def _remote_head(spec: UpstreamRepo, run) -> str:
     ref = f"refs/heads/{spec.branch}"
     result = run(["git", "ls-remote", "--exit-code", "--refs", spec.url, ref])
@@ -595,6 +665,12 @@ def _sync_one(spec: UpstreamRepo, run, recover, *, check_remote: bool) -> dict[s
                 _check(origin)
                 if origin.stdout.strip() != spec.url:
                     raise RepoError("本地仓库的 origin 与登记的上游不一致")
+            elif spec.repo_id in MOYU_REPO_IDS:
+                origin = run(["git", "-C", str(dest), "config", "--get", "remote.origin.url"])
+                _check(origin)
+                if origin.stdout.strip() != spec.url:
+                    commit = _replace_repo(dest, spec, run)
+                    return {"repo_id": spec.repo_id, "ok": True, "commit": commit, "updated": True, "error": None}
             old_commit = _head(dest, run)
             if not old_commit:
                 raise RepoError("无法读取本地仓库当前提交")
@@ -625,8 +701,8 @@ def _configured_repo_sync_timeout_minutes(repo_id: str) -> int:
     get_repo(repo_id)
     from app.services.scheduler_config import load_scheduler_config
 
-    job_id = REPO_SYNC_JOB_IDS[repo_id]
-    job = load_scheduler_config().get(job_id) or {}
+    job_id = REPO_SYNC_JOB_IDS.get(repo_id) or (MOYU_REPOS_JOB_ID if repo_id in MOYU_REPO_IDS else None)
+    job = (load_scheduler_config().get(job_id) or {}) if job_id else {}
     try:
         value = int(job.get("timeout_minutes", DEFAULT_REPO_SYNC_TIMEOUT_MINUTES))
     except (TypeError, ValueError):
@@ -699,6 +775,162 @@ def ensure_repo(repo_id: str, *, run=None) -> Path:
         if (dest / ".git").is_dir():
             return dest
         raise RepoNotSyncedError(spec.repo_id)
+
+
+def read_repo_head(repo_id: str) -> str | None:
+    """纯文件读取已同步仓库的当前 commit SHA，不执行 git 子进程。"""
+    spec = get_repo(repo_id)
+    with _REPO_LOCKS[spec.repo_id].read_lock():
+        git_dir = repo_dir(spec.repo_id) / ".git"
+        head_file = git_dir / "HEAD"
+        if not head_file.is_file():
+            return None
+        try:
+            text = head_file.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            return None
+        if text.startswith("ref:"):
+            ref_rel = text[4:].strip()
+            if not ref_rel or ".." in PurePosixPath(ref_rel).parts or ref_rel.startswith("/"):
+                return None
+            ref_file = (git_dir / ref_rel).resolve()
+            if ref_file.is_relative_to(git_dir.resolve()) and ref_file.is_file():
+                try:
+                    sha = ref_file.read_text(encoding="utf-8", errors="ignore").strip()
+                    return sha or None
+                except OSError:
+                    return None
+            packed_refs = git_dir / "packed-refs"
+            if packed_refs.is_file():
+                try:
+                    for line in packed_refs.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        line = line.strip()
+                        if not line or line.startswith("#") or line.startswith("^"):
+                            continue
+                        parts = line.split(" ", 1)
+                        if len(parts) == 2 and parts[1].strip() == ref_rel:
+                            return parts[0].strip() or None
+                except OSError:
+                    return None
+            return None
+        return text or None
+
+
+def repo_last_synced_at(repo_id: str) -> float | None:
+    """读取本地仓库最近一次检出/更新时间戳（epoch seconds）。"""
+    spec = get_repo(repo_id)
+    with _REPO_LOCKS[spec.repo_id].read_lock():
+        dest = repo_dir(spec.repo_id)
+        git_dir = dest / ".git"
+        if not git_dir.is_dir():
+            return None
+        candidates = (git_dir / "FETCH_HEAD", git_dir / "HEAD", dest)
+        for path in candidates:
+            try:
+                if path.exists():
+                    return path.stat().st_mtime
+            except OSError:
+                continue
+        return None
+
+
+def moyu_repos_sync_job(*, git_runner=None, check_remote: bool = False) -> None:
+    """批量同步摸鱼合集登记的所有外部游戏仓库，供定时任务与任务管理手动触发。"""
+    from app.core.database import SessionLocal
+    from app.services.job_run_progress import create_or_reuse_job_run, write_job_run
+
+    job_key = MOYU_REPOS_JOB_ID
+    timeout_minutes = _configured_repo_sync_timeout_minutes(MOYU_REPOS[0].repo_id)
+    total = len(MOYU_REPOS)
+    db = SessionLocal()
+    try:
+        run = create_or_reuse_job_run(
+            db,
+            job_key,
+            message=f"正在同步摸鱼合集外部仓库（共 {total} 个）",
+            stats={"phase": "check", "files_done": 0, "files_total": total},
+        )
+        db.commit()
+        run_id = int(run.id)
+    finally:
+        db.close()
+
+    ok_items: list[dict[str, str]] = []
+    failed_items: list[dict[str, str]] = []
+    for index, spec in enumerate(MOYU_REPOS, start=1):
+        write_job_run(
+            run_id,
+            job_key,
+            message=f"正在同步 {spec.repo_id}（{index}/{total}）",
+            stats={
+                "phase": "sync",
+                "repo_id": spec.repo_id,
+                "timeout_minutes": timeout_minutes,
+                "files_done": index - 1,
+                "files_total": total,
+            },
+        )
+        row = sync_repo(
+            spec.repo_id,
+            run=git_runner,
+            timeout_seconds=timeout_minutes * 60,
+            check_remote=check_remote,
+        )
+        commit = str(row.get("commit") or "")
+        if row.get("ok"):
+            ok_items.append({"repo_id": spec.repo_id, "commit": commit[:12]})
+        else:
+            failed_items.append({"repo_id": spec.repo_id, "error": str(row.get("error") or "git 失败")})
+
+    summary = f"摸鱼合集同步完成：成功 {len(ok_items)}/{total}"
+    if failed_items:
+        detail = "；".join(f"{item['repo_id']}: {item['error']}" for item in failed_items)
+        summary = f"{summary}，失败 {len(failed_items)}（{detail}）"
+
+    if failed_items and not ok_items:
+        write_job_run(
+            run_id,
+            job_key,
+            status="error",
+            message=summary[:500],
+            stats={
+                "phase": "error",
+                "timeout_minutes": timeout_minutes,
+                "files_done": total,
+                "files_total": total,
+                "result": {
+                    "summary": summary[:500],
+                    "counts": {"ok": 0, "failed": len(failed_items)},
+                    "repos": ok_items,
+                    "failed": failed_items,
+                },
+            },
+            finished=True,
+        )
+        logger.warning("moyu repos sync failed: %s", summary)
+        raise RepoError(summary)
+
+    final_status = "warning" if failed_items else "ok"
+    write_job_run(
+        run_id,
+        job_key,
+        status=final_status,
+        message=summary[:500],
+        stats={
+            "phase": "done",
+            "timeout_minutes": timeout_minutes,
+            "files_done": total,
+            "files_total": total,
+            "result": {
+                "summary": summary[:500],
+                "counts": {"ok": len(ok_items), "failed": len(failed_items)},
+                "repos": ok_items,
+                "failed": failed_items,
+            },
+        },
+        finished=True,
+    )
+    logger.info("moyu repos sync %s: %s", final_status, summary)
 
 
 def upstream_repos_sync_job() -> None:

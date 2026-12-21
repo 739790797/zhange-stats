@@ -10,6 +10,7 @@ import {
   MenuFoldOutlined,
   MenuOutlined,
   MenuUnfoldOutlined,
+  PlaySquareOutlined,
   ScheduleOutlined,
   SettingOutlined,
   SwapOutlined,
@@ -84,6 +85,13 @@ import {
   AUTOCHESS_TITLE,
   isAutochessPath,
 } from "@/features/autochess/model/autochessNav";
+import {
+  MOYU_FEATURE_ID,
+  MOYU_PATH,
+  MOYU_TITLE,
+  isMoyuPath,
+  isMoyuPlayPath,
+} from "@/features/moyu/model/moyuNav";
 import { useAuthStore } from "@/features/auth/model/authStore";
 
 const { Header, Sider, Content } = Layout;
@@ -102,6 +110,7 @@ const leafKeys = [
   "/daily",
   "/profile",
   AUTOCHESS_PATH,
+  MOYU_PATH,
   TAVERN_PATH,
   TAVERN_ADMIN_PATH,
 ];
@@ -157,7 +166,8 @@ export function AppLayout() {
   const screens = Grid.useBreakpoint();
   const isMobile = screens.md === false;
   const isTarkovGuide = location.pathname.startsWith("/guides/tarkov");
-  const isFullBleedGuide = isTarkovGuide;
+  const isMoyuPlayer = isMoyuPlayPath(location.pathname);
+  const isFullBleedGuide = isTarkovGuide || isMoyuPlayer;
   const mainRef = useRef<HTMLElement>(null);
 
   const featuresQuery = useQuery({
@@ -275,6 +285,7 @@ export function AppLayout() {
     if (location.pathname.startsWith("/profile")) return "/profile";
     if (location.pathname.startsWith("/daily")) return "/daily";
     if (isAutochessPath(location.pathname)) return AUTOCHESS_PATH;
+    if (isMoyuPath(location.pathname)) return MOYU_PATH;
     if (location.pathname.startsWith("/guides/")) {
       const hit = GUIDE_LEAF_KEYS.filter(
         (key) => location.pathname === key || location.pathname.startsWith(`${key}/`),
@@ -386,6 +397,15 @@ export function AppLayout() {
               key: AUTOCHESS_PATH,
               icon: <AppstoreOutlined />,
               label: <Link to={AUTOCHESS_PATH}>{AUTOCHESS_TITLE}</Link>,
+            },
+          ]
+        : []),
+      ...(loggedIn && isFeatureOn(features, MOYU_FEATURE_ID)
+        ? [
+            {
+              key: MOYU_PATH,
+              icon: <PlaySquareOutlined />,
+              label: <Link to={MOYU_PATH}>{MOYU_TITLE}</Link>,
             },
           ]
         : []),

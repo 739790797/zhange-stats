@@ -27,6 +27,11 @@ export const REPOSITORY_SYNC_TIMEOUT_JOBS = [
     label: "逃离塔科夫地图 SVG",
     repository: "the-hideout/tarkov-dev-svg-maps",
   },
+  {
+    jobId: "moyu_repos_sync",
+    label: "摸鱼合集外部游戏仓",
+    repository: "data/repos/moyu-*",
+  },
 ] as const;
 
 export interface ExternalRepository {

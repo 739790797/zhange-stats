@@ -67,6 +67,15 @@
 - **限流与排队**（`platform_limiter`；生产靠 `REDIS_URL`，短窗口 **60 秒**）：开局 / 结算各 60/IP、30/账号；异步匹配 240/IP、120/账号；备战存档 360/IP、180/账号。所有写接口超限均返回 429 与剩余秒数 `Retry-After`（按滑动窗口最早命中的剩余时间计算）；前端备战读写按去抖窗口合并最新本地快照（开战与结算检查点直接携带未落库存档），遇到 429 时按 `Retry-After` 自动排队重传最新状态，不再因快速操作弹出失败提示。
 - **账号注销**：注销时放弃该账号进行中的 `autochess_runs` 并清空 `active_state_json`；已结算排行榜记录与镜像池行通过 `users.id` 保留，展示为「已注销用户」。
 
+## 摸鱼合集
+
+登录专属页 `/moyu`、`/moyu/:gameId`（前端挂在 `PrivateRoute` + `PlatformRoute featureId="guides.moyu"` 下；总开关默认开启，可在管理端「任务配置」关闭）。
+
+- **访问控制**：`/api/moyu/*` 强制依赖 `Depends(get_current_user)` 与 `Depends(require_feature("guides.moyu"))`；未登录一律 401，关闭总开关一律 403。
+- **外部仓库与路径边界**：所有游戏源码通过 `upstream_repos.py` 统一浅克隆至 `data/repos/moyu-*`，由定时任务 `moyu_repos_sync` 自动更新；请求路径只读本地文件，拒绝绝对路径、`..`、隐藏文件/目录（含 `.git`）和越界链接。
+- **同源运行边界（仅限内部自用）**：`/api/moyu/play/*` 返回 `X-Frame-Options: SAMEORIGIN` 与允许 `frame-ancestors 'self'` 及 `'unsafe-inline' 'unsafe-eval'` 的局部 CSP。由于游戏脚本与主站同源，本功能**仅适用于圈子内部受信任用户自用**；若后续面向公网开放或接入不可信用户，应改由独立子域名托管 `data/repos/moyu-*` 以彻底隔离 Cookie、CSRF 与 CSP。
+- **云端存档**：游戏进度存入 `moyu_game_saves`（按 `user_id + game_id` 隔离，入口 HTML 由服务端内联注入当前用户存档并设置 `Cache-Control: private, no-store`，序列化 JSON 转义 `<` / `>` / `&` / 行分隔符防止突破 `<script>`）。`PUT /api/moyu/saves/{game_id}` 走站内 Cookie + CSRF 校验、乐观锁 `expected_revision`（冲突返回 409）、单条体积上限 4 MiB（超限 413）及 `platform_limiter` 限流（120/分钟/IP、60/分钟/账号）；注销账号时删除该用户的 `moyu_game_saves` 记录。
+
 ## 战鸽酒馆
 
 公开页 `/tavern`、`/tavern/:slug`（未登录可看列表、正文、评论；页面走工作台 `AppLayout` 侧栏/顶栏）。写文章须酒馆作者或管理员；发表评论须登录。

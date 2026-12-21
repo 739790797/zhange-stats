@@ -22,6 +22,7 @@ from app.api import (
     kujiequ,
     members,
     mihoyo,
+    moyu,
     profile,
     setup,
     skland,
@@ -351,6 +352,7 @@ api.include_router(kujiequ.router)
 api.include_router(mihoyo.router)
 api.include_router(guides.router)
 api.include_router(autochess.router)
+api.include_router(moyu.router)
 api.include_router(articles.router)
 api.include_router(client_errors_api.router)
 api.include_router(rum_api.router)

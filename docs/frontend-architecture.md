@@ -21,6 +21,7 @@ frontend/src/
 │   ├── daily/                   # 签到聚合与每日任务
 │   ├── articles/                 # 酒馆文章与编辑
 │   ├── autochess/               # 战鸽自走棋
+│   ├── moyu/                    # 摸鱼合集（外部 Git 仓库网页游戏门户与播放器）
 │   ├── legal/                   # 服务条款与隐私政策
 │   ├── site/                    # 站点公开设置与备案信息
 │   ├── platforms/

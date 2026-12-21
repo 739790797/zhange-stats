@@ -3138,6 +3138,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/moyu/games": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Moyu Games */
+        get: operations["list_moyu_games_api_moyu_games_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/moyu/games/{game_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Moyu Game */
+        get: operations["get_moyu_game_api_moyu_games__game_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/moyu/saves/{game_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Moyu Save */
+        get: operations["read_moyu_save_api_moyu_saves__game_id__get"];
+        /** Write Moyu Save */
+        put: operations["write_moyu_save_api_moyu_saves__game_id__put"];
+        post?: never;
+        /** Remove Moyu Save */
+        delete: operations["remove_moyu_save_api_moyu_saves__game_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profile/daily-task-logs": {
         parameters: {
             query?: never;
@@ -8892,6 +8945,153 @@ export interface components {
             token_error?: string | null;
             /** Token Ok */
             token_ok?: boolean | null;
+        };
+        /** MoyuGameItem */
+        MoyuGameItem: {
+            /** Accent Color */
+            accent_color: string;
+            /** Badge Glyph */
+            badge_glyph: string;
+            /** Category */
+            category: string;
+            /** Commit */
+            commit?: string | null;
+            /** Description */
+            description: string;
+            /** English Name */
+            english_name: string;
+            /** Entry Path */
+            entry_path: string;
+            /** Featured */
+            featured: boolean;
+            /**
+             * Has Save
+             * @default false
+             */
+            has_save: boolean;
+            /** Homepage Url */
+            homepage_url?: string | null;
+            /** Id */
+            id: string;
+            /** Language Status */
+            language_status: string;
+            /** License Label */
+            license_label: string;
+            /**
+             * Logo Pixelated
+             * @default false
+             */
+            logo_pixelated: boolean;
+            /**
+             * Logo Surface
+             * @default light
+             * @enum {string}
+             */
+            logo_surface: "light" | "dark";
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Name */
+            name: string;
+            /** Play Url */
+            play_url: string;
+            /** Repo Branch */
+            repo_branch: string;
+            /** Repo Id */
+            repo_id: string;
+            /**
+             * Save Bytes
+             * @default 0
+             */
+            save_bytes: number;
+            /** Save Hint */
+            save_hint: string;
+            /** Save Revision */
+            save_revision?: number | null;
+            /** Save Updated At */
+            save_updated_at?: string | null;
+            /** Source Url */
+            source_url: string;
+            /** Stealth Score */
+            stealth_score: number;
+            /** Synced */
+            synced: boolean;
+            /** Tagline */
+            tagline: string;
+            /** Tags */
+            tags: string[];
+            /** Updated At */
+            updated_at?: string | null;
+            /** Warning */
+            warning?: string | null;
+        };
+        /** MoyuGameSaveDeleteOut */
+        MoyuGameSaveDeleteOut: {
+            /** Deleted */
+            deleted: boolean;
+            /** Ok */
+            ok: boolean;
+        };
+        /** MoyuGameSaveIn */
+        MoyuGameSaveIn: {
+            /** Expected Revision */
+            expected_revision?: number | null;
+            /** Indexeddb */
+            indexeddb?: {
+                [key: string]: unknown;
+            } | null;
+            /** Storage */
+            storage?: {
+                [key: string]: unknown;
+            };
+        };
+        /** MoyuGameSaveMetaOut */
+        MoyuGameSaveMetaOut: {
+            /** Exists */
+            exists: boolean;
+            /** Game Id */
+            game_id: string;
+            /** Revision */
+            revision: number;
+            /** Save Bytes */
+            save_bytes: number;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** MoyuGameSaveOut */
+        MoyuGameSaveOut: {
+            /** Exists */
+            exists: boolean;
+            /** Game Id */
+            game_id: string;
+            /** Indexeddb */
+            indexeddb?: {
+                [key: string]: unknown;
+            } | null;
+            /** Revision */
+            revision: number;
+            /** Save Bytes */
+            save_bytes: number;
+            /** Storage */
+            storage?: {
+                [key: string]: string;
+            };
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** MoyuGamesResponse */
+        MoyuGamesResponse: {
+            /** Categories */
+            categories: string[];
+            /** Games */
+            games: components["schemas"]["MoyuGameItem"][];
+            /** Sync Job Id */
+            sync_job_id: string;
+            /** Synced Count */
+            synced_count: number;
+            /** Tags */
+            tags: string[];
+            /** Total Count */
+            total_count: number;
         };
         /** PasswordPolicyOut */
         PasswordPolicyOut: {
@@ -23535,6 +23735,154 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MihoyoStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_moyu_games_api_moyu_games_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoyuGamesResponse"];
+                };
+            };
+        };
+    };
+    get_moyu_game_api_moyu_games__game_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                game_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoyuGameItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_moyu_save_api_moyu_saves__game_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                game_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoyuGameSaveOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_moyu_save_api_moyu_saves__game_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                game_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoyuGameSaveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoyuGameSaveMetaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_moyu_save_api_moyu_saves__game_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                game_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoyuGameSaveDeleteOut"];
                 };
             };
             /** @description Validation Error */

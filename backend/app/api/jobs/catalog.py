@@ -117,6 +117,14 @@ JOB_CATALOG: list[dict[str, Any]] = [
         "platform": "tarkov_svg_repo",
     },
     {
+        "id": "moyu_repos_sync",
+        "sync_category": SYNC_JOB_CATEGORIES["moyu_repos_sync"],
+        "name": "摸鱼合集外部仓库更新",
+        "description": "自动同步摸鱼合集登记的外部 Git 网页游戏仓库（data/repos/moyu-*）",
+        "kind": "cron",
+        "platform": "moyu_repos",
+    },
+    {
         "id": "texteller_model_sync",
         "sync_category": SYNC_JOB_CATEGORIES["texteller_model_sync"],
         "name": "公式识别模型",

@@ -9636,6 +9636,414 @@
         "title": "MihoyoStatusOut",
         "type": "object"
       },
+      "MoyuGameItem": {
+        "properties": {
+          "accent_color": {
+            "title": "Accent Color",
+            "type": "string"
+          },
+          "badge_glyph": {
+            "title": "Badge Glyph",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "english_name": {
+            "title": "English Name",
+            "type": "string"
+          },
+          "entry_path": {
+            "title": "Entry Path",
+            "type": "string"
+          },
+          "featured": {
+            "title": "Featured",
+            "type": "boolean"
+          },
+          "has_save": {
+            "default": false,
+            "title": "Has Save",
+            "type": "boolean"
+          },
+          "homepage_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "language_status": {
+            "title": "Language Status",
+            "type": "string"
+          },
+          "license_label": {
+            "title": "License Label",
+            "type": "string"
+          },
+          "logo_pixelated": {
+            "default": false,
+            "title": "Logo Pixelated",
+            "type": "boolean"
+          },
+          "logo_surface": {
+            "default": "light",
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "title": "Logo Surface",
+            "type": "string"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "play_url": {
+            "title": "Play Url",
+            "type": "string"
+          },
+          "repo_branch": {
+            "title": "Repo Branch",
+            "type": "string"
+          },
+          "repo_id": {
+            "title": "Repo Id",
+            "type": "string"
+          },
+          "save_bytes": {
+            "default": 0,
+            "title": "Save Bytes",
+            "type": "integer"
+          },
+          "save_hint": {
+            "title": "Save Hint",
+            "type": "string"
+          },
+          "save_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Save Revision"
+          },
+          "save_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Save Updated At"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          },
+          "stealth_score": {
+            "title": "Stealth Score",
+            "type": "integer"
+          },
+          "synced": {
+            "title": "Synced",
+            "type": "boolean"
+          },
+          "tagline": {
+            "title": "Tagline",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "id",
+          "repo_id",
+          "repo_branch",
+          "name",
+          "english_name",
+          "tagline",
+          "description",
+          "category",
+          "tags",
+          "language_status",
+          "stealth_score",
+          "save_hint",
+          "license_label",
+          "source_url",
+          "play_url",
+          "entry_path",
+          "featured",
+          "badge_glyph",
+          "accent_color",
+          "synced"
+        ],
+        "title": "MoyuGameItem",
+        "type": "object"
+      },
+      "MoyuGameSaveDeleteOut": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "deleted"
+        ],
+        "title": "MoyuGameSaveDeleteOut",
+        "type": "object"
+      },
+      "MoyuGameSaveIn": {
+        "properties": {
+          "expected_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
+          "indexeddb": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexeddb"
+          },
+          "storage": {
+            "additionalProperties": true,
+            "title": "Storage",
+            "type": "object"
+          }
+        },
+        "title": "MoyuGameSaveIn",
+        "type": "object"
+      },
+      "MoyuGameSaveMetaOut": {
+        "properties": {
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "game_id": {
+            "title": "Game Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "save_bytes": {
+            "title": "Save Bytes",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "game_id",
+          "exists",
+          "save_bytes",
+          "revision"
+        ],
+        "title": "MoyuGameSaveMetaOut",
+        "type": "object"
+      },
+      "MoyuGameSaveOut": {
+        "properties": {
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "game_id": {
+            "title": "Game Id",
+            "type": "string"
+          },
+          "indexeddb": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indexeddb"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "save_bytes": {
+            "title": "Save Bytes",
+            "type": "integer"
+          },
+          "storage": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Storage",
+            "type": "object"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "game_id",
+          "exists",
+          "save_bytes",
+          "revision"
+        ],
+        "title": "MoyuGameSaveOut",
+        "type": "object"
+      },
+      "MoyuGamesResponse": {
+        "properties": {
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "games": {
+            "items": {
+              "$ref": "#/components/schemas/MoyuGameItem"
+            },
+            "title": "Games",
+            "type": "array"
+          },
+          "sync_job_id": {
+            "title": "Sync Job Id",
+            "type": "string"
+          },
+          "synced_count": {
+            "title": "Synced Count",
+            "type": "integer"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "total_count": {
+            "title": "Total Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "games",
+          "categories",
+          "tags",
+          "total_count",
+          "synced_count",
+          "sync_job_id"
+        ],
+        "title": "MoyuGamesResponse",
+        "type": "object"
+      },
       "PasswordPolicyOut": {
         "properties": {
           "min_password_length": {
@@ -39760,6 +40168,226 @@
         "summary": "Mihoyo Status",
         "tags": [
           "mihoyo"
+        ]
+      }
+    },
+    "/api/moyu/games": {
+      "get": {
+        "operationId": "list_moyu_games_api_moyu_games_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoyuGamesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Moyu Games",
+        "tags": [
+          "moyu"
+        ]
+      }
+    },
+    "/api/moyu/games/{game_id}": {
+      "get": {
+        "operationId": "get_moyu_game_api_moyu_games__game_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoyuGameItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Moyu Game",
+        "tags": [
+          "moyu"
+        ]
+      }
+    },
+    "/api/moyu/saves/{game_id}": {
+      "delete": {
+        "operationId": "remove_moyu_save_api_moyu_saves__game_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoyuGameSaveDeleteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Moyu Save",
+        "tags": [
+          "moyu"
+        ]
+      },
+      "get": {
+        "operationId": "read_moyu_save_api_moyu_saves__game_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoyuGameSaveOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Moyu Save",
+        "tags": [
+          "moyu"
+        ]
+      },
+      "put": {
+        "operationId": "write_moyu_save_api_moyu_saves__game_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "title": "Game Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoyuGameSaveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoyuGameSaveMetaOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Write Moyu Save",
+        "tags": [
+          "moyu"
         ]
       }
     },

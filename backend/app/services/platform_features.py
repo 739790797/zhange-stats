@@ -301,6 +301,20 @@ FEATURE_TREE: list[dict[str, Any]] = [
                 "name": "战鸽自走棋",
                 "kind": "game",
             },
+            {
+                "id": "guides.moyu",
+                "name": "摸鱼合集",
+                "kind": "game",
+                "children": [
+                    {
+                        "id": "guides.moyu.repos_sync",
+                        "name": "外部仓库更新",
+                        "kind": "job",
+                        "job_id": "moyu_repos_sync",
+                        "schedule": "cron",
+                    },
+                ],
+            },
         ],
     },
 ]
@@ -323,6 +337,7 @@ JOB_FEATURE_IDS: dict[str, str] = {
     "tarkov_overlay_repo_sync": "guides.tarkov.overlay_repo_sync",
     "tarkov_svg_repo_sync": "guides.tarkov.svg_repo_sync",
     "tarkov_full_sync": "guides.tarkov.full_sync",
+    "moyu_repos_sync": "guides.moyu.repos_sync",
     "texteller_model_sync": "zhange.texteller_model",
 }
 
@@ -349,6 +364,8 @@ PLATFORM_SHORT_NAMES: dict[str, str] = {
     "tavern": "战鸽酒馆",
     "guides": "游戏",
     "autochess": "战鸽自走棋",
+    "moyu": "摸鱼合集",
+    "moyu_repos": "摸鱼合集外部仓库",
     "endfield_repo": "终末地外部仓库",
     "arknights_repo": "明日方舟外部仓库",
     "tarkov_overlay_repo": "塔科夫 overlay 仓库",

@@ -18,6 +18,7 @@ describe("task feature presentation", () => {
       "endfield_repo_sync",
       "tarkov_overlay_repo_sync",
       "tarkov_svg_repo_sync",
+      "moyu_repos_sync",
     ]);
   });
   it("adds the external repository name to repository update tasks", () => {

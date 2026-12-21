@@ -148,6 +148,7 @@ _REVIEWED_USER_FK_POLICIES: dict[tuple[str, str], str] = {
     ("autochess_runs", "user_id"): "abandon_active_retain_finished_leaderboard",
     ("autochess_snapshots", "user_id"): "retain_pvp_mirror_pool_anonymized",
     ("members", "user_id"): "cascade_delete_member_tree",
+    ("moyu_game_saves", "user_id"): "purge_in_account_anonymize",
     ("tarkov_raid_rooms", "host_user_id"): "anonymize_host_display_name",
     ("tarkov_raid_room_members", "user_id"): "anonymize_seat_display_name_and_evict_ws",
     ("tarkov_raid_room_key_brings", "user_id"): "retain_room_history_anonymized",

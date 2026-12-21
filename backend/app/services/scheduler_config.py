@@ -12,6 +12,7 @@ from app.services.upstream_repos import (
     DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
     HOURLY_REPO_JOBS,
     MAX_REPO_SYNC_TIMEOUT_MINUTES,
+    MOYU_REPOS_JOB_ID,
     REPO_ARKNIGHTS,
     REPO_SYNC_JOB_IDS,
 )
@@ -35,12 +36,13 @@ JOB_IDS = (
     "kujiequ_checkin",
     "mihoyo_checkin",
     *REPO_SYNC_JOB_IDS.values(),
+    MOYU_REPOS_JOB_ID,
     "tarkov_full_sync",
     "texteller_model_sync",
     "job_runs_prune",
 )
 
-UPSTREAM_REPO_JOB_IDS = tuple(REPO_SYNC_JOB_IDS.values())
+UPSTREAM_REPO_JOB_IDS = (*REPO_SYNC_JOB_IDS.values(), MOYU_REPOS_JOB_ID)
 _RETIRED_SCHEDULER_KEYS = frozenset(
     {
         "ror2_wiki_sync",
@@ -118,6 +120,12 @@ def _code_defaults() -> dict[str, dict[str, Any]]:
             for job_id in HOURLY_REPO_JOBS
         },
         "tarkov_full_sync": {"enabled": True, "hour": 4, "minute": 25},
+        MOYU_REPOS_JOB_ID: {
+            "enabled": True,
+            "hour": 4,
+            "minute": 40,
+            "timeout_minutes": DEFAULT_REPO_SYNC_TIMEOUT_MINUTES,
+        },
         "texteller_model_sync": {"enabled": True, "hour": 4, "minute": 50},
         "taygedo_checkin": {"enabled": True, "hour": 0, "minute": 1},
         "exilium_checkin": {"enabled": True, "hour": 0, "minute": 1},

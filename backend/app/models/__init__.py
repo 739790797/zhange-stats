@@ -87,6 +87,7 @@ from app.models.articles import (
     ArticleVersion,
 )
 from app.models.autochess import AutochessRound, AutochessRun, AutochessSnapshot
+from app.models.moyu import MoyuGameSave
 from app.models.rum import RumSample
 from app.models.user import User
 from app.models.user_files import UserFile
@@ -185,6 +186,7 @@ __all__ = [
     "AutochessRound",
     "AutochessRun",
     "AutochessSnapshot",
+    "MoyuGameSave",
     "UserFile",
     "RumSample",
 ]

@@ -32,6 +32,7 @@ import {
   tavernEditPath,
 } from "@/features/articles/model/tavernNav";
 import { AUTOCHESS_FEATURE_ID, AUTOCHESS_PATH } from "@/features/autochess/model/autochessNav";
+import { MOYU_FEATURE_ID, MOYU_PATH } from "@/features/moyu/model/moyuNav";
 import { antdThemeWithMotion } from "@/app/theme/antdApp";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import {
@@ -156,6 +157,8 @@ const TavernArticlePage = lazyWithReload(
 const TavernAdminPage = lazyWithReload(() => import("@/features/articles/pages/TavernAdminPage"));
 const TavernEditPage = lazyWithReload(() => import("@/features/articles/pages/TavernEditPage"));
 const AutochessPage = lazyWithReload(() => import("@/features/autochess/pages/AutochessPage"));
+const MoyuHubPage = lazyWithReload(() => import("@/features/moyu/pages/MoyuHubPage"));
+const MoyuPlayPage = lazyWithReload(() => import("@/features/moyu/pages/MoyuPlayPage"));
 
 function AdminPage({ children }: { children: ReactNode }) {
   return <AdminRoute>{children}</AdminRoute>;
@@ -528,6 +531,22 @@ export default function App() {
                     element={
                       <PlatformRoute featureId={AUTOCHESS_FEATURE_ID}>
                         <AutochessPage />
+                      </PlatformRoute>
+                    }
+                  />
+                  <Route
+                    path={MOYU_PATH}
+                    element={
+                      <PlatformRoute featureId={MOYU_FEATURE_ID}>
+                        <MoyuHubPage />
+                      </PlatformRoute>
+                    }
+                  />
+                  <Route
+                    path={`${MOYU_PATH}/:gameId`}
+                    element={
+                      <PlatformRoute featureId={MOYU_FEATURE_ID}>
+                        <MoyuPlayPage />
                       </PlatformRoute>
                     }
                   />
