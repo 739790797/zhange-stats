@@ -15,6 +15,9 @@ export type MoyuSaveStatusState = {
   revision: number;
   saveBytes: number;
   updatedAt: string | null;
+  nextSaveAt?: number | null;
+  retryAt?: number | null;
+  errorCode?: number | null;
   cloudExists?: boolean;
   cloudRevision?: number;
   cloudSaveBytes?: number;
@@ -22,6 +25,14 @@ export type MoyuSaveStatusState = {
   autoSaveEnabled?: boolean;
   message?: string;
 };
+
+export function formatMoyuCountdownSeconds(
+  nextSaveAt: number | null | undefined,
+  nowMs: number,
+): number | null {
+  if (typeof nextSaveAt !== "number" || !Number.isFinite(nextSaveAt)) return null;
+  return Math.max(0, Math.ceil((nextSaveAt - nowMs) / 1000));
+}
 
 export function buildMoyuFrameSrc(
   playUrl: string,
@@ -52,6 +63,38 @@ export function isMoyuAutoSavePaused(status: MoyuSaveStatus): boolean {
     status === "sync_error" ||
     status === "conflict"
   );
+}
+
+export function getMoyuManualSaveMessage(payload: {
+  status: MoyuSaveStatus;
+  revision: number;
+  trigger?: string;
+  unchanged?: boolean;
+  message?: string;
+}): { level: "success" | "info" | "error"; text: string } | null {
+  if (payload.trigger !== "manual") return null;
+  if (payload.status === "saved") {
+    if (payload.unchanged) {
+      return {
+        level: "info",
+        text:
+          payload.revision > 0
+            ? `当前已是最新云存档（v${payload.revision}）`
+            : "当前暂无需要上传的本地进度",
+      };
+    }
+    return {
+      level: "success",
+      text: payload.revision > 0 ? `已保存到云端（v${payload.revision}）` : "已保存到云端",
+    };
+  }
+  if (payload.status === "empty" && payload.unchanged) {
+    return { level: "info", text: "当前暂无需要上传的本地进度" };
+  }
+  if (payload.status === "error" && payload.message) {
+    return { level: "error", text: payload.message };
+  }
+  return null;
 }
 
 export function isMoyuConflictStatus(status: MoyuSaveStatus): boolean {

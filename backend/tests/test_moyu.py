@@ -238,6 +238,12 @@ def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: 
     assert "zhange-moyu-force-upload" in bridge_resp.text
     assert "zhange-moyu-retry-sync" in bridge_resp.text
     assert "cleanupLegacyServiceWorkers" in bridge_resp.text
+    assert "nextSaveAt" in bridge_resp.text
+    assert "retryAt" in bridge_resp.text
+    assert "clearPendingSaveTimer" in bridge_resp.text
+    assert "clearRetryTimer" in bridge_resp.text
+    assert "unchanged: true" in bridge_resp.text
+    assert "重试上传" in bridge_resp.text
 
     sw_resp = client.get("/api/moyu/play/adarkroom/serviceWorker.js")
     assert sw_resp.status_code == 200

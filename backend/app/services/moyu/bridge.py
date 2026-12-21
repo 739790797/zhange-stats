@@ -108,6 +108,13 @@ BRIDGE_JS = r"""(function () {
   var queuedSave = false;
   var conflict = false;
   var saveTimer = null;
+  var nextSaveAt = null;
+  var retryTimer = null;
+  var retryAt = null;
+  var saveFailed = false;
+  var lastErrorCode = null;
+  var lastErrorMessage = null;
+  var activeTrigger = "auto";
   var lastCheckAt = 0;
   var checkInFlight = false;
   var cloudMeta = null;
@@ -154,11 +161,25 @@ BRIDGE_JS = r"""(function () {
     return "";
   }
 
-  function clearSaveTimer() {
+  function clearRetryTimer() {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    retryAt = null;
+  }
+
+  function clearPendingSaveTimer() {
     if (saveTimer) {
       clearTimeout(saveTimer);
       saveTimer = null;
     }
+    nextSaveAt = null;
+  }
+
+  function clearSaveTimer() {
+    clearPendingSaveTimer();
+    clearRetryTimer();
   }
 
   function buildStatusPayload(status, extra) {
@@ -171,7 +192,13 @@ BRIDGE_JS = r"""(function () {
       revision: revision,
       saveBytes: lastSavedBytes,
       updatedAt: lastUpdatedAt,
+      nextSaveAt: typeof nextSaveAt === "number" ? nextSaveAt : null,
+      retryAt: typeof retryAt === "number" ? retryAt : null,
+      errorCode: typeof lastErrorCode === "number" ? lastErrorCode : null,
     };
+    if (status === "error" && lastErrorMessage && (!extra || !extra.message)) {
+      base.message = lastErrorMessage;
+    }
     if (cloudMeta) {
       base.cloudRevision = cloudMeta.revision;
       base.cloudSaveBytes = cloudMeta.saveBytes;
@@ -188,12 +215,22 @@ BRIDGE_JS = r"""(function () {
     standaloneBanner = null;
   }
 
-  function renderStandaloneBanner(status, text) {
+  function renderStandaloneBanner(status, payload) {
     if (isEmbedded || !document.body) return;
-    if (status !== "cloud_newer" && status !== "conflict" && status !== "sync_error") {
+    if (
+      status !== "cloud_newer" &&
+      status !== "conflict" &&
+      status !== "sync_error" &&
+      status !== "error"
+    ) {
       removeStandaloneBanner();
       return;
     }
+    var text =
+      (payload && payload.message) ||
+      (status === "error"
+        ? "云存档上传失败，当前进度暂未写入数据库"
+        : "云存档状态需要处理，自动存档已暂停");
     removeStandaloneBanner();
     var box = document.createElement("div");
     box.style.cssText =
@@ -211,12 +248,21 @@ BRIDGE_JS = r"""(function () {
 
     var reloadBtn = document.createElement("button");
     reloadBtn.type = "button";
-    reloadBtn.textContent = status === "sync_error" ? "重试同步" : "下载并载入云存档";
+    reloadBtn.textContent =
+      status === "sync_error"
+        ? "重试同步"
+        : status === "error"
+          ? "重试上传"
+          : "下载并载入云存档";
     reloadBtn.style.cssText =
       "background:#1677ff;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;";
     reloadBtn.onclick = function () {
       if (status === "sync_error") {
         checkCloudSync(false);
+        return;
+      }
+      if (status === "error") {
+        flushSave(false, "manual");
         return;
       }
       var url = new URL(window.location.href);
@@ -244,9 +290,19 @@ BRIDGE_JS = r"""(function () {
 
   function postStatus(status, extra) {
     var payload = buildStatusPayload(status, extra);
-    if (status === "cloud_newer" || status === "conflict" || status === "sync_error") {
-      renderStandaloneBanner(status, payload.message || "云存档状态需要处理，自动存档已暂停");
-    } else if (status === "saved" || status === "empty" || status === "paused") {
+    if (
+      status === "cloud_newer" ||
+      status === "conflict" ||
+      status === "sync_error" ||
+      status === "error"
+    ) {
+      renderStandaloneBanner(status, payload);
+    } else if (
+      status === "saved" ||
+      status === "empty" ||
+      status === "paused" ||
+      status === "saving"
+    ) {
       removeStandaloneBanner();
     }
     try {
@@ -308,6 +364,9 @@ BRIDGE_JS = r"""(function () {
   function pauseSync(reason) {
     syncState = "paused";
     autoSaveEnabled = false;
+    saveFailed = false;
+    lastErrorCode = null;
+    lastErrorMessage = null;
     clearSaveTimer();
     queuedSave = false;
     postStatus("paused", {
@@ -319,6 +378,9 @@ BRIDGE_JS = r"""(function () {
     syncState = status;
     autoSaveEnabled = false;
     conflict = true;
+    saveFailed = false;
+    lastErrorCode = null;
+    lastErrorMessage = null;
     clearSaveTimer();
     queuedSave = false;
     if (remoteData) {
@@ -389,11 +451,14 @@ BRIDGE_JS = r"""(function () {
           syncState = "synced";
           autoSaveEnabled = true;
           conflict = false;
+          saveFailed = false;
+          lastErrorCode = null;
+          lastErrorMessage = null;
           if (hasPendingWrites) {
             dirty = true;
             hasPendingWrites = false;
-            postStatus("dirty");
             scheduleSaveTimer(SAVE_INTERVAL_MS);
+            postStatus("dirty");
           } else {
             postStatus(localExists || revision > 0 ? "saved" : "empty");
           }
@@ -415,12 +480,16 @@ BRIDGE_JS = r"""(function () {
   }
 
   function scheduleSaveTimer(delayMs) {
-    if (!autoSaveEnabled || conflict || syncState !== "synced") return;
-    if (saveTimer) return;
+    if (!autoSaveEnabled || conflict || syncState !== "synced") return false;
+    if (saveTimer || retryTimer) return false;
+    var waitMs = typeof delayMs === "number" ? delayMs : SAVE_INTERVAL_MS;
+    nextSaveAt = Date.now() + waitMs;
     saveTimer = setTimeout(function () {
       saveTimer = null;
-      flushSave(false);
-    }, typeof delayMs === "number" ? delayMs : SAVE_INTERVAL_MS);
+      nextSaveAt = null;
+      flushSave(false, "auto");
+    }, waitMs);
+    return true;
   }
 
   function scheduleSave(delayMs) {
@@ -431,22 +500,35 @@ BRIDGE_JS = r"""(function () {
     }
     var wasDirty = dirty;
     dirty = true;
-    if (!wasDirty) {
-      postStatus("dirty");
-    }
-    scheduleSaveTimer(delayMs);
-  }
-
-  function executePut(keepalive, overrideExpectedRevision) {
-    if (saving) {
-      queuedSave = true;
+    // Keep the upload-error state visible until the player retries or a tab-hide flush succeeds.
+    if (saveFailed || retryTimer) {
       return;
     }
+    var startedTimer = scheduleSaveTimer(delayMs);
+    if (!wasDirty || startedTimer) {
+      postStatus("dirty");
+    }
+  }
+
+  function executePut(keepalive, overrideExpectedRevision, trigger) {
+    var reqTrigger = trigger === "manual" ? "manual" : "auto";
+    if (saving) {
+      queuedSave = true;
+      if (reqTrigger === "manual") {
+        activeTrigger = "manual";
+      }
+      return;
+    }
+    clearRetryTimer();
     saving = true;
+    activeTrigger = reqTrigger;
     dirty = false;
     hasPendingWrites = false;
     queuedSave = false;
-    postStatus("saving");
+    saveFailed = false;
+    lastErrorCode = null;
+    lastErrorMessage = null;
+    postStatus("saving", { trigger: reqTrigger });
 
     var headers = { "Content-Type": "application/json" };
     var csrf = readCookie(csrfCookieName);
@@ -463,16 +545,32 @@ BRIDGE_JS = r"""(function () {
       .then(function (resp) {
         if (resp.status === 409) {
           dirty = false;
+          queuedSave = false;
+          conflict = true;
+          clearSaveTimer();
           refreshCloudMetaOnConflict("其他标签页或设备已更新存档，自动存档已暂停");
           return null;
         }
         if (resp.status === 429) {
-          var retryAfter = parseInt(resp.headers.get("Retry-After") || "3", 10);
-          var waitMs = Math.max(1000, Math.min(30000, (isNaN(retryAfter) ? 3 : retryAfter) * 1000));
+          clearPendingSaveTimer();
+          var retryAfter = parseInt(resp.headers.get("Retry-After") || "60", 10);
+          var waitMs = Math.max(1000, Math.min(120000, (isNaN(retryAfter) ? 60 : retryAfter) * 1000));
+          var waitSec = Math.ceil(waitMs / 1000);
           dirty = true;
-          postStatus("saving");
-          setTimeout(function () {
-            flushSave(false);
+          saveFailed = true;
+          lastErrorCode = 429;
+          lastErrorMessage = "请求过于频繁，将于 " + waitSec + " 秒后自动重试";
+          retryAt = Date.now() + waitMs;
+          postStatus("error", {
+            message: lastErrorMessage,
+            errorCode: 429,
+            retryAt: retryAt,
+            trigger: activeTrigger,
+          });
+          retryTimer = setTimeout(function () {
+            retryTimer = null;
+            retryAt = null;
+            flushSave(false, "auto");
           }, waitMs);
           return null;
         }
@@ -483,9 +581,17 @@ BRIDGE_JS = r"""(function () {
               return {};
             })
             .then(function (err) {
+              clearPendingSaveTimer();
               dirty = true;
+              saveFailed = true;
+              lastErrorCode = resp.status;
               var detail = typeof err.detail === "string" ? err.detail : "保存失败 (" + resp.status + ")";
-              postStatus("error", { message: detail });
+              lastErrorMessage = detail;
+              postStatus("error", {
+                message: detail,
+                errorCode: resp.status,
+                trigger: activeTrigger,
+              });
               return null;
             });
         }
@@ -509,26 +615,40 @@ BRIDGE_JS = r"""(function () {
           syncState = "synced";
           autoSaveEnabled = true;
           conflict = false;
-          postStatus(dirty || queuedSave ? "dirty" : "saved");
+          saveFailed = false;
+          lastErrorCode = null;
+          lastErrorMessage = null;
+          clearRetryTimer();
+          var finishedTrigger = activeTrigger;
+          postStatus(dirty || queuedSave ? "dirty" : "saved", { trigger: finishedTrigger });
         });
       })
       .catch(function () {
+        clearPendingSaveTimer();
         dirty = true;
-        postStatus("error", { message: "网络异常，存档暂未写入数据库" });
+        saveFailed = true;
+        lastErrorCode = null;
+        lastErrorMessage = "网络异常，存档暂未写入数据库";
+        postStatus("error", {
+          message: lastErrorMessage,
+          trigger: activeTrigger,
+        });
       })
       .finally(function () {
         saving = false;
-        if (queuedSave && autoSaveEnabled && !conflict && syncState === "synced") {
-          flushSave(false);
+        if (queuedSave && !saveFailed && !retryTimer && autoSaveEnabled && !conflict && syncState === "synced") {
+          flushSave(false, activeTrigger);
+        } else {
+          activeTrigger = "auto";
         }
       });
   }
 
-  function flushSave(keepalive) {
+  function flushSave(keepalive, trigger) {
     if (!autoSaveEnabled || conflict || syncState !== "synced") return;
     clearSaveTimer();
     if (!dirty && !queuedSave) return;
-    executePut(keepalive, undefined);
+    executePut(keepalive, undefined, trigger || "auto");
   }
 
   // ---- Replace window.localStorage with DB-backed in-memory Storage ----
@@ -814,13 +934,24 @@ BRIDGE_JS = r"""(function () {
     if (!data || data.gameId !== gameId) return;
     if (data.type === "zhange-moyu-flush-save") {
       if (!autoSaveEnabled || conflict || syncState !== "synced") {
-        postStatus(syncState === "synced" ? (localExists || revision > 0 ? "saved" : "empty") : syncState);
+        postStatus(syncState === "synced" ? (localExists || revision > 0 ? "saved" : "empty") : syncState, {
+          trigger: "manual",
+        });
         return;
       }
-      if (dirty || queuedSave) {
-        flushSave(false);
+      if (saving) {
+        queuedSave = true;
+        activeTrigger = "manual";
+        postStatus("saving", { trigger: "manual" });
+        return;
+      }
+      if (dirty || queuedSave || saveFailed) {
+        flushSave(false, "manual");
       } else {
-        postStatus(localExists || revision > 0 ? "saved" : "empty");
+        postStatus(localExists || revision > 0 ? "saved" : "empty", {
+          trigger: "manual",
+          unchanged: true,
+        });
       }
       return;
     }
@@ -840,17 +971,19 @@ BRIDGE_JS = r"""(function () {
             ? cloudMeta.revision
             : revision;
       clearSaveTimer();
-      executePut(false, expRev);
+      executePut(false, expRev, "manual");
       return;
     }
     if (data.type === "zhange-moyu-request-status") {
       var currentStatus =
         syncState === "synced"
-          ? dirty || queuedSave
-            ? "dirty"
-            : localExists || revision > 0
-              ? "saved"
-              : "empty"
+          ? saveFailed || retryTimer
+            ? "error"
+            : dirty || queuedSave
+              ? "dirty"
+              : localExists || revision > 0
+                ? "saved"
+                : "empty"
           : syncState;
       postStatus(currentStatus);
     }

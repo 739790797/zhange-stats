@@ -40,6 +40,8 @@ import { MOYU_PATH } from "@/features/moyu/model/moyuNav";
 import {
   buildMoyuFrameSrc,
   canManualSaveMoyu,
+  formatMoyuCountdownSeconds,
+  getMoyuManualSaveMessage,
   isMoyuAutoSavePaused,
   isMoyuConflictStatus,
   type MoyuSaveStatus,
@@ -48,85 +50,118 @@ import {
 import { apiError } from "@/shared/api/apiError";
 import "@/features/moyu/styles/moyu.css";
 
-function saveStatusTag(state: MoyuSaveStatusState) {
+function renderSaveStatusChips(state: MoyuSaveStatusState, nowMs: number) {
+  const hasCloudSave = Boolean(state.updatedAt || state.revision > 0);
+  const cloudTimeChip = hasCloudSave ? (
+    <Tooltip title={`数据库存档 v${state.revision} · ${formatMoyuSaveSize(state.saveBytes)}`}>
+      <Tag color="green" icon={<CloudOutlined />} style={{ marginInlineEnd: 0 }}>
+        云存档时间：{formatMoyuSyncTime(state.updatedAt, "已保存")}
+      </Tag>
+    </Tooltip>
+  ) : (
+    <Tag icon={<CloudOutlined />} style={{ marginInlineEnd: 0 }}>
+      暂无云存档
+    </Tag>
+  );
+
+  let dynamicChip = null;
   switch (state.status) {
     case "checking":
-      return (
+      dynamicChip = (
         <Tag color="processing" icon={<CloudDownloadOutlined />} style={{ marginInlineEnd: 0 }}>
           正在同步云端…
         </Tag>
       );
-    case "saved":
-      return (
-        <Tooltip
-          title={`数据库存档 v${state.revision} · ${formatMoyuSaveSize(state.saveBytes)} · 更新于 ${formatMoyuSyncTime(state.updatedAt, "暂无存档")}`}
-        >
-          <Tag color="green" icon={<CloudOutlined />} style={{ marginInlineEnd: 0 }}>
-            {state.updatedAt ? `云端已同步 · ${formatMoyuSyncTime(state.updatedAt)}` : "云端已同步"}
-          </Tag>
-        </Tooltip>
-      );
+      break;
     case "saving":
-      return (
+      dynamicChip = (
         <Tag color="processing" icon={<CloudOutlined />} style={{ marginInlineEnd: 0 }}>
           正在上传…
         </Tag>
       );
-    case "dirty":
-      return (
-        <Tooltip title="存在本地修改，稍后自动上传或点击「保存」立即上传">
-          <Tag color="gold" icon={<CloudOutlined />} style={{ marginInlineEnd: 0 }}>
-            有未保存进度
+      break;
+    case "dirty": {
+      const countdown = formatMoyuCountdownSeconds(state.nextSaveAt, nowMs);
+      const label =
+        countdown === null
+          ? "等待自动存档"
+          : countdown > 0
+            ? `${countdown}秒后自动存档`
+            : "即将自动存档…";
+      dynamicChip = (
+        <Tooltip title="存在本地修改，倒计时结束后自动上传，也可点击「保存」立即上传">
+          <Tag color="gold" style={{ marginInlineEnd: 0 }}>
+            {label}
           </Tag>
         </Tooltip>
       );
+      break;
+    }
     case "paused":
-      return (
+      dynamicChip = (
         <Tooltip title={state.message || "自动存档已暂停，当前会话不会覆盖云端进度"}>
-          <Tag color="default" icon={<PauseCircleOutlined />} style={{ marginInlineEnd: 0 }}>
+          <Tag color="gold" icon={<PauseCircleOutlined />} style={{ marginInlineEnd: 0 }}>
             自动存档已暂停
           </Tag>
         </Tooltip>
       );
+      break;
     case "cloud_newer":
-      return (
+      dynamicChip = (
         <Tooltip title={state.message || "检测到云端有更新的存档，已暂停自动存档"}>
-          <Tag color="warning" icon={<CloudDownloadOutlined />} style={{ marginInlineEnd: 0 }}>
+          <Tag color="gold" icon={<CloudDownloadOutlined />} style={{ marginInlineEnd: 0 }}>
             云端有新存档
           </Tag>
         </Tooltip>
       );
+      break;
+    case "error": {
+      const retryCountdown = formatMoyuCountdownSeconds(state.retryAt, nowMs);
+      const label =
+        state.errorCode === 429 && retryCountdown !== null
+          ? retryCountdown > 0
+            ? `限流 · ${retryCountdown}秒后重试`
+            : "限流 · 即将重试…"
+          : state.errorCode === 413
+            ? "存档超限"
+            : "存档失败";
+      dynamicChip = (
+        <Tooltip title={state.message || "写入数据库失败，可点击「重试上传」"}>
+          <Tag color="error" style={{ marginInlineEnd: 0 }}>
+            {label}
+          </Tag>
+        </Tooltip>
+      );
+      break;
+    }
     case "sync_error":
-      return (
+      dynamicChip = (
         <Tooltip title={state.message || "云存档检查失败，已暂停自动存档"}>
           <Tag color="error" icon={<PauseCircleOutlined />} style={{ marginInlineEnd: 0 }}>
             云同步失败
           </Tag>
         </Tooltip>
       );
+      break;
     case "conflict":
-      return (
+      dynamicChip = (
         <Tooltip title={state.message || "其他标签页或设备已更新存档，已暂停自动存档"}>
           <Tag color="error" style={{ marginInlineEnd: 0 }}>
             存档冲突
           </Tag>
         </Tooltip>
       );
-    case "error":
-      return (
-        <Tooltip title={state.message || "写入数据库失败"}>
-          <Tag color="error" style={{ marginInlineEnd: 0 }}>
-            保存失败
-          </Tag>
-        </Tooltip>
-      );
+      break;
     default:
-      return (
-        <Tag icon={<CloudOutlined />} style={{ marginInlineEnd: 0 }}>
-          暂无云存档
-        </Tag>
-      );
+      dynamicChip = null;
   }
+
+  return (
+    <>
+      {cloudTimeChip}
+      {dynamicChip}
+    </>
+  );
 }
 
 export default function MoyuPlayPage() {
@@ -139,13 +174,29 @@ export default function MoyuPlayPage() {
   const [manualNoSync, setManualNoSync] = useState(false);
   const [conflictModalOpen, setConflictModalOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [countdownNow, setCountdownNow] = useState(() => Date.now());
   const [saveState, setSaveState] = useState<MoyuSaveStatusState>({
     status: "checking",
     revision: 0,
     saveBytes: 0,
     updatedAt: null,
+    nextSaveAt: null,
+    retryAt: null,
+    errorCode: null,
     autoSaveEnabled: false,
   });
+
+  useEffect(() => {
+    const hasDirtyCountdown =
+      saveState.status === "dirty" && typeof saveState.nextSaveAt === "number";
+    const hasRetryCountdown = saveState.status === "error" && typeof saveState.retryAt === "number";
+    if (!hasDirtyCountdown && !hasRetryCountdown) return;
+    setCountdownNow(Date.now());
+    const id = window.setInterval(() => {
+      setCountdownNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [saveState.status, saveState.nextSaveAt, saveState.retryAt]);
 
   const gameQuery = useQuery({
     queryKey: ["moyu-game", gameId],
@@ -238,6 +289,11 @@ export default function MoyuPlayPage() {
             revision?: number;
             saveBytes?: number;
             updatedAt?: string | null;
+            nextSaveAt?: number | null;
+            retryAt?: number | null;
+            errorCode?: number | null;
+            trigger?: string;
+            unchanged?: boolean;
             cloudExists?: boolean;
             cloudRevision?: number;
             cloudSaveBytes?: number;
@@ -248,11 +304,16 @@ export default function MoyuPlayPage() {
         | undefined;
       if (!data || data.type !== "zhange-moyu-save-status" || data.gameId !== gameId) return;
       if (!data.status) return;
+      const revision = Number(data.revision ?? 0);
+      setCountdownNow(Date.now());
       setSaveState({
         status: data.status,
-        revision: Number(data.revision ?? 0),
+        revision,
         saveBytes: Number(data.saveBytes ?? 0),
         updatedAt: data.updatedAt ?? null,
+        nextSaveAt: typeof data.nextSaveAt === "number" ? data.nextSaveAt : null,
+        retryAt: typeof data.retryAt === "number" ? data.retryAt : null,
+        errorCode: typeof data.errorCode === "number" ? data.errorCode : null,
         cloudExists: data.cloudExists,
         cloudRevision: typeof data.cloudRevision === "number" ? data.cloudRevision : undefined,
         cloudSaveBytes: typeof data.cloudSaveBytes === "number" ? data.cloudSaveBytes : undefined,
@@ -260,6 +321,16 @@ export default function MoyuPlayPage() {
         autoSaveEnabled: data.autoSaveEnabled,
         message: data.message,
       });
+      const feedback = getMoyuManualSaveMessage({
+        status: data.status,
+        revision,
+        trigger: data.trigger,
+        unchanged: data.unchanged,
+        message: data.message,
+      });
+      if (feedback) {
+        message[feedback.level](feedback.text);
+      }
       if (isMoyuConflictStatus(data.status)) {
         setConflictModalOpen(true);
       } else if (data.status === "saved" || data.status === "empty" || data.status === "paused") {
@@ -425,12 +496,20 @@ export default function MoyuPlayPage() {
   }
 
   const game = gameQuery.data;
-  const saveButtonDisabled = !canLaunchFrame || !canManualSaveMoyu(saveState.status);
+  const isSaving = saveState.status === "saving";
+  const isUploadError = saveState.status === "error";
+  const retryCountdown = formatMoyuCountdownSeconds(saveState.retryAt, countdownNow);
+  const saveButtonDisabled = !canLaunchFrame || (!isSaving && !canManualSaveMoyu(saveState.status));
+  const saveButtonLabel = isSaving ? "保存中…" : isUploadError ? "重试上传" : "保存";
   const saveButtonTooltip = saveButtonDisabled
     ? isMoyuAutoSavePaused(saveState.status)
       ? "当前云同步未就绪或已暂停，已禁用保存以免覆盖云端存档"
       : "当前暂不可保存"
-    : "立即把当前进度写入数据库";
+    : isUploadError
+      ? "立即重新上传当前进度到云端"
+      : saveState.status === "saved"
+        ? "当前已是最新云存档，点击可检查同步状态"
+        : "立即把当前进度上传到云端";
 
   return (
     <div className="moyu-player-shell" ref={shellRef}>
@@ -452,7 +531,7 @@ export default function MoyuPlayPage() {
               尚未同步
             </Tag>
           ) : null}
-          {game.synced ? saveStatusTag(saveState) : null}
+          {game.synced ? renderSaveStatusChips(saveState, countdownNow) : null}
           {game.warning ? (
             <Tooltip title={game.warning}>
               <ExclamationCircleOutlined style={{ color: "#faad14" }} />
@@ -466,11 +545,13 @@ export default function MoyuPlayPage() {
               <Tooltip title={saveButtonTooltip}>
                 <Button
                   size="small"
-                  icon={<SaveOutlined />}
+                  type={isUploadError ? "primary" : "default"}
+                  icon={isUploadError ? <ReloadOutlined /> : <SaveOutlined />}
+                  loading={isSaving}
                   disabled={saveButtonDisabled}
                   onClick={handleFlushSave}
                 >
-                  保存
+                  {saveButtonLabel}
                 </Button>
               </Tooltip>
               <Tooltip title="下载数据库存档备份（JSON）">
@@ -612,6 +693,33 @@ export default function MoyuPlayPage() {
         </div>
       ) : (
         <>
+          {isUploadError ? (
+            <Alert
+              banner
+              type="error"
+              message={
+                saveState.errorCode === 429 && retryCountdown !== null
+                  ? retryCountdown > 0
+                    ? `上传请求过于频繁，将于 ${retryCountdown} 秒后自动重试`
+                    : "上传请求过于频繁，即将自动重试…"
+                  : saveState.errorCode === 413
+                    ? `${saveState.message || "存档体积超出上限"}，当前新进度暂未上传；可在游戏内清理存档后重试，或下载上次云备份。`
+                    : saveState.message || "云存档上传失败，当前进度暂未写入数据库"
+              }
+              action={
+                <Space size={8}>
+                  {saveState.errorCode === 413 && saveState.revision > 0 ? (
+                    <Button size="small" onClick={() => void handleExportSave()}>
+                      下载上次云备份
+                    </Button>
+                  ) : null}
+                  <Button size="small" type="primary" onClick={handleFlushSave}>
+                    重试上传
+                  </Button>
+                </Space>
+              }
+            />
+          ) : null}
           {saveState.status === "sync_error" ? (
             <Alert
               banner

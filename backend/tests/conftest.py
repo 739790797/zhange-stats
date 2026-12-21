@@ -8,6 +8,7 @@ import shutil
 import socket
 import tempfile
 
+import bcrypt
 import pytest
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -116,6 +117,17 @@ def _isolate_config_dir(tmp_path):
     yield
     set_config_dir_for_tests(None)
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _fast_bcrypt_for_tests(monkeypatch):
+    """测试环境把新生成的 bcrypt 哈希降至最小合法 cost=4（约快 200x），不改动生产默认强度。"""
+    real_gensalt = bcrypt.gensalt
+
+    def _fast_gensalt(rounds: int = 4, prefix: bytes = b"2b") -> bytes:  # noqa: ARG001
+        return real_gensalt(rounds=4, prefix=prefix)
+
+    monkeypatch.setattr(bcrypt, "gensalt", _fast_gensalt)
 
 
 @pytest.fixture(autouse=True)

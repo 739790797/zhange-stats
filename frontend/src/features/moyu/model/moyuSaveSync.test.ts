@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildMoyuFrameSrc,
   canManualSaveMoyu,
+  formatMoyuCountdownSeconds,
+  getMoyuManualSaveMessage,
   isMoyuAutoSavePaused,
   isMoyuConflictStatus,
 } from "./moyuSaveSync";
@@ -44,5 +46,45 @@ describe("moyuSaveSync", () => {
     expect(isMoyuConflictStatus("conflict")).toBe(true);
     expect(isMoyuConflictStatus("paused")).toBe(false);
     expect(isMoyuConflictStatus("saved")).toBe(false);
+  });
+
+  it("formats remaining auto-save countdown seconds cleanly", () => {
+    expect(formatMoyuCountdownSeconds(null, 1000)).toBeNull();
+    expect(formatMoyuCountdownSeconds(undefined, 1000)).toBeNull();
+    expect(formatMoyuCountdownSeconds(61_000, 1_000)).toBe(60);
+    expect(formatMoyuCountdownSeconds(12_300, 10_000)).toBe(3);
+    expect(formatMoyuCountdownSeconds(9_000, 10_000)).toBe(0);
+  });
+
+  it("formats manual save feedback messages only for manual triggers", () => {
+    expect(getMoyuManualSaveMessage({ status: "saved", revision: 3, trigger: "auto" })).toBeNull();
+    expect(getMoyuManualSaveMessage({ status: "saved", revision: 3, trigger: "manual" })).toEqual({
+      level: "success",
+      text: "已保存到云端（v3）",
+    });
+    expect(
+      getMoyuManualSaveMessage({
+        status: "saved",
+        revision: 3,
+        trigger: "manual",
+        unchanged: true,
+      }),
+    ).toEqual({ level: "info", text: "当前已是最新云存档（v3）" });
+    expect(
+      getMoyuManualSaveMessage({
+        status: "empty",
+        revision: 0,
+        trigger: "manual",
+        unchanged: true,
+      }),
+    ).toEqual({ level: "info", text: "当前暂无需要上传的本地进度" });
+    expect(
+      getMoyuManualSaveMessage({
+        status: "error",
+        revision: 3,
+        trigger: "manual",
+        message: "网络异常",
+      }),
+    ).toEqual({ level: "error", text: "网络异常" });
   });
 });

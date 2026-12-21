@@ -99,7 +99,7 @@ jobs:
 
       - name: Test
         working-directory: backend
-        run: python -m pytest -q
+        run: python -m pytest -n auto -q
 
   # 生产是 MariaDB：用同引擎跑 alembic，拦住 CAST(... AS JSON) 等方言坑
   backend-migrate-mariadb:
