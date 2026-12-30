@@ -14,9 +14,13 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 # 进程级运行时目录：import app.main 时挂的 JSONL 日志、更新锁等落到临时目录，不写安装根 data/
-_SESSION_DATA_ROOT = tempfile.mkdtemp(prefix="zhange-test-data-")
-os.environ.setdefault("DATA_DIR", os.path.join(_SESSION_DATA_ROOT, "runtime"))
-os.environ.setdefault("UPLOAD_DIR", os.path.join(_SESSION_DATA_ROOT, "uploads"))
+# pytest-xdist 会先在 controller 加载 conftest 再把 os.environ 继承给各 worker；
+# 若直接 setdefault，所有 worker 会共用同一个 APP_INSTALL_DIR/DATA_DIR，
+# 导致跨进程文件锁（如 data/job-locks/*.lock）在并行测试间互相阻塞。
+_CONFTEST_ROOT_MARKER = "_ZHANGE_TEST_CONFTEST_ROOT"
+_worker_id = (os.environ.get("PYTEST_XDIST_WORKER") or "").strip()
+_inherited_root = (os.environ.get(_CONFTEST_ROOT_MARKER) or "").strip()
+_SESSION_DATA_ROOT = tempfile.mkdtemp(prefix=f"zhange-test-data-{_worker_id or 'main'}-")
 # lifespan 会对安装根跑布局迁移与遗留清理：指向临时安装根，别动真实 checkout（带上配置模板）
 _SESSION_INSTALL_ROOT = os.path.join(_SESSION_DATA_ROOT, "install")
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -25,7 +29,28 @@ shutil.copytree(
     os.path.join(_SESSION_INSTALL_ROOT, "scripts", "config.example"),
     dirs_exist_ok=True,
 )
-os.environ.setdefault("APP_INSTALL_DIR", _SESSION_INSTALL_ROOT)
+
+
+def _is_under_root(path: str, root: str) -> bool:
+    if not path or not root:
+        return False
+    try:
+        real_root = os.path.realpath(root)
+        return os.path.commonpath([os.path.realpath(path), real_root]) == real_root
+    except ValueError:
+        return False
+
+
+def _set_session_env(key: str, target: str) -> None:
+    current = (os.environ.get(key) or "").strip()
+    if not current or (_worker_id and _is_under_root(current, _inherited_root)):
+        os.environ[key] = target
+
+
+_set_session_env("DATA_DIR", os.path.join(_SESSION_DATA_ROOT, "runtime"))
+_set_session_env("UPLOAD_DIR", os.path.join(_SESSION_DATA_ROOT, "uploads"))
+_set_session_env("APP_INSTALL_DIR", _SESSION_INSTALL_ROOT)
+os.environ[_CONFTEST_ROOT_MARKER] = _SESSION_DATA_ROOT
 
 from app.core.config import get_settings  # noqa: E402
 from app.core.ephemeral_kv import reset_ephemeral_kv_for_tests  # noqa: E402

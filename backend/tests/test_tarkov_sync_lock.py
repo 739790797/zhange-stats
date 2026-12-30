@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -52,7 +56,10 @@ def _sync_lock_left_free():
     full_sync._full_sync_generation = 0
     leaked = not _lock_free()
     if leaked:
-        sync_lock._lock.release()
+        if sync_lock._pending is not None:
+            sync_lock.unclaim()
+        else:
+            sync_lock._lock.release()
     assert not leaked, "用例结束时回源锁仍被占着"
 
 
@@ -205,9 +212,9 @@ def test_admin_full_sync_runs_in_background_and_frees_lock(monkeypatch) -> None:
     finally:
         release.set()
     assert _wait_until(lambda: not full_sync._full_sync_active.is_set())
+    assert _wait_until(_lock_free)
     assert seen == {"run_id": 41, "owner": True, "thread": "tarkov-full-sync"}
     assert created == [1]
-    assert _lock_free()
 
 
 def test_admin_full_sync_clears_active_flag_before_releasing_lock(monkeypatch) -> None:
@@ -410,6 +417,7 @@ def test_admin_full_sync_returns_202_and_run_id(client, monkeypatch) -> None:
     }
     assert done.wait(5)
     assert _wait_until(lambda: not full_sync._full_sync_active.is_set())
+    assert _wait_until(_lock_free)
 
 
 @pytest.mark.parametrize(
@@ -491,3 +499,68 @@ def test_domain_sync_route_preserves_mode_outcome(client, monkeypatch, domain, s
         assert f"{last_success} 成功" in message
     else:
         assert message == "ok"
+
+
+def test_xdist_workers_get_isolated_install_roots_for_sync_lock() -> None:
+    """pytest-xdist 子进程继承主进程 conftest 环境变量时，仍应各自分配隔离安装根，不争抢同一把文件锁。"""
+    backend_dir = Path(__file__).resolve().parents[1]
+    parent_install = os.environ["APP_INSTALL_DIR"]
+    script = (
+        "import json, os, sys; "
+        "import tests.conftest as cf; "
+        "from app.services.tarkov import sync_lock; "
+        "sync_lock.claim(); "
+        "print(json.dumps({'install': os.environ['APP_INSTALL_DIR'], 'data': os.environ['DATA_DIR'], 'upload': os.environ['UPLOAD_DIR']}), flush=True); "
+        "sys.stdin.readline(); "
+        "sync_lock.unclaim(); "
+        "cf.pytest_sessionfinish(None, 0)"
+    )
+
+    def _spawn(worker: str) -> subprocess.Popen[str]:
+        env = {**os.environ, "PYTEST_XDIST_WORKER": worker}
+        return subprocess.Popen(
+            [sys.executable, "-c", script],
+            cwd=str(backend_dir),
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    procs = [_spawn("gw0"), _spawn("gw1")]
+    try:
+        # Hold the parent lock concurrently while both xdist workers hold theirs.
+        sync_lock.claim()
+        try:
+            infos = []
+            for proc in procs:
+                assert proc.stdout is not None
+                line = proc.stdout.readline()
+                assert line, f"worker failed early: stderr={proc.stderr.read() if proc.stderr else ''}"
+                infos.append(json.loads(line))
+        finally:
+            sync_lock.unclaim()
+
+        assert infos[0]["install"] != parent_install
+        assert infos[1]["install"] != parent_install
+        assert infos[0]["install"] != infos[1]["install"]
+        assert infos[0]["data"] != infos[1]["data"]
+        assert infos[0]["upload"] != infos[1]["upload"]
+    finally:
+        for proc in procs:
+            if proc.stdin and not proc.stdin.closed:
+                try:
+                    proc.stdin.write("\n")
+                    proc.stdin.flush()
+                    proc.stdin.close()
+                except OSError:
+                    pass
+        for proc in procs:
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+    for proc in procs:
+        assert proc.returncode == 0, proc.stderr.read() if proc.stderr else ""
