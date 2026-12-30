@@ -5,7 +5,6 @@ import time
 from mimetypes import guess_type
 from pathlib import Path
 
-from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -56,13 +55,15 @@ from app.core.request_log_middleware import RequestLogMiddleware
 from app.core.runtime_log_buffer import install_runtime_log_buffer
 from app.core.setup_middleware import SetupRequiredMiddleware
 from app.core.startup import run_post_database_startup, start_background_services
+from app.services.job_shutdown import remaining, shutdown_group
+from app.services.scheduler_runtime import ApplicationScheduler
 from app.services import avatar_store
 from app.services.articles import store as article_store
 from app.services.articles.texteller import MAX_RECOGNIZE_BYTES as MATH_RECOGNIZE_MAX_BYTES
 import app.models as _models  # noqa: F401 — 通过统一注册表加载全部 ORM 模型
 
 logger = logging.getLogger("zhange.startup")
-scheduler = BackgroundScheduler()
+scheduler = ApplicationScheduler()
 install_runtime_log_buffer()
 
 _HEALTH_DB_TTL_SEC = 1.0
@@ -170,6 +171,12 @@ def _cleanup_legacy_after_hydrate(install: Path) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    global scheduler
+    if scheduler.jobs_executor.stopping.is_set():
+        from app.services.job_process_supervisor import allow_sync_job_processes
+
+        allow_sync_job_processes()
+        scheduler = ApplicationScheduler()
     ensure_config_dir()
     from app.services.config_import import import_legacy_dotenv
 
@@ -214,10 +221,10 @@ async def lifespan(_: FastAPI):
             cfg.APP_VERSION,
             upload_path,
         )
-        yield
-        logger.info("shutdown begin")
-        _shutdown_background()
-        logger.info("shutdown complete")
+        try:
+            yield
+        finally:
+            _shutdown_background()
         return
 
     if cfg.RUN_MIGRATIONS_ON_STARTUP:
@@ -255,44 +262,43 @@ async def lifespan(_: FastAPI):
 
     goon_hub.bind_loop(asyncio.get_running_loop())
     start_background_services()
-    yield
+    try:
+        yield
+    finally:
+        _shutdown_background()
 
+
+def _shutdown_background(*, timeout: float = 24.0) -> None:
+    """Leave headroom for ASGI/process exit under systemd's 30 second stop budget."""
     logger.info("shutdown begin")
-    _shutdown_background()
-    logger.info("shutdown complete")
-
-
-def _shutdown_background() -> None:
+    deadline = time.monotonic() + timeout
     from app.core.database import reset_engine
     from app.core.redis_client import close_redis
     from app.services.job_process_supervisor import stop_all_sync_job_processes
     from app.services.tarkov import goon_tracker as goon_tracker_svc
+    from app.services.tarkov import online_players as online_players_svc
+    from app.services.tarkov import trader_restock as trader_restock_svc
 
-    if scheduler.running:
-        logger.info("shutdown: stopping scheduler")
-        try:
-            scheduler.shutdown(wait=True)
-        except Exception:  # noqa: BLE001
-            logger.warning("shutdown: scheduler wait failed", exc_info=True)
-
-    stop_all_sync_job_processes()
-
-    goon_tracker_svc.stop_poller()
-    try:
+    def stop_browser() -> None:
         from app.services.tarkov.workbench_image_pw import shutdown_patchright
 
         shutdown_patchright()
-    except Exception:
-        logger.warning("shutdown image-gen browser failed", exc_info=True)
-    close_http_client()
-    try:
-        close_redis()
-    except Exception:  # noqa: BLE001
-        logger.warning("shutdown: close redis failed", exc_info=True)
-    try:
-        reset_engine()
-    except Exception:  # noqa: BLE001
-        logger.warning("shutdown: dispose db engine failed", exc_info=True)
+
+    scheduler.jobs_executor.stopping.set()
+    drain_until = deadline - min(4.0, timeout / 4)
+    shutdown_group(
+        drain_until,
+        {
+            "scheduler": lambda: scheduler.stop_before(drain_until),
+            "children": lambda: stop_all_sync_job_processes(timeout=min(5.0, remaining(drain_until))),
+            "goon": lambda: goon_tracker_svc.stop_poller(timeout=min(2.0, remaining(drain_until))),
+            "online_players": lambda: online_players_svc.stop_poller(timeout=min(2.0, remaining(drain_until))),
+            "trader_restock": lambda: trader_restock_svc.stop_poller(timeout=min(2.0, remaining(drain_until))),
+            "browser": stop_browser,
+        },
+    )
+    shutdown_group(deadline, {"http": close_http_client, "redis": close_redis, "database": reset_engine})
+    logger.info("shutdown complete")
 
 
 settings = get_settings()
@@ -312,6 +318,7 @@ _cors_kwargs: dict = {
     "allow_credentials": True,
     "allow_methods": ["*"],
     "allow_headers": ["*"],
+    "expose_headers": ["X-Feature-Disabled"],
 }
 if _cors_origins:
     _cors_kwargs["allow_origins"] = _cors_origins

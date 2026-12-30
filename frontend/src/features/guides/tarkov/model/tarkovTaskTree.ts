@@ -400,7 +400,7 @@ export function collectTaskMapChips(items: TaskListItem[]): TaskMapChip[] {
   return chips;
 }
 
-/** 前置已失败 / 无法完成的后续：展示成无法完成。 */
+/** 前置已失败 / 无法完成的后续：基于反向邻接表 O(V+E) 队列传播，无截断、天然防环。 */
 export function collectClosedTaskIds(
   items: ReadonlyArray<TaskListItem>,
   done: ReadonlySet<string>,
@@ -414,54 +414,51 @@ export function collectClosedTaskIds(
       .toLowerCase();
     if (id) byId.set(id, item);
   }
+  const prereqChildren = new Map<string, string[]>();
+  const failPrereqChildren = new Map<string, string[]>();
+  const flexChildren = new Map<string, string[]>();
+  const pushRev = (map: Map<string, string[]>, rawParent: unknown, child: string) => {
+    const pid = String(rawParent || "")
+      .trim()
+      .toLowerCase();
+    if (!pid) return;
+    let list = map.get(pid);
+    if (!list) {
+      list = [];
+      map.set(pid, list);
+    }
+    list.push(child);
+  };
   const closed = new Set<string>();
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const [id, item] of byId) {
-      if (done.has(id) || closed.has(id)) continue;
-      const status = resolveTaskStatus(id, done, started, item, failed);
-      if (status === "failed" || status === "unreachable") {
-        closed.add(id);
-        grew = true;
-        continue;
+  const queue: string[] = [];
+  const enqueue = (id: string) => {
+    if (done.has(id) || closed.has(id)) return;
+    closed.add(id);
+    queue.push(id);
+  };
+  for (const [id, item] of byId) {
+    for (const raw of item.prereq_ids || []) pushRev(prereqChildren, raw, id);
+    for (const raw of item.fail_prereq_ids || []) pushRev(failPrereqChildren, raw, id);
+    for (const raw of item.fail_or_complete_ids || []) pushRev(flexChildren, raw, id);
+    if (done.has(id) || closed.has(id)) continue;
+    const status = resolveTaskStatus(id, done, started, item, failed);
+    if (status === "failed" || status === "unreachable") {
+      enqueue(id);
+    }
+  }
+  let head = 0;
+  while (head < queue.length) {
+    const pid = queue[head++];
+    for (const child of prereqChildren.get(pid) || []) {
+      enqueue(child);
+    }
+    if (!failed.has(pid)) {
+      for (const child of failPrereqChildren.get(pid) || []) {
+        enqueue(child);
       }
-      for (const raw of item.prereq_ids || []) {
-        const pid = String(raw || "")
-          .trim()
-          .toLowerCase();
-        if (pid && closed.has(pid)) {
-          closed.add(id);
-          grew = true;
-          break;
-        }
-      }
-      if (closed.has(id)) continue;
-      let failLocked = false;
-      for (const raw of item.fail_prereq_ids || []) {
-        const pid = String(raw || "")
-          .trim()
-          .toLowerCase();
-        if (!pid) continue;
-        if (done.has(pid) || (closed.has(pid) && !failed.has(pid))) {
-          failLocked = true;
-          break;
-        }
-      }
-      if (failLocked) {
-        closed.add(id);
-        grew = true;
-        continue;
-      }
-      for (const raw of item.fail_or_complete_ids || []) {
-        const pid = String(raw || "")
-          .trim()
-          .toLowerCase();
-        if (!pid || done.has(pid) || failed.has(pid)) continue;
-        if (closed.has(pid)) {
-          closed.add(id);
-          grew = true;
-          break;
+      if (!done.has(pid)) {
+        for (const child of flexChildren.get(pid) || []) {
+          enqueue(child);
         }
       }
     }
@@ -474,15 +471,16 @@ export function summarizeTaskProgress(
   done: ReadonlySet<string>,
   started: ReadonlySet<string> = new Set(),
   failed: ReadonlySet<string> = new Set(),
+  closed?: ReadonlySet<string> | null,
 ): TaskProgressSummary {
-  const closed = collectClosedTaskIds(items, done, started, failed);
+  const closedIds = closed ?? collectClosedTaskIds(items, done, started, failed);
   let completed = 0;
   let active = 0;
   let failedCount = 0;
   let unreachable = 0;
   let incomplete = 0;
   for (const item of items) {
-    const status = resolveTaskStatus(item.id, done, started, item, failed, closed);
+    const status = resolveTaskStatus(item.id, done, started, item, failed, closedIds);
     if (status === "done") completed += 1;
     else if (status === "active") active += 1;
     else if (status === "failed") failedCount += 1;
@@ -586,6 +584,34 @@ export function resolveTaskStatus(
   if (lineIdHits(line?.fail_prereq_ids, done)) return "unreachable";
   if (ident && started.has(ident)) return "active";
   return "todo";
+}
+
+/** 找出当前有效目录中缺失或已禁用的前置任务 ID（仅解释悬空依赖，不自动放行）。 */
+export function unresolvedPrereqIds(
+  task: TaskLineRef,
+  knownIds?: ReadonlySet<string> | null,
+): string[] {
+  if (!knownIds) return [];
+  const normalizedKnown = new Set<string>();
+  for (const raw of knownIds) {
+    const id = String(raw || "")
+      .trim()
+      .toLowerCase();
+    if (id) normalizedKnown.add(id);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of [task.prereq_ids, task.fail_prereq_ids, task.fail_or_complete_ids]) {
+    for (const raw of list || []) {
+      const id = String(raw || "")
+        .trim()
+        .toLowerCase();
+      if (!id || seen.has(id) || normalizedKnown.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
 }
 
 /** 完成前置已齐、失败前置已失败（或完成/失败二选一已满足）时才能接。 */
@@ -740,8 +766,14 @@ export function groupTasksByTrader(
   traders: Array<{ slug: string; name: string }>,
   doneIds: Iterable<string>,
   filter: TaskListFilter = {},
+  startedIds: Iterable<string> = new Set(),
+  failedIds: Iterable<string> = new Set(),
+  closed?: ReadonlySet<string> | null,
 ): TraderTaskGroup[] {
   const done = doneIds instanceof Set ? doneIds : new Set(doneIds);
+  const started = startedIds instanceof Set ? startedIds : new Set(startedIds);
+  const failed = failedIds instanceof Set ? failedIds : new Set(failedIds);
+  const closedIds = closed ?? collectClosedTaskIds(items, done, started, failed);
   const q = (filter.q || "").trim().toLowerCase();
   const byTrader = new Map<string, TaskListItem[]>();
   for (const item of items) {
@@ -767,7 +799,7 @@ export function groupTasksByTrader(
         .filter((item) => taskMatchesQuery(item, q))
         .filter((item) => !map || taskHitsMap(item, map))
         .sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, "zh-CN"));
-      const counts = summarizeTaskProgress(all, done);
+      const counts = summarizeTaskProgress(all, done, started, failed, closedIds);
       return {
         traderSlug: slug,
         traderName: named?.name || all[0]?.trader_name || slug,

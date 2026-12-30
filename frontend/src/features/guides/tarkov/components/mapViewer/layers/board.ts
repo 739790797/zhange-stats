@@ -61,10 +61,17 @@ export function addStrokeLayer(
   return layer;
 }
 
+export function clearLocalDraft(runtime: MapRuntime) {
+  const line = runtime.localStroke;
+  runtime.localStroke = undefined;
+  if (!line) return;
+  runtime.live.removeLayer(line);
+  line.remove();
+}
+
 export function renderLocalDraft(runtime: MapRuntime, points: StrokePoint[], color: string) {
   if (!points.length) {
-    runtime.localStroke?.remove();
-    runtime.localStroke = undefined;
+    clearLocalDraft(runtime);
     return;
   }
   const latlngs = strokeLatLngs(points);
@@ -104,9 +111,14 @@ export function parkLocalStroke(
   floor: string,
 ) {
   const key = strokeFingerprint(strokeToMark({ floor, points }, 0));
-  runtime.mineKeys.add(key);
+  const previous = runtime.strokeLayers.get(key);
   const line = runtime.localStroke;
   runtime.localStroke = undefined;
+  if (previous && previous !== line) {
+    runtime.board.removeLayer(previous);
+    runtime.mine.removeLayer(previous);
+  }
+  runtime.mineKeys.add(key);
   if (line) {
     line.setLatLngs(strokeLatLngs(points));
     line.setStyle(strokePathOptions(color, true, false));
@@ -117,6 +129,127 @@ export function parkLocalStroke(
   }
   const painted = addStrokeLayer(runtime.mine, points, color, true, false);
   if (painted) runtime.strokeLayers.set(key, painted);
+}
+
+export type StrokeGestureHandlers = {
+  down: (pointerId: number, point: StrokePoint, floor: string) => boolean;
+  move: (pointerId: number, point: StrokePoint) => StrokePoint[] | null;
+  up: (pointerId: number) => { floor: string; points: StrokePoint[] } | null;
+  cancel: (pointerId?: number) => boolean;
+  blur: () => boolean;
+  isActive: () => boolean;
+  activePointerId: () => number | null;
+};
+
+/** 画笔活动指针状态机：仅活动指针的正常抬起可提交，cancel/失焦/多指/丢捕获一律零提交并幂等清理。 */
+export function createStrokeGestureController(minDist = 0.7): StrokeGestureHandlers {
+  const pointers = new Set<number>();
+  let activeId: number | null = null;
+  let activeFloor = "";
+  let points: StrokePoint[] = [];
+
+  const reset = () => {
+    activeId = null;
+    activeFloor = "";
+    points = [];
+  };
+
+  return {
+    down(pointerId, point, floor) {
+      pointers.add(pointerId);
+      if (pointers.size > 1) {
+        if (activeId === null) return false;
+        reset();
+        return false;
+      }
+      if (activeId !== null) reset();
+      activeId = pointerId;
+      activeFloor = floor;
+      points = [point];
+      return true;
+    },
+    move(pointerId, point) {
+      if (activeId !== pointerId) return null;
+      const prev = points[points.length - 1];
+      if (prev && Math.hypot(point.x - prev.x, point.z - prev.z) < minDist) return null;
+      points.push(point);
+      return points;
+    },
+    up(pointerId) {
+      pointers.delete(pointerId);
+      if (activeId !== pointerId) return null;
+      const floor = activeFloor;
+      const out = points;
+      reset();
+      return { floor, points: out };
+    },
+    cancel(pointerId) {
+      if (pointerId !== undefined) pointers.delete(pointerId);
+      if (pointerId !== undefined && activeId !== pointerId) return false;
+      if (activeId === null) return false;
+      reset();
+      return true;
+    },
+    blur() {
+      pointers.clear();
+      if (activeId === null) return false;
+      reset();
+      return true;
+    },
+    isActive: () => activeId !== null,
+    activePointerId: () => activeId,
+  };
+}
+
+export type LineStartAnchor = {
+  mapKey: string;
+  floor: string;
+  x: number;
+  z: number;
+};
+
+export function lineAnchorCancelReason(
+  anchor: LineStartAnchor | null,
+  mapKey: string,
+  floor: string,
+): "map" | "floor" | null {
+  if (!anchor) return null;
+  if (anchor.mapKey !== mapKey) return "map";
+  if (anchor.floor !== floor) return "floor";
+  return null;
+}
+
+export function resolveLineAnchorClick(
+  anchor: LineStartAnchor | null,
+  click: LineStartAnchor,
+):
+  | { action: "start"; next: LineStartAnchor; reason: null }
+  | {
+      action: "commit";
+      next: null;
+      mark: { floor: string; x: number; z: number; x2: number; z2: number };
+      reason: null;
+    }
+  | { action: "cancelled"; next: null; reason: "map" | "floor" } {
+  if (!anchor) {
+    return { action: "start", next: click, reason: null };
+  }
+  const reason = lineAnchorCancelReason(anchor, click.mapKey, click.floor);
+  if (reason) {
+    return { action: "cancelled", next: null, reason };
+  }
+  return {
+    action: "commit",
+    next: null,
+    mark: {
+      floor: anchor.floor,
+      x: anchor.x,
+      z: anchor.z,
+      x2: click.x,
+      z2: click.z,
+    },
+    reason: null,
+  };
 }
 
 function boardTextSize(label: string): { w: number; h: number } {
@@ -194,23 +327,34 @@ function bindTextDrag(
   });
 }
 
+export function pinPathOptions(
+  color: string,
+  current: boolean,
+  interactive: boolean,
+): L.CircleMarkerOptions {
+  const opacity = current ? 1 : RAID_ROOM_OTHER_FLOOR_OPACITY;
+  return {
+    radius: interactive ? 10 : current ? 7 : 5,
+    color: "#111",
+    weight: 1,
+    fillColor: color,
+    fillOpacity: opacity,
+    opacity,
+    interactive,
+    pane: BOARD_PANE,
+  };
+}
+
 function addPinLayer(
   group: L.LayerGroup,
   mark: RaidRoomMarkLike,
   current: boolean,
   interactive: boolean,
 ): L.Layer {
-  const opacity = current ? 1 : RAID_ROOM_OTHER_FLOOR_OPACITY;
-  const layer = L.circleMarker(pos({ x: mark.x, z: mark.z }), {
-    radius: interactive ? 10 : current ? 7 : 5,
-    color: "#111",
-    weight: 1,
-    fillColor: colorForUserId(mark.author_user_id),
-    fillOpacity: opacity,
-    opacity,
-    interactive,
-    pane: BOARD_PANE,
-  });
+  const layer = L.circleMarker(
+    pos({ x: mark.x, z: mark.z }),
+    pinPathOptions(colorForUserId(mark.author_user_id), current, interactive),
+  );
   const tooltipHtml = markAuthorTooltipHtml(mark);
   if (tooltipHtml) layer.bindTooltip(tooltipHtml, { direction: "top" });
   layer.addTo(group);
@@ -229,6 +373,12 @@ function bindEraseHandler(
     L.DomEvent.stop(event);
     onErase?.(markId);
   });
+}
+
+function syncTooltip(layer: L.Layer, tooltipHtml: string | undefined) {
+  if (!tooltipHtml) return;
+  if (typeof layer.getTooltip === "function" && layer.getTooltip()) return;
+  layer.bindTooltip(tooltipHtml, { direction: "top" });
 }
 
 export function addBoardMarks(
@@ -256,18 +406,16 @@ export function addBoardMarks(
   }
   for (const mark of marks) {
     const key = strokeFingerprint(mark);
-    if (runtime.mineKeys.has(key)) {
-      const mineLayer = runtime.strokeLayers.get(key);
-      if (mineLayer) bindEraseHandler(mineLayer, mark.id, eraseMode, onErase);
-      continue;
-    }
+    const isMine = runtime.mineKeys.has(key);
+    const targetGroup = isMine ? runtime.mine : group;
     const current = markMatchesFloor(mark, currentFloor);
     const color = colorForUserId(mark.author_user_id);
     const tooltipHtml = markAuthorTooltipHtml(mark);
     // 只有作者或房主能拖（与后端 move_text_mark 同一判定）；别人连拖都拖不起来
     const wantDrag =
       dragText && mark.kind === "text" && mark.id > 0 && (canDragText?.(mark) ?? true);
-    const wantInteractive = eraseMode || wantDrag;
+    const wantErase = eraseMode && mark.id > 0;
+    const wantInteractive = wantErase || wantDrag;
     let layer = runtime.strokeLayers.get(key);
     if (
       layer &&
@@ -282,32 +430,39 @@ export function addBoardMarks(
     if (!layer) {
       if (mark.kind === "line" || mark.kind === "stroke") {
         const painted = addStrokeLayer(
-          group,
+          targetGroup,
           markStrokePoints(mark),
           color,
           current,
-          eraseMode,
+          wantErase,
           tooltipHtml,
         );
         if (!painted) continue;
         layer = painted;
       } else if (mark.kind === "text") {
-        const painted = addTextLayer(group, mark, current, wantInteractive, wantDrag);
+        const painted = addTextLayer(targetGroup, mark, current, wantInteractive, wantDrag);
         if (!painted) continue;
         layer = painted;
       } else {
-        layer = addPinLayer(group, mark, current, eraseMode);
+        layer = addPinLayer(targetGroup, mark, current, wantErase);
       }
       runtime.strokeLayers.set(key, layer);
+    } else if (layer instanceof L.CircleMarker) {
+      const opts = pinPathOptions(color, current, wantErase);
+      layer.setStyle(opts);
+      layer.setRadius(opts.radius ?? 7);
+      syncTooltip(layer, tooltipHtml);
     } else if (layer instanceof L.Polyline) {
-      layer.setStyle(strokePathOptions(color, current, eraseMode));
+      layer.setStyle(strokePathOptions(color, current, wantErase));
+      syncTooltip(layer, tooltipHtml);
     } else if (layer instanceof L.Marker) {
       layer.setOpacity(current ? 1 : RAID_ROOM_OTHER_FLOOR_OPACITY);
+      syncTooltip(layer, tooltipHtml);
     }
     if (wantDrag && layer instanceof L.Marker) {
       bindTextDrag(layer, mark.id, onTextMove, textDragGuard);
     } else {
-      bindEraseHandler(layer, mark.id, eraseMode, onErase);
+      bindEraseHandler(layer, mark.id, wantErase, onErase);
     }
   }
 }

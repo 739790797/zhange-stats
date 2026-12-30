@@ -1,5 +1,6 @@
 /** 个人中心收藏家（3×4收集）：拖进格子即已收集；格子网按占位自动扩展。 */
 
+import { getTarkovProgressSession } from "./tarkovProgressOwner";
 import type { QueryClient } from "@tanstack/react-query";
 import type { TarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
 import { textMatchesQuery } from "@/features/guides/tarkov/model/tarkovHomeNav";
@@ -189,8 +190,11 @@ export function collectionOwnsQueryKey(mode: TarkovGameMode) {
 
 export const TARKOV_COLLECTION_LAYOUT_QUERY_KEY = ["guides-tarkov-collection-layout"] as const;
 
-export function collectionLayoutQueryKey(mode: TarkovGameMode) {
-  return [...TARKOV_COLLECTION_LAYOUT_QUERY_KEY, mode] as const;
+export function collectionLayoutQueryKey(
+  mode: TarkovGameMode,
+  session = getTarkovProgressSession(),
+) {
+  return [...TARKOV_COLLECTION_LAYOUT_QUERY_KEY, mode, session.userId, session.generation] as const;
 }
 
 export function applyTarkovCollectionOwnsCache(
@@ -353,6 +357,8 @@ export function parseCollectionLayout(raw: unknown): CollectionLayout | null {
 }
 
 export type CollectionLayoutApi = {
+  revision?: number;
+  legacy_item_ids?: string[] | null;
   placements?: Array<{
     item_id?: string;
     col?: number;
@@ -410,6 +416,117 @@ export function layoutToApi(layout: CollectionLayout): {
   };
 }
 
+export type CollectionBaseline = {
+  saved: boolean;
+  layout: CollectionLayout;
+  revision?: number;
+  legacyItemIds?: string[];
+};
+
+// 旧响应和旧草稿可以展示，但不能推断为版本 0。
+function validRevision(revision: number | undefined) {
+  return revision === undefined || (Number.isSafeInteger(revision) && revision >= 0);
+}
+
+function legacyIds(values: string[] | null | undefined, saved: boolean | undefined) {
+  if (values == null) return [];
+  if (
+    !Array.isArray(values) ||
+    (saved && values.length) ||
+    values.some((id) => typeof id !== "string" || !id.trim()) ||
+    new Set(values).size !== values.length
+  )
+    throw new Error("历史勾选清单无效");
+  return values;
+}
+
+export function sameLegacyIds(a: CollectionBaseline, b: CollectionBaseline) {
+  const ids = new Set(a.legacyItemIds);
+  const other = b.legacyItemIds ?? [];
+  return ids.size === other.length && other.every((id) => ids.has(id));
+}
+
+export function collectionBaseline(data: CollectionLayoutApi): CollectionBaseline {
+  const layout = layoutFromApi(data);
+  const legacyItemIds = legacyIds(data.legacy_item_ids, data.saved);
+  if (
+    !layout ||
+    typeof data.saved !== "boolean" ||
+    !validRevision(data.revision) ||
+    layout.placements.length !== data.placements?.length ||
+    (!data.saved && layout.placements.length)
+  )
+    throw new Error("收集布局未确认");
+  return {
+    saved: data.saved,
+    layout,
+    revision: data.revision,
+    ...(legacyItemIds.length ? { legacyItemIds } : {}),
+  };
+}
+
+export function sameCollectionLayout(a: CollectionLayout, b: CollectionLayout) {
+  const key = (layout: CollectionLayout) =>
+    JSON.stringify(
+      layoutToApi(layout).placements.sort((x, y) =>
+        x.item_id < y.item_id ? -1 : x.item_id > y.item_id ? 1 : 0,
+      ),
+    );
+  return key(a) === key(b);
+}
+
+// 登录代次隔离异步操作。持久草稿按账号和模式寻址，重新登录后必须重新核对基线。
+export type CollectionDraft = { base: CollectionBaseline; layout: CollectionLayout };
+export function collectionDraftStore(userId: number, mode: TarkovGameMode) {
+  const key = "zhange.guides.tarkov.collectionDraft.v1." + userId + "." + mode;
+  function read(): CollectionDraft | null {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return null;
+    const draft = JSON.parse(raw) as CollectionDraft;
+    const layout = parseCollectionLayout(draft.layout);
+    const base = parseCollectionLayout(draft.base.layout);
+    const legacyItemIds = legacyIds(draft.base.legacyItemIds, draft.base.saved);
+    if (
+      !layout ||
+      !base ||
+      typeof draft.base.saved !== "boolean" ||
+      !validRevision(draft.base.revision) ||
+      layout.placements.length !== draft.layout.placements.length ||
+      base.placements.length !== draft.base.layout.placements.length
+    )
+      throw new Error("收集草稿无法读取");
+    return {
+      base: {
+        saved: draft.base.saved,
+        layout: base,
+        revision: draft.base.revision,
+        ...(legacyItemIds.length ? { legacyItemIds } : {}),
+      },
+      layout,
+    };
+  }
+  function matches(expected: CollectionDraft | null) {
+    const current = read();
+    if (!current || !expected) return current === expected;
+    return (
+      current.base.revision === expected.base.revision &&
+      current.base.saved === expected.base.saved &&
+      sameLegacyIds(current.base, expected.base) &&
+      sameCollectionLayout(current.base.layout, expected.base.layout) &&
+      sameCollectionLayout(current.layout, expected.layout)
+    );
+  }
+  return {
+    read,
+    matches,
+    replace(expected: CollectionDraft | null, next: CollectionDraft | null) {
+      if (!matches(expected)) return false;
+      if (next) localStorage.setItem(key, JSON.stringify(next));
+      else localStorage.removeItem(key);
+      return true;
+    },
+  };
+}
 type LayoutStore = {
   v: 2;
   pvp?: CollectionLayout;
@@ -475,22 +592,27 @@ export function loadCollectionLayout(mode: TarkovGameMode): CollectionLayout | n
   }
 }
 
-export function saveCollectionLayout(mode: TarkovGameMode, layout: CollectionLayout): void {
+export function saveCollectionLayout(mode: TarkovGameMode, layout: CollectionLayout): boolean {
   let store: LayoutStore = { v: 2 };
   try {
     store = parseLayoutStore(localStorage.getItem(TARKOV_COLLECTION_LAYOUT_STORAGE_KEY));
   } catch {
-    /* keep empty */
+    return false;
   }
   const next = parseCollectionLayout(layout) || emptyLayout();
   if (mode === "pve") store.pve = next;
   else store.pvp = next;
+  const serialized = JSON.stringify(store);
   try {
-    localStorage.setItem(TARKOV_COLLECTION_LAYOUT_STORAGE_KEY, JSON.stringify(store));
+    localStorage.setItem(TARKOV_COLLECTION_LAYOUT_STORAGE_KEY, serialized);
+    if (localStorage.getItem(TARKOV_COLLECTION_LAYOUT_STORAGE_KEY) !== serialized) {
+      return false;
+    }
   } catch {
-    /* ignore quota / private mode */
+    return false; // 未能落盘或回读不符时保留旧版唯一副本。
   }
   clearV3Layout(mode);
+  return true;
 }
 
 function clearV3Layout(mode: TarkovGameMode): void {

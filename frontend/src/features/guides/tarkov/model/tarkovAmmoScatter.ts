@@ -8,6 +8,15 @@ export function distinctCaliberColor(index: number): string {
   return `hsl(${hue} ${sat}% ${light}%)`;
 }
 
+export function ammoProjectileCount(row: { projectile_count?: number | null }): number {
+  const n = Number(row.projectile_count);
+  return Number.isFinite(n) && n > 1 ? Math.round(n) : 1;
+}
+
+export function ammoTotalDamage(row: { damage: number; projectile_count?: number | null }): number {
+  return Number(row.damage) * ammoProjectileCount(row);
+}
+
 export function ammoScatterAxisMax(items: TarkovAmmoItem[]): {
   x: number;
   y: number;
@@ -17,7 +26,8 @@ export function ammoScatterAxisMax(items: TarkovAmmoItem[]): {
   let maxDmg = 0;
   for (const row of items) {
     if (row.penetration > maxPen) maxPen = row.penetration;
-    if (row.damage > maxDmg) maxDmg = row.damage;
+    const totalDmg = ammoTotalDamage(row as TarkovAmmoItem & { projectile_count?: number | null });
+    if (totalDmg > maxDmg) maxDmg = totalDmg;
   }
   return { x: ceil10(maxPen), y: ceil10(maxDmg) };
 }

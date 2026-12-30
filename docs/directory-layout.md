@@ -29,12 +29,12 @@ zhange-stats/
   backend/app/
     api/ cli/                # API；cli/ 提供 python -m app.cli run-job
     services/
-      checkin/ skland/ (endfield_inn/) mihoyo/ kujiequ/ taygedo/ exilium/ steam/ tarkov/ guide_raw/ articles/ user_files/
+      checkin/ skland/ (endfield_inn/) mihoyo/ kujiequ/ taygedo/ exilium/ steam/ tarkov/ guide_raw/ articles/ autochess/ moyu/ user_files/
       （横切仍留根上，见下表）
     models/ schemas/ core/
 ```
 
-`services/` 根上只留横切：`account_anonymize`、`app_updator`、`avatar_store`、`auth_config`、`config_import`、`email*`、`integrations_config`、`member_sync`、`oauth_ticket`、`password_policy`、`platform_features`、`qq_oauth`、`raw_payload_monitor`、`runtime_health`、`rum`、`scheduler_*`、`security_bootstrap`、`seed`、`setup`、`site_config`、`job_run_*`、`job_runner`、`job_execution_lock`、`job_process_supervisor`、`job_runs_prune`、`game_schedule`、`box_role_cache`。同步任务的手动 CLI 入口在 `backend/app/cli/`，运行器与锁仍由 `services/` 共用。用户附件登记进包 `user_files/`，不要在根上加 `user_file_*.py`。
+`services/` 根上只留横切：`account_anonymize`、`app_updator`、`app_updator_archive`、`avatar_store`、`auth_config`、`config_import`、`csp_report`、`email*`、`integrations_config`、`member_sync`、`oauth_ticket`、`password_policy`、`platform_features`、`qq_oauth`、`raw_payload_monitor`、`runtime_health`、`rum`、`scheduler_*`、`security_bootstrap`、`seed`、`setup`、`site_config`、`upstream_repos`、`job_run_*`、`job_runner`、`job_shutdown`、`job_execution_lock`、`job_process_supervisor`、`job_runs_prune`、`game_schedule`、`box_role_cache`。同步任务的手动 CLI 入口在 `backend/app/cli/`，运行器与锁仍由 `services/` 共用。用户附件登记进包 `user_files/`，不要在根上加 `user_file_*.py`。
 
 `backend/app/api/`、`models/` 与 `services/adapters/`、`services/mihoyo_bbs/` 保持现有职责；前端页面、业务 API 与模型按 feature owner 归档。
 
@@ -42,7 +42,7 @@ zhange-stats/
 
 ### user_files/
 
-用户上传附件登记（`store` / `backfill`）。命名空间子目录写在 `UPLOAD_DIR`（`articles/`、`avatars/`）。头像裁剪仍走根上 `avatar_store`，落盘与登记走本包（覆盖 `avatars/{member_id}.jpg`，不另开 UUID）。启动时扫盘把存量文件补进登记表（幂等）。
+用户上传附件登记（`store` / `backfill`）。命名空间子目录写在 `UPLOAD_DIR`（`articles/`、`avatars/`）。头像裁剪仍走根上 `avatar_store`，落盘与登记走本包（覆盖 `avatars/{member_id}.jpg`，不另开 UUID）。`user_files/transactions.py` 将固定路径变更绑定到外层数据库事务，锁和临时副本位于同卷的非公开 `UPLOAD_DIR/.transactions/`，不参与启动扫盘。启动时扫盘把存量文件补进登记表（幂等）。
 
 ## 前端源码目录
 
@@ -65,7 +65,7 @@ zhange-stats/
 
 ## 上游数据仓
 
-`backend/app/services/upstream_repos.py` 将 EndfieldData、ArknightsGameData、ArknightsGameResource、Tarkov overlay 与 Tarkov SVG 浅克隆到安装根 `data/repos/`。明日方舟分别管理 `arknights-game-data/` 和 `arknights-game-resource/`。同步锁按仓库隔离，服务端只读登记仓内的相对路径。`data/repos/` 由 Git 忽略且备份排除。任务位置、周期、超时和失败恢复见[部署文档](deploy.md#上游数据仓)。
+`backend/app/services/upstream_repos.py` 将 EndfieldData、ArknightsGameData、ArknightsGameResource 与 Tarkov SVG 浅克隆到安装根 `data/repos/`。明日方舟分别管理 `arknights-game-data/` 和 `arknights-game-resource/`。同步锁按仓库隔离，服务端只读登记仓内的相对路径。`data/repos/` 由 Git 忽略且备份排除。任务位置、周期、超时和失败恢复见[部署文档](deploy.md#上游数据仓)。
 
 ## 附录：历史搬家对照（已完成）
 

@@ -6,11 +6,18 @@ import asyncio
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Coroutine
 from typing import Any
+from uuid import uuid4
 
 from fastapi import WebSocket
 
+from app.services.tarkov.raid_rooms_parsing import (
+    ENDED_RAID_PHASE_KINDS,
+    normalize_raid_id,
+    should_accept_log_phase,
+)
 from app.services.tarkov.ws_limits import close_quietly, send_json_timeout
 
 logger = logging.getLogger(__name__)
@@ -50,10 +57,12 @@ def _norm_room_id(public_id: str) -> str:
 
 
 class RaidRoomHub:
-    def __init__(self) -> None:
+    def __init__(self, *, server_epoch: str | None = None) -> None:
+        self.server_epoch: str = str(server_epoch or "").strip() or uuid4().hex
         self._rooms: dict[str, dict[WebSocket, _Seat]] = {}
         self._seq: dict[str, int] = {}
         self._log_phases: dict[str, dict[int, dict[str, Any]]] = {}
+        self._ended_raid_ids: dict[str, dict[int, deque[str]]] = {}
         self._player_fixes: dict[str, dict[int, dict[str, Any]]] = {}
         self._view_maps: dict[str, dict[int, str]] = {}
         # 按 seq 升序发送：HTTP 线程提交的顺序与物化 payload 的时刻可能错开，
@@ -132,12 +141,36 @@ class RaidRoomHub:
             payload = (self._log_phases.get(pid) or {}).get(int(user_id))
         return dict(payload) if payload else None
 
-    def set_log_phase(self, public_id: str, user_id: int, payload: dict[str, Any]) -> list[dict[str, Any]]:
+    def try_set_log_phase(
+        self, public_id: str, user_id: int, payload: dict[str, Any]
+    ) -> tuple[bool, list[dict[str, Any]]]:
+        """校验相位新鲜度后写入；迟到或过期来源返回 False 且不覆盖现态。"""
         pid = _norm_room_id(public_id)
+        uid = int(user_id)
         with self._lock:
-            room = self._log_phases.setdefault(pid, {})
-            room[int(user_id)] = dict(payload)
-        return self.log_phases(pid)
+            room = self._log_phases.get(pid)
+            previous = room.get(uid) if room else None
+            ended_room = self._ended_raid_ids.get(pid)
+            ended = ended_room.get(uid) if ended_room else None
+            if not should_accept_log_phase(previous, payload, ended_raid_ids=frozenset(ended or ())):
+                return False, self._log_phases_locked(pid)
+            entry = dict(payload)
+            entry["received_at"] = int(time.time() * 1000)
+            self._log_phases.setdefault(pid, {})[uid] = entry
+            raid_id = normalize_raid_id(entry.get("raid_id"))
+            if raid_id and str(entry.get("kind") or "") in ENDED_RAID_PHASE_KINDS:
+                bucket = self._ended_raid_ids.setdefault(pid, {}).setdefault(uid, deque(maxlen=16))
+                if raid_id not in bucket:
+                    bucket.append(raid_id)
+            return True, self._log_phases_locked(pid)
+
+    def _log_phases_locked(self, pid: str) -> list[dict[str, Any]]:
+        room = dict(self._log_phases.get(pid) or {})
+        return [{"user_id": uid, **dict(payload)} for uid, payload in room.items()]
+
+    def set_log_phase(self, public_id: str, user_id: int, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        _accepted, phases = self.try_set_log_phase(public_id, user_id, payload)
+        return phases
 
     def player_fixes(self, public_id: str) -> list[dict[str, Any]]:
         pid = _norm_room_id(public_id)
@@ -179,7 +212,7 @@ class RaidRoomHub:
         return self.view_maps(pid)
 
     def _drop_member_live_locked(self, public_id: str, uid: int) -> None:
-        for bucket in (self._view_maps, self._log_phases, self._player_fixes):
+        for bucket in (self._view_maps, self._log_phases, self._ended_raid_ids, self._player_fixes):
             room = bucket.get(public_id)
             if room is None:
                 continue
@@ -202,12 +235,24 @@ class RaidRoomHub:
         if not room:
             self._player_fixes.pop(public_id, None)
 
+    def _drop_offline_log_phases_locked(self, public_id: str, online_ids: set[int]) -> None:
+        keep = {int(uid) for uid in online_ids}
+        for bucket in (self._log_phases, self._ended_raid_ids):
+            room = bucket.get(public_id)
+            if not room:
+                continue
+            for uid in [key for key in room if key not in keep]:
+                room.pop(uid, None)
+            if not room:
+                bucket.pop(public_id, None)
+
     def _forget_room_locked(self, public_id: str) -> None:
         """房间行没了（解散 / 清空）：进程内状态整份丢掉，seq 也归零。"""
         for bucket in (
             self._rooms,
             self._seq,
             self._log_phases,
+            self._ended_raid_ids,
             self._player_fixes,
             self._view_maps,
             self._pending,
@@ -226,6 +271,7 @@ class RaidRoomHub:
         for bucket in (
             self._rooms,
             self._log_phases,
+            self._ended_raid_ids,
             self._player_fixes,
             self._pending,
             self._sent_seq,
@@ -267,6 +313,7 @@ class RaidRoomHub:
                 return set()
             remaining = _user_ids(room)
             self._drop_offline_player_fixes_locked(pid, remaining)
+            self._drop_offline_log_phases_locked(pid, remaining)
             return remaining
 
     def evict(self, public_id: str, user_id: int, *, code: int = CLOSE_EVICTED) -> int:
@@ -340,7 +387,9 @@ class RaidRoomHub:
                 if not room:
                     self._forget_listeners_locked(pid)
                 else:
-                    self._drop_offline_player_fixes_locked(pid, _user_ids(room))
+                    remaining = _user_ids(room)
+                    self._drop_offline_player_fixes_locked(pid, remaining)
+                    self._drop_offline_log_phases_locked(pid, remaining)
         await asyncio.gather(*(close_quietly(ws, CLOSE_SLOW_CONSUMER) for ws in dead))
 
     def publish(self, public_id: str, payload: dict[str, Any]) -> None:
@@ -353,6 +402,7 @@ class RaidRoomHub:
                 return
             if "seq" not in message:
                 message["seq"] = self.next_seq(pid)
+            message.setdefault("server_epoch", self.server_epoch)
             seq = int(message["seq"] or 0)
             sent = int(self._sent_seq.get(pid) or 0)
             if seq and seq <= sent:

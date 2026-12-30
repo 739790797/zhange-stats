@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from calendar import monthrange
+from collections import Counter
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
@@ -13,17 +14,20 @@ from app.models.member import Member
 from app.models.play_session import PlaySession
 from app.models.presence_segment import PresenceSegment
 from app.models.user import User
+from app.services.steam.display import member_steam_presentation
 from app.services.steam.friends import (
     visibility_meta,
     visible_member_ids_for_user,
 )
-from app.services.steam.display import member_steam_presentation
-from app.services.steam.game_names import prefer_display_name, resolve_app_icons, resolve_app_names
-
-
-def _localize(app_id: str | None, fallback: str | None, names: dict[str, str]) -> str | None:
-    key = str(app_id).strip() if app_id else ""
-    return prefer_display_name(names.get(key) if key else None, fallback, key or None)
+from app.services.steam.game_names import resolve_app_icons, resolve_app_names
+from app.services.steam.timeline import (
+    TimelineWindow,
+    localize,
+    overlap_seconds,
+    project_sessions,
+    project_timeline,
+    segment_end,
+)
 
 
 def _to_aware(dt: datetime) -> datetime:
@@ -33,23 +37,6 @@ def _to_aware(dt: datetime) -> datetime:
 def _to_db_naive(dt: datetime) -> datetime:
     """库内 DateTime 存北京墙钟；查询窗口转成 naive 再比较。"""
     return to_naive(dt)
-
-
-def _session_end(session: PlaySession, now_dt: datetime | None = None) -> datetime:
-    if session.ended_at is not None:
-        return _to_aware(session.ended_at)
-    end = _to_aware(session.last_seen_at)
-    if now_dt is None:
-        now_dt = now()
-    return max(end, now_dt)
-
-
-def _overlap_seconds(start: datetime, end: datetime, window_start: datetime, window_end: datetime) -> int:
-    s = max(start, window_start)
-    e = min(end, window_end)
-    if e <= s:
-        return 0
-    return int((e - s).total_seconds())
 
 
 def _range_for(granularity: str, anchor: date) -> tuple[date, date]:
@@ -88,6 +75,8 @@ def _sessions_in_window(
     window_end: datetime,
     member_id: int | None = None,
     member_ids: set[int] | None = None,
+    *,
+    newest_first: bool = True,
 ) -> list[PlaySession]:
     ws = _to_db_naive(window_start)
     we = _to_db_naive(window_end)
@@ -117,7 +106,7 @@ def _sessions_in_window(
             return []
         stmt = stmt.where(PlaySession.member_id.in_(member_ids))
     rows = _overlapping_rows(db, stmt, PlaySession, ws)
-    return sorted(rows, key=lambda s: _to_aware(s.started_at), reverse=True)
+    return sorted(rows, key=lambda s: _to_aware(s.started_at), reverse=newest_first)
 
 
 def build_calendar(
@@ -137,10 +126,12 @@ def build_calendar(
         m.id: m for m in db.scalars(select(Member).where(Member.id.in_({s.member_id for s in sessions} or [-1]))).all()
     }
 
-    # date -> totals; (member_id, date) -> seconds
+    as_of = now()
+    # 总格和成员格只累计同一批正时长交集。
     day_seconds: dict[str, int] = {}
     day_counts: dict[str, int] = {}
     member_day_seconds: dict[int, dict[str, int]] = {}
+    member_day_counts: Counter[tuple[int, str]] = Counter()
     member_meta: dict[int, dict] = {}
 
     d = range_start
@@ -162,17 +153,19 @@ def build_calendar(
             member_day_seconds[mid] = {k: 0 for k in day_seconds}
 
         sess_start = _to_aware(s.started_at).date()
-        sess_end = _session_end(s).date()
+        end = segment_end(s, as_of)
+        sess_end = end.date()
         d = max(sess_start, range_start)
         last = min(sess_end, range_end)
         while d <= last:
             day_start, day_end = _day_bounds(d)
-            sec = _overlap_seconds(_to_aware(s.started_at), _session_end(s), day_start, day_end)
+            sec = overlap_seconds(_to_aware(s.started_at), end, day_start, day_end)
             if sec > 0:
                 key = d.isoformat()
                 day_seconds[key] += sec
                 day_counts[key] += 1
                 member_day_seconds[mid][key] += sec
+                member_day_counts[mid, key] += 1
             d += timedelta(days=1)
 
     cells: list[dict] = []
@@ -190,7 +183,7 @@ def build_calendar(
     members = []
     for mid, m_meta in member_meta.items():
         m_cells = [
-            {"date": k, "total_seconds": v, "session_count": 1 if v > 0 else 0}
+            {"date": k, "total_seconds": v, "session_count": member_day_counts[mid, k]}
             for k, v in member_day_seconds[mid].items()
         ]
         m_total = sum(c["total_seconds"] for c in m_cells)
@@ -246,34 +239,6 @@ def build_calendar(
     }
 
 
-def _presence_end(seg: PresenceSegment, now_dt: datetime) -> datetime:
-    if seg.ended_at is not None:
-        return _to_aware(seg.ended_at)
-    return max(_to_aware(seg.last_seen_at), now_dt)
-
-
-def _clip_to_window(
-    start: datetime,
-    end: datetime,
-    window_start: datetime,
-    window_end: datetime,
-    *,
-    span_seconds: int,
-) -> tuple[int, int] | None:
-    """返回窗口内 [start_sec, end_sec)，相对 window_start；无重叠则 None。"""
-    s = max(start, window_start)
-    e = min(end, window_end)
-    if e <= s:
-        return None
-    start_sec = int((s - window_start).total_seconds())
-    end_sec = int((e - window_start).total_seconds())
-    start_sec = max(0, min(span_seconds, start_sec))
-    end_sec = max(0, min(span_seconds, end_sec))
-    if end_sec <= start_sec:
-        return None
-    return start_sec, end_sec
-
-
 def build_range_detail(
     db: Session,
     range_start: date,
@@ -284,8 +249,8 @@ def build_range_detail(
     if range_end < range_start:
         raise ValueError("end 不能早于 date")
     # 防止误请求超长区间拖垮查询
-    if (range_end - range_start).days > 31:
-        raise ValueError("时间轴区间最长 31 天")
+    if (range_end - range_start).days + 1 > 31:
+        raise ValueError("时间轴最多查询 31 个北京自然日（含首尾）")
 
     visible_ids = visible_member_ids_for_user(db, viewer)
     if member_id is not None:
@@ -295,18 +260,14 @@ def build_range_detail(
     vis = visibility_meta(db, viewer, visible_ids)
     window_start, _ = _day_bounds(range_start)
     _, window_end = _day_bounds(range_end)
-    span_seconds = int((window_end - window_start).total_seconds())
-    now_dt = now()
-    sessions = _sessions_in_window(db, window_start, window_end, member_ids=visible_ids)
-    sessions = sorted(sessions, key=lambda s: _to_aware(s.started_at))
+    window = TimelineWindow(window_start, window_end, now())
+    sessions = _sessions_in_window(db, window_start, window_end, member_ids=visible_ids, newest_first=False)
 
     presence_rows = (
         sorted(
             _overlapping_rows(
                 db,
-                select(PresenceSegment)
-                .options(joinedload(PresenceSegment.member))
-                .where(
+                select(PresenceSegment).where(
                     PresenceSegment.source == "steam",
                     PresenceSegment.member_id.in_(visible_ids),
                     PresenceSegment.started_at < _to_db_naive(window_end),
@@ -320,183 +281,44 @@ def build_range_detail(
         else []
     )
     # 读路径只用库内缓存；商店名由轮询补全，不在请求里打 Steam 商店
-    name_map = resolve_app_names(
-        db,
-        [s.steam_app_id for s in sessions] + [seg.steam_app_id for seg in presence_rows],
-        fetch_missing=False,
-    )
+    app_ids = [s.steam_app_id for s in sessions] + [seg.steam_app_id for seg in presence_rows]
+    name_map = resolve_app_names(db, app_ids, fetch_missing=False)
     # 热路径只用库内缓存；client icon 由前端异步 /apps/{id}/icon 补全
-    icon_map = resolve_app_icons(
-        db,
-        [s.steam_app_id for s in sessions] + [seg.steam_app_id for seg in presence_rows],
-    )
+    icon_map = resolve_app_icons(db, app_ids)
 
-    items: list[dict] = []
-    by_member: dict[int, dict] = {}
-    total_seconds = 0
-
-    for s in sessions:
-        duration = _overlap_seconds(_to_aware(s.started_at), _session_end(s), window_start, window_end)
-        if duration <= 0:
-            continue
-        total_seconds += duration
-        member = s.member
-        game_name = _localize(s.steam_app_id, s.game_name, name_map)
-        pres = member_steam_presentation(member, fallback_id=s.member_id)
-        item = {
-            "id": s.id,
-            "member_id": s.member_id,
-            "member_nickname": pres["member_nickname"],
-            "avatar_url": pres["avatar_url"],
-            "steam_app_id": s.steam_app_id,
-            "game_name": game_name,
-            "icon_url": icon_map.get(s.steam_app_id),
-            "started_at": s.started_at,
-            "last_seen_at": s.last_seen_at,
-            "ended_at": s.ended_at,
-            "duration_seconds": duration,
-            "is_ongoing": s.ended_at is None,
-        }
-        items.append(item)
-
-        summary = by_member.get(s.member_id)
-        if not summary:
-            summary = {
-                "member_id": s.member_id,
-                "member_nickname": item["member_nickname"],
-                "avatar_url": item["avatar_url"],
-                "total_seconds": 0,
-                "games": [],
-            }
-            by_member[s.member_id] = summary
-        summary["total_seconds"] += duration
-        if game_name and game_name not in summary["games"]:
-            summary["games"].append(game_name)
-
-    member_list = sorted(by_member.values(), key=lambda x: x["total_seconds"], reverse=True)
-
-    steam_members = (
-        list(
-            db.scalars(
+    # 可见成员包括解绑后仍有历史的用户。明细和时间轴共用这批展示列，不逐场触发 s.member。
+    members = (
+        {
+            m.id: m
+            for m in db.scalars(
                 select(Member)
-                .where(
-                    Member.id.in_(visible_ids),
-                    Member.user_id.isnot(None),
-                    Member.steam_id.isnot(None),
-                    Member.steam_id != "",
-                )
+                .options(load_only(Member.id, Member.steam_id, Member.steam_persona_name, Member.steam_avatar_url))
+                .where(Member.id.in_(visible_ids), Member.user_id.isnot(None))
                 .order_by(Member.nickname.asc())
-            ).all()
-        )
+            )
+        }
         if visible_ids
-        else []
+        else {}
     )
 
     self_id = vis.get("self_member_id")
-
-    segments_by_member: dict[int, list[dict]] = {m.id: [] for m in steam_members}
-    games_legend: dict[str, str] = {}
-
-    def _append_seg(
-        member_id: int,
-        status: str,
-        app_id: str | None,
-        game_name: str | None,
-        start: datetime,
-        end: datetime,
-    ) -> None:
-        clipped = _clip_to_window(start, end, window_start, window_end, span_seconds=span_seconds)
-        if not clipped:
-            return
-        start_sec, end_sec = clipped
-        if member_id not in segments_by_member:
-            segments_by_member[member_id] = []
-        localized = _localize(app_id, game_name, name_map) if status == "playing" else game_name
-        segments_by_member[member_id].append(
-            {
-                "status": status,
-                "steam_app_id": app_id,
-                "game_name": localized,
-                "icon_url": icon_map.get(app_id) if status == "playing" and app_id else None,
-                "start_sec": start_sec,
-                "end_sec": end_sec,
-            }
-        )
-        if status == "playing" and app_id:
-            games_legend[app_id] = localized or f"App {app_id}"
-
-    if presence_rows:
-        for seg in presence_rows:
-            _append_seg(
-                seg.member_id,
-                seg.status,
-                seg.steam_app_id,
-                seg.game_name,
-                _to_aware(seg.started_at),
-                _presence_end(seg, now_dt),
-            )
-    else:
-        for s in sessions:
-            _append_seg(
-                s.member_id,
-                "playing",
-                s.steam_app_id,
-                s.game_name,
-                _to_aware(s.started_at),
-                _session_end(s) if s.ended_at is not None else max(_session_end(s), now_dt),
-            )
-
-    known_ids = {m.id for m in steam_members}
-    missing_ids = [mid for mid, segs in segments_by_member.items() if mid not in known_ids and segs]
-    if missing_ids:
-        steam_members.extend(db.scalars(select(Member).where(Member.id.in_(missing_ids))).all())
-
-    timeline = []
-    for m in steam_members:
-        segs = sorted(segments_by_member.get(m.id, []), key=lambda x: x["start_sec"])
-        pres = member_steam_presentation(m)
-        timeline.append(
-            {
-                "member_id": m.id,
-                "member_nickname": pres["member_nickname"],
-                "avatar_url": pres["avatar_url"],
-                "steam_id": m.steam_id,
-                "segments": segs,
-            }
-        )
-
-    timeline.sort(
-        key=lambda row: (
-            0 if row["member_id"] == self_id else 1,
-            0 if row["segments"] else 1,
-            row["member_nickname"],
-        )
+    items, member_list, total_seconds = project_sessions(
+        sessions, members, window, name_map=name_map, icon_map=icon_map, self_id=self_id
     )
-    member_list.sort(
-        key=lambda row: (
-            0 if row["member_id"] == self_id else 1,
-            -row["total_seconds"],
-            row["member_nickname"],
-        )
+    timeline, legend = project_timeline(
+        sessions, presence_rows, members, window, name_map=name_map, icon_map=icon_map, self_id=self_id
     )
 
     return {
         "date": range_start.isoformat(),
         "range_start": range_start.isoformat(),
         "range_end": range_end.isoformat(),
-        "span_seconds": span_seconds,
+        "span_seconds": window.span_seconds,
         "sessions": items,
         "by_member": member_list,
         "total_seconds": total_seconds,
         "timeline": timeline,
-        "games_legend": [
-            {
-                "steam_app_id": k,
-                "game_name": v,
-                "icon_url": icon_map.get(k),
-            }
-            for k, v in sorted(games_legend.items())
-        ],
+        "games_legend": legend,
         "visibility": vis,
     }
 
@@ -533,7 +355,7 @@ def list_now_playing(db: Session, viewer: User) -> list[dict]:
                 "member_nickname": pres["member_nickname"],
                 "avatar_url": pres["avatar_url"],
                 "steam_app_id": s.steam_app_id,
-                "game_name": _localize(s.steam_app_id, s.game_name, name_map),
+                "game_name": localize(s.steam_app_id, s.game_name, name_map),
                 "icon_url": icon_map.get(s.steam_app_id),
                 "started_at": s.started_at,
                 "last_seen_at": s.last_seen_at,
@@ -560,9 +382,10 @@ def build_overview(db: Session, viewer: User) -> dict:
     steam_bound_count = sum(1 for m in members if m.steam_id)
 
     week_sessions = _sessions_in_window(db, window_start, window_end, member_ids=visible_ids)
+    as_of = now()
     week_seconds = 0
     for s in week_sessions:
-        week_seconds += _overlap_seconds(_to_aware(s.started_at), _session_end(s), window_start, window_end)
+        week_seconds += overlap_seconds(_to_aware(s.started_at), segment_end(s, as_of), window_start, window_end)
 
     now_playing = list_now_playing(db, viewer)
 
@@ -576,7 +399,7 @@ def build_overview(db: Session, viewer: User) -> dict:
     now_dt = now()
     name_map = resolve_app_names(db, [s.steam_app_id for s in recent], fetch_missing=False)
     for s in recent:
-        end = _session_end(s)
+        end = segment_end(s, now_dt)
         start = _to_aware(s.started_at)
         if s.ended_at is None:
             duration = max(0, int((now_dt - start).total_seconds()))
@@ -590,7 +413,7 @@ def build_overview(db: Session, viewer: User) -> dict:
                 "member_nickname": pres["member_nickname"],
                 "avatar_url": pres["avatar_url"],
                 "steam_app_id": s.steam_app_id,
-                "game_name": _localize(s.steam_app_id, s.game_name, name_map),
+                "game_name": localize(s.steam_app_id, s.game_name, name_map),
                 "started_at": s.started_at,
                 "ended_at": s.ended_at,
                 "duration_seconds": duration,

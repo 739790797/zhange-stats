@@ -15,9 +15,14 @@ import {
 } from "@/features/guides/tarkov/model/tarkovAmmoMarks";
 import {
   ARMOR_EFFECT_COLORS,
+  ARMOR_EFFECT_ESTIMATED_TITLE,
   ARMOR_EFFECT_LABELS,
   armorEffectLevel,
 } from "@/features/guides/tarkov/model/tarkovAmmoArmorEffect";
+import {
+  ammoProjectileCount,
+  ammoTotalDamage,
+} from "@/features/guides/tarkov/model/tarkovAmmoScatter";
 import tableStyles from "./TarkovDarkTable.module.css";
 import styles from "./TarkovAmmoWikiTable.module.css";
 
@@ -40,6 +45,36 @@ type SortKey =
   | "recoil_modifier"
   | "light_bleed_modifier"
   | "heavy_bleed_modifier";
+
+type AmmoRowWithMeta = TarkovAmmoItem & {
+  unknown_fields?: string[];
+  projectile_count?: number | null;
+};
+
+function isAmmoStatUnknown(row: AmmoRowWithMeta, key: SortKey): boolean {
+  if (row.unknown_fields?.includes(key)) return true;
+  const val = row[key];
+  return val == null || !Number.isFinite(Number(val));
+}
+
+function compareAmmoStat(
+  a: AmmoRowWithMeta,
+  b: AmmoRowWithMeta,
+  key: SortKey,
+  order: "ascend" | "descend",
+): number {
+  const aUnknown = isAmmoStatUnknown(a, key);
+  const bUnknown = isAmmoStatUnknown(b, key);
+  if (aUnknown && bUnknown) return 0;
+  if (aUnknown) return 1;
+  if (bUnknown) return -1;
+  const av = key === "damage" ? ammoTotalDamage(a) : Number(a[key]);
+  const bv = key === "damage" ? ammoTotalDamage(b) : Number(b[key]);
+  const delta = av - bv;
+  return order === "ascend" ? delta : -delta;
+}
+
+const UNKNOWN_CELL = <span style={{ color: "#8a8a8a" }}>—</span>;
 
 const SORT_KEYS: SortKey[] = [
   "damage",
@@ -118,16 +153,45 @@ function formatInitialSpeed(value: number | null | undefined): string {
 }
 
 function ArmorEffectStrip({ row }: { row: TarkovAmmoItem }) {
+  const meta = row as AmmoRowWithMeta;
+  const penUnknown = isAmmoStatUnknown(meta, "penetration");
+  const adUnknown = isAmmoStatUnknown(meta, "armor_damage");
+  if (penUnknown || adUnknown) {
+    return (
+      <div
+        className={styles.armorStrip}
+        aria-label={`${ARMOR_EFFECT_ESTIMATED_TITLE}：缺少数据无法估算`}
+        title="缺少穿透或护甲伤害，无法估算"
+      >
+        {UNKNOWN_CELL}
+      </div>
+    );
+  }
   return (
-    <div className={styles.armorStrip}>
+    <div className={styles.armorStrip} aria-label={ARMOR_EFFECT_ESTIMATED_TITLE}>
       {[1, 2, 3, 4, 5, 6].map((armorClass) => {
-        const level = armorEffectLevel(row.penetration, armorClass, row.armor_damage);
+        const level = armorEffectLevel(row.penetration, armorClass, row.armor_damage, {
+          unknownPenetration: penUnknown,
+          unknownArmorDamage: adUnknown,
+        });
+        if (level === null) {
+          return (
+            <span
+              key={armorClass}
+              className={styles.armorBox}
+              title="缺少穿透或护甲伤害，无法估算"
+              style={{ color: "#8a8a8a" }}
+            >
+              —
+            </span>
+          );
+        }
         const { bg, fg } = ARMOR_EFFECT_COLORS[level];
         return (
           <span
             key={armorClass}
             className={styles.armorBox}
-            title={ARMOR_EFFECT_LABELS[level]}
+            title={`${armorClass}级 ${ARMOR_EFFECT_LABELS[level]}（估）`}
             style={{ background: bg, color: fg }}
           >
             {ARMOR_EFFECT_LABELS[level]}
@@ -214,8 +278,7 @@ export function TarkovAmmoWikiTable({
         { numeric: true, sensitivity: "base" },
       );
       if (byCaliber !== 0) return byCaliber;
-      const delta = a[sortKey] - b[sortKey];
-      return sortOrder === "ascend" ? delta : -delta;
+      return compareAmmoStat(a as AmmoRowWithMeta, b as AmmoRowWithMeta, sortKey, sortOrder);
     });
   }, [data, sortKey, sortOrder]);
 
@@ -350,6 +413,22 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "damage" ? sortOrder : null,
+      render: (v: number, row) => {
+        const meta = row as AmmoRowWithMeta;
+        if (isAmmoStatUnknown(meta, "damage")) return UNKNOWN_CELL;
+        const proj = ammoProjectileCount(meta);
+        if (proj > 1) {
+          const total = proj * v;
+          return (
+            <Tooltip title={`单丸 ${v} × ${proj} 颗 = ${total}`}>
+              <span>
+                {proj}×{v} <span style={{ color: "#8a8a8a" }}>({total})</span>
+              </span>
+            </Tooltip>
+          );
+        }
+        return v;
+      },
     },
     {
       title: <HeaderHint label="穿透" hint={AMMO_COLUMN_HINTS.penetration} />,
@@ -358,6 +437,8 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "penetration" ? sortOrder : null,
+      render: (v: number, row) =>
+        isAmmoStatUnknown(row as AmmoRowWithMeta, "penetration") ? UNKNOWN_CELL : v,
     },
     {
       title: <HeaderHint label="护甲伤害" hint={AMMO_COLUMN_HINTS.armorDamage} />,
@@ -366,6 +447,8 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "armor_damage" ? sortOrder : null,
+      render: (v: number, row) =>
+        isAmmoStatUnknown(row as AmmoRowWithMeta, "armor_damage") ? UNKNOWN_CELL : v,
     },
     {
       title: <HeaderHint label="碎弹%" hint={AMMO_COLUMN_HINTS.fragmentation} />,
@@ -374,7 +457,10 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "fragmentation_chance" ? sortOrder : null,
-      render: (v: number) => renderChancePct(v),
+      render: (v: number, row) =>
+        isAmmoStatUnknown(row as AmmoRowWithMeta, "fragmentation_chance")
+          ? UNKNOWN_CELL
+          : renderChancePct(v),
     },
     {
       title: <HeaderHint label="跳弹%" hint={AMMO_COLUMN_HINTS.ricochet} />,
@@ -383,7 +469,10 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "ricochet_chance" ? sortOrder : null,
-      render: (v: number) => renderChancePct(v),
+      render: (v: number, row) =>
+        isAmmoStatUnknown(row as AmmoRowWithMeta, "ricochet_chance")
+          ? UNKNOWN_CELL
+          : renderChancePct(v),
     },
     {
       title: <HeaderHint label="精度%" hint={AMMO_COLUMN_HINTS.accuracy} />,
@@ -392,7 +481,10 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "accuracy_modifier" ? sortOrder : null,
-      render: (v: number) => renderSignedModifier(v, "accuracy"),
+      render: (v: number, row) =>
+        isAmmoStatUnknown(row as AmmoRowWithMeta, "accuracy_modifier")
+          ? UNKNOWN_CELL
+          : renderSignedModifier(v, "accuracy"),
     },
     {
       title: <HeaderHint label="后坐力" hint={AMMO_COLUMN_HINTS.recoil} />,
@@ -401,7 +493,10 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "recoil_modifier" ? sortOrder : null,
-      render: (v: number) => renderSignedModifier(v, "recoil"),
+      render: (v: number, row) =>
+        isAmmoStatUnknown(row as AmmoRowWithMeta, "recoil_modifier")
+          ? UNKNOWN_CELL
+          : renderSignedModifier(v, "recoil"),
     },
     {
       title: <HeaderHint label="小出血" hint={AMMO_COLUMN_HINTS.lightBleed} />,
@@ -410,7 +505,10 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "light_bleed_modifier" ? sortOrder : null,
-      render: (v: number) => renderModifierPct(v),
+      render: (v: number, row) =>
+        isAmmoStatUnknown(row as AmmoRowWithMeta, "light_bleed_modifier")
+          ? UNKNOWN_CELL
+          : renderModifierPct(v),
     },
     {
       title: <HeaderHint label="大出血" hint={AMMO_COLUMN_HINTS.heavyBleed} />,
@@ -419,7 +517,10 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "heavy_bleed_modifier" ? sortOrder : null,
-      render: (v: number) => renderModifierPct(v),
+      render: (v: number, row) =>
+        isAmmoStatUnknown(row as AmmoRowWithMeta, "heavy_bleed_modifier")
+          ? UNKNOWN_CELL
+          : renderModifierPct(v),
     },
     {
       title: <HeaderHint label="M/S" hint={AMMO_COLUMN_HINTS.speed} />,
@@ -428,15 +529,15 @@ export function TarkovAmmoWikiTable({
       ...statCol,
       sorter: true,
       sortOrder: sortKey === "initial_speed" ? sortOrder : null,
-      render: (v: number) => formatInitialSpeed(v),
+      render: (v: number, row) =>
+        isAmmoStatUnknown(row as AmmoRowWithMeta, "initial_speed")
+          ? UNKNOWN_CELL
+          : formatInitialSpeed(v),
     },
     {
       title: (
         <div className={styles.armorHead}>
-          <HeaderHint
-            label={compact ? "对甲效果" : "对护甲效果（估）"}
-            hint={AMMO_COLUMN_HINTS.armorEffect}
-          />
+          <HeaderHint label={ARMOR_EFFECT_ESTIMATED_TITLE} hint={AMMO_COLUMN_HINTS.armorEffect} />
           <div className={styles.armorHeadNums}>
             {[1, 2, 3, 4, 5, 6].map((armorClass) => (
               <Tooltip

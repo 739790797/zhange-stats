@@ -20,11 +20,12 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_admin
 from app.models.job_run import JobRun
 from app.models.user import User, UserRole
+from app.services.tarkov import bosses, guides, traders
 from app.services.tarkov import items as items_svc
 from app.services.tarkov import sync as full_sync
 from app.services.tarkov import sync_lock
 from app.services.tarkov import tasks as tasks_svc
-from app.services.tarkov.game_mode import run_for_modes
+from app.services.tarkov.game_mode import parse_game_mode, run_for_modes
 
 
 def _lock_free() -> bool:
@@ -452,3 +453,41 @@ def test_domain_sync_route_runs_when_lock_free(client, monkeypatch) -> None:
     assert resp.json()["task_count"] == 3
     assert owned == [True, True]
     assert _lock_free()
+
+
+@pytest.mark.parametrize(
+    ("domain", "service", "error_cls", "counts"),
+    [
+        ("items", items_svc, items_svc.TarkovItemsError, {"ammo_count": 3, "gun_count": 4}),
+        ("tasks", tasks_svc, tasks_svc.TarkovTasksError, {"task_count": 3}),
+        ("traders", traders, traders.TarkovTradersError, {"trader_count": 3, "offer_count": 4}),
+        ("bosses", bosses, bosses.TarkovBossesError, {"boss_count": 3}),
+        ("guides", guides, guides.TarkovGuidesError, {"station_count": 3, "barter_count": 4, "craft_count": 5}),
+    ],
+)
+@pytest.mark.parametrize("failed", [(), ("pvp",), ("pve",), ("pvp", "pve")])
+def test_domain_sync_route_preserves_mode_outcome(client, monkeypatch, domain, service, error_cls, counts, failed):
+    def fetch(_db):
+        mode = parse_game_mode()
+        if mode in failed:
+            raise error_cls("fixture unavailable")
+        return {**counts, "source": mode, "synced_at": "t"}
+
+    monkeypatch.setattr(service, "_sync_current_mode", fetch)
+    response = client.post(f"/tarkov/{domain}/sync")
+    body = response.json()
+    if len(failed) == 2:
+        assert response.status_code == 502
+        assert "pvp" in body["detail"] and "pve" in body["detail"]
+        return
+
+    assert response.status_code == 200
+    message = body.pop("message")
+    last_success = "pvp" if failed == ("pve",) else "pve"
+    assert body == {**counts, "source": last_success, "synced_at": "t"}
+    if failed:
+        assert "partial" in message
+        assert f"{failed[0]} 失败" in message
+        assert f"{last_success} 成功" in message
+    else:
+        assert message == "ok"

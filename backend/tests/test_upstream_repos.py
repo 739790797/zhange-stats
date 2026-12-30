@@ -813,3 +813,31 @@ def test_repo_file_allows_internal_link_and_rejects_external_link(repo_home: Pat
     assert repos.resolve_repo_file(repos.REPO_ENDFIELD, "inside-link.txt").read_text(encoding="utf-8") == "inside"
     with pytest.raises(repos.RepoPathError):
         repos.resolve_repo_file(repos.REPO_ENDFIELD, "outside-link.txt")
+
+
+@pytest.mark.parametrize("stop_at", ["fetch", "reset"])
+def test_shutdown_does_not_start_checkout_or_interrupt_its_rollback(repo_home: Path, stop_at: str) -> None:
+    from app.services.job_shutdown import current_stop, stop_requested
+
+    run, flags = _fake_git(fail_reset=True)
+    assert repos.sync_repo(repos.REPO_ENDFIELD, run=run)["ok"]
+    flags["commands"].clear()
+    stop = threading.Event()
+
+    def cancellable(args):
+        if stop_requested():
+            raise repos.RepoError("已停止")
+        result = run(args)
+        if args[3] == stop_at:
+            stop.set()
+        return result
+
+    token = current_stop.set(stop)
+    try:
+        result = repos.sync_repo(repos.REPO_ENDFIELD, run=cancellable)
+        assert not result["ok"] and stop_requested()
+    finally:
+        current_stop.reset(token)
+    payload = repo_home / repos.REPO_ENDFIELD / "payload.json"
+    assert payload.read_text(encoding="utf-8") == "old"
+    assert "无法恢复" not in result["error"]

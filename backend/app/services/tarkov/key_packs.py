@@ -25,14 +25,13 @@ from app.services.tarkov.maps import (
     factory_exit_key_lock_allowed,
     resolve_map_slug,
 )
-from app.services.tarkov.overlay import parsed_cache_key
-from app.services.tarkov.parse_cache import ModeCache
+from app.services.tarkov.parse_cache import ModeCache, parsed_cache_key
 from app.services.tarkov import tasks as tasks_svc
 from app.services.tarkov.tasks import TRADER_BY_ID, TarkovTasksError, load_parsed_tasks
 
 logger = logging.getLogger(__name__)
 
-_CACHE_VER = "locks-v4"
+_CACHE_VER = "locks-v5"
 _LOCKS_LOG_KEY = "tarkov-key-packs-locks"
 
 SOURCE_JSON = "json.tarkov.dev maps.locks"
@@ -54,31 +53,26 @@ COMMUNITY_KEY_MAPS: dict[str, str] = {
     "5a0f006986f7741ffd2fe484": "shoreline",  # 气象站保险箱
     "5a0f045e86f7745b0f0d0e42": "shoreline",  # 加油站保险箱
     "5a0f075686f7745bcc42ee12": "shoreline",  # 商店保险箱
-    "69bb3e54d6c67f6265004ab9": "icebreaker",  # Boreas 轮机舱
-    "69bb3ec9f609db77390b0e1a": "icebreaker",  # Boreas 载员舱
-    "69bb3f278af9f360ee010a7a": "icebreaker",  # C-1
-    "69bb3f7df94327bc0f0230c9": "icebreaker",  # C-3
-    "68e9654d72488961110dbf69": "reserve",  # RB-PKPTS
+    "5a0f068686f7745b0d4ea242": "shoreline",  # 别墅保险箱
+    "5a0f0f5886f7741c4e32a472": "shoreline",  # 疗养院仓库保险箱
+    "5a0f08bc86f77478f33b84c2": "shoreline",  # 疗养院经理办公室保险箱
+    "5a0eff2986f7741fd654e684": "shoreline",  # 疗养院西楼 321 保险箱
     "5d80cb8786f774405611c7d9": "reserve",  # RB-PP
     "591ae8f986f77406f854be45": "woods",  # Yotota 车钥匙
-    "6939948dc2ceb9acd7082eb2": "woods",  # 旧屋厕所
+    "5d08d21286f774736e7c94c3": "woods",  # Shturman 的储物箱钥匙
     "57a349b2245977762b199ec7": "factory",  # 泵站前门
     "593858c486f774253a24cb52": "factory",  # 泵站后门
-    "5a0eb38b86f774153b320eb0": "shoreline",  # SMW 车钥匙
+    "5ad7247386f7747487619dc3": "interchange",  # Goshan 收银机钥匙
+    "5ad7242b86f7740a6a3abd43": "interchange",  # IDEA 收银机钥匙
+    "5ad7217186f7746744498875": "interchange",  # OLI 收银机钥匙
     "67e183377c6c2011970f3149": "the-labyrinth",  # 阿里阿德涅之线
-    "6866ad3853330f9b83064cf9": "terminal",  # 黑色军团钥匙卡
-    "6866adbe09b973bf45094339": "terminal",  # 码头大门
-    "68cc09872bdcc15c010c2668": "interchange",  # 14-4 KORD 修复
-    "68c165f1903341d88b092b2a": "streets-of-tarkov",  # Cardinal
-    "68e96180901b9b10270f1eed": "streets-of-tarkov",  # 邪教受害者公寓
+    "678fa929819ddc4c350c0317": "the-labyrinth",  # 阀门手轮（Knossos 地下设施）
     "63a39f18c2d53c2c6839c1d3": "streets-of-tarkov",  # 酒店 206
     "6391fcf5744e45201147080f": "streets-of-tarkov",  # Primorsky 大道公寓
-    "68e960db934bf7b02d005dab": "streets-of-tarkov",  # Zmeisky 巷 3
-    "67ee7680562d5057e60ccc3a": "streets-of-tarkov",  # TerraGroup 集团公寓
-    "68e63b56ad8cba49190ea529": "streets-of-tarkov",  # 俄邮车
-    "68e95d71a3d110355b03e529": "streets-of-tarkov",  # Elektronik
-    "68e95f4fa4a577e907015787": "customs",  # Reshala 窝棚
-    "5913915886f774123603c392": "customs",  # 军事基地检查站
+    "6582dc63cafcd9485374dbc5": "streets-of-tarkov",  # Unity Credit 银行档案室钥匙
+    "63a39e6acd6db0635c1975fe": "streets-of-tarkov",  # 房屋管理处一楼保险箱钥匙
+    "63a39e5b234195315d4020bf": "streets-of-tarkov",  # 房屋管理处二楼保险箱钥匙
+    "63a39ddda3a2b32b5f6e007a": "streets-of-tarkov",  # 公寓上锁房间保险箱钥匙
 }
 
 
@@ -639,15 +633,18 @@ def attach_key_usage(
     grouped: dict[str, Any],
     index: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
+    def _copy_rows(key_id: str) -> list[dict[str, Any]]:
+        return [{**row, "notes": list(row.get("notes") or [])} for row in (index.get(key_id) or [])]
+
     for pack in grouped.get("maps") or []:
         if not isinstance(pack, dict):
             continue
         for key in pack.get("keys") or []:
             if isinstance(key, dict):
-                key["used_in_tasks"] = [dict(row) for row in (index.get(str(key.get("id") or "")) or [])]
+                key["used_in_tasks"] = _copy_rows(str(key.get("id") or ""))
     for key in grouped.get("unbound") or []:
         if isinstance(key, dict):
-            key["used_in_tasks"] = [dict(row) for row in (index.get(str(key.get("id") or "")) or [])]
+            key["used_in_tasks"] = _copy_rows(str(key.get("id") or ""))
     return grouped
 
 

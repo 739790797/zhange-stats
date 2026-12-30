@@ -155,7 +155,7 @@ def test_faction_and_prestige_hints():
     assert index["u"]["prestige_cycle"] == 0
 
 
-def test_prestige_stem_cluster_keeps_dump_and_overlay_names() -> None:
+def test_prestige_stem_cluster_keeps_dump_names() -> None:
     ragman = {"id": "ragman", "normalizedName": "ragman"}
     payload = {
         "nb1": {
@@ -202,3 +202,95 @@ def test_locale_names_drive_cluster_and_hint():
     assert index["p1"]["line_hint"] == "经「横插一杠」"
     assert index["p2"]["line_hint"] == "经「稳定业务」"
     assert index["p2"]["blocked_by"] == ["bat1"]
+
+
+def test_rf060_requirement_parsing_completed_duplicates_and_task_id() -> None:
+    payload = {
+        "a": _task("a", "前置甲"),
+        "b": {
+            **_task("b", "后续乙"),
+            "taskRequirements": [
+                {"taskId": "a", "status": ["completed"]},
+            ],
+        },
+        "c": {
+            **_task("c", "后续丙"),
+            "taskRequirements": [
+                {"task": "a", "status": ["active"]},
+                {"task": "a", "status": ["complete"]},
+            ],
+        },
+        "d": {
+            **_task("d", "后续丁"),
+            "taskRequirements": [
+                {"task": "a", "status": ["complete"]},
+                {"task": {"id": "a"}, "status": ["fail"]},
+            ],
+        },
+        "e": {
+            **_task("e", "后续戊"),
+            "taskRequirements": [
+                {"task": "a", "status": []},
+            ],
+        },
+    }
+    index = index_task_lines(payload, {})
+    assert index["b"]["prereq_ids"] == ["a"]
+    assert index["c"]["prereq_ids"] == ["a"]
+    assert index["d"]["prereq_ids"] == []
+    assert index["d"]["fail_prereq_ids"] == []
+    assert index["d"]["fail_or_complete_ids"] == ["a"]
+    assert index["e"]["prereq_ids"] == ["a"]
+
+
+def test_rf061_missing_prereq_recorded_without_dropping_requirement() -> None:
+    payload = {
+        "price1": _task("price1", "独立的代价", prereqs=["bat1", "disco"]),
+        "disco": _task("disco", "反将一军"),
+    }
+    index = index_task_lines(payload, {})
+    assert index["price1"]["prereq_ids"] == ["bat1", "disco"]
+    assert index["price1"]["missing_prereq_ids"] == ["bat1"]
+    assert index["disco"]["missing_prereq_ids"] == []
+
+
+def test_rf066_find_direct_mutex_conflicts_star_chain_triangle_and_btr() -> None:
+    from itertools import permutations
+
+    from app.services.tarkov.task_lines import find_direct_mutex_conflicts
+
+    # BTR non-clique: price1 — choose — price2
+    btr_idx = index_task_lines(_btr_map(), {})
+    btr_mutex = {tid: meta["mutex_ids"] for tid, meta in btr_idx.items()}
+    assert find_direct_mutex_conflicts(["price1", "price2"], btr_mutex) == []
+    assert find_direct_mutex_conflicts(["price2", "price1"], btr_mutex) == []
+    for perm in permutations(["price1", "choose", "price2"]):
+        assert find_direct_mutex_conflicts(perm, btr_mutex) == [
+            {"task_id": "choose", "conflicting_task_id": "price1"},
+            {"task_id": "choose", "conflicting_task_id": "price2"},
+        ]
+
+    # Star: center — {l1, l2, l3}
+    star = {"center": ["l1", "l2", "l3"]}
+    assert find_direct_mutex_conflicts(["l1", "l2", "l3"], star) == []
+    assert find_direct_mutex_conflicts(["L2", "CENTER"], star) == [
+        {"task_id": "center", "conflicting_task_id": "l2"},
+    ]
+
+    # Chain: a — b — c — d
+    chain = {"a": ["b"], "b": ["c"], "c": ["d"]}
+    assert find_direct_mutex_conflicts(["a", "c"], chain) == []
+    assert find_direct_mutex_conflicts(["b", "d"], chain) == []
+    assert find_direct_mutex_conflicts(["d", "b", "c", "a"], chain) == [
+        {"task_id": "a", "conflicting_task_id": "b"},
+        {"task_id": "b", "conflicting_task_id": "c"},
+        {"task_id": "c", "conflicting_task_id": "d"},
+    ]
+
+    # Triangle clique: chem — curio — big
+    tri = {"chem": ["curio", "big"], "curio": ["chem", "big"], "big": ["chem", "curio"]}
+    assert find_direct_mutex_conflicts(["big", "chem", "curio"], tri) == [
+        {"task_id": "big", "conflicting_task_id": "chem"},
+        {"task_id": "big", "conflicting_task_id": "curio"},
+        {"task_id": "chem", "conflicting_task_id": "curio"},
+    ]

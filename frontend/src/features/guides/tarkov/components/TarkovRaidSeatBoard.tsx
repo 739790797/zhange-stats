@@ -84,16 +84,8 @@ export function TarkovRaidSeatBoard({ onEntered }: Props) {
 
   const roomsQuery = useQuery({
     queryKey: ["guides-tarkov-raid-rooms", "lobby", gameMode, page],
-    queryFn: async () => {
-      const data = await fetchTarkovRaidRooms(gameMode, {
-        page,
-        pageSize: PAGE_SIZE,
-      });
-      queryClient.setQueryData(["guides-tarkov-raid-rooms", "mine"], {
-        item: data.mine ?? null,
-      });
-      return data;
-    },
+    // 大厅只带首个座位，不能用它覆盖 /mine 返回的完整冲突清单。
+    queryFn: () => fetchTarkovRaidRooms(gameMode, { page, pageSize: PAGE_SIZE }),
     refetchInterval: visibleRefetchInterval(15_000, hidden),
     retry: 1,
   });

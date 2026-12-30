@@ -1,4 +1,6 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { getTarkovProgressSession } from "../model/tarkovProgressOwner";
+import { progressQueryFn } from "../model/tarkovProgressQuery";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovProfile } from "@/features/guides/tarkov/api/guidesApi";
@@ -18,6 +20,10 @@ import {
   parseTarkovPmcFaction,
   persistTarkovPmcFaction,
 } from "@/features/guides/tarkov/model/tarkovPmcFaction";
+import {
+  parseTarkovPrestigeLevel,
+  persistTarkovPrestigeLevel,
+} from "@/features/guides/tarkov/model/tarkovPrestige";
 import trade from "./TarkovGuideTrade.module.css";
 import styles from "./TarkovMePanel.module.css";
 
@@ -32,21 +38,40 @@ const TABS: Array<{ id: TarkovMeTabId; label: string }> = [
 
 export function TarkovMePanel() {
   const gameMode = useTarkovGameMode();
-  const loggedIn = Boolean(useAuthStore((s) => s.user));
+  const userId = useAuthStore((s) => s.user?.id);
+  const [session] = useState(getTarkovProgressSession);
   const [searchParams, setSearchParams] = useSearchParams();
-  const tab = resolveTarkovMeTab(searchParams.get("tab"));
+  const rawTab = (searchParams.get("tab") || "").trim();
+  const tab = resolveTarkovMeTab(rawTab);
+  const [focusPrestige, setFocusPrestige] = useState(() => rawTab === "prestige");
+  const handlePrestigeFocused = useCallback(() => setFocusPrestige(false), []);
+
+  useEffect(() => {
+    if (rawTab !== "prestige") return;
+    setFocusPrestige(true);
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", "profile");
+    setSearchParams(next, { replace: true });
+  }, [rawTab, searchParams, setSearchParams]);
   const profileQuery = useQuery({
     queryKey: ["guides-tarkov-profile", gameMode],
-    queryFn: fetchTarkovProfile,
+    queryFn: progressQueryFn(session, fetchTarkovProfile),
     staleTime: 30_000,
     retry: 1,
-    enabled: loggedIn,
+    enabled: userId != null && session.userId === userId,
   });
 
   useEffect(() => {
+    if (!profileQuery.isSuccess || session.userId !== userId || !session.isCurrent()) return;
     const faction = parseTarkovPmcFaction(profileQuery.data?.pmc_faction);
     if (faction) persistTarkovPmcFaction(gameMode, faction);
-  }, [profileQuery.data, gameMode]);
+    if (profileQuery.data?.prestige_level !== undefined) {
+      persistTarkovPrestigeLevel(
+        gameMode,
+        parseTarkovPrestigeLevel(profileQuery.data.prestige_level),
+      );
+    }
+  }, [profileQuery.isSuccess, profileQuery.data, gameMode, session, userId]);
 
   const setTab = (id: TarkovMeTabId) => {
     const params = new URLSearchParams(searchParams);
@@ -89,7 +114,12 @@ export function TarkovMePanel() {
           </button>
         ))}
       </div>
-      {tab === "profile" ? <TarkovProfilePanel /> : null}
+      {tab === "profile" ? (
+        <TarkovProfilePanel
+          focusPrestige={focusPrestige}
+          onPrestigeFocused={handlePrestigeFocused}
+        />
+      ) : null}
       {tab === "tasks" ? <TarkovTaskManagerPanel /> : null}
       {tab === "keys" ? <TarkovKeyPacksPanel /> : null}
       {tab === "collection" ? <TarkovCollectionPanel /> : null}

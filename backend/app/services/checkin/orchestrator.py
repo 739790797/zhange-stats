@@ -159,6 +159,7 @@ def query_today_for_bind(
             adapter.log_model,
             member_id=bind.member_id,
             checkin_date=checkin_date,
+            account_key=adapter.account_key_from_bind(db, bind),
         )
         if cached is not None:
             prepared = adapter.prepare_cached_results(cached)
@@ -168,6 +169,8 @@ def query_today_for_bind(
     with _member_lock(adapter.platform, bind.member_id):
         session, results = _call_upstream(adapter, db, bind, adapter.query_today_all)
         results = adapter.normalize_results(results)
+        # 换票后只信本次会话，不能用换票前的账号给未知身份补奖。
+        account_key = adapter.account_key_from_session(session)
 
         def _save(working_bind: Any) -> list[Any]:
             adapter.save_session(db, working_bind, session)
@@ -182,6 +185,7 @@ def query_today_for_bind(
                     results=results,
                     now=now,
                     source=LOG_SOURCE_STATUS,
+                    account_key=account_key,
                 )
             )
 
@@ -228,15 +232,10 @@ def run_checkin_for_bind(
                 member_id=bind.member_id,
                 checkin_date=target_date,
                 role_keys=role_keys,
+                account_key=adapter.account_key_from_bind(db, bind),
             )
             if done is not None:
-                full = load_day_checkin_results(
-                    db,
-                    adapter.log_model,
-                    member_id=bind.member_id,
-                    checkin_date=target_date,
-                )
-                payload = day_results_payload(full or done)
+                payload = day_results_payload(done)
                 return {
                     "skipped": True,
                     "ok": True,
@@ -267,6 +266,7 @@ def run_checkin_for_bind(
             return early
 
         results = adapter.normalize_results(outcome.results)
+        account_key = adapter.account_key_from_session(outcome.session)
         exchanges = _exchanges_from_results(results)
         ok, summary = summarize_results(results, empty_message=adapter.empty_message)
         summary = adapter.enrich_summary(summary, results)
@@ -285,6 +285,7 @@ def run_checkin_for_bind(
                     results=results,
                     now=now,
                     source=LOG_SOURCE_ACTION,
+                    account_key=account_key,
                 )
             )
             adapter.after_checkin(db, working_bind, results)

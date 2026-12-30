@@ -438,3 +438,72 @@ def test_slot_tree_fan_out_is_bounded(index: svc.WorkbenchIndex):
         return sum(1 + count(n["children"]) for n in nodes if n["installed"])
 
     assert count(svc.build_slot_tree(index, "gun1", installed)) <= svc.MAX_TREE_NODES
+
+
+def test_rf082_inspect_build_unifies_reachability_existence_dupes_and_required(index: svc.WorkbenchIndex):
+    gun = index.items["gun1"]
+    # Ghost item in allowed list that does not exist in index.items
+    index.slots["slot-stock"].allowed_ids.append("ghost-item")
+    report = svc.inspect_build(
+        index,
+        gun,
+        [
+            ("slot-rail", "rail1"),  # unreachable (grip1 not installed)
+            ("slot-stock", "ghost-item"),  # ghost/unknown item
+            ("slot-stock", "stock1"),  # duplicate slot
+            ("slot-missing", "grip1"),  # unknown slot
+        ],
+        ammo_id="ammo-invalid",
+    )
+    reasons = {(r["slot_id"], r["item_id"]): r["reason"] for r in report["rejected_pairs"]}
+    assert reasons[("slot-rail", "rail1")] == "unreachable"
+    assert reasons[("slot-stock", "ghost-item")] == "unknown_item"
+    assert reasons[("slot-missing", "grip1")] == "unknown_slot"
+    assert "slot-stock" in report["duplicate_slots"]
+    assert "slot-grip" in report["missing_required_slots"]
+    assert report["ammo_id"] is None
+    assert report["ammo_rejected"] == "ammo-invalid"
+    assert report["complete"] is False
+
+
+def test_rf083_map_factory_pairs_avoids_first_match_greedy_omission(index: svc.WorkbenchIndex):
+    gun = index.items["gun1"]
+    gun.slots = []
+    index.slots.clear()
+    # Two parts A and B; slot-1 allows [A, B], slot-2 allows [A].
+    # Remaining order [A, B] makes naive greedy assign A -> slot-1, leaving B unplaceable!
+    base = index.items["rail1"]
+    index.items["partA"] = dataclasses.replace(base, id="partA", name="A", slots=[])
+    index.items["partB"] = dataclasses.replace(base, id="partB", name="B", slots=[])
+    _add_slot(index, gun.id, "slot-1", ["partA", "partB"])
+    _add_slot(index, gun.id, "slot-2", ["partA"])
+    gun.factory_ids = ["partA", "partB"]
+    pairs = svc.map_factory_pairs(index, gun.id)
+    assert sorted(pairs) == [("slot-1", "partB"), ("slot-2", "partA")]
+
+
+def test_rf086_unknown_numeric_and_partial_pricing_flags(index: svc.WorkbenchIndex):
+    assert svc._optional_float("bad") is None
+    assert svc._optional_float(None) is None
+    assert svc._optional_float("") is None
+    assert svc._optional_float(0) == 0.0
+    assert svc._optional_float("0.0") == 0.0
+    # barrel1 and muzzle1 have no price_rub; gun1 has price_rub=18000
+    stats = svc.calculate_stats(
+        index,
+        "gun1",
+        [("slot-barrel", "barrel1"), ("slot-muzzle", "muzzle1")],
+        ammo_id="ammo1",
+    )
+    assert stats["price_rub"] == 18000
+    assert stats["price_partial"] is True
+    assert stats["price_complete"] is False
+    assert stats["priced_count"] == 1
+    assert stats["price_total_count"] == 3
+    assert set(stats["missing_price_ids"]) == {"barrel1", "muzzle1"}
+    # All missing prices
+    index.items["gun1"].price_rub = None
+    unpriced = svc.calculate_stats(index, "gun1", [("slot-barrel", "barrel1")])
+    assert unpriced["price_rub"] is None
+    assert unpriced["price_complete"] is False
+    assert unpriced["price_partial"] is False

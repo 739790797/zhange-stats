@@ -171,13 +171,13 @@ def _require_steam_feature(db: Session) -> None:
 
 def _set_steam_id(db: Session, member: Member, steam_id: str | None) -> str | None:
     """绑定或解绑 Steam；仅同步 Steam 专用昵称/头像，不改站内身份。"""
-    from app.services.steam.bind import PRIVACY_HINT, lookup_steam_profile
+    from app.services.steam.bind import PRIVACY_HINT, change_steam_binding, lookup_steam_profile
     from app.services.steam.persona import force_set_steam_persona_name
 
     value = (steam_id or "").strip() or None
     if not value:
         # 解绑在平台关闭时仍允许，便于清理
-        member.steam_id = None
+        change_steam_binding(db, member, None)
         member.steam_persona_name = None
         member.steam_avatar_url = None
         return None
@@ -203,7 +203,7 @@ def _set_steam_id(db: Session, member: Member, steam_id: str | None) -> str | No
     if taken:
         raise BindError(400, "该 Steam 账号已被其他成员绑定", reason="already_bound")
 
-    member.steam_id = profile.steam_id
+    change_steam_binding(db, member, profile.steam_id)
     user = member.user
     if user is None and member.user_id is not None:
         user = db.scalars(select(User).where(User.id == member.user_id)).first()

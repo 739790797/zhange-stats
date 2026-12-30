@@ -41,31 +41,27 @@ function sameUserSnapshot(a: User | null, b: User | null): boolean {
  * 监听跨标签页 localStorage 变更：另一标签页登出、切号或清空存储时，
  * 立即同步本页 authStore，从而触发 queryClient / sessionStorage / 塔科夫进度的换号清理。
  */
-export function installCrossTabAuthSync(): () => void {
+export function installCrossTabAuthSync(onSynchronized?: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
 
   const onStorage = (event: StorageEvent) => {
+    if (event.key !== null && event.key !== AUTH_STORAGE_KEY) return;
+    let raw: string | null;
     try {
       if (event.storageArea && event.storageArea !== window.localStorage) return;
+      // 事件可能排在后续登录之后。回放 newValue 会经 persist 把旧身份写回其它标签。
+      raw = window.localStorage.getItem(AUTH_STORAGE_KEY);
     } catch {
       return;
     }
-    if (event.key !== null && event.key !== AUTH_STORAGE_KEY) return;
-    let raw: string | null = null;
-    if (event.key === AUTH_STORAGE_KEY) {
-      raw = event.newValue;
-    } else {
-      try {
-        raw = window.localStorage.getItem(AUTH_STORAGE_KEY);
-      } catch {
-        raw = null;
-      }
-    }
     const nextUser = parsePersistedAuthUser(raw);
     const currentUser = useAuthStore.getState().user;
-    if (sameUserSnapshot(currentUser, nextUser)) return;
-    if (nextUser) resetLogoutOnce();
-    useAuthStore.setState({ user: nextUser });
+    if (!sameUserSnapshot(currentUser, nextUser)) {
+      if (nextUser) resetLogoutOnce();
+      useAuthStore.setState({ user: nextUser });
+    }
+    // 资料相同也可能已经登出并重新登录，调用方仍须核对共享会话代次。
+    onSynchronized?.();
   };
 
   window.addEventListener("storage", onStorage);

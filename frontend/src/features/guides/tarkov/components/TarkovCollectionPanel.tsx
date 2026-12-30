@@ -1,7 +1,9 @@
-import { Alert, Modal, Spin, message } from "antd";
+import { Alert, Button, Modal, Spin } from "antd";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useSyncExternalStore,
   useMemo,
   useRef,
   useState,
@@ -14,7 +16,11 @@ import {
   fetchTarkovCollectionLayout,
   saveTarkovCollectionLayout,
 } from "@/features/guides/tarkov/api/guidesApi";
-import { apiError } from "@/shared/api/apiError";
+import { apiError, apiStatus } from "@/shared/api/apiError";
+import {
+  getTarkovProgressSession,
+  subscribeTarkovProgressSession,
+} from "../model/tarkovProgressOwner";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import {
   applyTarkovCollectionOwnsCache,
@@ -28,7 +34,12 @@ import {
   collectionOccupiedBounds,
   collectionViewGridSize,
   groupCollectionTrayItems,
-  layoutFromApi,
+  collectionBaseline,
+  collectionDraftStore,
+  sameCollectionLayout,
+  sameLegacyIds,
+  type CollectionDraft,
+  type CollectionBaseline,
   layoutToApi,
   layoutToCollectionSlots,
   loadCollectionLayout,
@@ -70,6 +81,45 @@ type DragState = {
   hover: CollectionDrop | null;
   valid: boolean;
 };
+
+function confirmLegacyRemovals(ids: string[], items: TarkovCollectionItem[], signal: AbortSignal) {
+  return new Promise<boolean>((resolve) => {
+    const finish = (accepted: boolean) => {
+      signal.removeEventListener("abort", abort);
+      resolve(accepted);
+    };
+    const abort = () => {
+      dialog?.destroy();
+      finish(false);
+    };
+    const dialog = Modal.confirm({
+      title: "首次保存将移除历史勾选",
+      content: (
+        <div>
+          <p>以下道具没有放入当前布局。保存后，它们在账号中的勾选将被移除。</p>
+          <ul style={{ overflowWrap: "anywhere" }}>
+            {ids.map((id) => {
+              const item = items.find((candidate) => candidate.id === id);
+              return <li key={id}>{item ? itemLabel(item) + "（" + id + "）" : id}</li>;
+            })}
+          </ul>
+        </div>
+      ),
+      okText: "确认并保存",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: () => finish(true),
+      onCancel: () => finish(false),
+    });
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function legacyRemovalIds(base: CollectionBaseline, layout: CollectionLayout): string[] {
+  if (base.saved || !base.legacyItemIds?.length) return [];
+  const kept = new Set(collectedIdsFromLayout(layout));
+  return base.legacyItemIds.filter((itemId) => !kept.has(itemId));
+}
 
 function boardContentSize(el: HTMLElement): { width: number; height: number } {
   const css = getComputedStyle(el);
@@ -285,8 +335,34 @@ function CollectionItemCard({
 
 export function TarkovCollectionPanel() {
   const gameMode = useTarkovGameMode();
+  const session = useSyncExternalStore(subscribeTarkovProgressSession, getTarkovProgressSession);
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  if (userId !== session.userId) return <Spin />;
+  return <CollectionBoard key={gameMode + ":" + session.generation} />;
+}
+
+function CollectionBoard() {
+  const [attempt, setAttempt] = useState<{ id: number; resubmit?: CollectionDraft }>({ id: 0 });
+  return (
+    <CollectionEditor
+      key={attempt.id}
+      resubmit={attempt.resubmit}
+      retry={(resubmit) => setAttempt({ id: attempt.id + 1, resubmit })}
+    />
+  );
+}
+
+function CollectionEditor({
+  resubmit,
+  retry,
+}: {
+  resubmit?: CollectionDraft;
+  retry: (draft?: CollectionDraft) => void;
+}) {
+  const gameMode = useTarkovGameMode();
   const queryClient = useQueryClient();
-  const loggedIn = Boolean(useAuthStore((s) => s.user));
+  const [session] = useState(getTarkovProgressSession);
+  const loggedIn = session.userId !== null;
   const [layout, setLayout] = useState<CollectionLayout | null>(null);
   const [unplacedRotated, setUnplacedRotated] = useState<Record<string, boolean>>({});
   const [drag, setDrag] = useState<DragState | null>(null);
@@ -298,96 +374,262 @@ export function TarkovCollectionPanel() {
   const trayEl = useRef<HTMLElement | null>(null);
   const [boardNode, setBoardNode] = useState<HTMLDivElement | null>(null);
   const [cellPx, setCellPx] = useState(36);
-  const saveGen = useRef(0);
-  const hydratedKey = useRef("");
-
-  useEffect(() => {
-    setUnplacedRotated({});
-  }, [gameMode]);
-
+  const [state, setState] = useState<{
+    phase: "loading" | "confirmed" | "dirty" | "saving" | "confirming" | "error" | "conflict";
+    detail?: string;
+  }>({ phase: "loading" });
+  const baseline = useRef<CollectionBaseline | null>(null);
+  const draft = useRef<CollectionDraft | null>(null);
+  const saving = useRef(false);
+  const editable =
+    state.phase === "confirmed" ||
+    (state.phase === "saving" && !baseline.current?.legacyItemIds?.length);
+  const hydrated = useRef(false);
+  const lifetime = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => {
+      controller.abort();
+      dragRef.current = null;
+    };
+  }, []);
+  const store = useMemo(
+    () => (session.userId === null ? null : collectionDraftStore(session.userId, gameMode)),
+    [gameMode, session],
+  );
   const catalogQuery = useQuery({
     queryKey: ["guides-tarkov-collection", gameMode],
-    queryFn: fetchTarkovCollection,
+    queryFn: () => fetchTarkovCollection(gameMode),
     staleTime: 5 * 60_000,
     retry: 1,
   });
-
   const items = catalogQuery.data?.items;
   const task = catalogQuery.data?.task;
   itemsRef.current = items || [];
-
   const layoutQuery = useQuery({
-    queryKey: collectionLayoutQueryKey(gameMode),
-    queryFn: fetchTarkovCollectionLayout,
-    retry: 1,
+    queryKey: collectionLayoutQueryKey(gameMode, session),
+    queryFn: async ({ signal }) => {
+      if (!session.isCurrent()) throw new Error("账号已切换");
+      const data = await fetchTarkovCollectionLayout(gameMode, signal);
+      if (!session.isCurrent() || signal.aborted) throw new Error("布局请求已失效");
+      collectionBaseline(data);
+      return data;
+    },
     enabled: loggedIn,
+    networkMode: "always",
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
   });
+  const show = useCallback((next: CollectionLayout) => {
+    layoutRef.current = next;
+    setLayout(next);
+  }, []);
+  const confirm = useCallback(
+    (base: CollectionBaseline) => {
+      baseline.current = base;
+      saveCollectionLayout(gameMode, base.layout);
+      if (base.saved)
+        applyTarkovCollectionOwnsCache(queryClient, gameMode, collectedIdsFromLayout(base.layout));
+      if (!draft.current) {
+        show(base.layout);
+        setState({ phase: "confirmed" });
+      }
+    },
+    [gameMode, queryClient, show],
+  );
 
   const persistLayout = useCallback(
-    (next: CollectionLayout) => {
-      saveCollectionLayout(gameMode, next);
-      applyTarkovCollectionOwnsCache(queryClient, gameMode, collectedIdsFromLayout(next));
-      queryClient.setQueryData(collectionLayoutQueryKey(gameMode), {
-        ...layoutToApi(next),
-        saved: true,
-      });
-      if (!loggedIn) return;
-      const gen = (saveGen.current += 1);
-      saveTarkovCollectionLayout(layoutToApi(next))
-        .then((data) => {
-          if (gen !== saveGen.current) return;
-          queryClient.setQueryData(collectionLayoutQueryKey(gameMode), data);
-        })
-        .catch((error) => {
-          if (gen !== saveGen.current) return;
-          message.error(apiError(error, "收集格子保存失败"));
+    async (next: CollectionLayout, base: CollectionBaseline) => {
+      const signal = lifetime.current?.signal;
+      if (!store || !signal || signal.aborted || !session.isCurrent()) return;
+      const conflict = (detail?: string) => {
+        baseline.current = null;
+        setState({ phase: "conflict", detail });
+      };
+      let sent: CollectionDraft | null = { base, layout: next };
+      try {
+        if (!store.replace(draft.current, sent)) return conflict();
+        draft.current = sent;
+        show(next);
+        if (saving.current) return;
+        saving.current = true;
+        baseline.current = base;
+        // 同意仅适用于当前弹窗和这一份草稿，失败重试或重挂后不能沿用。
+        const removals = legacyRemovalIds(base, next);
+        if (removals.length) {
+          setState({ phase: "confirming" });
+          const approved = await confirmLegacyRemovals(removals, itemsRef.current, signal);
+          if (signal.aborted || !session.isCurrent()) return;
+          if (draft.current !== sent || !store.matches(sent))
+            return conflict("确认期间草稿发生变化，请重新加载后核对。");
+          if (!approved) {
+            saving.current = false;
+            setState({ phase: "dirty", detail: "已取消首次保存，历史勾选和本机草稿均已保留。" });
+            return;
+          }
+        }
+        setState({ phase: "saving" });
+        // 在途期间只把最新完整意图写进草稿。前一笔确认后再更新草稿基线。
+        while (sent) {
+          const revision = sent.base.revision;
+          if (revision === undefined) return conflict();
+          const data = await saveTarkovCollectionLayout(
+            {
+              ...layoutToApi(sent.layout),
+              expected_revision: revision,
+              ...(!sent.base.saved && removals.length
+                ? { confirmed_remove_item_ids: removals }
+                : {}),
+            },
+            gameMode,
+            signal,
+          );
+          if (signal.aborted || !session.isCurrent() || !baseline.current) return;
+          const result = collectionBaseline(data);
+          const latest: CollectionDraft | null = draft.current;
+          if (
+            !result.saved ||
+            result.revision !== revision + 1 ||
+            !sameCollectionLayout(result.layout, sent.layout) ||
+            !latest
+          )
+            return conflict();
+          sent = sameCollectionLayout(latest.layout, result.layout)
+            ? null
+            : { base: result, layout: latest.layout };
+          if (!store.replace(latest, sent)) return conflict();
+          draft.current = sent;
+          queryClient.setQueryData(collectionLayoutQueryKey(gameMode, session), data);
+          confirm(result);
+        }
+        saving.current = false;
+      } catch (error) {
+        if (signal.aborted || !session.isCurrent() || (saving.current && !baseline.current)) return;
+        saving.current = false;
+        baseline.current = null;
+        if (apiStatus(error) === 409)
+          return conflict(apiError(error, "收集布局已更新，请重新加载"));
+        setState({
+          phase: "error",
+          detail: apiError(error, draft.current ? "收集格子保存失败" : "无法暂存收集草稿，未提交"),
         });
+      }
     },
-    [gameMode, loggedIn, queryClient],
+    [confirm, gameMode, queryClient, session, show, store],
   );
 
   useEffect(() => {
-    if (!items) {
-      setLayout(null);
-      layoutRef.current = null;
+    if (!items || hydrated.current || !session.isCurrent()) return;
+    if (loggedIn && (!layoutQuery.isFetchedAfterMount || layoutQuery.isFetching)) return;
+    hydrated.current = true;
+    const local = loadCollectionLayout(gameMode);
+    if (!loggedIn) {
+      show(reconcileCollectionLayout(local, items));
+      setState({ phase: "confirmed" });
       return;
     }
-    if (layoutQuery.isLoading) return;
-    const key = `${gameMode}:${layoutQuery.dataUpdatedAt}`;
-    if (hydratedKey.current === key && layoutRef.current) return;
-    const remote = layoutQuery.isSuccess ? layoutFromApi(layoutQuery.data) : null;
-    const local = loadCollectionLayout(gameMode);
-    const picked = pickCollectionLayoutSource({
-      saved:
-        layoutQuery.isSuccess && typeof layoutQuery.data?.saved === "boolean"
-          ? layoutQuery.data.saved
-          : undefined,
-      remote,
-      local,
-    });
-    const next = reconcileCollectionLayout(picked.layout, items);
-    layoutRef.current = next;
-    setLayout(next);
-    saveCollectionLayout(gameMode, next);
-    hydratedKey.current = key;
-    if (layoutQuery.isSuccess && picked.migrateLocal) persistLayout(next);
+    try {
+      if (!store) throw new Error("账号尚未就绪");
+      const pending = store.read();
+      draft.current = pending;
+      if (pending) show(pending.layout);
+      if (!layoutQuery.isSuccess) {
+        setState({ phase: "error", detail: apiError(layoutQuery.error, "收集布局加载失败") });
+        return;
+      }
+      const base = collectionBaseline(layoutQuery.data);
+      if (base.revision === undefined || (pending && pending.base.revision === undefined)) {
+        if (!pending) show(base.layout);
+        setState({
+          phase: "conflict",
+          detail: "缺少收集布局版本，已暂停保存。请核对云端布局和本机草稿。",
+        });
+        return;
+      }
+      const complete = (value: CollectionLayout) =>
+        sameCollectionLayout(value, reconcileCollectionLayout(value, items));
+      if (!complete(base.layout)) {
+        setState({ phase: "conflict" });
+        return;
+      }
+      if (pending) {
+        if (
+          base.saved &&
+          pending.base.revision !== undefined &&
+          base.revision > pending.base.revision &&
+          sameCollectionLayout(base.layout, pending.layout)
+        ) {
+          // 超时也可能已经落账。只在新 GET 确认同一份草稿时清理。
+          if (!store.replace(pending, null)) {
+            setState({ phase: "conflict" });
+            return;
+          }
+          draft.current = null;
+          confirm(base);
+          return;
+        }
+        if (
+          !complete(pending.layout) ||
+          base.revision !== pending.base.revision ||
+          base.saved !== pending.base.saved ||
+          !sameCollectionLayout(base.layout, pending.base.layout)
+        ) {
+          setState({ phase: "conflict" });
+          return;
+        }
+        if (
+          resubmit &&
+          sameCollectionLayout(pending.layout, resubmit.layout) &&
+          pending.base.revision === resubmit.base.revision &&
+          pending.base.saved === resubmit.base.saved &&
+          sameLegacyIds(pending.base, resubmit.base) &&
+          sameCollectionLayout(pending.base.layout, resubmit.base.layout)
+        )
+          void persistLayout(pending.layout, base);
+        else setState({ phase: "dirty" });
+        return;
+      }
+      const picked = pickCollectionLayoutSource({ saved: base.saved, remote: base.layout, local });
+      if (picked.migrateLocal) {
+        if (!complete(picked.layout)) {
+          setState({ phase: "conflict" });
+          return;
+        }
+        void persistLayout(picked.layout, base);
+      } else confirm(base);
+    } catch (error) {
+      setState({ phase: "error", detail: apiError(error, "收集草稿无法读取，已暂停同步") });
+    }
   }, [
+    confirm,
     gameMode,
     items,
     layoutQuery.data,
-    layoutQuery.dataUpdatedAt,
-    layoutQuery.isLoading,
+    layoutQuery.error,
+    layoutQuery.isFetchedAfterMount,
+    layoutQuery.isFetching,
     layoutQuery.isSuccess,
+    loggedIn,
     persistLayout,
+    resubmit,
+    session,
+    show,
+    store,
   ]);
 
   const commitLayout = useCallback(
     (next: CollectionLayout) => {
-      layoutRef.current = next;
-      setLayout(next);
-      persistLayout(next);
+      if (!editable || !session.isCurrent() || lifetime.current?.signal.aborted) return;
+      if (!loggedIn) {
+        show(next);
+        saveCollectionLayout(gameMode, next);
+        applyTarkovCollectionOwnsCache(queryClient, gameMode, collectedIdsFromLayout(next));
+      } else if (baseline.current) void persistLayout(next, baseline.current);
     },
-    [persistLayout],
+    [editable, gameMode, loggedIn, persistLayout, queryClient, session, show],
   );
 
   const toggleItem = useCallback(
@@ -501,7 +743,7 @@ export function TarkovCollectionPanel() {
     item: TarkovCollectionItem,
     rotated: boolean,
   ) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !editable) return;
     const target = event.target as HTMLElement;
     if (target.closest("button")) return;
     if (isToggleClick(event)) {
@@ -541,6 +783,16 @@ export function TarkovCollectionPanel() {
   };
 
   useEffect(() => {
+    dragRef.current = null;
+    setDrag(null);
+  }, [gameMode]);
+
+  useEffect(() => {
+    const cancelDrag = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      setDrag(null);
+    };
     const onMove = (event: PointerEvent) => {
       const current = dragRef.current;
       if (!current || event.pointerId !== current.pointerId) return;
@@ -561,14 +813,19 @@ export function TarkovCollectionPanel() {
       dragRef.current = next;
       setDrag(next);
     };
-    const finish = (event: PointerEvent) => {
+    const onPointerCancel = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current || event.pointerId !== current.pointerId) return;
+      cancelDrag();
+    };
+    const onPointerUp = (event: PointerEvent) => {
       const current = dragRef.current;
       if (!current || event.pointerId !== current.pointerId) return;
       dragRef.current = null;
       setDrag(null);
       if (!current.moved || !layoutRef.current) return;
-      const dest = current.valid ? current.hover : null;
-      if (!dest) return;
+      const dest = hitDrop(event.clientX, event.clientY, current.anchorCol, current.anchorRow);
+      if (!dest || !dropValid(current.itemId, dest, current.rotated)) return;
       const next = moveCollectionItem(
         layoutRef.current,
         itemsRef.current,
@@ -577,6 +834,18 @@ export function TarkovCollectionPanel() {
         current.rotated,
       );
       if (next) commitLayout(next);
+    };
+    const onScroll = () => {
+      const current = dragRef.current;
+      if (!current || !current.moved) return;
+      const hover = hitDrop(current.x, current.y, current.anchorCol, current.anchorRow);
+      const next = {
+        ...current,
+        hover,
+        valid: dropValid(current.itemId, hover, current.rotated),
+      };
+      dragRef.current = next;
+      setDrag(next);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "r" && event.key !== "R") return;
@@ -613,13 +882,17 @@ export function TarkovCollectionPanel() {
       setDrag(next);
     };
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("blur", cancelDrag);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("blur", cancelDrag);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("keydown", onKey);
     };
   }, [commitLayout, dropValid, hitDrop]);
@@ -645,7 +918,7 @@ export function TarkovCollectionPanel() {
         }
       : null);
 
-  if ((catalogQuery.isLoading && !catalogQuery.data) || (layoutQuery.isLoading && !layout)) {
+  if ((catalogQuery.isLoading && !catalogQuery.data) || (!!items && state.phase === "loading")) {
     return (
       <div className={trade.status}>
         <Spin />
@@ -671,6 +944,34 @@ export function TarkovCollectionPanel() {
       className={`${styles.page}${drag?.moved ? ` ${styles.dragging}` : ""}`}
       style={{ "--cell": `${cellPx}px` } as CSSProperties}
     >
+      {state.phase === "saving" ? <span role="status">正在保存收集布局…</span> : null}
+      {state.phase !== "confirmed" &&
+      state.phase !== "saving" &&
+      state.phase !== "confirming" &&
+      state.phase !== "loading" ? (
+        <Alert
+          type="warning"
+          showIcon
+          message={
+            state.phase === "conflict"
+              ? "收集布局存在冲突，已暂停同步"
+              : draft.current
+                ? "收集草稿待同步"
+                : "收集布局尚未确认"
+          }
+          description={state.detail}
+          action={
+            <Button
+              size="small"
+              onClick={() =>
+                retry(state.phase === "conflict" ? undefined : (draft.current ?? undefined))
+              }
+            >
+              {draft.current && state.phase !== "conflict" ? "重试同步" : "重试加载"}
+            </Button>
+          }
+        />
+      ) : null}
       {!task ? <p className={styles.empty}>当前赛季目录里没有收藏家任务。</p> : null}
       {task && !items?.length ? (
         <p className={styles.empty}>这份收藏家任务暂时没有需上交的道具。</p>
@@ -682,7 +983,7 @@ export function TarkovCollectionPanel() {
             <p className={styles.paneMeta}>
               {slots.length}/{total} · {gridSize.cols}×{gridSize.rows}
             </p>
-            {layout && layout.placements.length ? (
+            {editable && layout && layout.placements.length ? (
               <button
                 type="button"
                 className={styles.clearBtn}
@@ -693,7 +994,9 @@ export function TarkovCollectionPanel() {
                     okText: "清空",
                     okButtonProps: { danger: true },
                     cancelText: "取消",
-                    onOk: () => commitLayout(clearCollectionLayout()),
+                    onOk: () => {
+                      if (layoutRef.current === layout) commitLayout(clearCollectionLayout());
+                    },
                   });
                 }}
               >

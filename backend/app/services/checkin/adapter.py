@@ -44,6 +44,12 @@ class CheckinPlatformAdapter(Protocol):
     def load_session(self, db: Session, bind: Any) -> Any:
         """解密/登录得到可喂给 attendance 的 session/creds。"""
 
+    def account_key_from_bind(self, db: Session, bind: Any) -> str | None:
+        """返回当前凭证的稳定账号身份；未知时返回 None。"""
+
+    def account_key_from_session(self, session: Any) -> str | None:
+        """返回已加载会话的稳定账号身份；未知时返回 None。"""
+
     def save_session(self, db: Session, bind: Any, session: Any) -> None:
         """刷新后的凭证回写；无刷新则 no-op。须容忍期间被重新绑定（不得覆盖新凭证）。"""
 
@@ -97,6 +103,12 @@ class CheckinAdapterBase:
     member_raw_models: tuple[type, ...] = ()
 
     def save_session(self, db: Session, bind: Any, session: Any) -> None:
+        return None
+
+    def account_key_from_bind(self, db: Session, bind: Any) -> str | None:
+        return None
+
+    def account_key_from_session(self, session: Any) -> str | None:
         return None
 
     def after_checkin(self, db: Session, bind: Any, results: list[CheckinResult]) -> None:

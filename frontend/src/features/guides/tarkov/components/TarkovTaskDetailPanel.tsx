@@ -55,7 +55,8 @@ function hasRewardPayload(rewards: Rewards | undefined): boolean {
       rewards.trader_unlock?.length ||
       rewards.craft_unlock?.length ||
       rewards.achievement?.length ||
-      rewards.customization?.length,
+      rewards.customization?.length ||
+      rewards.trader_dialogue_unlock?.length,
   );
 }
 
@@ -80,7 +81,7 @@ function traderReqSummary(
   traderName: string,
   reqs: TraderReq[] | undefined,
 ): string {
-  return (reqs || [])
+  return (Array.isArray(reqs) ? reqs : [])
     .map((row) => traderReqSubline(row, traderSlug, traderName))
     .filter(Boolean)
     .join(" · ");
@@ -103,18 +104,25 @@ function RelatedList({
     <TarkovTaskDetailSection id={id} title={title} count={rows.length}>
       <div className={styles.relatedBox}>
         {rows.map((row) => {
-          const status = (row.status || [])
-            .map((item) => statusLabel(item))
-            .filter(Boolean)
-            .join(" · ");
+          const status = [
+            ...new Set((row.status || []).map((item) => statusLabel(item)).filter(Boolean)),
+          ].join(" · ");
           const trader = traderDisplayName(row.trader_slug || "", row.trader_name || "");
+          const missing = Boolean(row.missing);
           return (
             <div key={row.id} className={styles.relatedRow}>
               <div className={styles.relatedLead}>
                 <span className={styles.relatedMark} aria-hidden />
-                <Link className={styles.relatedName} to={tarkovTaskHref(row.id)}>
-                  {row.name || row.id}
-                </Link>
+                {missing ? (
+                  <span className={styles.relatedName} title="该前置任务已禁用或不在当前目录中">
+                    {row.name || row.id}
+                  </span>
+                ) : (
+                  <Link className={styles.relatedName} to={tarkovTaskHref(row.id)}>
+                    {row.name || row.id}
+                  </Link>
+                )}
+                {missing ? <span className={styles.relatedTrader}>· 缺失/已禁用</span> : null}
                 {trader ? <span className={styles.relatedTrader}>· {trader}</span> : null}
               </div>
               {status ? <span className={statusClass}>{status}</span> : null}
@@ -141,12 +149,8 @@ export function TarkovTaskDetailPanel({ taskId }: Props) {
   useTarkovDocumentTitle(detailQuery.data?.name || "");
 
   const detail = detailQuery.data;
-  const intro = (detail?.dialogue?.description || "").trim();
-  const startTalk = (detail?.dialogue?.start || "").trim();
-  const successTalk = (detail?.dialogue?.success || "").trim();
-  const failTalk = (detail?.dialogue?.fail || "").trim();
-  const hasDialogue = Boolean(startTalk || successTalk || failTalk);
   const prereqs = detail?.task_requirements || [];
+  const otherReqs = detail?.other_requirements || [];
   const unlocks = detail?.unlocks || [];
   const keys = detail?.needed_keys || [];
   const typeKeys = orderObjectiveTypes(detail?.objective_types);
@@ -167,9 +171,8 @@ export function TarkovTaskDetailPanel({ taskId }: Props) {
     if (detail.restartable || (detail.fail_conditions || []).length) {
       items.push({ id: "task-fail", label: "失败条件" });
     }
-    if (hasDialogue) items.push({ id: "task-dialogue", label: "任务对话" });
     return items;
-  }, [detail, hasDialogue, keys.length, prereqs.length, unlocks.length]);
+  }, [detail, keys.length, prereqs.length, unlocks.length]);
   const [activeId, setActiveId] = useState("");
 
   useEffect(() => {
@@ -240,6 +243,55 @@ export function TarkovTaskDetailPanel({ taskId }: Props) {
   const guideUrl = eftarkovTaskGuideUrl(detail.id);
   const related = (
     <>
+      {otherReqs.length ? (
+        <TarkovTaskDetailSection id="task-other-reqs" title="前置条件" count={otherReqs.length}>
+          <div className={styles.relatedBox}>
+            {otherReqs.map((req, index) => {
+              if (req.type === "dialogue" && req.traders?.length) {
+                return (
+                  <div key={req.id || `or-${index}`} className={styles.relatedRow}>
+                    <div className={styles.relatedLead}>
+                      <span className={styles.relatedMark} aria-hidden />
+                      <span>
+                        前置对话：与{" "}
+                        {req.traders.map((trader, ti) => (
+                          <span key={trader.id || `${trader.slug}-${ti}`}>
+                            {ti > 0 ? "、" : ""}
+                            {trader.slug ? (
+                              <Link
+                                className={styles.inlineLink}
+                                to={tarkovTraderHref(trader.slug)}
+                              >
+                                {traderDisplayName(trader.slug, trader.name || trader.id)}
+                              </Link>
+                            ) : (
+                              trader.name || trader.id
+                            )}
+                          </span>
+                        ))}{" "}
+                        对话
+                      </span>
+                    </div>
+                  </div>
+                );
+              }
+              const cmp = formatTaskCompare(req.compare_method, req.value);
+              const label =
+                req.type === "globalVariable"
+                  ? `全局状态 ${req.variable_id || ""}${cmp ? ` ${cmp}` : ""}`.trim()
+                  : `${req.type || "条件"}${cmp ? ` ${cmp}` : ""}`;
+              return (
+                <div key={req.id || `or-${index}`} className={styles.relatedRow}>
+                  <div className={styles.relatedLead}>
+                    <span className={styles.relatedMark} aria-hidden />
+                    <span>{label}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </TarkovTaskDetailSection>
+      ) : null}
       {prereqs.length ? (
         <RelatedList id="task-prereqs" title="前置任务" rows={prereqs} kind="prereq" />
       ) : null}
@@ -412,36 +464,7 @@ export function TarkovTaskDetailPanel({ taskId }: Props) {
               <div className={styles.statValue}>{factionLabel}</div>
             </div>
           </div>
-          {intro ? <div className={styles.intro}>{intro}</div> : null}
           <TarkovTaskObjectivesRewards detail={detail} afterObjectives={related} />
-          {hasDialogue ? (
-            <section id="task-dialogue" className={styles.section}>
-              <h2 className={styles.sectionHead}>
-                任务对话
-                <span className={styles.sectionRule} aria-hidden />
-              </h2>
-              <div className={styles.dialogueList}>
-                {startTalk ? (
-                  <div>
-                    <div className={styles.dialogueLabel}>接取</div>
-                    <div className={styles.intro}>{startTalk}</div>
-                  </div>
-                ) : null}
-                {successTalk ? (
-                  <div>
-                    <div className={styles.dialogueLabel}>完成</div>
-                    <div className={styles.intro}>{successTalk}</div>
-                  </div>
-                ) : null}
-                {failTalk ? (
-                  <div>
-                    <div className={styles.dialogueLabel}>失败</div>
-                    <div className={styles.intro}>{failTalk}</div>
-                  </div>
-                ) : null}
-              </div>
-            </section>
-          ) : null}
         </div>
         {toc.length ? (
           <nav className={styles.toc} aria-label="本页内容">

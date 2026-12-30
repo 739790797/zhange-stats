@@ -10,12 +10,14 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.api.guides.schemas import (
+    ROOM_SERVICE_GENERATION,
     TarkovRaidRoomClaimsIn,
     TarkovRaidRoomCreateIn,
     TarkovRaidRoomDetailOut,
     TarkovRaidRoomObjectiveDonesIn,
     TarkovRaidRoomHostIn,
     TarkovRaidRoomJoinIn,
+    TarkovRaidRoomKeepIn,
     TarkovRaidRoomLobbyOut,
     TarkovRaidRoomMineOut,
     TarkovRaidRoomMapIn,
@@ -23,6 +25,7 @@ from app.api.guides.schemas import (
     TarkovRaidRoomMarkMoveIn,
     TarkovRaidRoomTaskProgressIn,
 )
+from app.api.guides.tarkov_shared import build_responses
 from app.core.database import get_db
 from app.core.deps import get_current_user, get_optional_user
 from app.core.platform_deps import require_feature
@@ -32,7 +35,8 @@ from app.core.ws_origin import CLOSE_ORIGIN_FORBIDDEN, websocket_origin_allowed
 from app.models.user import User
 from app.services.tarkov import raid_room_ws as room_ws_svc
 from app.services.tarkov import raid_rooms as rooms_svc
-from app.services.tarkov.raid_room_hub import hub
+from app.services.tarkov.raid_room_hub import CLOSE_SLOW_CONSUMER, hub
+from app.services.tarkov.ws_limits import close_quietly, send_json_timeout
 
 router = APIRouter()
 _FEATURE = Depends(require_feature("guides.tarkov"))
@@ -109,16 +113,20 @@ def room_action(
     return result
 
 
-def _my_other_rooms(db: Session, user: User, keep: str) -> Callable[[], list[str]]:
-    """本人在座的其他房间号（换房时要连旧房的锁一起拿）。"""
-    keep_key = rooms_svc.normalize_public_id(keep)
-
-    def keys() -> list[str]:
-        return [
-            pid for pid in rooms_svc.occupant_public_ids(db, user.id) if rooms_svc.normalize_public_id(pid) != keep_key
-        ]
-
-    return keys
+def _seat_action(
+    db: Session,
+    user_id: int,
+    public_id: str,
+    run: Callable[[], _T],
+    publish: Callable[[_T], None],
+) -> _T:
+    # 此前只有鉴权和口令预检。等待账号锁前结束只读事务，不能沿用等待前的快照。
+    db.rollback()
+    with rooms_svc.seat_lock(user_id):
+        # 先确定房间锁集合，再用新事务执行操作。锁内仍由服务检查是否缺锁。
+        occupied = rooms_svc.occupant_public_ids(db, user_id)
+        db.rollback()
+        return room_action(db, public_id, run, publish, extra_keys=lambda: occupied)
 
 
 def read_action(run: Callable[[], _T]) -> _T:
@@ -247,14 +255,7 @@ def _snapshot_of(result: object) -> dict | None:
     return None
 
 
-_VIEWER_FIELDS = ("is_host", "is_member", "can_edit")
-
-
-def _strip_viewer_flags(snapshot: dict) -> dict:
-    """快照按发起人视角生成；广播给全员前去掉视角字段，各端自己按 user_id 推导。"""
-    if not isinstance(snapshot, dict):
-        return snapshot
-    return {key: value for key, value in snapshot.items() if key not in _VIEWER_FIELDS}
+_strip_viewer_flags = rooms_svc.strip_viewer_flags
 
 
 def _vacated_of(result: object) -> list[dict]:
@@ -287,6 +288,7 @@ def _publish_vacated(vacated: list[dict], user_id: int) -> None:
 @router.get(
     "/raid-rooms",
     response_model=TarkovRaidRoomLobbyOut,
+    responses=build_responses(429),
     dependencies=[_FEATURE],
 )
 def list_tarkov_raid_rooms(
@@ -330,6 +332,7 @@ def list_tarkov_raid_rooms(
 @router.get(
     "/raid-rooms/mine",
     response_model=TarkovRaidRoomMineOut,
+    responses=build_responses(401),
     dependencies=[_FEATURE],
 )
 def get_my_tarkov_raid_room(
@@ -337,13 +340,49 @@ def get_my_tarkov_raid_room(
     user: User = Depends(get_current_user),
 ) -> TarkovRaidRoomMineOut:
     online_by_public_id = {pid: hub.online_user_ids(pid) for pid in hub.known_public_ids()}
-    item = read_action(lambda: rooms_svc.get_my_live_room(db, user, online_by_public_id=online_by_public_id))
-    return TarkovRaidRoomMineOut(item=item)
+    items = read_action(lambda: rooms_svc.get_my_live_rooms(db, user, online_by_public_id=online_by_public_id))
+    return TarkovRaidRoomMineOut.model_validate(
+        {"item": items[0] if items else None, "conflicts": items if len(items) > 1 else []}
+    )
+
+
+@router.post(
+    "/raid-rooms/{public_id}/keep",
+    response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(401, 404, 409, 429),
+    dependencies=[_FEATURE],
+)
+def keep_tarkov_raid_room(
+    public_id: str,
+    body: TarkovRaidRoomKeepIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> TarkovRaidRoomDetailOut:
+    """用户明确选择保留一个已有座位，并退出确认清单里的其他房间。"""
+    _hit_room_write(user)
+    uid = user.id
+    if body.user_id != uid:
+        raise HTTPException(status_code=409, detail="登录账号已变化，请刷新后重新选择")
+    data, _vacated = _seat_action(
+        db,
+        uid,
+        public_id,
+        lambda: rooms_svc.keep_seat(db, public_id, user, expected_public_ids=body.expected_public_ids),
+        lambda result: _publish_vacated(result[1], uid),
+    )
+    return TarkovRaidRoomDetailOut.model_validate(data)
 
 
 @router.post(
     "/raid-rooms",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(
+        400,
+        401,
+        409,
+        429,
+        overrides={503: {"description": "无法分配房间号，请稍后重试"}},
+    ),
     dependencies=[_FEATURE],
 )
 def create_tarkov_raid_room(
@@ -395,20 +434,14 @@ def create_tarkov_raid_room(
                 seq=hub.reserve_seq(pid),
             )
 
-    data, _joined_now, _vacated = room_action(
-        db,
-        "",
-        run,
-        publish,
-        # 建房也要先腾掉旧房的座位：旧房的锁一并按房间号排序拿好。
-        extra_keys=_my_other_rooms(db, user, ""),
-    )
+    data, _joined_now, _vacated = _seat_action(db, user.id, "", run, publish)
     return TarkovRaidRoomDetailOut.model_validate(data)
 
 
 @router.post(
     "/raid-rooms/{public_id}/map",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def set_tarkov_raid_room_map(
@@ -445,6 +478,7 @@ def set_tarkov_raid_room_map(
 @router.get(
     "/raid-rooms/{public_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(404, 429),
     dependencies=[_FEATURE],
 )
 def get_tarkov_raid_room(
@@ -468,7 +502,7 @@ def get_tarkov_raid_room(
             public_id,
             user,
             online_user_ids=hub.online_user_ids(public_id),
-            prune=rooms_svc.room_prune_due(),
+            prune=rooms_svc.room_prune_due_for(public_id),
         )
     )
     return TarkovRaidRoomDetailOut.model_validate(data)
@@ -477,6 +511,7 @@ def get_tarkov_raid_room(
 @router.post(
     "/raid-rooms/{public_id}/join",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def join_tarkov_raid_room(
@@ -488,6 +523,7 @@ def join_tarkov_raid_room(
 ) -> TarkovRaidRoomDetailOut:
     """加入房间。有密码须带明文；成功与失败（含密码错误）都计入限流。
 
+    目标房间的 `game_mode` 为权威值，兼容但忽略旧客户端传入的 `body.game_mode`（DEC-031）。
     限流：每 IP+房间、每账号+房间各 10 次/10 分钟。
     """
     ip = client_ip(request)
@@ -502,9 +538,9 @@ def join_tarkov_raid_room(
         limit=rooms_svc.JOIN_RATE_LIMIT,
         window_sec=rooms_svc.JOIN_RATE_WINDOW_SEC,
     )
-    # 口令（bcrypt）在锁外先校验：不能占着房间锁跑。
+    # 口令（bcrypt）在锁外先校验：不能占着房间锁跑。已入座成员免密，事务内会复核座位。
     password = body.password
-    password_checked = read_action(lambda: rooms_svc.verify_join_password(db, public_id, password))
+    password_checked = read_action(lambda: rooms_svc.verify_join_password(db, public_id, password, user=user))
     announced: list[bool] = []
 
     def run() -> object:
@@ -530,19 +566,14 @@ def join_tarkov_raid_room(
             extra={"user_id": user.id, "display_name": user.display_name},
         )
 
-    data, joined_now, _vacated = room_action(
-        db,
-        public_id,
-        run,
-        publish,
-        extra_keys=_my_other_rooms(db, user, public_id),
-    )
+    data, joined_now, _vacated = _seat_action(db, user.id, public_id, run, publish)
     return TarkovRaidRoomDetailOut.model_validate(data)
 
 
 @router.post(
     "/raid-rooms/{public_id}/leave",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def leave_tarkov_raid_room(
@@ -570,6 +601,7 @@ def leave_tarkov_raid_room(
 @router.post(
     "/raid-rooms/{public_id}/reset",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def reset_tarkov_raid_room(
@@ -585,6 +617,7 @@ def reset_tarkov_raid_room(
 @router.delete(
     "/raid-rooms/{public_id}/members/{user_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def remove_tarkov_raid_room_member(
@@ -606,6 +639,7 @@ def remove_tarkov_raid_room_member(
 @router.post(
     "/raid-rooms/{public_id}/host",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def transfer_tarkov_raid_room_host(
@@ -629,6 +663,7 @@ def transfer_tarkov_raid_room_host(
 @router.put(
     "/raid-rooms/{public_id}/task-progress",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def put_tarkov_raid_room_task_progress(
@@ -659,6 +694,7 @@ def put_tarkov_raid_room_task_progress(
 @router.put(
     "/raid-rooms/{public_id}/claims/{task_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def claim_tarkov_raid_room_task(
@@ -686,6 +722,7 @@ def claim_tarkov_raid_room_task(
 @router.post(
     "/raid-rooms/{public_id}/claims",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def claim_tarkov_raid_room_tasks(
@@ -713,6 +750,7 @@ def claim_tarkov_raid_room_tasks(
 @router.delete(
     "/raid-rooms/{public_id}/claims/{task_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def unclaim_tarkov_raid_room_task(
@@ -740,6 +778,7 @@ def unclaim_tarkov_raid_room_task(
 @router.put(
     "/raid-rooms/{public_id}/key-brings/{item_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def bring_tarkov_raid_room_key(
@@ -767,6 +806,7 @@ def bring_tarkov_raid_room_key(
 @router.delete(
     "/raid-rooms/{public_id}/key-brings/{item_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def unbring_tarkov_raid_room_key(
@@ -794,6 +834,7 @@ def unbring_tarkov_raid_room_key(
 @router.put(
     "/raid-rooms/{public_id}/objective-dones",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def mark_tarkov_raid_room_objectives_done(
@@ -826,6 +867,7 @@ def mark_tarkov_raid_room_objectives_done(
 @router.put(
     "/raid-rooms/{public_id}/objective-dones/{task_id}/{objective_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def mark_tarkov_raid_room_objective_done(
@@ -855,6 +897,7 @@ def mark_tarkov_raid_room_objective_done(
 @router.delete(
     "/raid-rooms/{public_id}/objective-dones/{task_id}/{objective_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def unmark_tarkov_raid_room_objective_done(
@@ -884,6 +927,7 @@ def unmark_tarkov_raid_room_objective_done(
 @router.post(
     "/raid-rooms/{public_id}/marks",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def add_tarkov_raid_room_mark(
@@ -925,6 +969,7 @@ def add_tarkov_raid_room_mark(
 @router.patch(
     "/raid-rooms/{public_id}/marks/{mark_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(400, 401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def move_tarkov_raid_room_mark(
@@ -954,6 +999,7 @@ def move_tarkov_raid_room_mark(
 @router.delete(
     "/raid-rooms/{public_id}/marks/undo",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def undo_tarkov_raid_room_mark(
@@ -979,6 +1025,7 @@ def undo_tarkov_raid_room_mark(
 @router.delete(
     "/raid-rooms/{public_id}/marks/{mark_id}",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def remove_tarkov_raid_room_mark(
@@ -1005,6 +1052,7 @@ def remove_tarkov_raid_room_mark(
 @router.post(
     "/raid-rooms/{public_id}/marks/clear",
     response_model=TarkovRaidRoomDetailOut,
+    responses=build_responses(401, 403, 404, 409, 429),
     dependencies=[_FEATURE],
 )
 def clear_tarkov_raid_room_marks(
@@ -1034,4 +1082,11 @@ async def tarkov_raid_room_ws(websocket: WebSocket, public_id: str) -> None:
     if not allowed:
         await websocket.close(code=CLOSE_ORIGIN_FORBIDDEN)
         return
+    # 旧客户端仍以 snapshot 为首帧。新客户端在认证前只收到公开的进程标识。
+    if websocket.query_params.get("with_generation") == "1":
+        if not await send_json_timeout(
+            websocket, {"event": "service_generation", "service_generation": ROOM_SERVICE_GENERATION}
+        ):
+            await close_quietly(websocket, CLOSE_SLOW_CONSUMER)
+            return
     await room_ws_svc.run_room_session(websocket, _norm_pid(public_id))

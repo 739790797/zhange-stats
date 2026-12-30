@@ -134,11 +134,12 @@ const SKIP_PROP_KEYS = new Set([
   "conflictingSlotIds",
   "defaultAmmo",
   "default",
+  "increaseSizeForced",
+  "locale",
 ]);
 
 const PROP_LABELS: Record<string, string> = {
   weight: "重量",
-  size: "尺寸",
   caliber: "口径",
   ammoType: "弹药类型",
   stackMaxSize: "堆叠",
@@ -173,7 +174,6 @@ const PROP_LABELS: Record<string, string> = {
   turnPenalty: "转向惩罚",
   bluntThroughput: "钝伤穿透",
   zones: "防护部位",
-  headZones: "头部防护",
   material: "材质",
   armorType: "护甲类型",
   useTime: "使用时间",
@@ -189,7 +189,6 @@ const PROP_LABELS: Record<string, string> = {
   maxLimbHealth: "肢体最高生命",
   units: "份数",
   uses: "次数",
-  function: "功能",
   ergonomics: "人机",
   recoil: "后座",
   capacity: "容量",
@@ -208,20 +207,19 @@ const PROP_LABELS: Record<string, string> = {
   compressorGain: "压缩增益",
   compressorRelease: "压缩释放",
   compressorThreshold: "压缩阈值",
-  compressorVolume: "压缩音量",
-  cutoffFrequency: "截止频率",
   dryVolume: "干音量",
-  highFrequencyGain: "高频增益",
-  resonance: "共振",
   blindnessProtection: "闪光防护",
   blocksHeadset: "挡住耳机",
+  blocksEyewear: "禁止眼镜",
+  blocksHeadwear: "禁止头盔",
+  zeroingDistances: "归零距离",
+  increaseSize: "占用格扩展",
   ricochetX: "跳弹 X",
   ricochetY: "跳弹",
   ricochetZ: "跳弹 Z",
   deafening: "听力影响",
   fuse: "引信",
   fragments: "破片数",
-  fragmentation: "破片伤害",
   minExplosionDistance: "最小爆炸距离",
   maxExplosionDistance: "最大爆炸距离",
   contusionRadius: "震荡半径",
@@ -229,7 +227,6 @@ const PROP_LABELS: Record<string, string> = {
   energy: "能量",
   hydration: "水分",
   loudness: "响度",
-  accuracy: "精度",
   velocity: "初速",
   heatFactor: "积热",
   coolingFactor: "散热",
@@ -244,9 +241,7 @@ const PROP_LABELS: Record<string, string> = {
   recoilHorizontal: "水平后座",
   recoilDispersion: "后座散布",
   recoilAngle: "后座角度",
-  cameraRecoil: "镜头后座",
   cameraSnap: "镜头回正",
-  convergence: "收敛",
   sightingRange: "瞄具距离",
   sightModes: "瞄具模式",
   zoomLevels: "变倍",
@@ -265,11 +260,9 @@ const PROP_LABELS: Record<string, string> = {
   defaultRecoilHorizontal: "默认水平后座",
   defaultWeight: "默认重量",
   categories: "分类",
-  usedOnMaps: "地图",
   stimEffects: "注射效果",
   baseItem: "基础物品",
   defaultPreset: "默认预设",
-  bodyPartsHealth: "部位生命",
 };
 
 export type FormattedPropLink = {
@@ -555,7 +548,7 @@ export function formatPropValue(key: string, value: unknown): string | null {
   if (key === "armorDamage" && typeof value === "number") {
     return `${value}%`;
   }
-  if (key === "zones" || key === "headZones") {
+  if (key === "zones") {
     const text = zonesFormat(value);
     return text || null;
   }
@@ -579,7 +572,6 @@ export function formatPropValue(key: string, value: unknown): string | null {
   }
   if (
     key === "categories" ||
-    key === "usedOnMaps" ||
     key === "allowedAmmo" ||
     key === "presets" ||
     key === "conflictingItems" ||
@@ -598,31 +590,55 @@ export function formatPropValue(key: string, value: unknown): string | null {
     }
     return zoom.size ? [...zoom].join(", ") : null;
   }
-  if (key === "bodyPartsHealth" && Array.isArray(value)) {
-    const text = value
-      .map((part) => {
-        if (!part || typeof part !== "object") return "";
-        const row = part as { bodyPart?: string; max?: number };
-        const name = String(row.bodyPart || "").trim();
-        if (!name) return "";
-        return row.max != null ? `${name}: ${row.max}` : name;
+  if (key === "zeroingDistances" && Array.isArray(value)) {
+    const distances = new Set<number>();
+    for (const group of value) {
+      const list = Array.isArray(group) ? group : [group];
+      for (const n of list) {
+        const num = Number(n);
+        if (Number.isFinite(num) && num > 0) distances.add(num);
+      }
+    }
+    return distances.size
+      ? [...distances]
+          .sort((a, b) => a - b)
+          .map((n) => `${n}m`)
+          .join(", ")
+      : null;
+  }
+  if (key === "increaseSize" && value && typeof value === "object" && !Array.isArray(value)) {
+    const dirLabels: Record<string, string> = {
+      up: "上",
+      down: "下",
+      left: "左",
+      right: "右",
+    };
+    const parts = Object.entries(value as Record<string, unknown>)
+      .map(([dir, n]) => {
+        const num = Number(n);
+        if (!Number.isFinite(num) || num === 0) return "";
+        return `${dirLabels[dir] || dir} +${num}`;
       })
-      .filter(Boolean)
-      .join(" · ");
-    return text || null;
+      .filter(Boolean);
+    return parts.length ? parts.join(" · ") : null;
   }
   if (key === "stimEffects" && Array.isArray(value)) {
     const text = value
       .map((effect) => {
         if (!effect || typeof effect !== "object") return "";
         const row = effect as {
+          skill?: string;
           skillName?: string;
           type?: string;
           value?: number;
           percent?: boolean;
           chance?: number;
+          duration?: number;
+          delay?: number;
         };
-        const name = row.skillName || row.type || "";
+        const skillLabel = String(row.skill || row.skillName || "").trim();
+        const typeLabel = String(row.type || "").trim();
+        const name = skillLabel || typeLabel;
         if (!name) return "";
         const amount =
           row.value && row.value !== 0
@@ -630,7 +646,15 @@ export function formatPropValue(key: string, value: unknown): string | null {
             : "";
         const chance =
           row.chance != null && row.chance !== 1 ? ` ${Math.round(row.chance * 100)}%` : "";
-        return amount || chance ? `${name}: ${amount}${chance}` : name;
+        const timing: string[] = [];
+        if (typeof row.duration === "number" && Number.isFinite(row.duration) && row.duration > 0) {
+          timing.push(`${Math.round(row.duration)}秒`);
+        }
+        if (typeof row.delay === "number" && Number.isFinite(row.delay) && row.delay > 0) {
+          timing.push(`延迟${Math.round(row.delay)}秒`);
+        }
+        const suffix = timing.length ? `（${timing.join("，")}）` : "";
+        return amount || chance ? `${name}: ${amount}${chance}${suffix}` : `${name}${suffix}`;
       })
       .filter(Boolean)
       .join("；");
@@ -679,6 +703,36 @@ export function extractRefItemId(value: unknown): string {
   return row ? String(row.id || "").trim() : "";
 }
 
+export type CompatibleAmmoResolution = {
+  confirmedIds: string[];
+  defaultId: string;
+  defaultInAllowed: boolean;
+  hasConflict: boolean;
+};
+
+/** 统一正向/反向弹药兼容判定：仅 allowedAmmo 为已确认兼容集合；默认弹药单独标注冲突。 */
+export function resolveCompatibleAmmoSet(
+  allowedIds: readonly string[],
+  defaultId?: string | null,
+): CompatibleAmmoResolution {
+  const confirmedIds: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of allowedIds) {
+    const id = String(raw || "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    confirmedIds.push(id);
+  }
+  const def = String(defaultId || "").trim();
+  const defaultInAllowed = Boolean(def && seen.has(def));
+  return {
+    confirmedIds,
+    defaultId: def,
+    defaultInAllowed,
+    hasConflict: Boolean(def && !defaultInAllowed),
+  };
+}
+
 function markDefaultAmmoInAllowed(
   rows: FormattedProp[],
   properties: Record<string, unknown>,
@@ -686,18 +740,46 @@ function markDefaultAmmoInAllowed(
   const defaultId = extractRefItemId(properties.defaultAmmo);
   if (!defaultId) return rows;
   const fallback = itemRefLink(properties.defaultAmmo, ["ammo"]);
+  const hasAllowedRow = rows.some((row) => row.key === "allowedAmmo");
+  if (!hasAllowedRow) {
+    if (fallback) {
+      return [
+        ...rows,
+        {
+          key: "defaultAmmo",
+          label: "默认弹药",
+          value: fallback.label,
+          links: [{ ...fallback, badge: "默认" }],
+          note: "数据未提供允许弹药列表，无法确认兼容集合",
+          large: true,
+        },
+      ];
+    }
+    return rows;
+  }
   return rows.map((row) => {
     if (row.key !== "allowedAmmo") return row;
-    let links = [...(row.links || [])];
-    if (fallback && !links.some((link) => link.id === defaultId)) {
-      links = [fallback, ...links];
+    const links = [...(row.links || [])];
+    const resolution = resolveCompatibleAmmoSet(
+      links.map((link) => link.id || ""),
+      defaultId,
+    );
+    if (resolution.defaultInAllowed) {
+      const marked = links.map((link) =>
+        link.id === defaultId ? { ...link, badge: "默认" } : link,
+      );
+      return {
+        ...row,
+        links: [...marked.filter((link) => link.badge), ...marked.filter((link) => !link.badge)],
+        note: DEFAULT_AMMO_HINT,
+        large: true,
+      };
     }
-    const marked = links.map((link) => (link.id === defaultId ? { ...link, badge: "默认" } : link));
-    if (!marked.some((link) => link.badge)) return row;
+    const defaultLabel = fallback?.label || defaultId;
     return {
       ...row,
-      links: [...marked.filter((link) => link.badge), ...marked.filter((link) => !link.badge)],
-      note: DEFAULT_AMMO_HINT,
+      links,
+      note: `默认弹药（${defaultLabel}）不在已确认允许弹药列表中，请核对游戏内数据`,
       large: true,
     };
   });
@@ -759,21 +841,6 @@ function extractPropLinks(key: string, value: unknown): FormattedPropLink[] {
     }
     return links;
   }
-  if (key === "usedOnMaps" && Array.isArray(value)) {
-    const links: FormattedPropLink[] = [];
-    for (const entry of value) {
-      const row = asRecord(entry);
-      if (!row) continue;
-      const label = String(row.name || "").trim();
-      if (!label) continue;
-      const slug = String(row.normalizedName || row.id || "").trim();
-      links.push({
-        label,
-        href: slug ? `/guides/tarkov/maps/${encodeURIComponent(slug)}` : "/guides/tarkov/maps",
-      });
-    }
-    return links;
-  }
   if (key === "categories" && Array.isArray(value)) {
     const links: FormattedPropLink[] = [];
     for (const entry of value) {
@@ -796,9 +863,65 @@ export type VendorOffer = {
   vendorName: string;
   price: number | null;
   currency: string;
+  currencyKnown?: boolean;
   priceRub: number | null;
+  comparable?: boolean;
   minLevel: number | null;
+  buyLimit?: number | null;
+  taskUnlockId?: string;
+  taskUnlockName?: string;
+  offerKey?: string;
 };
+
+export function vendorOfferKey(offer: VendorOffer): string {
+  if (offer.offerKey) return offer.offerKey;
+  return [
+    offer.vendor || offer.vendorName || "",
+    offer.minLevel ?? "?",
+    offer.currencyKnown === false ? "?" : offer.currency || "?",
+    offer.price ?? "?",
+    offer.buyLimit ?? "",
+    offer.taskUnlockId || "",
+  ].join("|");
+}
+
+/** 仅在存在共同可信计价单位时评选最佳回收报价；禁止跨币种拿原价直接比较。 */
+export function selectBestTraderOffer(offers: VendorOffer[]): VendorOffer | null {
+  const priced = offers.filter(
+    (offer) =>
+      (offer.priceRub != null && Number.isFinite(offer.priceRub)) ||
+      (offer.price != null && Number.isFinite(offer.price)),
+  );
+  if (!priced.length) return null;
+
+  const allHaveRub = priced.every(
+    (offer) => offer.priceRub != null && Number.isFinite(offer.priceRub),
+  );
+  if (allHaveRub) {
+    return priced.reduce<VendorOffer | null>((best, offer) => {
+      if (!best || (offer.priceRub as number) > (best.priceRub as number)) return offer;
+      return best;
+    }, null);
+  }
+
+  const currencies = new Set(
+    priced.map((offer) =>
+      offer.currencyKnown === false || !offer.currency ? "" : offer.currency.trim().toUpperCase(),
+    ),
+  );
+  if (currencies.size === 1 && !currencies.has("")) {
+    const allHavePrice = priced.every(
+      (offer) => offer.price != null && Number.isFinite(offer.price),
+    );
+    if (allHavePrice) {
+      return priced.reduce<VendorOffer | null>((best, offer) => {
+        if (!best || (offer.price as number) > (best.price as number)) return offer;
+        return best;
+      }, null);
+    }
+  }
+  return null;
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -866,6 +989,42 @@ function vendorFromOffer(offer: Record<string, unknown>): {
   return { key: "", name: "—", minLevel: null };
 }
 
+function taskUnlockFromOffer(offer: Record<string, unknown>): {
+  id: string;
+  name: string;
+} {
+  const raw = offer.taskUnlock ?? offer.task_unlock;
+  const obj = asRecord(raw);
+  if (obj) {
+    const id = String(obj.id || obj._id || "").trim();
+    const name = String(obj.name || "").trim();
+    if (id || name) return { id, name };
+  } else if (typeof raw === "string" && raw.trim()) {
+    return { id: raw.trim(), name: "" };
+  }
+  const id = String(offer.task_unlock_id || "").trim();
+  const name = String(offer.task_unlock_name || "").trim();
+  if (id || name) return { id, name };
+  const reqs = offer.requirements;
+  if (Array.isArray(reqs)) {
+    for (const row of reqs) {
+      const req = asRecord(row);
+      if (!req) continue;
+      if (String(req.type || "") !== "questCompleted") continue;
+      const val = req.value;
+      if (typeof val === "string" && val.trim()) return { id: val.trim(), name: "" };
+      const valObj = asRecord(val);
+      if (valObj) {
+        return {
+          id: String(valObj.id || valObj._id || "").trim(),
+          name: String(valObj.name || "").trim(),
+        };
+      }
+    }
+  }
+  return { id: "", name: "" };
+}
+
 export function parseVendorOffers(value: unknown): VendorOffer[] {
   if (!Array.isArray(value)) return [];
   const out: VendorOffer[] = [];
@@ -874,30 +1033,47 @@ export function parseVendorOffers(value: unknown): VendorOffer[] {
     if (!offer) continue;
     const vendor = vendorFromOffer(offer);
     const price = toFiniteNumber(offer.price);
-    const priceRub = toFiniteNumber(offer.priceRUB ?? offer.price);
+    const rawCurrency = typeof offer.currency === "string" ? offer.currency.trim() : "";
+    const currencyKnown = rawCurrency.length > 0;
+    const currency = currencyKnown ? rawCurrency.toUpperCase() : "";
+    const explicitRub = toFiniteNumber(offer.priceRUB ?? offer.price_rub);
+    // 仅在有可信卢布折算字段或原币明确为 RUB 时写入 priceRub，禁止将 USD/EUR 原价当卢布。
+    const priceRub =
+      explicitRub !== null ? explicitRub : currencyKnown && currency === "RUB" ? price : null;
     const rowLevel = toFiniteNumber(offer.minTraderLevel ?? offer.min_trader_level);
-    out.push({
+    const buyLimit = toFiniteNumber(offer.buyLimit ?? offer.buy_limit);
+    const unlock = taskUnlockFromOffer(offer);
+    const parsed: VendorOffer = {
       vendor: vendor.key,
       vendorName: vendor.name,
       price,
-      currency: String(offer.currency || "RUB"),
+      currency,
+      currencyKnown,
       priceRub,
+      comparable: priceRub !== null,
       minLevel: rowLevel ?? vendor.minLevel ?? loyaltyLevel(offer),
-    });
+      buyLimit,
+      taskUnlockId: unlock.id,
+      taskUnlockName: unlock.name,
+    };
+    parsed.offerKey = vendorOfferKey(parsed);
+    out.push(parsed);
   }
   return out;
 }
 
 function mergeVendorOffers(...lists: VendorOffer[][]): VendorOffer[] {
-  const byVendor = new Map<string, VendorOffer>();
+  const seen = new Map<string, VendorOffer>();
   for (const list of lists) {
     for (const offer of list) {
-      const key = offer.vendor || offer.vendorName;
-      if (!key || byVendor.has(key)) continue;
-      byVendor.set(key, offer);
+      const vendorKey = offer.vendor || offer.vendorName;
+      if (!vendorKey) continue;
+      const key = vendorOfferKey(offer);
+      if (seen.has(key)) continue;
+      seen.set(key, offer);
     }
   }
-  return [...byVendor.values()];
+  return [...seen.values()];
 }
 
 export function parseItemBuyOffers(item: Record<string, unknown>): VendorOffer[] {
@@ -928,11 +1104,24 @@ function loyaltyLevel(offer: Record<string, unknown>): number | null {
 }
 
 export function formatOfferPrice(offer: VendorOffer): string {
-  if (offer.currency && offer.currency !== "RUB" && offer.price != null) {
-    const symbol = offer.currency === "USD" ? "$" : offer.currency === "EUR" ? "€" : "";
-    return `${symbol}${offer.price.toLocaleString("zh-CN")}`;
+  const code = (offer.currency || "").trim().toUpperCase();
+  if (offer.currencyKnown === false || !code) {
+    if (offer.price != null && Number.isFinite(offer.price)) {
+      return formatMoney(offer.price, "");
+    }
+    if (offer.priceRub != null && Number.isFinite(offer.priceRub)) {
+      return formatMoney(offer.priceRub, "RUB");
+    }
+    return "—";
   }
-  return formatMoney(offer.priceRub ?? offer.price);
+  if (code !== "RUB") {
+    if (offer.price == null || !Number.isFinite(offer.price)) return "—";
+    const symbol = code === "USD" ? "$" : code === "EUR" ? "€" : ` ${code}`;
+    const formatted = Math.round(offer.price).toLocaleString("zh-CN");
+    return code === "USD" || code === "EUR" ? `${symbol}${formatted}` : `${formatted}${symbol}`;
+  }
+  const rub = offer.priceRub ?? offer.price;
+  return formatMoney(rub, "RUB");
 }
 
 export type { GridLayoutKind, GridPocket, GridOccupancy, ItemGridLayout } from "./tarkovItemGrids";

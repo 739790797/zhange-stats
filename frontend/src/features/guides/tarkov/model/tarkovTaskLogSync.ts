@@ -16,6 +16,8 @@ import {
 import { compareBeijingClock, formatBeijing, laterBeijingClock } from "@/shared/lib/time";
 import { applyMutexLedger } from "@/features/guides/tarkov/model/tarkovTaskMutex";
 import {
+  TASK_GRAPH_SAFETY_LIMIT,
+  TaskGraphWalkLimitError,
   dropBlockedProgress,
   taskLineIndexFromTasks,
 } from "@/features/guides/tarkov/model/tarkovTaskLineLedger";
@@ -33,7 +35,6 @@ export function normalizeQuestId(id: string): string {
 }
 
 const HEX_QUEST_ID_RE = /^[a-f0-9]{20,32}$/;
-const PREREQ_WALK_MAX = 32;
 
 export type QuestLogCatalog = {
   knownIds?: ReadonlySet<string>;
@@ -381,34 +382,35 @@ function shouldHonorClearedDone(
   return compareBeijingClock(clearedAt, logAt) >= 0;
 }
 
-function markDone(
-  id: string,
-  nextDone: Set<string>,
-  nextStarted: Set<string>,
-  nextFailed: Set<string>,
+function collectPrereqClosureForLog(
+  rootId: string,
+  nextDone: ReadonlySet<string>,
   catalog: QuestLogCatalog | undefined,
-  walking: Set<string>,
-  clearedDone?: ReadonlyMap<string, string>,
-  logAt = "",
-): void {
-  if (!id || walking.has(id)) return;
-  if (shouldHonorClearedDone(id, logAt, clearedDone)) return;
-  walking.add(id);
-  nextDone.add(id);
-  nextStarted.delete(id);
-  nextFailed.delete(id);
-  for (const other of catalog?.mutexById.get(id) || []) {
-    if (!other) continue;
-    if (shouldHonorClearedDone(other, logAt, clearedDone)) continue;
-    nextDone.delete(other);
-    nextFailed.add(other);
-    nextStarted.delete(other);
+  clearedDone: ReadonlyMap<string, string> | undefined,
+  logAt: string,
+  maxNodes: number = TASK_GRAPH_SAFETY_LIMIT,
+): string[] {
+  const visited = new Set<string>();
+  const toMark: string[] = [];
+  const queue: string[] = [rootId];
+  let head = 0;
+  while (head < queue.length) {
+    const id = queue[head++];
+    if (!id || visited.has(id)) continue;
+    if (shouldHonorClearedDone(id, logAt, clearedDone)) continue;
+    visited.add(id);
+    if (toMark.length >= maxNodes) {
+      throw new TaskGraphWalkLimitError(
+        `任务日志前置回填超出安全上限 (${maxNodes})，已拒绝部分回填`,
+      );
+    }
+    toMark.push(id);
+    for (const prereq of catalog?.prereqById.get(id) || []) {
+      if (!prereq || nextDone.has(prereq) || visited.has(prereq)) continue;
+      queue.push(prereq);
+    }
   }
-  if (walking.size > PREREQ_WALK_MAX) return;
-  for (const prereq of catalog?.prereqById.get(id) || []) {
-    if (!prereq || nextDone.has(prereq)) continue;
-    markDone(prereq, nextDone, nextStarted, nextFailed, catalog, walking, clearedDone, logAt);
-  }
+  return toMark;
 }
 
 function normalizeClearedDoneMap(
@@ -437,8 +439,10 @@ export function applyQuestLogState(
   knownIds?: ReadonlySet<string> | QuestLogCatalog,
   failedIds: Iterable<string> = [],
   clearedDone?: ReadonlyMap<string, string>,
+  options?: { maxNodes?: number },
 ): { done: string[]; started: string[]; failed: string[] } {
   const normalizedCleared = normalizeClearedDoneMap(clearedDone);
+  const maxNodes = options?.maxNodes ?? TASK_GRAPH_SAFETY_LIMIT;
   const catalog: QuestLogCatalog | undefined =
     knownIds && typeof knownIds === "object" && "mutexById" in knownIds
       ? knownIds
@@ -463,7 +467,6 @@ export function applyQuestLogState(
     if (taskId) normalizedLogById.set(taskId, rawState);
   }
 
-  const walking = new Set<string>();
   for (const [rawId, rawState] of logState) {
     const taskId = normalizeQuestId(rawId);
     if (!taskId || !shouldKeepLogQuestId(taskId, known)) continue;
@@ -478,6 +481,7 @@ export function applyQuestLogState(
             kind: rawState.kind,
             at: rawState.at || "",
             everCompleted: Boolean(rawState.everCompleted) || rawState.kind === "completed",
+            completedAt: rawState.completedAt,
           };
     const restartable = isRestartable(taskId, catalog);
     if (folded.everCompleted) {
@@ -485,21 +489,22 @@ export function applyQuestLogState(
       if (shouldHonorClearedDone(taskId, completedAt, normalizedCleared)) {
         nextDone.delete(taskId);
         if (folded.kind === "completed") {
-          walking.clear();
           continue;
         }
       } else {
-        markDone(
+        const toMark = collectPrereqClosureForLog(
           taskId,
           nextDone,
-          nextStarted,
-          nextFailed,
           catalog,
-          walking,
           normalizedCleared,
           completedAt || folded.at,
+          maxNodes,
         );
-        walking.clear();
+        for (const id of toMark) {
+          nextDone.add(id);
+          nextStarted.delete(id);
+          nextFailed.delete(id);
+        }
         continue;
       }
     }
@@ -567,6 +572,27 @@ export function applyQuestLogState(
       catalog.mutexById,
       ranked.map((row) => row.id),
     );
+    // 日志回放中胜出的已完成任务，将其直接互斥邻居标为失败（尊重 clearedDone）。
+    const winnerSet = new Set(next.done);
+    const failedSet = new Set(next.failed);
+    const startedSet = new Set(next.started);
+    for (const id of next.done) {
+      const rawState = normalizedLogById.get(id);
+      const logAt =
+        rawState && typeof rawState !== "string" ? logCompletedAt(rawState) || rawState.at : "";
+      for (const other of catalog.mutexById.get(id) || []) {
+        const peer = normalizeQuestId(String(other || ""));
+        if (!peer || winnerSet.has(peer)) continue;
+        if (shouldHonorClearedDone(peer, logAt, normalizedCleared)) continue;
+        failedSet.add(peer);
+        startedSet.delete(peer);
+      }
+    }
+    next = {
+      done: next.done,
+      started: [...startedSet],
+      failed: [...failedSet],
+    };
   }
   if (catalog?.blockedById.size) {
     next = dropBlockedProgress(next.done, next.started, next.failed, catalog.blockedById);

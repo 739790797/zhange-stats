@@ -8,6 +8,7 @@ _PUBLIC_GETS = (
     "/api/articles/tags",
     "/api/articles/{slug}",
     "/api/articles/{slug}/comments",
+    "/api/articles/{slug}/comments/page",
 )
 
 
@@ -71,3 +72,8 @@ def test_article_mine_and_authors_require_security() -> None:
     props = (schema.get("components") or {}).get("schemas", {}).get("ArticleAssetOut", {}).get("properties", {})
     assert "url" in props
     assert "serial" in props
+
+
+def test_article_author_replacement_requires_explicit_list() -> None:
+    schema = app.openapi()["components"]["schemas"]["ArticleAuthorsPutIn"]
+    assert "user_ids" in schema.get("required", [])

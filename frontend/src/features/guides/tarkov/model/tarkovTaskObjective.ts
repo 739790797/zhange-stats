@@ -254,6 +254,10 @@ const EFFECT_LABELS: Record<string, string> = {
   Contusion: "震荡",
   LightBleeding: "轻微出血",
   HeavyBleeding: "严重出血",
+  Dehydration: "脱水",
+  Tremor: "震颤",
+  Intoxication: "中毒",
+  ChronicStaminaFatigue: "疲劳",
 };
 
 export type TaskCompareLike = {
@@ -432,12 +436,14 @@ export function formatTaskObjectiveExtraLines(obj: {
   skill_name?: string | null;
   skill_level?: number | null;
   player_level?: number | null;
-  zone_names?: string[] | null;
+  zones?: ReadonlyArray<{ name?: string | null }> | null;
   attributes?: TaskAttributeLike[] | null;
   health_effect?: TaskHealthEffectLike | null;
   player_health_effect?: TaskHealthEffectLike | null;
   enemy_health_effect?: TaskHealthEffectLike | null;
   contains_category?: TaskNamedRefLike[] | null;
+  effects?: string[] | null;
+  global_variable?: TaskCompareLike | null;
 }): string[] {
   const lines: string[] = [];
   if (obj.count != null && obj.count > 1) {
@@ -472,8 +478,10 @@ export function formatTaskObjectiveExtraLines(obj: {
     lines.push(obj.skill_level != null ? `技能 ${skill} ${obj.skill_level} 级` : `技能 ${skill}`);
   }
   if (obj.player_level != null) lines.push(`PMC 等级 ${obj.player_level}`);
-  const zones = (obj.zone_names || []).map((row) => String(row).trim()).filter(Boolean);
-  if (zones.length) lines.push(`区域：${joinLabels(zones)}`);
+  const zoneNames = [
+    ...new Set((obj.zones || []).map((row) => String(row?.name || "").trim()).filter(Boolean)),
+  ];
+  if (zoneNames.length) lines.push(`区域：${joinLabels(zoneNames)}`);
   for (const attr of obj.attributes || []) {
     const rawName = (attr.name || "").trim();
     const name = ATTRIBUTE_LABELS[rawName] || rawName;
@@ -489,5 +497,14 @@ export function formatTaskObjectiveExtraLines(obj: {
   if (enemy) lines.push(enemy);
   const cats = (obj.contains_category || []).map((row) => namedLabel(row)).filter(Boolean);
   if (cats.length) lines.push(`配件分类：${joinLabels(cats)}`);
+  const effects = (obj.effects || [])
+    .map((item) => {
+      const text = String(item || "").trim();
+      return EFFECT_LABELS[text] || text;
+    })
+    .filter(Boolean);
+  if (effects.length) lines.push(`状态效果：${joinLabels(effects)}`);
+  const gvCmp = formatTaskCompare(obj.global_variable?.compare_method, obj.global_variable?.value);
+  if (gvCmp) lines.push(`全局状态 ${gvCmp}`);
   return lines;
 }

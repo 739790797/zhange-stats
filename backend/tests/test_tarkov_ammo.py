@@ -36,57 +36,6 @@ def test_normalize_caliber():
     assert svc.normalize_caliber("") == ""
 
 
-def test_parse_graphql_ammo():
-    payload = {
-        "data": {
-            "ammo": [
-                {
-                    "caliber": "5.45x39mm",
-                    "damage": 40,
-                    "penetrationPower": 51,
-                    "armorDamage": 57,
-                    "ammoType": "bullet",
-                    "initialSpeed": 830,
-                    "accuracyModifier": 0.05,
-                    "recoilModifier": -0.1,
-                    "lightBleedModifier": 0.2,
-                    "heavyBleedModifier": 0.1,
-                    "tracer": True,
-                    "tracerColor": "green",
-                    "fragmentationChance": 0.17,
-                    "ricochetChance": 0.05,
-                    "item": {
-                        "id": "56dff4ecd2720b5d7b8b456b",
-                        "name": "5.45x39mm BS gs",
-                        "shortName": "BS",
-                    },
-                }
-            ]
-        }
-    }
-    rows = svc.parse_graphql_ammo(payload)
-    assert len(rows) == 1
-    assert rows[0]["item_id"] == "56dff4ecd2720b5d7b8b456b"
-    assert rows[0]["caliber"] == "5.45x39mm"
-    assert rows[0]["ammo_type"] == "bullet"
-    assert rows[0]["penetration"] == 51
-    assert rows[0]["damage"] == 40
-    assert rows[0]["initial_speed"] == 830
-    assert rows[0]["accuracy_modifier"] == pytest.approx(0.05)
-    assert rows[0]["recoil_modifier"] == pytest.approx(-0.1)
-    assert rows[0]["light_bleed_modifier"] == pytest.approx(0.2)
-    assert rows[0]["heavy_bleed_modifier"] == pytest.approx(0.1)
-    assert rows[0]["tracer"] is True
-    assert rows[0]["tracer_color"] == "green"
-    assert rows[0]["fragmentation_chance"] == pytest.approx(0.17)
-    assert rows[0]["ricochet_chance"] == pytest.approx(0.05)
-
-
-def test_parse_graphql_ammo_errors():
-    with pytest.raises(svc.TarkovAmmoError):
-        svc.parse_graphql_ammo({"errors": ["GraphQL server unavailable"]})
-
-
 def test_parse_json_api_ammo():
     payload = {
         "data": {
@@ -168,9 +117,147 @@ def test_ammo_catalog_rows_current_mode_with_pack_icons(monkeypatch):
     bs = rows[1]
     assert bs["tracer"] is True
     assert bs["pack_icon_link"] == "https://img/bs-pack.webp"
-    assert bs["pack_item_id"] == "bs-pack"
     assert bs["icon_link"] == "https://img/bs.webp"
     assert rows[0]["pack_icon_link"] == ""
-    assert rows[0]["pack_item_id"] == ""
     assert rows[0]["tracer"] is False
     assert rows[0]["tracer_color"] == ""
+    assert rows[0]["unknown_fields"] == []
+
+
+def test_source_url_for_mode_is_controlled():
+    assert svc.source_url_for_mode(svc.SOURCE_JSON_API, game_mode="pvp") == "https://json.tarkov.dev/regular/items"
+    assert svc.source_url_for_mode(svc.SOURCE_JSON_API, game_mode="pve") == "https://json.tarkov.dev/pve/items"
+    assert svc.source_url_for_mode("evil.example", game_mode="pve") is None
+    assert svc.source_url_for_mode(svc.SOURCE_JSON_API, game_mode="unknown") is None
+    assert svc.source_url_for_mode(svc.SOURCE_JSON_API, game_mode="pvp", resource="../secret") is None
+
+
+def test_parse_json_api_ammo_tracks_unknown_fields_and_preserves_zero_and_negatives():
+    from app.api.guides.schemas import TarkovAmmoItemOut
+
+    payload = {
+        "data": {
+            "items": {
+                "a1": {
+                    "id": "a1",
+                    "name": "Test Ammo",
+                    "types": ["ammo"],
+                    "properties": {
+                        "propertiesType": "ItemPropertiesAmmo",
+                        "caliber": "Caliber556x45NATO",
+                        "damage": None,
+                        "penetrationPower": "",
+                        # armorDamage omitted
+                        "initialSpeed": "bad",
+                        "accuracyModifier": -0.15,
+                        "recoilModifier": 0,
+                        "lightBleedModifier": float("nan"),
+                        "heavyBleedModifier": float("inf"),
+                        "fragmentationChance": True,
+                        "ricochetChance": 0.0,
+                    },
+                }
+            }
+        }
+    }
+    rows = svc.parse_json_api_ammo(payload)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["accuracy_modifier"] == pytest.approx(-0.15)
+    assert row["recoil_modifier"] == 0.0
+    assert row["ricochet_chance"] == 0.0
+    assert set(row["unknown_fields"]) == {
+        "damage",
+        "projectile_count",
+        "penetration",
+        "armor_damage",
+        "initial_speed",
+        "light_bleed_modifier",
+        "heavy_bleed_modifier",
+        "fragmentation_chance",
+    }
+    validated = TarkovAmmoItemOut.model_validate({**row, "id": row["item_id"]})
+    assert set(validated.unknown_fields) == set(row["unknown_fields"])
+
+
+def test_parse_json_api_ammo_projectile_count_and_gap_detection() -> None:
+    payload = {
+        "data": {
+            "items": {
+                "buckshot": {
+                    "id": "buckshot",
+                    "name": "12/70 7mm buckshot",
+                    "types": ["ammo"],
+                    "properties": {
+                        "propertiesType": "ItemPropertiesAmmo",
+                        "caliber": "Caliber12g",
+                        "damage": 39,
+                        "projectileCount": 8,
+                        "penetrationPower": 3,
+                        "armorDamage": 26,
+                    },
+                },
+                "bad_count": {
+                    "id": "bad_count",
+                    "name": "Bad count",
+                    "types": ["ammo"],
+                    "properties": {
+                        "propertiesType": "ItemPropertiesAmmo",
+                        "caliber": "Caliber9x19PARA",
+                        "damage": 50,
+                        "projectileCount": 0,
+                        "penetrationPower": 10,
+                        "armorDamage": 20,
+                    },
+                },
+                "missing_count": {
+                    "id": "missing_count",
+                    "name": "Missing count",
+                    "types": ["ammo"],
+                    "properties": {
+                        "propertiesType": "ItemPropertiesAmmo",
+                        "caliber": "Caliber9x19PARA",
+                        "damage": 50,
+                        "penetrationPower": 10,
+                        "armorDamage": 20,
+                    },
+                },
+            }
+        }
+    }
+    by_id = {row["item_id"]: row for row in svc.parse_json_api_ammo(payload)}
+    assert by_id["buckshot"]["projectile_count"] == 8
+    assert "projectile_count" not in by_id["buckshot"]["unknown_fields"]
+    assert by_id["bad_count"]["projectile_count"] == 1
+    assert "projectile_count" in by_id["bad_count"]["unknown_fields"]
+    assert by_id["missing_count"]["projectile_count"] == 1
+    assert "projectile_count" in by_id["missing_count"]["unknown_fields"]
+
+    db = _session()
+    with game_mode_scope("pvp"):
+        db.add(
+            TarkovAmmo(
+                mode_id=raw_row_id("pvp"),
+                item_id="a1",
+                name="A1",
+                short_name="A1",
+                caliber="9x19mm",
+                damage=50,
+                projectile_count=1,
+            )
+        )
+        db.commit()
+        assert svc.ammo_projectile_count_unpopulated(db) is True
+        db.add(
+            TarkovAmmo(
+                mode_id=raw_row_id("pvp"),
+                item_id="buck",
+                name="Buck",
+                short_name="Buck",
+                caliber="12/70",
+                damage=39,
+                projectile_count=8,
+            )
+        )
+        db.commit()
+        assert svc.ammo_projectile_count_unpopulated(db) is False

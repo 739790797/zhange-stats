@@ -106,4 +106,46 @@ describe("TarkovAmmoScatterChart", () => {
       root.unmount();
     });
   });
+
+  it("excludes ammo with unknown penetration or damage from scatter points while keeping real zero", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const unknownPen = makeAmmo({
+      id: "unk-pen",
+      penetration: 0,
+      damage: 50,
+      unknown_fields: ["penetration"],
+    } as Partial<TarkovAmmoItem>);
+    const unknownDmg = makeAmmo({
+      id: "unk-dmg",
+      penetration: 30,
+      damage: 0,
+      unknown_fields: ["damage"],
+    } as Partial<TarkovAmmoItem>);
+    const realZero = makeAmmo({
+      id: "real-zero",
+      penetration: 0,
+      damage: 0,
+      armor_damage: 0,
+      unknown_fields: [],
+    } as Partial<TarkovAmmoItem>);
+
+    act(() => {
+      root.render(
+        createElement(TarkovAmmoScatterChart, {
+          data: [unknownPen, unknownDmg, realZero],
+          axisMax: { x: 70, y: 120 },
+          height: 400,
+        }),
+      );
+    });
+
+    const circles = container.querySelectorAll("circle");
+    expect(circles.length).toBe(1);
+
+    act(() => {
+      root.unmount();
+    });
+  });
 });

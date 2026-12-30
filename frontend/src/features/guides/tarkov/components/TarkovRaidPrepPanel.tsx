@@ -1,6 +1,14 @@
-import { Alert, Spin, message } from "antd";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Alert, Modal, Spin, message } from "antd";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   addTarkovKeyOwn,
@@ -9,13 +17,15 @@ import {
   fetchTarkovRaidLogs,
   fetchTarkovRaidPrep,
   fetchTarkovRaidPrepState,
-  fetchTarkovTaskDones,
+  fetchTarkovTaskDonesFor,
   putTarkovRaidPrepState,
   removeTarkovKeyOwn,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
 import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
+import { useTarkovPrestigeLevel } from "@/features/guides/tarkov/hooks/useTarkovPrestigeLevel";
+import { resolveTaskPrestigeCycle } from "@/features/guides/tarkov/model/tarkovPrestige";
 import { mergeRaidPrepGuideTasks } from "@/features/guides/tarkov/model/eftarkovGuide";
 import { TARKOV_HOME_PATH } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import {
@@ -29,6 +39,7 @@ import {
   normalizeRaidPrepMapId,
   raidPrepAutoSwitchMapId,
   objectiveDonesToSkipMap,
+  objectivePairsToSkipMap,
   parseCsvParam,
   pinSelectedRaidPrepRows,
   planRaidPrepTaskProgressSync,
@@ -36,21 +47,46 @@ import {
   raidPrepObjectiveDoneScope,
   raidPrepObjectiveDoneLegacyScopes,
   raidPrepSkipMapForViewer,
+  raidPrepSkipMapsEqual,
   readRaidPrepObjectiveDoneWithLegacy,
   raidPrepSkippedIds,
   selectedTasksFromCatalog,
   serializeSelectedIds,
   settleRaidPrepSelection,
   skipMapToObjectiveDones,
+  type RaidPrepSkipMap,
 } from "@/features/guides/tarkov/model/tarkovRaidPrep";
 import { useRaidPrepObjectiveDone } from "@/features/guides/tarkov/hooks/useRaidPrepObjectiveDone";
-import { applyTarkovKeyOwnsCache } from "@/features/guides/tarkov/model/tarkovKeyPacks";
+import { getTarkovProgressSession } from "../model/tarkovProgressOwner";
+import { getTarkovGameMode, type TarkovGameMode } from "../model/tarkovGameMode";
+import { progressQueryFn } from "../model/tarkovProgressQuery";
+import {
+  fetchTarkovKeyOwnsVersioned,
+  reconcileTarkovKeyOwnsFromQuery,
+  toggleRaidPrepKeyOwn,
+  tarkovKeyOwnsQueryKey,
+} from "@/features/guides/tarkov/model/tarkovKeyPacks";
 import {
   mergeObjectivePairs,
   mergeSkipMapsIfChanged,
   sameRaidPrepStateBody,
-  type RaidPrepStateBody,
 } from "@/features/guides/tarkov/model/tarkovObjectivePairs";
+import {
+  RAID_PREP_DRAFT_MAX_RETRIES,
+  RAID_PREP_DRAFT_RETRY_DELAYS_MS,
+  beginRaidPrepWrite,
+  clearRaidPrepDraft,
+  clearRaidPrepDraftIfMatches,
+  describeRaidPrepNormalizationDiff,
+  enqueueRaidPrepWrite,
+  raidPrepPersistScopeKey,
+  raidPrepStateBodyFromResponse,
+  readRaidPrepDraft,
+  sameCanonicalRaidPrepStateBody,
+  serializeRaidPrepStateBody,
+  writeRaidPrepDraft,
+  type RaidPrepStatePayload,
+} from "@/features/guides/tarkov/model/tarkovRaidPrepPersist";
 import { useTarkovRaidTaskActions } from "@/features/guides/tarkov/hooks/useTarkovRaidTaskActions";
 import {
   buildSoloRaidRoomDetail,
@@ -94,16 +130,91 @@ import { TarkovRaidWorkspace } from "@/features/guides/tarkov/components/TarkovR
 import { useAuthStore } from "@/features/auth/model/authStore";
 import styles from "./TarkovRaidPrepPanel.module.css";
 
+type PrepEdit = "immediate" | "debounced" | { sharedIds: string[] };
+type SharedTasks = { mode: TarkovGameMode; ids: string[] };
+
+function tagSelection(params: URLSearchParams, mode: TarkovGameMode) {
+  if (params.get("sel")) params.set("selMode", mode);
+  else params.delete("selMode");
+}
+
 export function TarkovRaidPrepPanel() {
   const gameMode = useTarkovGameMode();
+  const userId = useAuthStore((s) => s.user?.id);
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const mapId = normalizeRaidPrepMapId(params.get("map") || "");
+  // 同一条日志在手动换图后不能再次触发。其余草稿、步骤覆盖和保存代次随编辑器重建。
+  const autoMapSigRef = useRef("");
+  const scope = raidPrepObjectiveDoneScope(mapId, gameMode, userId);
+  // 本站历史条目按原归属恢复。直接打开的链接只有明确来自另一模式才需要确认。
+  // 先替换上一模式的选择再挂载，避免缓存命中时旧 sel 抢先参与恢复。
+  const previousScope: string | undefined = location.state?.raidPrepScope;
+  // 访客没有云端档案。把另一模式的选择放在同一条历史记录里，清空后也以空选择为准。
+  const guestDraft: { scope: string; selected: string } | undefined =
+    userId == null ? location.state?.raidPrepGuestDraft : undefined;
+  if (
+    previousScope !== scope &&
+    (params.has("sel") || guestDraft?.scope === scope || location.state?.raidPrepShare)
+  ) {
+    const next = new URLSearchParams(params);
+    const previousSelection = params.get("sel");
+    const raidPrepGuestDraft =
+      userId == null && previousScope?.startsWith("user:guest:") && previousSelection
+        ? { scope: previousScope, selected: previousSelection }
+        : undefined;
+    const source = params.get("selMode");
+    const ids = parseCsvParam(previousSelection);
+    const raidPrepShare: SharedTasks | undefined =
+      !previousScope && (source === "pve" || source === "pvp") && source !== gameMode && ids.length
+        ? { mode: source, ids }
+        : undefined;
+    if (previousScope || raidPrepShare) next.delete("sel");
+    if (guestDraft?.scope === scope) next.set("sel", guestDraft.selected);
+    tagSelection(next, gameMode);
+    return (
+      <Navigate
+        replace
+        to={{ search: next.toString(), hash: location.hash }}
+        state={{ ...location.state, raidPrepScope: scope, raidPrepGuestDraft, raidPrepShare }}
+      />
+    );
+  }
+  return <RaidPrepEditor key={scope} scope={scope} mapId={mapId} autoMapSigRef={autoMapSigRef} />;
+}
+
+function RaidPrepEditor({
+  scope,
+  mapId,
+  autoMapSigRef,
+}: {
+  scope: string;
+  mapId: string;
+  autoMapSigRef: MutableRefObject<string>;
+}) {
+  const gameMode = useTarkovGameMode();
   const { faction } = useTarkovPmcFaction();
+  const { prestigeLevel } = useTarkovPrestigeLevel();
+  const [showAllPrestige, setShowAllPrestige] = useState(false);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [session] = useState(getTarkovProgressSession);
   const me = useAuthStore((s) => s.user);
   const [searchParams, setSearchParams] = useSearchParams();
+  const { state } = useLocation();
+  const share: SharedTasks | undefined = state?.raidPrepShare;
+  const replaceParams = useCallback(
+    (params: URLSearchParams, resolveShare = false) => {
+      tagSelection(params, gameMode);
+      setSearchParams(params, {
+        replace: true,
+        state: { ...state, raidPrepScope: scope, raidPrepShare: resolveShare ? undefined : share },
+      });
+    },
+    [gameMode, scope, setSearchParams, share, state],
+  );
   const searchParamsRef = useRef(searchParams);
   searchParamsRef.current = searchParams;
-  const mapId = normalizeRaidPrepMapId(searchParams.get("map") || "");
   const q = (searchParams.get("q") || "").trim();
   // 依赖原始串：每次渲染都新建数组会让下面 700ms 落盘定时器整轮重启（游戏写日志时 2~3s 一次 PUT）。
   const selParam = searchParams.get("sel");
@@ -111,7 +222,7 @@ export function TarkovRaidPrepPanel() {
   const [keyword, setKeyword] = useState(q);
   const [changeMapOpen, setChangeMapOpen] = useState(false);
   const [dockOpen, setDockOpen] = useTarkovRaidDockOpen();
-  const objDoneScope = raidPrepObjectiveDoneScope(mapId, gameMode, me?.id);
+  const objDoneScope = scope;
   const objDoneLegacy = useMemo(() => raidPrepObjectiveDoneLegacyScopes(mapId), [mapId]);
   const [objDone, toggleObjDoneLocal, replaceObjDone] = useRaidPrepObjectiveDone(
     objDoneScope,
@@ -121,34 +232,73 @@ export function TarkovRaidPrepPanel() {
   const lastLogMapId = useTarkovLastLogMapId();
   const lastLogPhase = useTarkovLastLogPhase();
   const logSync = useTarkovLogSyncDialog();
-  const autoMapSigRef = useRef("");
   const [progressTick, setProgressTick] = useState(0);
-  const hydratedKeyRef = useRef("");
-  const onUserObjectiveToggleRef = useRef<
-    (taskId: string, objectiveId: string, checked: boolean) => void
-  >(() => {});
-  /** 用户刚改过步骤时加一，让还没发出的 700ms 存档不要把旧勾选写回去。 */
-  const objectiveSaveGenRef = useRef(0);
-  const persistReadyRef = useRef(false);
-  // 每张图最后一次写成功的负载：来回切图时同样的内容不再重写。
-  const lastSavedRef = useRef(new Map<string, RaidPrepStateBody>());
-  const [persistTick, setPersistTick] = useState(0);
+  const [edit, setEdit] = useState<PrepEdit | null>(null);
+  const saveGeneration = useRef(0);
+  const mountedRef = useRef(true);
+  const lastSavedRef = useRef<{ key: string; serialized: string } | null>(null);
+  const draftRestoredRef = useRef("");
+  const retryTimerRef = useRef<number | null>(null);
+  const retryCountRef = useRef(0);
+  const errorNotifiedRef = useRef(false);
+  const unmountDraftRef = useRef<{
+    userId: number;
+    gameMode: TarkovGameMode;
+    mapId: string;
+    session: typeof session;
+    body: RaidPrepStatePayload;
+  } | null>(null);
+  useLayoutEffect(
+    () => () => {
+      saveGeneration.current++;
+    },
+    [],
+  );
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (retryTimerRef.current != null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      const pending = unmountDraftRef.current;
+      if (
+        pending &&
+        pending.session.userId === pending.userId &&
+        pending.session.isCurrent() &&
+        getTarkovGameMode() === pending.gameMode
+      ) {
+        writeRaidPrepDraft(pending.userId, pending.gameMode, pending.mapId, pending.body);
+      }
+    };
+  }, []);
   const ownsQuery = useQuery({
-    queryKey: ["guides-tarkov-key-owns"],
-    queryFn: fetchTarkovKeyOwns,
+    queryKey: tarkovKeyOwnsQueryKey(session.userId),
+    queryFn: progressQueryFn(session, fetchTarkovKeyOwnsVersioned(session, fetchTarkovKeyOwns)),
     staleTime: 60_000,
-    enabled: Boolean(me),
+    enabled: Boolean(me) && session.userId === me?.id,
   });
+  useEffect(() => {
+    if (!me || session.userId !== me.id || !session.isCurrent()) return;
+    if (!ownsQuery.isSuccess || !ownsQuery.data) return;
+    reconcileTarkovKeyOwnsFromQuery(session, ownsQuery.data);
+  }, [me, ownsQuery.data, ownsQuery.dataUpdatedAt, ownsQuery.isSuccess, session]);
   const taskDonesQuery = useQuery({
     queryKey: ["guides-tarkov-task-dones", gameMode],
-    queryFn: fetchTarkovTaskDones,
+    queryFn: progressQueryFn(session, () => fetchTarkovTaskDonesFor(gameMode)),
     staleTime: 30_000,
     enabled: Boolean(me),
   });
+  const stateKey = useMemo(
+    () => ["guides-tarkov-raid-prep-state", gameMode, mapId] as const,
+    [gameMode, mapId],
+  );
   const stateQuery = useQuery({
-    queryKey: ["guides-tarkov-raid-prep-state", gameMode, mapId],
-    queryFn: () => fetchTarkovRaidPrepState(mapId),
-    enabled: Boolean(mapId && me),
+    queryKey: stateKey,
+    queryFn: (ctx) =>
+      progressQueryFn(session, () => fetchTarkovRaidPrepState(mapId, gameMode, ctx.signal))(ctx),
+    enabled: Boolean(mapId && me && session.userId === me.id),
     staleTime: 30_000,
   });
   const logsQuery = useQuery({
@@ -190,25 +340,25 @@ export function TarkovRaidPrepPanel() {
       const params = new URLSearchParams(searchParamsRef.current);
       if (next) params.set("q", next);
       else params.delete("q");
-      setSearchParams(params, { replace: true });
+      replaceParams(params);
     }, 300);
     return () => window.clearTimeout(handle);
-  }, [keyword, setSearchParams]);
+  }, [keyword, replaceParams]);
 
   useEffect(() => {
     if (!searchParams.get("types")) return;
     const next = new URLSearchParams(searchParams);
     next.delete("types");
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+    replaceParams(next);
+  }, [searchParams, replaceParams]);
 
   const patchParams = useCallback(
     (mutate: (params: URLSearchParams) => void) => {
       const next = new URLSearchParams(searchParamsRef.current);
       mutate(next);
-      setSearchParams(next, { replace: true });
+      replaceParams(next);
     },
-    [setSearchParams],
+    [replaceParams],
   );
 
   const setMap = useCallback(
@@ -238,12 +388,12 @@ export function TarkovRaidPrepPanel() {
     autoMapSigRef.current = sig;
     setMap(autoMapId);
     message.info(`已按游戏日志切换到${logMapLabel(autoMapId)}`);
-  }, [autoMapId, lastLogPhase?.kind, lastLogPhase?.raidId, setMap]);
+  }, [autoMapId, lastLogPhase?.kind, lastLogPhase?.raidId, setMap, autoMapSigRef]);
 
   /** 目录不含区轮廓；筛选在前端。 */
   const prepQuery = useQuery({
     queryKey: ["guides-tarkov-raid-prep", gameMode, mapId],
-    queryFn: () => fetchTarkovRaidPrep({ map: mapId }),
+    queryFn: () => fetchTarkovRaidPrep({ map: mapId, gameMode }),
     enabled: Boolean(mapId),
     staleTime: 5 * 60_000,
     retry: 1,
@@ -265,12 +415,25 @@ export function TarkovRaidPrepPanel() {
     [catalog, geometry.byId],
   );
   const overlayTasks = geometry.items;
-  const onUserObjectiveToggle = useCallback(
-    (taskId: string, objectiveId: string, checked: boolean) => {
-      onUserObjectiveToggleRef.current(taskId, objectiveId, checked);
+  // 缓存命中可直接恢复，过期缓存正在重读及读取失败都不能充当保存基线。
+  const snapshot = stateQuery.data;
+  const readable =
+    prepQuery.isSuccess &&
+    (!me ||
+      (stateQuery.isSuccess &&
+        stateQuery.fetchStatus === "idle" &&
+        snapshot?.map === mapId &&
+        snapshot.game_mode === gameMode));
+  const [restored, setRestored] = useState<typeof snapshot>();
+  const markEdited = useCallback(
+    (kind: PrepEdit) => {
+      if (!me || !readable || !snapshot || restored !== snapshot || !session.isCurrent()) return;
+      saveGeneration.current++;
+      setEdit(kind);
     },
-    [],
+    [me, readable, restored, session, snapshot],
   );
+  const onUserObjectiveToggle = useCallback(() => markEdited("immediate"), [markEdited]);
   const {
     taskStatusOf,
     toggleObjDone,
@@ -302,48 +465,6 @@ export function TarkovRaidPrepPanel() {
     ensureGeometry: geometry.ensure,
     locateResetKey: mapId,
   });
-  onUserObjectiveToggleRef.current = () => {
-    objectiveSaveGenRef.current += 1;
-    if (!persistReadyRef.current || !mapId || !me || !stateQuery.isSuccess) return;
-    const stored = readRaidPrepObjectiveDoneWithLegacy(objDoneScope, objDoneLegacy);
-    const fromServer = objectiveDonesToSkipMap(
-      (stateQuery.data?.objective_dones || []).map((row) => ({
-        task_id: row.task_id,
-        objective_id: row.objective_id,
-        user_id: me.id,
-      })),
-      me.id,
-    );
-    const next = adoptObjectiveSkip(stored, mergeSkipMapsIfChanged(stored, fromServer)) ?? stored;
-    if (next !== stored) replaceObjDone(next);
-    const body: RaidPrepStateBody = {
-      selected,
-      objective_dones: clipRaidPrepStateObjectiveDones(
-        skipMapToObjectiveDones(next, { userId: me.id, name: myName }).map((row) => ({
-          task_id: row.task_id,
-          objective_id: row.objective_id,
-        })),
-        catalog.map((row) => row.id),
-      ),
-      key_brings: keyBringIds,
-    };
-    if (sameRaidPrepStateBody(lastSavedRef.current.get(mapId), body)) return;
-    queryClient.setQueryData(
-      ["guides-tarkov-raid-prep-state", gameMode, mapId],
-      (prev: { objective_dones?: RaidPrepStateBody["objective_dones"] } | undefined) =>
-        prev ? { ...prev, objective_dones: [...body.objective_dones] } : prev,
-    );
-    void putTarkovRaidPrepState(mapId, {
-      selected: [...body.selected],
-      objective_dones: [...body.objective_dones],
-      key_brings: [...body.key_brings],
-    })
-      .then(() => {
-        lastSavedRef.current.set(mapId, body);
-      })
-      .catch(() => {});
-  };
-
   useEffect(() => {
     if (!prepQuery.isSuccess || !catalog.length) return;
     const valid = new Set(catalog.map((row) => row.id));
@@ -367,22 +488,20 @@ export function TarkovRaidPrepPanel() {
     [patchParams],
   );
 
+  const hydratedKeyRef = useRef("");
   useEffect(() => {
-    if (!mapId) {
+    if (!mapId || !readable || !session.isCurrent()) {
       hydratedKeyRef.current = "";
-      persistReadyRef.current = false;
-      setKeyBringIds([]);
+      setRestored(undefined);
+      setEdit(null);
+      return;
     }
-  }, [mapId]);
-
-  useEffect(() => {
-    if (!mapId || !prepQuery.isSuccess) return;
-    if (me && stateQuery.isLoading) return;
-    const key = `${gameMode}:${mapId}:${stateQuery.dataUpdatedAt}:${taskDonesQuery.dataUpdatedAt}`;
-    if (hydratedKeyRef.current === key) return;
+    const key = [stateQuery.dataUpdatedAt, taskDonesQuery.dataUpdatedAt].join(":");
+    if (hydratedKeyRef.current === key && restored === snapshot) return;
     hydratedKeyRef.current = key;
+    const recovering = !restored || restored !== snapshot;
     const urlSel = parseCsvParam(searchParamsRef.current.get("sel"));
-    const fromState = stateQuery.data?.selected ?? [];
+    const fromState = recovering ? (snapshot?.selected ?? []) : [];
     let next = urlSel.length ? urlSel : fromState;
     const plan = planRaidPrepTaskProgressSync({
       catalogIds: catalog.map((row) => row.id),
@@ -395,13 +514,53 @@ export function TarkovRaidPrepPanel() {
       completedIds: doneTaskIds,
     }).nextIds;
     if (next.join(",") !== selected.join(",")) applySelected(next);
-    if (stateQuery.data) {
-      setKeyBringIds(stateQuery.data.key_brings || []);
+    if (recovering && snapshot) {
+      const persistKey = me ? raidPrepPersistScopeKey(me.id, gameMode, mapId) : "";
+      lastSavedRef.current = persistKey
+        ? { key: persistKey, serialized: serializeRaidPrepStateBody(snapshot) }
+        : null;
+      if (me && draftRestoredRef.current !== persistKey) {
+        draftRestoredRef.current = persistKey;
+        const draft = readRaidPrepDraft(me.id, gameMode, mapId);
+        if (draft) {
+          if (sameCanonicalRaidPrepStateBody(draft.body, snapshot)) {
+            clearRaidPrepDraft(me.id, gameMode, mapId);
+          } else {
+            if (draft.body.selected.join(",") !== selected.join(",")) {
+              applySelected(draft.body.selected);
+            }
+            setKeyBringIds(draft.body.key_brings);
+            replaceObjDone(
+              objectiveDonesToSkipMap(
+                draft.body.objective_dones.map((row) => ({
+                  task_id: row.task_id,
+                  objective_id: row.objective_id,
+                  user_id: me.id,
+                })),
+                me.id,
+              ),
+            );
+            unmountDraftRef.current = {
+              userId: me.id,
+              gameMode,
+              mapId,
+              session,
+              body: draft.body,
+            };
+            setRestored(snapshot);
+            setEdit("debounced");
+            return;
+          }
+        }
+      }
+      setKeyBringIds(snapshot.key_brings ?? []);
+      setEdit(null);
+      setRestored(snapshot);
     }
     const fromServer =
-      me && stateQuery.data
+      me && snapshot
         ? objectiveDonesToSkipMap(
-            (stateQuery.data.objective_dones || []).map((row) => ({
+            (snapshot.objective_dones || []).map((row) => ({
               task_id: row.task_id,
               objective_id: row.objective_id,
               user_id: me.id,
@@ -413,8 +572,6 @@ export function TarkovRaidPrepPanel() {
     const merged = mergeSkipMapsIfChanged(stored, fromServer);
     const sealed = adoptObjectiveSkip(stored, merged);
     if (sealed) replaceObjDone(sealed);
-    persistReadyRef.current = true;
-    setPersistTick((n) => n + 1);
   }, [
     applySelected,
     catalog,
@@ -425,47 +582,164 @@ export function TarkovRaidPrepPanel() {
     adoptObjectiveSkip,
     objDoneLegacy,
     objDoneScope,
-    prepQuery.isSuccess,
+    readable,
     replaceObjDone,
+    restored,
     selected,
-    stateQuery.data,
+    session,
+    snapshot,
     stateQuery.dataUpdatedAt,
-    stateQuery.isLoading,
-    taskDonesQuery.data,
     taskDonesQuery.dataUpdatedAt,
   ]);
 
   useEffect(() => {
-    if (!mapId || !me || !persistReadyRef.current) return;
-    const body = {
-      selected,
-      objective_dones: clipRaidPrepStateObjectiveDones(
-        skipMapToObjectiveDones(objDone, {
-          userId: me.id,
-          name: myName,
-        }).map((row) => ({
-          task_id: row.task_id,
-          objective_id: row.objective_id,
-        })),
-        catalog.map((row) => row.id),
-      ),
-      key_brings: keyBringIds,
+    if (!edit || !me || !readable || !snapshot || restored !== snapshot) return;
+    const userId = me.id;
+    const baseline = {
+      selected: snapshot.selected ?? [],
+      objective_dones: snapshot.objective_dones ?? [],
+      key_brings: snapshot.key_brings ?? [],
     };
-    // 负载没变就别 PUT（接口整行覆盖）：切图回来的首次挂载、每 2~3s 的日志 tick 都不该重写。
-    if (sameRaidPrepStateBody(lastSavedRef.current.get(mapId), body)) return;
-    const scheduledGen = objectiveSaveGenRef.current;
-    const handle = window.setTimeout(() => {
-      if (objectiveSaveGenRef.current !== scheduledGen) return;
-      void putTarkovRaidPrepState(mapId, body)
-        .then(() => {
-          lastSavedRef.current.set(mapId, body);
+    // 仅套用任务选择。档案里的旧步骤可能已不在当前目录，不能按目录裁剪或混入本机覆盖。
+    const catalogIds = catalog.map((row) => row.id);
+    const catalogSet = new Set(catalogIds);
+    const archivedServerDones = (snapshot.objective_dones ?? []).filter(
+      (row) => row.task_id && !catalogSet.has(row.task_id),
+    );
+    const body =
+      typeof edit === "object"
+        ? { ...baseline, selected: edit.sharedIds }
+        : {
+            selected,
+            objective_dones: clipRaidPrepStateObjectiveDones([
+              ...skipMapToObjectiveDones(objDone, {
+                userId,
+                name: myName,
+              }).map((row) => ({
+                task_id: row.task_id,
+                objective_id: row.objective_id,
+              })),
+              ...archivedServerDones,
+            ]),
+            key_brings: keyBringIds,
+          };
+    const generation = saveGeneration.current;
+    const scopeKey = raidPrepPersistScopeKey(userId, gameMode, mapId);
+    const canStillTouchSession = () =>
+      session.userId === userId && session.isCurrent() && getTarkovGameMode() === gameMode;
+    const current = () => {
+      const state = queryClient.getQueryState(stateKey);
+      return (
+        mountedRef.current &&
+        generation === saveGeneration.current &&
+        canStillTouchSession() &&
+        state?.status === "success" &&
+        state.fetchStatus === "idle" &&
+        state.data === snapshot
+      );
+    };
+    const clearRetry = () => {
+      if (retryTimerRef.current != null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+    const runPut = (payload: RaidPrepStatePayload, isRetry: boolean): Promise<void> => {
+      if (!canStillTouchSession()) return Promise.resolve();
+      const writeToken = beginRaidPrepWrite(scopeKey);
+      // 已离开时让下次打开重读，旧应答不能更新新编辑器或新登录的缓存。
+      void queryClient.invalidateQueries({ queryKey: stateKey, exact: true, refetchType: "none" });
+      return putTarkovRaidPrepState(mapId, payload, gameMode)
+        .then((saved) => {
+          if (saved.map !== mapId || saved.game_mode !== gameMode) return;
+          const normalized = raidPrepStateBodyFromResponse(saved);
+          if (canStillTouchSession()) {
+            clearRaidPrepDraftIfMatches(userId, gameMode, mapId, payload, normalized);
+          }
+          if (writeToken.isLatest() && current()) {
+            lastSavedRef.current = {
+              key: scopeKey,
+              serialized: serializeRaidPrepStateBody(normalized),
+            };
+            retryCountRef.current = 0;
+            errorNotifiedRef.current = false;
+            clearRetry();
+            const diffMsg = describeRaidPrepNormalizationDiff(payload, normalized);
+            if (diffMsg) message.warning(diffMsg);
+            queryClient.setQueryData(stateKey, saved);
+          }
         })
-        .catch(() => {
-          /* 未登录或网络失败时本机勾选仍可用；失败不记账，下一次负载变化再写 */
+        .catch((exc) => {
+          if (!canStillTouchSession()) return;
+          if (!writeToken.isLatest()) return;
+          writeRaidPrepDraft(userId, gameMode, mapId, payload);
+          if (!errorNotifiedRef.current || !isRetry) {
+            errorNotifiedRef.current = true;
+            message.error(apiError(exc, "保存个人准备失败"));
+          }
+          if (mountedRef.current && retryCountRef.current < RAID_PREP_DRAFT_MAX_RETRIES) {
+            const delay = RAID_PREP_DRAFT_RETRY_DELAYS_MS[retryCountRef.current] ?? 3000;
+            retryCountRef.current += 1;
+            clearRetry();
+            retryTimerRef.current = window.setTimeout(() => {
+              retryTimerRef.current = null;
+              if (!canStillTouchSession() || !mountedRef.current || !writeToken.isLatest()) return;
+              void enqueueRaidPrepWrite(scopeKey, () => {
+                if (!canStillTouchSession() || !mountedRef.current || !writeToken.isLatest()) {
+                  return Promise.resolve();
+                }
+                return runPut(payload, true);
+              });
+            }, delay);
+          }
+        })
+        .finally(() => {
+          writeToken.release();
         });
-    }, 700);
+    };
+    const save = () => {
+      if (!current()) return;
+      unmountDraftRef.current = null;
+      clearRetry();
+      retryCountRef.current = 0;
+      setEdit(null);
+      const lastSavedMatches =
+        lastSavedRef.current?.key === scopeKey &&
+        lastSavedRef.current.serialized === serializeRaidPrepStateBody(body);
+      // 前一次 PUT 尚未确认时，撤销编辑即使等于原始基线也要发出。
+      if (
+        !queryClient.getQueryState(stateKey)?.isInvalidated &&
+        (lastSavedMatches || sameRaidPrepStateBody(baseline, body))
+      ) {
+        return;
+      }
+      void runPut(body, false);
+    };
+    if (edit !== "debounced") {
+      unmountDraftRef.current = null;
+      save();
+      return;
+    }
+    unmountDraftRef.current = { userId, gameMode, mapId, session, body };
+    const handle = window.setTimeout(save, 700);
     return () => window.clearTimeout(handle);
-  }, [catalog, keyBringIds, mapId, me, myName, objDone, persistTick, selected]);
+  }, [
+    catalog,
+    edit,
+    gameMode,
+    keyBringIds,
+    mapId,
+    me,
+    myName,
+    objDone,
+    queryClient,
+    readable,
+    restored,
+    selected,
+    session,
+    snapshot,
+    stateKey,
+  ]);
 
   useEffect(() => {
     const onProgress = (event: Event) => {
@@ -485,8 +759,15 @@ export function TarkovRaidPrepPanel() {
         applySelected(settled.nextIds);
       }
       const stored = readRaidPrepObjectiveDoneWithLegacy(objDoneScope, objDoneLegacy);
-      const merged = mergeObjectivePairs(stored, detail.objectives);
-      const next = adoptObjectiveSkip(stored, merged);
+      let next: RaidPrepSkipMap | null;
+      if (detail.source === "hydrate" && detail.objectives !== undefined) {
+        const fromServer = objectivePairsToSkipMap([...detail.objectives]);
+        const target = raidPrepSkipMapsEqual(stored, fromServer) ? null : fromServer;
+        next = adoptObjectiveSkip(stored, target);
+      } else {
+        const merged = mergeObjectivePairs(stored, detail.objectives);
+        next = adoptObjectiveSkip(stored, merged);
+      }
       if (next) replaceObjDone(next);
       setProgressTick((n) => n + 1);
     };
@@ -514,9 +795,21 @@ export function TarkovRaidPrepPanel() {
     if (settled.removedIds.length) applySelected(settled.nextIds);
   }, [applySelected, doneTaskIds, logsQuery.data, selected]);
 
+  const selectedIdSet = useMemo(() => new Set(selected), [selected]);
+  const hasPrestigeTasks = useMemo(
+    () => catalogRich.some((row) => resolveTaskPrestigeCycle(row) > 0),
+    [catalogRich],
+  );
   const rows = useMemo(
-    () => filterRaidPrepRows(catalogRich, { q, faction }),
-    [catalogRich, faction, q],
+    () =>
+      filterRaidPrepRows(catalogRich, {
+        q,
+        faction,
+        prestigeLevel,
+        showAllPrestige,
+        keepIds: selectedIdSet,
+      }),
+    [catalogRich, faction, prestigeLevel, q, selectedIdSet, showAllPrestige],
   );
 
   const selectedTasks = useMemo(
@@ -540,7 +833,6 @@ export function TarkovRaidPrepPanel() {
         : undefined,
     [me, myName, objDoneView],
   );
-  const selectedIdSet = useMemo(() => new Set(selected), [selected]);
   const statusGroups = useMemo(() => {
     const grouped = groupRaidPrepRowsByProgress(rows, doneTaskSet, startedTaskSet);
     return {
@@ -604,26 +896,25 @@ export function TarkovRaidPrepPanel() {
     phaseKind: lastLogPhase?.kind,
   });
   const toggleKeyBring = (itemId: string) => {
+    markEdited("debounced");
     setKeyBringIds((current) =>
       current.includes(itemId) ? current.filter((id) => id !== itemId) : [...current, itemId],
     );
   };
   const toggleKeyOwn = useCallback(
     async (itemId: string) => {
-      if (!me) return;
+      if (!me || session.userId !== me.id || !session.isCurrent()) return;
       const current = ownsQuery.data?.item_ids || [];
-      const have = current.includes(itemId);
-      const next = have ? current.filter((id) => id !== itemId) : [...current, itemId];
-      applyTarkovKeyOwnsCache(queryClient, next);
       try {
-        const data = have ? await removeTarkovKeyOwn(itemId) : await addTarkovKeyOwn(itemId);
-        applyTarkovKeyOwnsCache(queryClient, data.item_ids || []);
+        await toggleRaidPrepKeyOwn(queryClient, session, current, itemId, (have) =>
+          have ? removeTarkovKeyOwn(itemId) : addTarkovKeyOwn(itemId),
+        );
       } catch (exc) {
-        applyTarkovKeyOwnsCache(queryClient, current);
+        if (!session.isCurrent()) return;
         message.error(apiError(exc, "更新钥匙拥有失败"));
       }
     },
-    [me, ownsQuery.data?.item_ids, queryClient],
+    [me, ownsQuery.data?.item_ids, queryClient, session],
   );
   const colorByTask = useMemo(() => {
     const map = new Map<string, string>();
@@ -644,12 +935,14 @@ export function TarkovRaidPrepPanel() {
         const next = current.includes(id)
           ? current.filter((item) => item !== id)
           : [...current, id].slice(0, RAID_PREP_MAX_SELECTED);
+        if (next.join(",") === current.join(",")) return;
+        markEdited("debounced");
         const serialized = serializeSelectedIds(next);
         if (serialized) params.set("sel", serialized);
         else params.delete("sel");
       });
     },
-    [doneTaskSet, patchParams],
+    [doneTaskSet, markEdited, patchParams],
   );
 
   useEffect(() => {
@@ -657,6 +950,29 @@ export function TarkovRaidPrepPanel() {
   }, [mapId, navigate]);
 
   if (!mapId) return null;
+
+  const shareReady =
+    readable &&
+    (!me ||
+      (restored === snapshot && taskDonesQuery.isSuccess && taskDonesQuery.fetchStatus === "idle"));
+  const available =
+    share && shareReady
+      ? filterRaidPrepRows(selectedTasksFromCatalog(catalog, share.ids), {
+          faction,
+          excludeIds: doneTaskIds,
+        }).slice(0, RAID_PREP_MAX_SELECTED)
+      : [];
+  const resolveShare = (accept: boolean) => {
+    if (!session.isCurrent() || getTarkovGameMode() !== gameMode) return;
+    const params = new URLSearchParams(searchParams);
+    if (accept) {
+      if (!available.length) return;
+      const sharedIds = available.map((task) => task.id);
+      params.set("sel", serializeSelectedIds(sharedIds));
+      markEdited({ sharedIds });
+    }
+    replaceParams(params, true);
+  };
 
   return (
     <TarkovRaidWorkspace
@@ -726,6 +1042,19 @@ export function TarkovRaidPrepPanel() {
           <TarkovRaidPrepFilters
             keyword={keyword}
             onKeyword={setKeyword}
+            trailing={
+              hasPrestigeTasks ? (
+                <button
+                  type="button"
+                  className={styles.changeMapBtn}
+                  aria-pressed={showAllPrestige}
+                  title={`当前 ${prestigeLevel} 转，默认隐藏其他转生周期任务（已选任务保留）`}
+                  onClick={() => setShowAllPrestige((v) => !v)}
+                >
+                  {showAllPrestige ? "仅看当前转生任务" : `显示全部转生任务（${prestigeLevel}转）`}
+                </button>
+              ) : null
+            }
             leading={
               <div className={styles.dockLeadActions}>
                 <TarkovShotDirButton />
@@ -811,7 +1140,10 @@ export function TarkovRaidPrepPanel() {
                     onNeedDetail={geometry.ensure}
                     onLocate={locateTask}
                     onTitle={openGuide}
-                    onSetStatus={changeTaskStatus}
+                    onSetStatus={(id, status) => {
+                      if (taskStatusOf(id) !== status) markEdited("debounced");
+                      changeTaskStatus(id, status);
+                    }}
                   />
                 )}
               />
@@ -820,6 +1152,40 @@ export function TarkovRaidPrepPanel() {
         </>
       }
     >
+      {share && (
+        <Modal
+          open
+          title={`是否套用来自 ${share.mode.toUpperCase()} 的分享任务？`}
+          okText="套用分享任务"
+          cancelText="保留当前选择"
+          okButtonProps={{ disabled: !available.length }}
+          onCancel={() => resolveShare(false)}
+          onOk={() => resolveShare(true)}
+        >
+          {!shareReady ? (
+            prepQuery.isError || stateQuery.isError || taskDonesQuery.isError ? (
+              "读取当前任务或存档失败，暂时无法套用。"
+            ) : (
+              "正在读取当前任务和存档…"
+            )
+          ) : available.length ? (
+            <>
+              <p>
+                {mapLabel} · {gameMode.toUpperCase()} 的当前选择将替换为以下 {available.length}{" "}
+                个任务。
+                {me ? "确认后将保存到当前模式，钥匙和任务步骤保持不变。" : "仅在本页生效。"}
+              </p>
+              <ul>
+                {available.map((task) => (
+                  <li key={task.id}>{task.name || task.id}</li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            "分享中没有适用于当前模式的未完成任务。"
+          )}
+        </Modal>
+      )}
       <TarkovRaidPrepEntryModal
         open={changeMapOpen}
         step="solo"

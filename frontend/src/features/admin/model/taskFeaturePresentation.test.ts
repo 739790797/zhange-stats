@@ -16,7 +16,6 @@ describe("task feature presentation", () => {
       "arknights_repo_sync",
       "arknights_assets_repo_sync",
       "endfield_repo_sync",
-      "tarkov_overlay_repo_sync",
       "tarkov_svg_repo_sync",
       "moyu_repos_sync",
     ]);
@@ -46,11 +45,9 @@ describe("task feature presentation", () => {
     expect(EXTERNAL_REPOSITORIES["guides.tarkov.svg_repo_sync"].url).toBe(
       "https://github.com/the-hideout/tarkov-dev-svg-maps",
     );
-    expect(EXTERNAL_REPOSITORIES["guides.tarkov.overlay_repo_sync"]).toBeUndefined();
   });
 
-  it("hides the unused Tarkov overlay repository task only", () => {
-    expect(isTaskFeatureVisible("guides.tarkov.overlay_repo_sync")).toBe(false);
+  it("keeps active repository tasks visible", () => {
     expect(isTaskFeatureVisible("guides.tarkov.svg_repo_sync")).toBe(true);
     expect(isTaskFeatureVisible("skland.arknights.repo_sync")).toBe(true);
     expect(isTaskFeatureVisible("skland.arknights.assets_repo_sync")).toBe(true);

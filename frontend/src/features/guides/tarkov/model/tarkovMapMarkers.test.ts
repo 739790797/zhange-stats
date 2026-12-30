@@ -137,6 +137,22 @@ describe("tarkov map marker helpers", () => {
       { name: "2nd", min: 10, max: 16 },
     ];
     expect(tarkovMarkerHeightSpan({ x: 1, z: 2 })).toBeNull();
+    expect(tarkovMarkerHeightSpan({ x: 1, y: null, z: 2, top: 14, bottom: 12 })).toEqual({
+      min: 12,
+      max: 14,
+    });
+    expect(tarkovMarkerHeightSpan({ x: 1, y: Number.NaN, z: 2, top: 14, bottom: 12 })).toEqual({
+      min: 12,
+      max: 14,
+    });
+    expect(tarkovMarkerHeightSpan({ x: 1, y: 0, z: 2, top: 14, bottom: 12 })).toEqual({
+      min: 0,
+      max: 0,
+    });
+    expect(tarkovMarkerHeightSpan({ x: 1, y: -3.5, z: 2 })).toEqual({
+      min: -3.5,
+      max: -3.5,
+    });
     expect(tarkovMarkerVisibleOnFloor({ x: 1, z: 2 }, "", bands)).toBe(true);
     expect(tarkovMarkerVisibleOnFloor({ x: 1, z: 2 }, "2nd", bands)).toBe(true);
     expect(tarkovMarkerVisibleOnFloor({ x: 1, z: 2, top: 14, bottom: 12 }, "", bands)).toBe(false);

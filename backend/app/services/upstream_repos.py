@@ -23,13 +23,13 @@ from pathlib import PurePosixPath, PureWindowsPath
 
 from app.core.paths import resolve_install_dir
 from app.services.job_execution_lock import JobExecutionBusy, local_file_lock
+from app.services.job_shutdown import current_stop, stop_requested
 
 logger = logging.getLogger(__name__)
 
 REPO_ENDFIELD = "endfield-data"
 REPO_ARKNIGHTS = "arknights-game-data"
 REPO_ARKNIGHTS_ASSETS = "arknights-game-resource"
-REPO_TARKOV_OVERLAY = "tarkov-data-overlay"
 REPO_TARKOV_SVG = "tarkov-dev-svg-maps"
 
 REPO_MOYU_ADARKROOM = "moyu-adarkroom"
@@ -43,7 +43,6 @@ REPO_SYNC_JOB_IDS = {
     REPO_ENDFIELD: "endfield_repo_sync",
     REPO_ARKNIGHTS: "arknights_repo_sync",
     REPO_ARKNIGHTS_ASSETS: "arknights_assets_repo_sync",
-    REPO_TARKOV_OVERLAY: "tarkov_overlay_repo_sync",
     REPO_TARKOV_SVG: "tarkov_svg_repo_sync",
 }
 _ARKNIGHTS_REPOS = (REPO_ARKNIGHTS, REPO_ARKNIGHTS_ASSETS)
@@ -82,7 +81,6 @@ REPOS: tuple[UpstreamRepo, ...] = (
     UpstreamRepo(REPO_ENDFIELD, "https://github.com/rmxlinux/EndfieldData.git"),
     UpstreamRepo(REPO_ARKNIGHTS, "https://github.com/Kengxxiao/ArknightsGameData.git", branch="master"),
     UpstreamRepo(REPO_ARKNIGHTS_ASSETS, "https://github.com/yuanyan3060/ArknightsGameResource.git"),
-    UpstreamRepo(REPO_TARKOV_OVERLAY, "https://github.com/MiwiDots/tarkov-data-overlay.git"),
     UpstreamRepo(REPO_TARKOV_SVG, "https://github.com/the-hideout/tarkov-dev-svg-maps.git"),
     *MOYU_REPOS,
 )
@@ -383,12 +381,23 @@ def _kill_git_on_timeout(proc: subprocess.Popen[bytes], timed_out: threading.Eve
     _kill_git_process_tree(proc)
 
 
+def _watch_scheduled_git(proc, stop: threading.Event, done: threading.Event) -> None:
+    # A quiet git transport may block read1 indefinitely, so the reader cannot poll for shutdown.
+    while not done.wait(0.2):
+        if stop.is_set():
+            if proc.poll() is None:
+                _kill_git_process_tree(proc)
+            return
+
+
 def _default_run(
     args: list[str],
     *,
     timeout_seconds: float = DEFAULT_REPO_SYNC_TIMEOUT_SECONDS,
     timeout_message: str = "Git 命令执行超时",
 ) -> GitResult:
+    if stop_requested():
+        raise RepoError("服务关闭，仓库同步已中断")
     if timeout_seconds <= 0:
         raise RepoTimeoutError(timeout_message)
     process_options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
@@ -411,7 +420,10 @@ def _default_run(
     timer = threading.Timer(timeout_seconds, _kill_git_on_timeout, args=(proc, timed_out))
     timer.daemon = True
     timer.start()
+    done = threading.Event()
     try:
+        if (stop := current_stop.get()) is not None:
+            threading.Thread(target=_watch_scheduled_git, args=(proc, stop, done), name="git-stop", daemon=True).start()
         if proc.stdout is not None:
             while True:
                 chunk = proc.stdout.read1(4096)
@@ -435,6 +447,7 @@ def _default_run(
             )
         returncode = proc.wait()
     finally:
+        done.set()
         timer.cancel()
         if proc.poll() is None:
             _kill_git_process_tree(proc)
@@ -442,6 +455,8 @@ def _default_run(
         if proc.stdout is not None:
             proc.stdout.close()
 
+    if stop_requested():
+        raise RepoError("服务关闭，仓库同步已中断")
     if timed_out.is_set():
         raise RepoTimeoutError(timeout_message)
     combined_output = output.decode("utf-8", errors="replace")
@@ -611,6 +626,19 @@ def _remote_head(spec: UpstreamRepo, run) -> str:
     raise RepoError("远端仓库未返回默认分支的提交")
 
 
+@contextmanager
+def _checkout_scope() -> Iterator[None]:
+    # Cancel downloads, not an in-place checkout or the recovery of its previous revision.
+    # The normal checkout and recovery timeouts still apply.
+    if stop_requested():
+        raise RepoError("服务关闭，仓库同步已中断")
+    token = current_stop.set(None)
+    try:
+        yield
+    finally:
+        current_stop.reset(token)
+
+
 def _update(dest: Path, spec: UpstreamRepo, run, recover, old_commit: str) -> str:
     _check(
         run(
@@ -628,7 +656,7 @@ def _update(dest: Path, spec: UpstreamRepo, run, recover, old_commit: str) -> st
         )
     )
     revision = f"origin/{spec.branch}"
-    with _repo_write_lock(spec.repo_id):
+    with _repo_write_lock(spec.repo_id), _checkout_scope():
         dest = repo_dir(spec.repo_id)
         index_lock = dest / ".git" / "index.lock"
         index_was_locked = os.path.lexists(index_lock)

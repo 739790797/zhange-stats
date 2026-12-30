@@ -85,7 +85,7 @@ describe("task detail extras", () => {
         max_durability: 50,
         skill_name: "Endurance",
         skill_level: 2,
-        zone_names: ["Dorms"],
+        zones: [{ name: "Dorms" }],
         attributes: [{ name: "ergonomics", compare_method: ">=", value: 30 }],
         enemy_health_effect: { body_parts: ["Head"], effects: ["Pain"] },
         contains_category: [{ id: "cat1", name: "瞄具" }],

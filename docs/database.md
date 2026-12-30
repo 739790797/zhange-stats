@@ -29,11 +29,11 @@ arknights_stronghold_records ── * arknights_stronghold_view_bonds / arknight
 skland_binds ── * arknights_stronghold_sync_targets
 arknights_stronghold_activities · arknights_stronghold_versions · arknights_stronghold_sync_control
 tarkov_items_raws · tarkov_maps_raws · tarkov_tasks_raws · tarkov_traders_raws
-tarkov_hideout_raws · tarkov_barters_raws · tarkov_crafts_raws · tarkov_overlay_raws
+tarkov_hideout_raws · tarkov_barters_raws · tarkov_crafts_raws
 guide_raws · guide_token_translations · guide_token_translation_syncs
 tarkov_ammo · tarkov_guns
 tarkov_raid_rooms ── * tarkov_raid_room_members / tarkov_raid_room_task_claims / tarkov_raid_room_key_brings / tarkov_raid_room_objective_dones / tarkov_raid_room_marks
-tarkov_map_places
+tarkov_map_places · tarkov_online_player_samples
 tarkov_user_key_owns · tarkov_user_collection_owns · tarkov_user_collection_layouts · tarkov_user_collection_placements · tarkov_user_hideout_levels · tarkov_user_profiles · tarkov_user_task_dones · tarkov_user_task_starteds · tarkov_user_task_faileds · tarkov_user_task_objective_dones · tarkov_user_task_resets · tarkov_user_task_cleareds · tarkov_user_raid_logs · tarkov_user_raid_preps · tarkov_user_map_filters
 users ── * user_files（用户附件登记；酒馆 `articles/`、头像 `avatars/`）
 users ── * articles ── * article_comments
@@ -51,7 +51,7 @@ articles ── * article_versions
 | `article_categories` | 战鸽酒馆文章分类；`slug` 唯一；`admin_only` 仅管理员能把文章标到该分类；`chip_color` 为文章卡片芯片色（`#RGB` / `#RRGGBB`，空则前端用默认蓝） |
 | `article_tags` | 战鸽酒馆文章标签；`slug` 唯一 |
 | `articles` | 酒馆文稿：`slug` 唯一、`body` / `body_format`（`markdown` / `html`）、`status`（`published` / `draft`）、`author_user_id` ON DELETE SET NULL。删除为物理删除（评论 / 版本 / 分类标签关联 CASCADE） |
-| `user_files` | 用户附件登记：`serial` 唯一对外流水号（`UF`+零填充 `id`，不进公开 URL）、`namespace`（`articles` / `avatars`）、`rel_path` 相对 `UPLOAD_DIR` 唯一（酒馆 `articles/{yyyy}/{mm}/{uuid}.ext`；头像覆盖 `avatars/{member_id}.jpg`）、`original_name` / `content_type` / `size_bytes`、`owner_user_id` 可空 ON DELETE SET NULL（盘上对不上成员的存量可无主；头像按文件名反查 `members`）、`visibility`（一期仅 `public`）、`status`（`stored` / `deleted`；删头像或注销标 deleted 并清盘）。正文/封面/头像 URL 仍嵌公开路径字符串；新上传走 `services/user_files`。启动时自动扫盘补行（幂等，不改已有 URL）；也可 `python -m app.services.user_files.backfill` |
+| `user_files` | 用户附件登记：`serial` 唯一对外流水号（`UF`+零填充 `id`，不进公开 URL）、`namespace`（`articles` / `avatars`）、`rel_path` 相对 `UPLOAD_DIR` 唯一（酒馆 `articles/{yyyy}/{mm}/{uuid}.ext`；头像提交时覆盖 `avatars/{member_id}.jpg` 并复用原流水号）、`original_name` / `content_type` / `size_bytes`、`owner_user_id` 可空 ON DELETE SET NULL（盘上对不上成员的存量可无主；头像按文件名反查 `members`）、`visibility`（一期仅 `public`）、`status`（`stored` / `deleted`；删头像或注销标 deleted 并清盘）。正文/封面/头像 URL 仍嵌公开路径字符串；新上传走 `services/user_files`。启动时自动扫盘补行（幂等，不改已有 URL）；也可 `python -m app.services.user_files.backfill` |
 | `article_authors` | 酒馆作者白名单；主键 `user_id` ON DELETE CASCADE。站点管理员不必入表即可发文；被勾选的普通用户可发文、编辑/删除自己的文章 |
 | `article_versions` | 只记**已发布**正文快照；草稿保存不写版本。唯一 `(article_id, version_no)`；恢复某一版会写回正文，若当前仍是已发布再追加一条。`article_id` ON DELETE CASCADE，`created_by_user_id` ON DELETE SET NULL |
 | `article_category_links` / `article_tag_links` | 文章与分类/标签多对多 |
@@ -59,7 +59,7 @@ articles ── * article_versions
 | `autochess_runs` | 战鸽自走棋单局主表（`sqlite_autoincrement=True`）：`run_id` 唯一幂等键、`user_id` FK `users.id` ON DELETE CASCADE、`game_version` 规则版本号（存量历史统一回填 `v0.1`，模型/新局默认 `v0.2`）、`status`（`active` / `finished` / `abandoned`）、`round_reached`、`hp_remaining`、`cleared`、`is_endless`、`score`（服务端权威核算）、`final_board_json` / `final_items_json` / `final_context_json`（结算快照供抄作业）、`revision`（可空的 32 位十六进制存档版本，随写入原子更新）、`active_state_json`（进行中自动续玩存档，结算或注销时清空）。索引 `(user_id, status)`、`(status, game_version, score, finished_at)` |
 | `autochess_snapshots` | 战鸽自走棋异步 PVP 镜像池（`sqlite_autoincrement=True`）：记录各回合合法备战快照（`run_id` 仅为检索/去重键，故意不建 `autochess_runs` 外键以解耦镜像池与对局存档生命周期；`user_id` FK `users.id` ON DELETE CASCADE、`pool_version` 版本隔离字段、默认 `1`/V5 为 `2`、`round_num`、`power_rating`、`board_json`、`items_json`、`combat_context_json`、`defender_wins`、`defender_losses`）。索引 `(pool_version, round_num, power_rating)`、`(round_num, power_rating)`、`user_id`、`run_id` |
 | `autochess_rounds` | 复合主键 `(run_id, round_num)`，`run_id` 引用 `autochess_runs.run_id`（ON DELETE CASCADE）。`seed` 和 `opponent_json` 固定开战对手（空值表示本地按种子生成 PVE），`published` 记录我方是否已入池，`winner` 记录该回合已计入的守门结果。无自增 ID。 |
-| `moyu_game_saves` | 摸鱼合集云端游戏存档：`user_id` FK `users.id`（显式命名 `fk_moyu_game_saves_user_id`，ON DELETE CASCADE）、`game_id`、唯一约束 `uq_moyu_game_saves_user_game(user_id, game_id)`、`storage_json`（游戏的 `localStorage` 快照，由桥接脚本拦截并完全入库）、`indexeddb_json`（可空，供 `IndexedDB` 存档镜像入库）、`save_bytes`（序列化体积，单条上限 4 MiB）、`revision`（乐观并发版本号）。注销账号时删除对应行 |
+| `moyu_game_saves` | 摸鱼合集云端游戏存档：`user_id` FK `users.id`（显式命名 `fk_moyu_game_saves_user_id`，ON DELETE CASCADE）、`game_id`、唯一约束 `uq_moyu_game_saves_user_game(user_id, game_id)`、`storage_json`（游戏的 `localStorage` 快照，由桥接脚本拦截并完全入库）、`indexeddb_json`（可空，供 `IndexedDB` 存档镜像入库）、`save_bytes`（序列化体积，单条上限 4 MiB）、`revision`（单调递增的乐观并发版本号）、`is_deleted`（重置后保留版本，清空两类快照）。注销账号时物理删除对应行 |
 | `members` | 档案、站内头像/昵称、Steam 绑定（含 `steam_persona_name` / `steam_avatar_url`）、QQ 互联（`qq_openid` 等）；`user_id` ON DELETE CASCADE |
 | `play_sessions` | 游戏中会话（热力）；索引含 `(member_id, started_at)` / `(member_id, ended_at)` / `(source, started_at)` / `last_seen_at`（复合最左前缀覆盖 member_id，无单列 member_id）；`member_id` ON DELETE CASCADE |
 | `presence_segments` | 离线/在线/游戏中（日时间轴）；索引含 `(member_id, started_at)` / `(member_id, ended_at)`；`member_id` ON DELETE CASCADE |
@@ -72,7 +72,7 @@ articles ── * article_versions
 | `endfield_attendance_raws` | 终末地签到日历 GET attendance 原始 JSON（按 member+role 最新一份；跨月或 force / 签到后回源） |
 | `arknights_operators` | 明日方舟干员图鉴（自开源 character_table 同步） |
 | `arknights_catalog_meta` | 图鉴同步元数据（单行，含版本与同步时间） |
-| `tarkov_*_raws`（图鉴） | 命名：`tarkov_{resource}_raws`。回源只打 json.tarkov.dev（PVP=`/regular/`，PVE=`/pve/`），**不**请求 `api.tarkov.dev` GraphQL。json 文件一张表；`overlay` 为社区补丁。列完全相同：`id` 自增主键、`mode_id`（1=PVP / 2=PVE）、`lang`（主文件 `''`，locale 为 `zh`；barters/crafts/overlay 只有主文件）、`source` / `raw_json` / `synced_at` / `note`。唯一 `(mode_id, lang)`。失败不覆盖该行。栏目读对应 raw，任务/物品/制作在 parse 前与 overlay 内存合入，不落合并表。ORM 里 `raw_json` 为延迟加载（只读 `source` / `synced_at` 等元数据时不拉整列，表结构不变）。UTF-8 超过 4MiB 的 `raw_json` 存 `gz1:`（gzip 后再 base64），避免单条 UPDATE 超过 MySQL 默认 16MiB 包上限；明文旧行仍可读，读取走 `decode_raw_json`。详见 [工程约定](engineering-guidelines.md) 中的塔科夫数据边界。 |
+| `tarkov_*_raws`（图鉴） | 命名：`tarkov_{resource}_raws`。回源只打 json.tarkov.dev（PVP=`/regular/`，PVE=`/pve/`），**不**请求 `api.tarkov.dev` GraphQL。每个 json 文件一张表。列完全相同：`id` 自增主键、`mode_id`（1=PVP / 2=PVE）、`lang`（主文件 `''`，locale 为 `zh`；barters/crafts 只有主文件）、`source` / `raw_json` / `synced_at` / `note`。唯一 `(mode_id, lang)`。失败不覆盖该行。栏目直接读对应 raw（已移除 `tarkov_overlay_raws`）。ORM 里 `raw_json` 为延迟加载（只读 `source` / `synced_at` 等元数据时不拉整列，表结构不变）。UTF-8 超过 4MiB 的 `raw_json` 存 `gz1:`（gzip 后再 base64），避免单条 UPDATE 超过 MySQL 默认 16MiB 包上限；明文旧行仍可读，读取走 `decode_raw_json`。详见 [工程约定](engineering-guidelines.md) 中的塔科夫数据边界。 |
 | `tarkov_items_raws` | json.tarkov.dev `/items` + `/items_zh`。弹药/枪械派生与目录列表的 `source` / `synced_at` / `note` 读当前模式主文件行 |
 | `tarkov_maps_raws` | json.tarkov.dev `/maps` + `/maps_zh`（含 mobs；地图与 BOSS 共用） |
 | `tarkov_tasks_raws` | json.tarkov.dev `/tasks` + `/tasks_zh` |
@@ -80,26 +80,25 @@ articles ── * article_versions
 | `tarkov_hideout_raws` | json.tarkov.dev `/hideout` + `/hideout_zh` |
 | `tarkov_barters_raws` | json.tarkov.dev `/barters` |
 | `tarkov_crafts_raws` | json.tarkov.dev `/crafts` |
-| `tarkov_overlay_raws` | 从安装根 `data/repos/tarkov-data-overlay/dist/overlay.json` 读取并原样落库。文件含 `modes.regular` / `modes.pve`，PVP/PVE 各存一行；读任务/物品/制作 raw 时内存合入，不改 json.tarkov.dev 各表。仓库由统一浅克隆同步任务维护 |
 | `guide_raws` | 图鉴上游原文。主键 `id`；`game` + `resource` 唯一；`source` 是文件地址；`raw_body` 为原文（超过 4MiB 存 `gz1:`，与塔科夫同一套压缩）；`content_fingerprint` 为原文 UTF-8 内容的 SHA-256；`synced_at` / `note`。哈希未变不刷新 `synced_at`；旧行的哈希在下一次成功同步时惰性补齐。失败不覆盖该行。上游文件可先存为 raw，再由纯解析逻辑读取；塔科夫因 PVP/PVE × 语言仍用 `tarkov_*_raws`，不并进这张表 |
 | `guide_token_translations` | 图鉴令牌译文缓存，一行对应一个 `game` + `target_language` + `context`。保存原文、原文指纹、目标译文和翻译状态；上下文用 SHA-256 索引避免索引长文本 |
 | `guide_token_translation_syncs` | `game` + `target_language` 的最后成功快照标记，保存配置范围指纹、源清单指纹、快照内容指纹、单元数与变更时间；即使快照为空也能区分“已成功同步”与“尚未同步” |
-| `tarkov_ammo` | 弹药派生读模型（按 `mode_id` 分列；主键 `(mode_id, item_id)`；含 `ammo_type` / `icon_link` / 初速 / 精度·后坐·流血修正 / 曳光 / 碎弹率 / 跳弹率） |
+| `tarkov_ammo` | 弹药派生读模型（按 `mode_id` 分列；主键 `(mode_id, item_id)`；含 `ammo_type` / `projectile_count`（弹丸数，默认 1） / `icon_link` / 初速 / 精度·后坐·流血修正 / 曳光 / 碎弹率 / 跳弹率） |
 | `tarkov_guns` | 枪械派生读模型（按 `mode_id` 分列；主键 `(mode_id, item_id)`；口径/射速/人机/后坐/`allowed_ammo` 等） |
 | `tarkov_raid_rooms` | 联机大厅房间：登录用户 `POST /raid-rooms` 创建（`public_id` 为 8 位 hex，兼容仍在库里的旧公开桌 `1`…`5` / `pve-1`…`pve-5`）。`listed=1` 且无密码的房出现在大厅分页列表（当前顶栏 `game_mode`、仍有人在座）；私密房 `listed=0`，可以不设密码，大厅不列出，凭房间码加入。`password_hash` 可空（bcrypt）；公开房禁止带密码。公开或私密在创建时确定，之后不能改。API 只回 `has_password` / `listed`，不回哈希。加入有密码的桌须在 join 带明文；已在座者再 join 不用。**未入座者 GET 房间只看到标题 / 模式 / 人数 / 是否要密码**（`map_slug` 恒为空，不含各人查看图），不含人员名单、房主 id、认领、标点、钥匙、目标完成与进度；公开大厅条目带在座昵称，以及从进程内存读出的每人地图与相位（战局或匹配用日志相位里的图，否则用查看图；不入库）。房间 WebSocket 在线集合区分网页与桌面，任一端连着即在线。写操作须入座；房间 WS 须已入座。创建 / join / 大厅列表 / 房间详情 / 写操作均启用 `platform_limiter` 限流（见 `docs/security.md`「塔科夫联机」）。大厅列表按 listed+无密码+有人在座过滤，过期座位定向回收，不全表加载。最后一人离开、房主清空、或断线超过 2 分钟被收回座位后删行（含成员/画板/勾选/钥匙/目标完成/密码）。第一位加入者成为房主；房主离开则转给最早在座者。房主可移除成员。**模式在建房时定死**（没有改模式的接口：改模式要清画板，前端也从不调用）。房间不再绑定当前地图，`map_slug` 留列但恒为空。每人查看图只在房间 WebSocket 内存里，刷新后由本机再报；换自己的图不清画板。索引 `(listed, game_mode, created_at)` 供大厅分页；恒为空的 `map_slug` 上的旧索引已删。`host_user_id` 可空，ON DELETE SET NULL |
 | `tarkov_raid_room_members` | 当前在座人员（展示名快照）；复合主键 `(room_id, user_id)`；离开或被房主移除则删行。`last_seen_at` 入座、WS 连接/断开与 WS ping 时刷新；HTTP 拉房间不算心跳。WebSocket 在线集合里的人不踢；不在线且 `last_seen_at` 超过 **2 分钟**则收回座位。`started_task_ids_json` 为入座后上传的「进行中」任务 id（已去掉完成项），`task_progress_at` 为空表示尚未上传。索引 `last_seen_at` 供过期座位定向回收（只扫「可能过期」的房间）。`room_id` / `user_id` ON DELETE CASCADE |
 | `tarkov_raid_room_task_claims` | 房间任务勾选并集署名；复合主键 `(room_id, task_id, user_id)`。同一任务可多人勾选。ON DELETE CASCADE |
 | `tarkov_user_key_owns` | 用户仓库钥匙拥有（账号级）；复合主键 `(user_id, item_id)`。钥匙分类速查勾选「我有」；准备总结按在座成员展示谁拥有。ON DELETE CASCADE |
 | `tarkov_user_collection_owns` | 用户 3×4 收集勾选（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode, item_id)`。个人中心「3×4收集」标记已获得的收集者道具；写入摆放账时按格子里的道具整表对齐。ON DELETE CASCADE |
-| `tarkov_user_collection_layouts` | 用户 3×4 收集摆放过账号（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode)`。清空格子也会写这一行，GET 带 `saved`，避免空网被本机旧缓存盖回去。ON DELETE CASCADE |
-| `tarkov_user_collection_placements` | 用户 3×4 收集摆放（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode, item_id)`。`col`/`row`/`rotated` 为格子坐标。个人中心改格子即覆盖写入。ON DELETE CASCADE |
+| `tarkov_user_collection_layouts` | 用户 3×4 收集摆放过账号（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode)`。清空也保留标记。GET 返回 `saved` 和 `revision`，PUT 以 `expected_revision` 条件递增版本并在同一事务替换摆放和勾选。ON DELETE CASCADE |
+| `tarkov_user_collection_placements` | 用户 3×4 收集摆放（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode, item_id)`。`col`/`row`/`rotated` 为格子坐标。与布局标记一起按版本保存。ON DELETE CASCADE |
 | `tarkov_user_hideout_levels` | 用户藏身处模块等级（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode, station_id)`。个人中心规划器升降级；缺行时仓库视为 1（蓝边 / EOD 视为 4）、其余 0。降级级联压低仍依赖该模块的设施；蓝边仓库不低于 4。ON DELETE CASCADE |
-| `tarkov_user_profiles` | 用户个人资料（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode)`。`pmc_faction`=`bear`/`usec`（可空字符串）、`game_edition`=`standard`/`eod`（白边/蓝边）、`player_level` 1–79、`trader_levels` 为 slug→好感 1–4 的 JSON（不含 `btr-driver`）。蓝边保存时把藏身处仓库抬到 4 级。ON DELETE CASCADE |
+| `tarkov_user_profiles` | 用户个人资料（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode)`。`pmc_faction`=`bear`/`usec`（可空字符串）、`game_edition`=`standard`/`eod`（白边/蓝边）、`player_level` 1–79、`trader_levels` 为 slug→好感 1–4 的 JSON（不含 `btr-driver`）；`20261230_0153` 新增 `account_id`（`VARCHAR(32)`，默认空串）、`prestige_level`（`INTEGER`，默认 `0`）、`prestige_source`（`VARCHAR(16)`，默认空串：`""`/`"manual"`/`"peer_log"`）、`prestige_observed_at`（可空 `DateTime(timezone=True)`）及复合索引 `ix_tarkov_user_profiles_mode_account(game_mode, account_id)`。蓝边保存时把藏身处仓库抬到 4 级。ON DELETE CASCADE |
 | `tarkov_user_task_dones` | 用户任务完成勾选（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode, task_id)`。个人中心任务树「已完成」，与 `tarkov_user_task_starteds` / `tarkov_user_task_faileds` / `tarkov_user_task_objective_dones` 组成账号进度账。浏览器任务线账在提交前收口：标完成会补前置；互斥组只留一个完成，其余进失败表；被挡住的任务从完成 / 进行中 / 失败拿掉；标进行中、失败或未开始会拿掉子孙的完成与进行中。服务端 `replace_*` 按提交的 id 覆盖，不另算任务线。同一任务若同时出现：完成优先于失败优先于进行中。ON DELETE CASCADE |
 | `tarkov_user_task_starteds` | 用户任务进行中勾选（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode, task_id)`。个人中心任务树「进行中」；换设备无游戏日志时仍从账号拉回。ON DELETE CASCADE |
 | `tarkov_user_task_faileds` | 用户任务失败勾选（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode, task_id)`。日志 type 11 且图鉴 `restartable` 不为真时写入。完成互斥任务时，同组里其余已完成项、以及仍在进行中的互斥邻居写入此表（浏览器任务线账算好再提交）。可重开任务失败仍记进行中，不进本表。ON DELETE CASCADE |
 | `tarkov_user_task_objective_dones` | 用户任务小步骤勾选（按 `game_mode`=`pvp`/`pve` 分开）；复合主键 `(user_id, game_mode, task_id, objective_id)`。准备/房间勾选写入账号进度账；整任务进入已完成时按任务目录把该任务全部步骤勾上。取消整任务完成不自动取消小步骤。ON DELETE CASCADE |
-| `tarkov_user_task_resets` | 任务账的日志回放边界（按 `game_mode` 分开）；主键 `(user_id, game_mode)`。`reset_at` 为回放下限（北京墙钟，精确到秒），早于它的游戏日志任务事件一律不写回，同步时**只增不减**（`POST …/task-dones/reset` 给更早的时刻回 409）。玩家点「取消归档」走 `POST …/task-dones/reset/release`（带 `expect_epoch`，对不上回 409），清掉下限、保留任务账。`pending_clear_at` 为玩家点「清空进度」（`POST …/task-dones/clear`）后、还没被带日志的同步定下来的时刻；有值时各端以空账为准。`profile_id` 记定下下限时当前模式的游戏 ProfileId，`reason`=`clear`（兑现清空；下限由这次同步给定，不抬到点击时刻）/`prestige`（玩家选定的启动断点）/`profile`（换了 ProfileId）。`epoch` 每次清空、推进下限或取消归档加 1；批量写入（body）、单任务 / 小步骤写入与取消归档（query）都带 `expect_epoch`，对不上回 409，挡住清空之前算好的旧账从别的标签页 / 设备并回来；`epoch>0` 后不带也回 409。下限晚于服务器时间 10 分钟以上回 400（时钟或时区错）。MariaDB 并发改同一边界的 1020 / 1213 也回 409。行不存在等于无下限。边界在服务端，重新登录或换浏览器仍读同一份。ON DELETE CASCADE |
+| `tarkov_user_task_resets` | 任务账的日志回放边界（按 `game_mode` 分开）；主键 `(user_id, game_mode)`。`reset_at` 为回放下限（北京墙钟，精确到秒），早于它的游戏日志任务事件一律不写回，同步时**只增不减**（`POST …/task-dones/reset` 给更早的时刻回 409）。玩家点「取消归档」走 `POST …/task-dones/reset/release`（带 `expect_epoch`，对不上回 409），清掉下限、保留任务账。`pending_clear_at` 为玩家点「清空进度」（`POST …/task-dones/clear`）后、还没被带日志的同步定下来的时刻；有值时各端以空账为准。`profile_id` 记定下下限时当前模式的游戏 ProfileId，`reason`=`clear`（兑现清空；下限由这次同步给定，不抬到点击时刻）/`prestige`（玩家选定的启动断点）/`profile`（换了 ProfileId）。`epoch` 每次清空、推进下限或取消归档加 1；取消归档时按现有下限核对 `expect_epoch`。自 `20261229_0149` 起，`ledger_seq` 从 0 开始，普通写入在边界行锁内递增，即使账面内容回到原状也不能重放旧操作。完整任务账和序号共同生成 `ledger_revision`。批量写入（body）、单任务和小步骤写入（query）以及清空确认（query）须同时带 `expect_epoch` 和 `expect_revision`，缺失或过期回 409。下限晚于服务器时间 10 分钟以上回 400（时钟或时区错）。MariaDB 并发改同一边界的 1020 / 1213 也回 409。行不存在等于无下限。边界在服务端，重新登录或换浏览器仍读同一份。ON DELETE CASCADE |
 | `tarkov_user_task_cleareds` | 手动从已完成改走的任务（按 `game_mode` 分开）；复合主键 `(user_id, game_mode, task_id)`，`cleared_at` 为改走时刻。日志里早于它的完成事件不得把该任务粘回去。`DELETE …/task-dones/{id}` 与整表批量写入拿掉完成时写入，再标回完成时删除。清空进度时整模式清掉；推进 `reset_at` 时只删不晚于新下限的（晚于下限的手动取消仍要挡住下限之后、取消之前的完成，前端按下限重放时同样认它们），且重放拿掉的旧完成不另记标记。ON DELETE CASCADE |
 | `tarkov_user_raid_logs` | 用户从本机游戏日志导入的战局摘要（地图 / 编号 / 开结束时间等，不含日志原文）。唯一 `(user_id, dedupe_key)`；索引 `(user_id, started_at)`。`user_id` ON DELETE CASCADE |
 | `tarkov_user_raid_preps` | 联机大厅单人准备落盘（按 `game_mode` + `map_slug`）；复合主键 `(user_id, game_mode, map_slug)`。`selected_json` / `objective_dones_json` / `key_brings_json` 为 JSON 列表。ON DELETE CASCADE |
@@ -107,7 +106,8 @@ articles ── * article_versions
 | `tarkov_raid_room_key_brings` | 房间钥匙「我带了」声明；复合主键 `(room_id, item_id, user_id)`。同一把钥匙可多人署名（备份），准备总结里展示谁带了。ON DELETE CASCADE |
 | `tarkov_raid_room_objective_dones` | 房间目标「我做完了」署名；复合主键 `(room_id, task_id, objective_id, user_id)`。删除线只对勾选者本人；准备总结是公共内容，最后一列列出已完成用户。ON DELETE CASCADE |
 | `tarkov_raid_room_marks` | 房间画板（`kind`=`pin`/`line`/`stroke`/`text`，`map_slug` 为所属地图频道，地图 `x/z` + `floor`；`stroke` 另存 `points_json` 折线；`text` 的文案在 `label`，最长 40 字）。同一房间可同时有多张图的记号。索引 `(room_id, created_at)`。ON DELETE CASCADE |
-| `tarkov_map_places` | 管理员维护的全站地图地名（`kind`=`point`/`box`）。`map_key` 为互动图 `normalizedName`（夜厂等变体归父图）。点用 `x/z`；框另存对角 `x2/z2`。`label_x`/`label_z` 为框的文字落点（空则用框中心）；点的文字就是 `x/z`。`floor` 空则看 `top`/`bottom` 高度带，都空则各层都显示。索引 `(map_key, sort_order)`。展示只读本表，不再回退上游 labels。迁移种入海岸线社区点、街区生产手标（57），以及其余互动图的上游译名快照（已有行的图跳过） |
+| `tarkov_map_places` | 管理员维护的全站地图地名（`kind`=`point`/`box`）。`map_key` 为互动图 `normalizedName`（夜厂等变体归父图）。点用 `x/z`；框另存对角 `x2/z2`。`label_x`/`label_z` 为框的文字落点（空则用框中心）；点的文字就是 `x/z`。`floor` 空则看 `top`/`bottom` 高度带，都空则各层都显示。`source`（`20261230_0150`，DEC-020）记录来源：`unknown`（存量默认，不自动改写）/ `seed`（管理员经版本确认导入本地快照）/ `manual`（管理员新增、修改或手动批量导入）。索引 `(map_key, sort_order)`。展示只读本表，不再回退上游 labels。 |
+| `tarkov_online_player_samples` | 塔科夫 Steam 全服实时在线人数轻量时序样本（模式无关；`appid=3932890`）：`id`、`sampled_at`（北京墙钟，索引 `ix_tarkov_online_player_samples_sampled_at`）、`player_count`。后台每 5 分钟采样一次并自动清理超过 7 天的过期样本。 |
 | `arknights_box_snapshots` | 明日方舟盒子练度快照（按 member + uid 日更；`payload_json` LONGTEXT） |
 | `arknights_rogue_raws` | 已退役的集成战略缓存。保留旧记录供签到和干员对比查找角色 UID。森空岛解绑时清除。 |
 | `arknights_stronghold_roles` | 卫戍协议的站内角色历史，按 `(member_id, channel_id, uid)` 唯一。独立于当前森空岛绑定，解绑、换绑后保留。 |
@@ -128,7 +128,7 @@ articles ── * article_versions
 | `kujiequ_binds` | 库街区凭证（加密）；`auto_checkin` 为角色偏好派生摘要 |
 | `kujiequ_checkin_logs` | 库街区社区 / 鸣潮 / 战双签到记录（`source` status/action；含 `awards_text` / `awards_json`） |
 | `mihoyo_binds` | 米游社 Cookie/Stoken（加密）；`auto_checkin` 为角色偏好派生摘要 |
-| `mihoyo_checkin_logs` | 米游社社区 / 原神 / 崩坏3 / 星铁 / 绝区零等签到记录（`source` status/action；含 `awards_text` / `awards_json`） |
+| `mihoyo_checkin_logs` | 米游社社区 / 原神 / 崩坏3 / 星铁 / 绝区零等签到记录（`source` status/action；含 `awards_text` / `awards_json`；`account_key` 为稳定账号 UID 哈希，用于隔离换绑后的同日历史补奖；无法确认身份的结果不写入日志） |
 | `mihoyo_attendance_raws` | 原神 / 崩坏3 / 星铁 / 绝区零 / 崩坏2 福利签到日历（info + home）原始 JSON（按 member+game+role 最新一份；跨月或 force / 签到后回源） |
 | `kujiequ_attendance_raws` | 鸣潮 / 战双签到日历（initSignInV2 + queryRecordV2）原始 JSON（按 member+game+role 最新一份；跨月或 force / 签到后回源） |
 | `kujiequ_ww_box_raws` | 鸣潮 roleBox（baseData + calabashData）组合原始 JSON（按 member+role 最新一份；force / 首次回源） |
@@ -196,3 +196,18 @@ MySQL/MariaDB 每个进程一个连接池：`DB_POOL_SIZE`（默认 15）+ `DB_M
 - `20261215_0142`：`autochess_snapshots` 新增 `pool_version`（非空整型、模型默认 `1`、库端回填默认 `'1'`）及复合索引 `ix_autochess_snapshots_pool_round_power(pool_version, round_num, power_rating)`，用于隔离 V5 路线分支地图与历史 V4 回合制的异步 PVP 镜像池。
 - `20261218_0143`：`autochess_runs` 新增 `game_version`（存量行回填 `v0.1`，之后改非空与库端默认 `'v0.2'`）并重建排行榜复合索引 `(status, game_version, score, finished_at)`；因 `v0.2` 数值与机制调整，清空 `autochess_snapshots` 镜像池并将遗留 `v0.1` 进行中存档置为 `abandoned`（保留已完成历史对局供按版本查看排行榜与抄作业）。
 - `20261221_0144`：新增 `moyu_game_saves` 云端游戏存档表（显式 `fk_moyu_game_saves_user_id`、`uq_moyu_game_saves_user_game`），用于按用户与游戏隔离持久化摸鱼合集进度。
+- `20261225_0145`：`moyu_game_saves` 增加非空布尔列 `is_deleted`，旧行回填 `0`，已有版本和正文不变。重置在原行清空 `storage_json` 为 `{}`、`indexeddb_json` 为 SQL NULL、`save_bytes` 为 0，标记已删除并递增 `revision`；重建沿用该行，递增版本并解除标记。存在重置标记时拒绝降级到无法识别该状态的旧版。
+- `20261225_0146`：米游社今日日志增加稳定账号 UID 哈希 `account_key`，唯一键按成员、日期、角色与账号身份隔离，旧行保留 `NULL`，不按当前凭证回填；补奖、日历提示、任务页与调度须限定当前身份，完整执行历史仍保留。降级遇到旧唯一键冲突时拒绝合并。
+- `20261225_0147`：`tarkov_user_raid_logs` 按输入契约扩列（目录 256、战局 ID 64、地图 ID 和时间各 64、地点 128、地图标签 64、模式各 32）。`dedupe_key` 为紧凑 UTF-8 JSON 数组的 SHA-256 十六进制摘要：有 ID 用 `v2:` + `[目录, ID]`；有 `started_at` 用 `v2:` + `[目录, 开始时间, 地图 ID, 是否中止]`；两者皆空（弱身份）用 `v2w:` + `[目录, "", 地图 ID, 是否中止, 结束时间]`。保留 `(user_id, dedupe_key)` 唯一约束。升级按已保存字段重算，不恢复被截断信息；预检冲突（含 MariaDB 降级大小写不敏感重键）或降级可能截断时拒绝操作。
+- `20261229_0148` 为 `tarkov_user_collection_layouts` 增加非空整数 `revision`，旧行初始为 0。已有摆放但无标记时仍视为已保存，只有勾选时不创建布局。升级不重排摆放或清理勾选。仅当无标记且无摆放时，GET 在有旧勾选时返回 `legacy_item_ids`。首次保存会移除勾选时须由玩家确认，PUT 携带 `confirmed_remove_item_ids`。在同一事务锁定勾选后，实际移除项与确认清单不符则返回 409。空标记和无标记的旧摆放都不适用首次确认。首次条件保存同样要求版本 0，之后每次成功保存递增一次。已有非零版本时拒绝降级。
+- `20261229_0149`：为 `tarkov_user_task_resets` 新增非空 `BIGINT` 列 `ledger_seq`（初值 `0`）。普通任务写入在边界行锁内递增该序号，与完整任务账共同构成 `ledger_revision`；即使内容回到原状也阻止重放旧操作。存在非零 `ledger_seq` 时拒绝降级。
+- `20261230_0150`（DEC-020）：为 `tarkov_map_places` 新增非空列 `source VARCHAR(16) DEFAULT 'unknown'`（`unknown` / `seed` / `manual`）。存量行保持 `unknown` 不自动改写；`downgrade()` 使用 `batch_alter_table` 仅删该列。启动/迁移流程不再对空 `tarkov_map_places` 表自动种入快照（DEC-019），仅保留管理员只读预览（`GET /api/guides/tarkov/maps/places/seed-preview`）与显式确认快照版本且目标图仍为空时的受保护导入（`POST /api/guides/tarkov/maps/{map_key}/places/seed`）。
+- `20261230_0151`：新增轻量时序表 `tarkov_online_player_samples`（`id`、`sampled_at`、`player_count` 及索引 `ix_tarkov_online_player_samples_sampled_at`），兼容 SQLite 与 MariaDB 11.4+/11.8，用于存储逃离塔科夫 Steam 实时在线人数样本并自动清理超过 7 天的过期记录。
+- `20261230_0152`：幂等删除已下线的 `tarkov_overlay_raws` 表（塔科夫图鉴与声望均以 `json.tarkov.dev` `/regular/` 与 `/pve/` dump 为唯一权威源）；`downgrade()` 可重建空表结构及 `uq_tarkov_overlay_raws_mode_lang`。
+- `20261230_0153`：为 `tarkov_user_profiles` 新增 `account_id`（`VARCHAR(32)`，默认空串）、`prestige_level`（`INTEGER`，默认 `0`）、`prestige_source`（`VARCHAR(16)`，默认空串：`""`/`"manual"`/`"peer_log"`）、`prestige_observed_at`（可空 `DateTime(timezone=True)`）与复合索引 `ix_tarkov_user_profiles_mode_account(game_mode, account_id)`；均使用 `batch_alter_table` 幂等增删，兼容 SQLite 与 MariaDB 11.4+/11.8，账号注销随 `TarkovUserProfile` 整行清理。
+- `20261230_0154`：为 `tarkov_ammo` 新增非空整型列 `projectile_count`（模型默认 `1`，库端回填默认 `'1'`），记录霰弹/鹿弹等弹丸数；使用 `batch_alter_table` 幂等增删，兼容 SQLite 与 MariaDB 11.4+/11.8。
+
+## 历史塔科夫迁移支持与预检策略（RF-039 / RF-040）
+
+- **有损降级警告**：历史迁移 `20260901_0090`（`downgrade` 会按 `map_key='streets-of-tarkov'` 整图删除）、`20260907_0099`（`downgrade` 会删除所有上游快照对应地图的全部行并移除 `top`/`bottom` 列）与 `20260907_0100`（`upgrade` 缺少「小黄楼」时会整图重建 `streets-of-tarkov`，`downgrade` 为空操作）均为**有损且不可逆**操作，严禁依赖 `alembic downgrade` 恢复地图地名数据，只能从**事前备份**恢复。
+- **支持升级与只读预检**：已发布历史迁移（`<= 20261229_0149`）保持冻结不改写。`app.core.migrate.inspect_tarkov_schema_preflight(engine)` 提供只读、无副作用的结构预检，可识别 `0069`/`0077`/`0088` 中断重跑导致的缺失索引、`0080`/`0083` 在 SQLite 上不受原地升级支持的旧表结构（含 MySQL 专有 `MODIFY COLUMN` / `ALTER COLUMN`），以及 `0099`/`0150` 缺失列，并返回结构化发现与恢复/导出建议。遇到旧 SQLite 跨越 `0080`/`0083` 的场景时，须备份后导出用户进度表并重建最新 `head` 库，不得强制执行原地 `upgrade`；生产修复仅支持 **MariaDB 11.4+ / 11.8 LTS**。

@@ -11,6 +11,7 @@ import {
   TARKOV_MAPS,
   TARKOV_PROGRESSION,
   TARKOV_ME_NAV,
+  TARKOV_ME_TAB_IDS,
   TARKOV_RAID_PREP_NAV,
   TARKOV_TOOLS,
   resolveTarkovMeTab,
@@ -19,9 +20,13 @@ import {
   tarkovWorkbenchHref,
   TARKOV_HOME_PATH,
   TARKOV_ADMIN_NAV,
+  TARKOV_DEV_DEMO_ENABLED,
   TARKOV_TOP_NAV,
+  buildTarkovAdminNav,
   isTarkovAdminPath,
+  isTarkovHomePathname,
   parseTarkovMaintainMode,
+  resolveTarkovSiteSearchTarget,
   tarkovMapMaintainHref,
   tarkovMapIdFromSlug,
   tarkovMapSlug,
@@ -445,10 +450,12 @@ describe("TARKOV_ADMIN_NAV", () => {
       id: "admin",
       label: "管理",
     });
-    expect(TARKOV_ADMIN_NAV.groups?.[0]?.items.map((item) => item.id)).toEqual([
+    expect(TARKOV_ADMIN_NAV).toEqual(buildTarkovAdminNav(TARKOV_DEV_DEMO_ENABLED));
+    expect(buildTarkovAdminNav(true).groups?.[0]?.items.map((item) => item.id)).toEqual([
       "info",
       "pulse-demo",
     ]);
+    expect(buildTarkovAdminNav(false).groups?.[0]?.items.map((item) => item.id)).toEqual(["info"]);
     expect(tarkovMapsMaintainHref()).toBe("/guides/tarkov/maps?maintain=info");
     expect(tarkovMapMaintainHref("customs", "info")).toBe(
       "/guides/tarkov/maps/customs?maintain=info",
@@ -459,10 +466,42 @@ describe("TARKOV_ADMIN_NAV", () => {
     expect(isTarkovAdminPath("/guides/tarkov/maps", "maintain=info")).toBe(true);
     expect(isTarkovAdminPath("/guides/tarkov/maps/customs", "maintain=places")).toBe(true);
     expect(isTarkovAdminPath("/guides/tarkov/maps")).toBe(false);
-    expect(isTarkovAdminPath(tarkovRaidPulseDemoHref())).toBe(true);
+    expect(isTarkovAdminPath(tarkovRaidPulseDemoHref(), "", true)).toBe(true);
+    expect(isTarkovAdminPath(tarkovRaidPulseDemoHref(), "", false)).toBe(false);
     const index = buildHomeSearchIndex();
     expect(index.some((hit) => hit.label === "地图信息")).toBe(false);
     expect(index.some((hit) => hit.id === "pulse-demo")).toBe(false);
+  });
+});
+
+describe("resolveTarkovSiteSearchTarget (RF-148)", () => {
+  it("pushes on cross-page search and drops source-page params", () => {
+    expect(
+      resolveTarkovSiteSearchTarget("  AK-74  ", "/guides/tarkov/items/gear", "?page=3&child=abc"),
+    ).toEqual({
+      to: "/guides/tarkov?q=AK-74",
+      replace: false,
+    });
+    expect(
+      resolveTarkovSiteSearchTarget("   ", "/guides/tarkov/traders/prapor", "?level=2"),
+    ).toEqual({
+      to: "/guides/tarkov",
+      replace: false,
+    });
+  });
+
+  it("replaces on home page (with or without trailing slash) and strips non-allowlisted params", () => {
+    expect(isTarkovHomePathname("/guides/tarkov")).toBe(true);
+    expect(isTarkovHomePathname("/guides/tarkov/")).toBe(true);
+    expect(isTarkovHomePathname("/guides/tarkov/items")).toBe(false);
+    expect(resolveTarkovSiteSearchTarget("M4", "/guides/tarkov", "?q=AK&stale=1")).toEqual({
+      to: "/guides/tarkov?q=M4",
+      replace: true,
+    });
+    expect(resolveTarkovSiteSearchTarget("", "/guides/tarkov/", "?q=M4&stale=1")).toEqual({
+      to: "/guides/tarkov",
+      replace: true,
+    });
   });
 });
 
@@ -637,9 +676,18 @@ describe("tarkov me tabs", () => {
     expect(resolveTarkovMeTab("keys")).toBe("keys");
     expect(resolveTarkovMeTab("collection")).toBe("collection");
     expect(resolveTarkovMeTab("profile")).toBe("profile");
+    expect(resolveTarkovMeTab("prestige")).toBe("profile");
     expect(resolveTarkovMeTab("hideout")).toBe("hideout");
     expect(resolveTarkovMeTab("logs")).toBe("logs");
     expect(resolveTarkovMeTab("nope")).toBe("tasks");
+    expect(TARKOV_ME_TAB_IDS).toEqual([
+      "profile",
+      "tasks",
+      "keys",
+      "collection",
+      "hideout",
+      "logs",
+    ]);
     expect(tarkovMeHref("logs")).toBe("/guides/tarkov/me?tab=logs");
     expect(tarkovMeHref("collection")).toBe("/guides/tarkov/me?tab=collection");
     expect(tarkovMeHref("profile")).toBe("/guides/tarkov/me?tab=profile");

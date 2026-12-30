@@ -44,7 +44,10 @@ export function previewRaidsFromParsed(
   const out: TarkovLogPreviewRaid[] = [];
   for (const raid of parsed?.raids || []) {
     if (raid.aborted && !raid.startedAt && !raid.raidId) continue;
-    if (!raid.startedAt && !raid.mapId && !raid.location && !raid.mapLabel) continue;
+    if (!raid.startedAt && !raid.mapId && !raid.location) {
+      const label = (raid.mapLabel || "").trim();
+      if (!label || label === "未知地图") continue;
+    }
     const at = raid.startedAt || raid.endedAt || "";
     out.push({
       key: [raid.raidId || "", raid.startedAt || "", raid.mapId || raid.location || ""].join("|"),

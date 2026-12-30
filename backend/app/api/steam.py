@@ -63,7 +63,9 @@ def steam_calendar(
 @router.get("/day", response_model=SteamDayResponse)
 def steam_day(
     date_str: str = Query(..., alias="date", description="起始日期 YYYY-MM-DD"),
-    end_str: str | None = Query(None, alias="end", description="结束日期 YYYY-MM-DD；缺省则仅查询当日"),
+    end_str: str | None = Query(
+        None, alias="end", description="结束日期 YYYY-MM-DD；缺省则仅查询当日，按北京时间含首尾最多 31 天"
+    ),
     member_id: int | None = Query(None, description="只返回该成员的时间轴；缺省为全部可见成员"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),

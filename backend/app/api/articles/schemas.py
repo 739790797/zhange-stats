@@ -61,7 +61,7 @@ class ArticleCapabilityOut(BaseModel):
 
 
 class ArticleAuthorsPutIn(BaseModel):
-    user_ids: list[int] = Field(default_factory=list)
+    user_ids: list[int]
 
 
 class ArticleVersionListItemOut(BaseModel):
@@ -119,6 +119,11 @@ class ArticleCommentOut(BaseModel):
     parent_id: int | None = None
     created_at: datetime
     author: ArticleAuthorOut
+
+
+class ArticleCommentPageOut(BaseModel):
+    items: list[ArticleCommentOut]
+    next_cursor: str | None
 
 
 class ArticleCommentCreateIn(BaseModel):

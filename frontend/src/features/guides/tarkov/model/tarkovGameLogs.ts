@@ -83,14 +83,103 @@ export function logClockToBeijing(clock: string, sign?: string, hh?: string, mm?
   );
 }
 
+export const RAID_ID_MAX = 64;
+export const LOCATION_MAX = 128;
+export const MAP_ID_MAX = 64;
+export const CLOCK_MAX = 64;
+const OUTBOUND_LOCATION_RE = /^[A-Za-z0-9 _\-()]+$/;
+const OUTBOUND_MAP_ID_RE = /^[a-z0-9_-]+$/;
+
+export type OutboundLocationDiagnosticReason =
+  | "non_string"
+  | "control_char"
+  | "path_like"
+  | "too_long"
+  | "invalid_charset";
+
+export type RaidLogOutboundDiagnostic = {
+  index?: number;
+  folder?: string;
+  raid_id?: string;
+  field: "location" | "map_id";
+  reason: OutboundLocationDiagnosticReason;
+};
+
+function hasControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function clipCodePoints(text: string, limit: number): string {
+  const chars = Array.from(text);
+  return chars.length <= limit ? text : chars.slice(0, limit).join("");
+}
+
+/**
+ * 校验出站 location 标签（与服务端 `validate_outbound_location` 一致）。
+ * 非法值清空为 `""` 并附固定原因码，不截断身份、不连带拒收同批有效行。
+ */
+export function validateOutboundLocation(raw: unknown): {
+  value: string;
+  reason?: OutboundLocationDiagnosticReason;
+} {
+  if (raw == null) return { value: "" };
+  if (typeof raw !== "string") return { value: "", reason: "non_string" };
+  if (hasControlChar(raw)) return { value: "", reason: "control_char" };
+  const text = raw.trim();
+  if (!text) return { value: "" };
+  if (text.includes("..") || text.includes("/") || text.includes("\\")) {
+    return { value: "", reason: "path_like" };
+  }
+  if (Array.from(text).length > LOCATION_MAX) return { value: "", reason: "too_long" };
+  if (!OUTBOUND_LOCATION_RE.test(text)) return { value: "", reason: "invalid_charset" };
+  return { value: text };
+}
+
+/**
+ * 校验出站 map_id slug（与服务端 `validate_outbound_map_id` 一致）。
+ * 先转小写并检查码点长度，再检查路径片段与 ASCII 安全字符集。
+ */
+export function validateOutboundMapId(raw: unknown): {
+  value: string;
+  reason?: OutboundLocationDiagnosticReason;
+} {
+  if (raw == null) return { value: "" };
+  if (typeof raw !== "string") return { value: "", reason: "non_string" };
+  if (hasControlChar(raw)) return { value: "", reason: "control_char" };
+  const text = raw.trim().toLowerCase();
+  if (!text) return { value: "" };
+  if (Array.from(text).length > MAP_ID_MAX) return { value: "", reason: "too_long" };
+  if (text.includes("..") || text.includes("/") || text.includes("\\")) {
+    return { value: "", reason: "path_like" };
+  }
+  if (!OUTBOUND_MAP_ID_RE.test(text)) return { value: "", reason: "invalid_charset" };
+  return { value: text };
+}
+
+export function isWeakRaidIdentity(raidId: string, startedAt: string): boolean {
+  return !raidId && !startedAt;
+}
 const FOLDER_TS_RE = /(?:^|log_)(\d{4})\.(\d{2})\.(\d{2})_(\d{1,2})-(\d{2})-(\d{2})/i;
 const LOCATION_RE = /Location:\s*([^,]+)/i;
-const SHORT_ID_RE = /shortId:\s*([A-Z0-9]{6})/;
+const SHORT_ID_RE = /shortId:\s*([^\s,'";}\])]+)/i;
 const RAID_MODE_RE = /RaidMode:\s*(\w+)/i;
 const SCENE_RE = /scene preset path:\s*(maps\/[a-zA-Z0-9_]+\.bundle)/i;
 const SESSION_MODE_RE = /Session mode:\s*([^\s|]+)/i;
 const SELECT_PROFILE_RE =
   /(?:Select(?:ed)?Profile|PrepareSelectedProfileLocally|CompleteSelectedProfile) ProfileId:([A-Za-z0-9]+) AccountId:(\d+)/;
+
+/** 有界战局 ID 规范化：去首尾空白、拒超长（不截断）、不扩长时转大写，与服务端 `normalize_raid_id` 一致。 */
+export function normalizeRaidId(raw: unknown): string {
+  const trimmed = typeof raw === "string" ? raw.trim() : String(raw ?? "").trim();
+  if (!trimmed) return "";
+  if (Array.from(trimmed).length > RAID_ID_MAX) return "";
+  const upper = trimmed.toUpperCase();
+  return Array.from(upper).length <= RAID_ID_MAX ? upper : trimmed;
+}
 
 export type TarkovLogEventKind =
   | "session_mode"
@@ -159,6 +248,14 @@ export type TarkovLogQuestDrop = {
   profileId?: string;
 };
 
+export type TarkovLogPeerPrestige = {
+  aid: string;
+  prestigeLevel: number;
+  observedAt: string;
+  /** 该观测时刻 application.log 里的 Session mode；空则在汇总上报时丢弃。 */
+  sessionMode?: string;
+};
+
 export type TarkovLogSessionKind = "pvp" | "pve" | "seasonal" | "unknown";
 
 export type TarkovLogIdentity = {
@@ -176,6 +273,7 @@ export type TarkovLogParseResult = {
   sessionMode?: string;
   quests?: TarkovLogQuestEvent[];
   drops?: TarkovLogQuestDrop[];
+  peerPrestiges?: TarkovLogPeerPrestige[];
   /** 本份日志首条带偏移行的时区偏移（如 `+01:00`）；启动文件夹名可按它换算成北京时间。 */
   clockOffset?: string;
 };
@@ -447,13 +545,21 @@ export type TarkovScreenshotStamp = {
   lastModified: number;
 };
 
+const SCREENSHOT_NUM_TOKEN = "-?\\d+(?:\\.\\d+)?";
+const TARKOV_GAME_SCREENSHOT_RE = new RegExp(
+  `^\\d{4}-\\d{2}-\\d{2}\\[\\d{1,2}-\\d{2}\\]_(?:${SCREENSHOT_NUM_TOKEN}(?:,\\s*${SCREENSHOT_NUM_TOKEN},\\s*${SCREENSHOT_NUM_TOKEN}(?:_${SCREENSHOT_NUM_TOKEN},\\s*${SCREENSHOT_NUM_TOKEN},\\s*${SCREENSHOT_NUM_TOKEN},\\s*${SCREENSHOT_NUM_TOKEN})?(?:_${SCREENSHOT_NUM_TOKEN})?)?)(?: \\(\\d+\\))?\\.(?:png|jpe?g|bmp|webp)$`,
+  "i",
+);
+
 export function isTarkovGameScreenshotName(name: string): boolean {
+  if (!name || name !== name.trim()) return false;
   return (
     isScreenshotFileName(name) &&
     !name.includes("/") &&
     !name.includes("\\") &&
     !name.includes("..") &&
-    parseTarkovScreenshotTime(name) !== null
+    parseTarkovScreenshotTime(name) !== null &&
+    TARKOV_GAME_SCREENSHOT_RE.test(name)
   );
 }
 
@@ -794,29 +900,42 @@ function emptyRaid(): TarkovLogRaid {
 
 function applyRaidFields(raid: TarkovLogRaid, event: TarkovLogEvent) {
   if (event.raidId && !raid.raidId) raid.raidId = event.raidId;
-  if (event.location) raid.location = event.location;
-  if (event.mapId) raid.mapId = event.mapId;
-  if (event.mapLabel) raid.mapLabel = event.mapLabel;
-  else if (raid.mapId || raid.location) {
+  const sameOrNoMap = !raid.mapId || !event.mapId || raid.mapId === event.mapId;
+  if (event.location && !raid.location && sameOrNoMap) raid.location = event.location;
+  if (event.mapId && !raid.mapId) raid.mapId = event.mapId;
+  if (event.mapLabel && (!raid.mapLabel || raid.mapLabel === "未知地图") && sameOrNoMap) {
+    raid.mapLabel = event.mapLabel;
+  } else if ((!raid.mapLabel || raid.mapLabel === "未知地图") && (raid.mapId || raid.location)) {
     raid.mapLabel = logMapLabel(raid.mapId, raid.location);
   }
-  if (event.raidMode && event.raidMode !== "unknown") {
+  if (event.raidMode && event.raidMode !== "unknown" && raid.raidMode === "unknown") {
     raid.raidMode = event.raidMode;
   }
 }
 
 export function buildRaidsFromEvents(events: readonly TarkovLogEvent[]): TarkovLogRaid[] {
   const raids: TarkovLogRaid[] = [];
+  // 仅在本次启动的事件流内关联退出信号。保留每个已知 ID 最后关闭的片段，
+  // 后一局已开始时，迟到的 UserMatchOver 也不能关闭它。
+  const closedById = new Map<string, TarkovLogRaid>();
   let current: TarkovLogRaid | null = null;
   /** UserMatchOver / 取消匹配之后，回菜单的 GameStarted 不算新一局。 */
   let awaitNewMatch = false;
 
   const flush = () => {
     if (!current) return;
-    if (current.raidId || current.startedAt || current.location || current.aborted) {
+    if (
+      current.raidId ||
+      current.startedAt ||
+      current.location ||
+      current.aborted ||
+      current.raidMode === "offline"
+    ) {
       if (!current.mapLabel || current.mapLabel === "未知地图") {
         current.mapLabel = logMapLabel(current.mapId, current.location);
       }
+      // 新匹配可能先于上一局的首个退出通知。该片段仍可按明确的 ID 补齐。
+      if (current.raidId && !current.aborted) closedById.set(current.raidId, current);
       raids.push(current);
     }
     current = null;
@@ -833,6 +952,8 @@ export function buildRaidsFromEvents(events: readonly TarkovLogEvent[]): TarkovL
       }
       if (current && (current.raidId || current.startedAt)) {
         flush();
+        current = emptyRaid();
+      } else if (current && current.mapId && event.mapId && current.mapId !== event.mapId) {
         current = emptyRaid();
       } else if (!current) {
         current = emptyRaid();
@@ -852,7 +973,8 @@ export function buildRaidsFromEvents(events: readonly TarkovLogEvent[]): TarkovL
     if (event.kind === "raid_started") {
       if (awaitNewMatch && !current) continue;
       if (!current) current = emptyRaid();
-      current.startedAt = event.at;
+      // 重连或重复 GameStarted 保留首次可信开局时间。
+      current.startedAt ||= event.at;
       applyRaidFields(current, event);
       continue;
     }
@@ -871,16 +993,51 @@ export function buildRaidsFromEvents(events: readonly TarkovLogEvent[]): TarkovL
         }
         continue;
       }
-      if (!current) current = emptyRaid();
+      if (
+        event.kind === "map_loading" &&
+        event.mapId &&
+        current?.mapId &&
+        current.mapId !== event.mapId
+      ) {
+        // 上一局缺尾时切图加载，不能把新地图覆盖进前局。
+        if (current.startedAt || current.raidId) flush();
+        current = emptyRaid();
+      } else if (!current) {
+        current = emptyRaid();
+      }
       applyRaidFields(current, event);
       continue;
     }
     if (event.kind === "raid_exited") {
+      const closed = event.raidId ? closedById.get(event.raidId) : undefined;
+      // 重新匹配即使复用短 ID 也开新局。通知明确指向上一张地图时仍属于旧局。
+      const previousMap =
+        event.mapId &&
+        event.mapId === closed?.mapId &&
+        current?.mapId &&
+        current.mapId !== event.mapId;
+      // 没有 match_found 时，须有新的开始和与通知吻合的另一张地图才能认定新局。
+      const newMapStarted =
+        current?.startedAt &&
+        !current.raidId &&
+        event.mapId &&
+        current.mapId === event.mapId &&
+        closed?.mapId &&
+        closed.mapId !== event.mapId;
+      if (closed && (previousMap || (current?.raidId !== event.raidId && !newMapStarted))) {
+        // 保留首次退出时间（可能已按 GameStopping 或角色准备上传）。
+        // 带 ID 的通知只补缺失地点，不能覆盖既有地图或改写当前局。
+        closed.endedAt ||= event.at;
+        if (!closed.location && event.location && (!closed.mapId || closed.mapId === event.mapId)) {
+          applyRaidFields(closed, event);
+        }
+        continue;
+      }
       if (current?.raidId && event.raidId && current.raidId !== event.raidId) {
         flush();
       }
       if (!current) current = emptyRaid();
-      current.endedAt = event.at;
+      current.endedAt ||= event.at;
       applyRaidFields(current, event);
       flush();
       awaitNewMatch = true;
@@ -1134,6 +1291,161 @@ function stampQuestsWithSession(
   });
 }
 
+function stampPeerPrestigesWithSession(
+  rows: readonly TarkovLogPeerPrestige[],
+  events: readonly TarkovLogEvent[],
+): TarkovLogPeerPrestige[] {
+  if (!rows.length) return [];
+  const timeline = logSessionIdentityTimeline(events);
+  if (!timeline.rows.length) return [...rows];
+  return rows.map((row) => {
+    const ident = identityAt(timeline, row.observedAt || "");
+    if (!ident?.sessionMode) return row;
+    return {
+      ...row,
+      sessionMode: ident.sessionMode,
+    };
+  });
+}
+
+const PEER_PRESTIGE_EVENT_RE =
+  /\b(?:GroupMatchRaidReady|GroupMatchInviteAccept|GroupMatchInviteSend|FriendsListNewRequest)\b/;
+const PEER_AID_RE = /^\d{1,32}$/;
+
+function parsePeerAid(raw: unknown): string {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) {
+    const text = String(raw);
+    return PEER_AID_RE.test(text) ? text : "";
+  }
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    return PEER_AID_RE.test(text) ? text : "";
+  }
+  return "";
+}
+
+function parsePeerPrestigeLevel(raw: unknown): number | null {
+  if (typeof raw === "boolean" || raw == null || raw === "") return null;
+  if (typeof raw === "number") {
+    if (!Number.isInteger(raw) || raw < 0 || raw > 6) return null;
+    return raw;
+  }
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    if (!/^\d+$/.test(text)) return null;
+    const val = Number.parseInt(text, 10);
+    return val >= 0 && val <= 6 ? val : null;
+  }
+  return null;
+}
+
+function extractPeerPrestigesFromValue(
+  raw: unknown,
+  observedAt: string,
+  out: TarkovLogPeerPrestige[],
+  depth = 0,
+): void {
+  if (depth > 6 || raw == null) return;
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      extractPeerPrestigesFromValue(item, observedAt, out, depth + 1);
+    }
+    return;
+  }
+  const rec = asRecord(raw);
+  if (!rec) return;
+  const aid = parsePeerAid(pickUnknown(rec, ["aid", "Aid"]));
+  const info = asRecord(pickUnknown(rec, ["Info", "info"]));
+  if (aid && info) {
+    const prestigeLevel = parsePeerPrestigeLevel(
+      pickUnknown(info, ["PrestigeLevel", "prestigeLevel"]),
+    );
+    if (prestigeLevel != null) {
+      out.push({ aid, prestigeLevel, observedAt });
+    }
+  }
+  for (const val of Object.values(rec)) {
+    if (val && typeof val === "object") {
+      extractPeerPrestigesFromValue(val, observedAt, out, depth + 1);
+    }
+  }
+}
+
+function parsePeerPrestigeNotification(
+  text: string,
+  lineStart: number,
+  at: string,
+): TarkovLogPeerPrestige[] {
+  if (!at) return [];
+  const until = nextLogLineIndex(text, lineStart + 1);
+  const block = text.slice(lineStart, until);
+  const jsonText = extractJsonObject(block, 0, 256_000);
+  if (!jsonText) return [];
+  try {
+    const parsed = JSON.parse(jsonText) as unknown;
+    const out: TarkovLogPeerPrestige[] = [];
+    extractPeerPrestigesFromValue(parsed, at, out, 0);
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export type TarkovPeerPrestigeObservationOut = {
+  aid: string;
+  prestige_level: number;
+  observed_at: string;
+};
+
+/**
+ * 从解析后的会话列表中按模式（pvp / pve）汇聚队友转生观测：
+ * - 排除无 sessionMode、未知模式与赛季模式；
+ * - 排除玩家本人 accountId；
+ * - 同 (mode, aid) 仅保留 observedAt 最晚一条（同时间取较高 prestigeLevel）。
+ */
+export function collectPeerPrestigeObservationsByMode(
+  sessions: readonly { parsed: Pick<TarkovLogParseResult, "peerPrestiges"> }[],
+  selfAccountIdByMode?: Partial<Record<"pvp" | "pve", string>>,
+): Record<"pvp" | "pve", TarkovPeerPrestigeObservationOut[]> {
+  const best: Record<"pvp" | "pve", Map<string, TarkovLogPeerPrestige>> = {
+    pvp: new Map(),
+    pve: new Map(),
+  };
+  for (const session of sessions) {
+    for (const row of session.parsed.peerPrestiges ?? []) {
+      const modeKind = classifyLogSessionMode(row.sessionMode || "");
+      if (modeKind !== "pvp" && modeKind !== "pve") continue;
+      const aid = parsePeerAid(row.aid);
+      const level = parsePeerPrestigeLevel(row.prestigeLevel);
+      const observedAt = (row.observedAt || "").trim();
+      if (!aid || level == null || !observedAt) continue;
+      const selfAid = (selfAccountIdByMode?.[modeKind] || "").trim();
+      if (selfAid && aid === selfAid) continue;
+      const map = best[modeKind];
+      const prev = map.get(aid);
+      if (
+        !prev ||
+        observedAt.localeCompare(prev.observedAt) > 0 ||
+        (observedAt === prev.observedAt && level > prev.prestigeLevel)
+      ) {
+        map.set(aid, { aid, prestigeLevel: level, observedAt, sessionMode: row.sessionMode });
+      }
+    }
+  }
+  const toRows = (map: Map<string, TarkovLogPeerPrestige>): TarkovPeerPrestigeObservationOut[] =>
+    [...map.values()]
+      .sort((a, b) => a.aid.localeCompare(b.aid))
+      .map((row) => ({
+        aid: row.aid,
+        prestige_level: row.prestigeLevel,
+        observed_at: row.observedAt,
+      }));
+  return {
+    pvp: toRows(best.pvp),
+    pve: toRows(best.pve),
+  };
+}
+
 function lastSessionModeFromEvents(events: readonly TarkovLogEvent[]): string {
   let sessionMode = "";
   for (const event of events) {
@@ -1174,8 +1486,9 @@ function parseUserMatchOver(text: string, lineStart: number, at: string): Tarkov
     location = (LOCATION_RE.exec(block)?.[1] || "").trim();
   }
   if (!raidId) {
-    raidId = (SHORT_ID_RE.exec(block)?.[1] || "").trim();
+    raidId = SHORT_ID_RE.exec(block)?.[1] || "";
   }
+  raidId = normalizeRaidId(raidId);
   return attachMap(
     {
       kind: "raid_exited",
@@ -1192,6 +1505,7 @@ type LogScanState = {
   /** 还没按 Session mode 盖章的任务事件。 */
   quests: TarkovLogQuestEvent[];
   drops: TarkovLogQuestDrop[];
+  peerPrestiges: TarkovLogPeerPrestige[];
   sessionMode: string;
   version: string;
   /** 首条带偏移行的偏移，如 `+01:00`。 */
@@ -1199,7 +1513,15 @@ type LogScanState = {
 };
 
 function emptyScanState(): LogScanState {
-  return { events: [], quests: [], drops: [], sessionMode: "", version: "", clockOffset: "" };
+  return {
+    events: [],
+    quests: [],
+    drops: [],
+    peerPrestiges: [],
+    sessionMode: "",
+    version: "",
+    clockOffset: "",
+  };
 }
 
 /** 扫 text（已换成 \n）里的每一行，结果追加进 st。块（通知 JSON）往后看到下一条带时间戳的行为止。 */
@@ -1261,6 +1583,13 @@ function scanLogLines(st: LogScanState, text: string, outputOnly: boolean): void
       }
       continue;
     }
+    if (PEER_PRESTIGE_EVENT_RE.test(line)) {
+      const found = parsePeerPrestigeNotification(text, lineStart, at);
+      if (found.length) {
+        st.peerPrestiges.push(...found);
+      }
+      continue;
+    }
     if (line.includes("Got notification | UserMatchOver")) {
       const exited = parseUserMatchOver(text, lineStart, at);
       if (exited) st.events.push(exited);
@@ -1281,7 +1610,7 @@ function scanLogLines(st: LogScanState, text: string, outputOnly: boolean): void
       line.includes("TRACE-NetworkGameCreate profileStatus")
     ) {
       const location = (LOCATION_RE.exec(line)?.[1] || "").trim();
-      const raidId = (SHORT_ID_RE.exec(line)?.[1] || "").trim();
+      const raidId = normalizeRaidId(SHORT_ID_RE.exec(line)?.[1] || "");
       const raidMode = parseLogRaidMode(RAID_MODE_RE.exec(line)?.[1] || "");
       st.events.push(
         attachMap(
@@ -1324,6 +1653,7 @@ function finishScan(st: LogScanState, outputOnly: boolean): TarkovLogParseResult
     sessionMode: lastSessionModeFromEvents(events) || st.sessionMode || undefined,
     quests: stampQuestsWithSession(st.quests, events),
     drops: [...st.drops],
+    peerPrestiges: stampPeerPrestigesWithSession(st.peerPrestiges, events),
     ...extra,
   };
 }
@@ -1402,6 +1732,7 @@ function parseLogPart(part: TarkovLogPart, memo?: TarkovLogBundleMemo): TarkovLo
       events: [...state.events],
       quests: [...state.quests],
       drops: [...state.drops],
+      peerPrestiges: [...state.peerPrestiges],
     };
     scanLogLines(tail, rawText.slice(safeEnd).replace(/\r\n/g, "\n"), outputOnly);
     parsed = finishScan(tail, outputOnly);
@@ -1425,6 +1756,7 @@ export function parseTarkovLogBundle(
   const events: TarkovLogEvent[] = [];
   const quests: TarkovLogQuestEvent[] = [];
   const drops: TarkovLogQuestDrop[] = [];
+  const peerPrestiges: TarkovLogPeerPrestige[] = [];
   const ordered = [...parts].sort((a, b) =>
     a.name.localeCompare(b.name, undefined, { numeric: true }),
   );
@@ -1436,6 +1768,7 @@ export function parseTarkovLogBundle(
     events.push(...parsed.events);
     quests.push(...(parsed.quests ?? []));
     drops.push(...(parsed.drops ?? []));
+    peerPrestiges.push(...(parsed.peerPrestiges ?? []));
   }
   events.sort((a, b) => {
     const cmp = (a.at || "").localeCompare(b.at || "");
@@ -1443,13 +1776,16 @@ export function parseTarkovLogBundle(
     return eventOrder(a.kind) - eventOrder(b.kind);
   });
   quests.sort((a, b) => (a.at || "").localeCompare(b.at || ""));
+  peerPrestiges.sort((a, b) => (a.observedAt || "").localeCompare(b.observedAt || ""));
   const stamped = stampQuestsWithSession(quests, events);
+  const stampedPeers = stampPeerPrestigesWithSession(peerPrestiges, events);
   return {
     events,
     raids: buildRaidsFromEvents(events),
     sessionMode: lastSessionModeFromEvents(events) || undefined,
     quests: stamped,
     drops,
+    peerPrestiges: stampedPeers,
     ...(clockOffset ? { clockOffset } : {}),
   };
 }
@@ -1517,37 +1853,73 @@ export function raidLogEndedKey(row: {
   raidId?: string;
   started_at?: string;
   startedAt?: string;
+  ended_at?: string;
+  endedAt?: string;
   map_id?: string;
   mapId?: string;
+  aborted?: boolean;
 }): string {
   const folder = (row.folder || "").trim();
-  const raidId = (row.raid_id || row.raidId || "").trim();
-  if (raidId) return `${folder}|${raidId}`;
+  const rawId = (row.raid_id || row.raidId || "").trim();
+  if (rawId) {
+    const upper = rawId.toUpperCase();
+    const raidId = Array.from(upper).length <= RAID_ID_MAX ? upper : rawId;
+    return JSON.stringify([folder, raidId]);
+  }
   const started = (row.started_at || row.startedAt || "").trim();
-  const mapId = (row.map_id || row.mapId || "").trim();
-  return `${folder}|${started}|${mapId}`;
+  const rawMap = (row.map_id || row.mapId || "").trim();
+  const lowerMap = rawMap.toLowerCase();
+  const mapId = Array.from(lowerMap).length <= MAP_ID_MAX ? lowerMap : rawMap;
+  // DEC-021 Option C：有 raid_id 或 started_at 时保持原有键公式不变；仅弱身份记录加 v2w: 并纳入 ended_at。
+  if (!started) {
+    const ended = clipCodePoints((row.ended_at || row.endedAt || "").trim(), CLOCK_MAX);
+    return "v2w:" + JSON.stringify([folder, started, mapId, Boolean(row.aborted), ended]);
+  }
+  return JSON.stringify([folder, started, mapId, Boolean(row.aborted)]);
 }
 
 const EMPTY_IDENTITY_TIMELINE: LogSessionIdentityTimeline = { rows: [], monotonic: true };
 
-export function toRaidLogImportRows(
+/** 构造出站战局摘要并分离校验诊断，避免非法出站 location/map_id 污染云端或覆盖本地展示标签 map_label。 */
+export function toRaidLogImportResult(
   sessions: Array<{ folder: string; parsed: TarkovLogParseResult }>,
-): TarkovRaidLogImportRow[] {
+): { rows: TarkovRaidLogImportRow[]; diagnostics: RaidLogOutboundDiagnostic[] } {
   const parsedByFolder = new Map<string, TarkovLogParseResult>();
   const timelineByFolder = new Map<string, LogSessionIdentityTimeline>();
   for (const session of sessions) {
     parsedByFolder.set(session.folder, session.parsed);
     timelineByFolder.set(session.folder, logSessionIdentityTimeline(session.parsed.events || []));
   }
-  return historyRaidsFromSessions(sessions).map((raid) => {
+  const diagnostics: RaidLogOutboundDiagnostic[] = [];
+  const rows = historyRaidsFromSessions(sessions).map((raid, index) => {
     const parsed = parsedByFolder.get(raid.folder);
     const timeline = timelineByFolder.get(raid.folder) ?? EMPTY_IDENTITY_TIMELINE;
     const ident = identityAt(timeline, raid.startedAt || raid.endedAt || "");
+    const loc = validateOutboundLocation(raid.location);
+    if (loc.reason) {
+      diagnostics.push({
+        index,
+        folder: raid.folder,
+        raid_id: raid.raidId || "",
+        field: "location",
+        reason: loc.reason,
+      });
+    }
+    const map = validateOutboundMapId(raid.mapId);
+    if (map.reason) {
+      diagnostics.push({
+        index,
+        folder: raid.folder,
+        raid_id: raid.raidId || "",
+        field: "map_id",
+        reason: map.reason,
+      });
+    }
     return {
       folder: raid.folder,
       raid_id: raid.raidId || "",
-      location: raid.location || "",
-      map_id: raid.mapId || "",
+      location: loc.value,
+      map_id: map.value,
       map_label: raid.mapLabel || "",
       raid_mode: raid.raidMode,
       session_mode: ident?.sessionMode || parsed?.sessionMode || "",
@@ -1557,6 +1929,13 @@ export function toRaidLogImportRows(
       aborted: Boolean(raid.aborted),
     };
   });
+  return { rows, diagnostics };
+}
+
+export function toRaidLogImportRows(
+  sessions: Array<{ folder: string; parsed: TarkovLogParseResult }>,
+): TarkovRaidLogImportRow[] {
+  return toRaidLogImportResult(sessions).rows;
 }
 
 export function formatLogClock(raw: string): string {
@@ -1582,17 +1961,23 @@ export type TarkovLogPhasePayload = {
   raidMode?: TarkovLogRaidMode;
 };
 
-function lastRaidFacingEvent(parsed: TarkovLogParseResult): TarkovLogEvent | null {
+function lastRaidFacingEvent(
+  parsed: TarkovLogParseResult,
+  skipExits = false,
+): TarkovLogEvent | null {
   const events = parsed.events || [];
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const event = events[i];
-    if (event && isRaidFacingEvent(event)) return event;
+    if (event && isRaidFacingEvent(event) && !(skipExits && event.kind === "raid_exited")) {
+      return event;
+    }
   }
   return null;
 }
 
-/** 回菜单空壳：登录/战后重载档案，没有 shortId 和地图。 */
+/** 回菜单空壳：登录/战后重载档案，没有 shortId、地图和明确的离线战局标记。 */
 function isPostRaidShell(raid: TarkovLogRaid): boolean {
+  if (raid.raidMode === "offline") return false;
   return !raid.raidId && !raid.location && !raid.mapId && !raid.aborted;
 }
 
@@ -1613,19 +1998,21 @@ export function logPhaseFromParsed(
   const raid = latestMeaningfulRaid(raids);
   if (raid) {
     let kind: TarkovLogEventKind = "matching";
+    let at = raid.endedAt || raid.startedAt;
     if (raid.endedAt) kind = "raid_exited";
     else if (raid.startedAt) kind = "raid_started";
-    else if (raid.aborted) kind = "matching_aborted";
     else {
-      const event = lastRaidFacingEvent(parsed);
-      if (event) kind = event.kind;
+      // 未结束的片段不能沿用前一局迟到的退出通知作为当前相位。
+      const event = lastRaidFacingEvent(parsed, true);
+      kind = raid.aborted ? "matching_aborted" : (event?.kind ?? kind);
+      at = event?.at;
     }
     return {
       kind,
       mapId: raid.mapId || "",
       mapLabel: raid.mapLabel || "",
       raidId: raid.raidId || "",
-      at: raid.endedAt || raid.startedAt || lastRaidFacingEvent(parsed)?.at || "",
+      at: at || "",
       raidMode: raid.raidMode,
     };
   }

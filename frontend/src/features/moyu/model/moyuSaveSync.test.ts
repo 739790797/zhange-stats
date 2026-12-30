@@ -6,6 +6,8 @@ import {
   getMoyuManualSaveMessage,
   isMoyuAutoSavePaused,
   isMoyuConflictStatus,
+  moyuActionRevision,
+  type MoyuSaveStatusState,
 } from "./moyuSaveSync";
 
 describe("moyuSaveSync", () => {
@@ -46,6 +48,38 @@ describe("moyuSaveSync", () => {
     expect(isMoyuConflictStatus("conflict")).toBe(true);
     expect(isMoyuConflictStatus("paused")).toBe(false);
     expect(isMoyuConflictStatus("saved")).toBe(false);
+  });
+
+  const synced: MoyuSaveStatusState = {
+    status: "saved",
+    revision: 3,
+    cloudRevision: 3,
+    cloudExists: true,
+    autoSaveEnabled: true,
+    saveBytes: 30,
+    updatedAt: null,
+  };
+
+  it("only resets an active save at the synced version", () => {
+    expect(moyuActionRevision(synced, "reset")).toBe(3);
+    expect(moyuActionRevision({ ...synced, cloudExists: false }, "reset")).toBeNull();
+    expect(moyuActionRevision({ ...synced, cloudRevision: 4 }, "reset")).toBeNull();
+    expect(moyuActionRevision({ ...synced, status: "saving" }, "reset")).toBeNull();
+    expect(moyuActionRevision({ ...synced, autoSaveEnabled: false }, "reset")).toBeNull();
+  });
+
+  it("does not fall back to a local version or revive a reset cloud save on conflict", () => {
+    const conflict = {
+      ...synced,
+      status: "conflict" as const,
+      cloudRevision: 5,
+      autoSaveEnabled: false,
+    };
+    expect(moyuActionRevision(conflict, "overwrite")).toBe(5);
+    expect(moyuActionRevision({ ...conflict, cloudExists: false }, "overwrite")).toBeNull();
+    expect(moyuActionRevision({ ...conflict, cloudRevision: undefined }, "overwrite")).toBeNull();
+    expect(moyuActionRevision({ ...conflict, cloudRevision: 3 }, "overwrite")).toBeNull();
+    expect(moyuActionRevision({ ...conflict, status: "paused" }, "overwrite")).toBeNull();
   });
 
   it("formats remaining auto-save countdown seconds cleanly", () => {

@@ -5,13 +5,14 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 
 import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import Base
-from app.models.articles import Article
+from app.models.articles import Article, ArticleComment
 from app.models.user import User, UserRole
 from app.services.articles import service as articles_svc
 from app.services.articles.errors import ArticleError
@@ -477,3 +478,69 @@ def test_prune_versions_keeps_newest_without_scanning_bodies(
     assert body_scans == []
     assert len([s for s in statements if s.startswith("DELETE FROM article_versions")]) == 1
     assert [v["version_no"] for v in articles_svc.list_versions(db, row.id, author)] == [6, 5]
+
+
+def test_article_author_replacement_rejects_omission_but_accepts_explicit_clear() -> None:
+    from pydantic import ValidationError
+
+    from app.api.articles.schemas import ArticleAuthorsPutIn
+
+    with _session() as db:
+        ids = [_user(db, name).id for name in ("a", "b")]
+        articles_svc.set_authors(db, ids)
+        with pytest.raises(ValidationError) as exc:
+            ArticleAuthorsPutIn.model_validate({})
+        assert exc.value.errors()[0]["loc"] == ("user_ids",)
+        assert [row["user_id"] for row in articles_svc.list_authors(db)] == ids
+        clear = ArticleAuthorsPutIn.model_validate({"user_ids": []})
+        articles_svc.set_authors(db, clear.user_ids)
+        assert articles_svc.list_authors(db) == []
+
+
+def test_comment_cursor_orders_ties_and_keeps_replies_with_their_root() -> None:
+    with _session() as db:
+        author = _user(db, "admin", admin=True)
+        article = articles_svc.create_article(db, author=author, title="Page", body="body", status="published")
+        stamp = datetime(2026, 12, 1, 10, 0, 0, 111)
+        db.add_all(ArticleComment(id=i, article_id=article.id, body=str(i), created_at=stamp) for i in range(1, 102))
+        db.flush()
+        # Replies can sort before their parent, and the earliest root can have the largest ID.
+        db.add_all(
+            [
+                ArticleComment(id=102, article_id=article.id, body="early", created_at=datetime(2026, 11, 1)),
+                ArticleComment(
+                    id=103, article_id=article.id, body="late reply", parent_id=20, created_at=datetime(2026, 12, 2)
+                ),
+                ArticleComment(
+                    id=104, article_id=article.id, body="early reply", parent_id=20, created_at=datetime(2026, 11, 2)
+                ),
+            ]
+        )
+        db.commit()
+        cursor = None
+        roots = []
+        for index in range(6):
+            page = articles_svc.list_comment_page(db, article.slug, cursor=cursor)
+            roots.extend(c["id"] for c in page["items"] if not c["parent_id"])
+            replies = [c["id"] for c in page["items"] if c["parent_id"]]
+            assert replies == ([104, 103] if index == 1 else [])
+            cursor = page["next_cursor"]
+            assert bool(cursor) == (index < 5)
+            if index == 0:
+                # A cursor must not depend on the last row still existing.
+                articles_svc.delete_comment(db, 19, article_id=article.id)
+        assert roots == [102, *range(1, 102)]
+
+
+def test_comment_page_rejects_malformed_cursor_and_unpublished_articles() -> None:
+    with _session() as db:
+        author = _user(db, "admin", admin=True)
+        draft = articles_svc.create_article(db, author=author, title="Draft", body="body", status="draft")
+        with pytest.raises(ArticleError) as exc:
+            articles_svc.list_comment_page(db, draft.slug)
+        assert exc.value.status_code == 404
+        article = articles_svc.create_article(db, author=author, title="Page", body="body", status="published")
+        for bad in ("bad", "2026-09-01T10:00:00+08:00|1", "2026-09-01T10:00:00|999999999999999999999999"):
+            with pytest.raises(ArticleError) as exc:
+                articles_svc.list_comment_page(db, article.slug, cursor=bad)
+            assert exc.value.status_code == 400

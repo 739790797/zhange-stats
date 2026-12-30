@@ -17,6 +17,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
+  App,
   Button,
   Modal,
   Popconfirm,
@@ -27,7 +28,6 @@ import {
   Tag,
   Tooltip,
   Typography,
-  message,
 } from "antd";
 import { deleteMoyuSave, fetchMoyuGame, fetchMoyuSave } from "@/features/moyu/api/moyuApi";
 import { MoyuGameLogo } from "@/features/moyu/components/MoyuGameLogo";
@@ -44,23 +44,25 @@ import {
   getMoyuManualSaveMessage,
   isMoyuAutoSavePaused,
   isMoyuConflictStatus,
+  moyuActionRevision,
   type MoyuSaveStatus,
   type MoyuSaveStatusState,
 } from "@/features/moyu/model/moyuSaveSync";
-import { apiError } from "@/shared/api/apiError";
+import { apiError, apiStatus } from "@/shared/api/apiError";
 import "@/features/moyu/styles/moyu.css";
 
 function renderSaveStatusChips(state: MoyuSaveStatusState, nowMs: number) {
-  const hasCloudSave = Boolean(state.updatedAt || state.revision > 0);
-  const cloudTimeChip = hasCloudSave ? (
-    <Tooltip title={`数据库存档 v${state.revision} · ${formatMoyuSaveSize(state.saveBytes)}`}>
+  const cloudTimeChip = state.cloudExists ? (
+    <Tooltip
+      title={`数据库存档 v${state.cloudRevision} · ${formatMoyuSaveSize(state.cloudSaveBytes)}`}
+    >
       <Tag color="green" icon={<CloudOutlined />} style={{ marginInlineEnd: 0 }}>
-        云存档时间：{formatMoyuSyncTime(state.updatedAt, "已保存")}
+        云存档时间：{formatMoyuSyncTime(state.cloudUpdatedAt, "已保存")}
       </Tag>
     </Tooltip>
   ) : (
     <Tag icon={<CloudOutlined />} style={{ marginInlineEnd: 0 }}>
-      暂无云存档
+      {state.cloudExists === false ? "暂无云存档" : "云存档待确认"}
     </Tag>
   );
 
@@ -110,7 +112,7 @@ function renderSaveStatusChips(state: MoyuSaveStatusState, nowMs: number) {
       dynamicChip = (
         <Tooltip title={state.message || "检测到云端有更新的存档，已暂停自动存档"}>
           <Tag color="gold" icon={<CloudDownloadOutlined />} style={{ marginInlineEnd: 0 }}>
-            云端有新存档
+            {state.cloudExists === false ? "云存档已重置" : "云端有新存档"}
           </Tag>
         </Tooltip>
       );
@@ -167,6 +169,7 @@ function renderSaveStatusChips(state: MoyuSaveStatusState, nowMs: number) {
 export default function MoyuPlayPage() {
   const { gameId = "" } = useParams();
   const navigate = useNavigate();
+  const { message } = App.useApp();
   const queryClient = useQueryClient();
   const shellRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -280,7 +283,12 @@ export default function MoyuPlayPage() {
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
+      if (
+        event.origin !== window.location.origin ||
+        event.source !== iframeRef.current?.contentWindow
+      ) {
+        return;
+      }
       const data = event.data as
         | {
             type?: string;
@@ -343,7 +351,7 @@ export default function MoyuPlayPage() {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [gameId, queryClient]);
+  }, [gameId, message, queryClient]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -353,8 +361,10 @@ export default function MoyuPlayPage() {
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
+  const resetRevision = moyuActionRevision(saveState, "reset");
+  const overwriteRevision = moyuActionRevision(saveState, "overwrite");
   const resetSaveMutation = useMutation({
-    mutationFn: () => deleteMoyuSave(gameId),
+    mutationFn: (revision: number) => deleteMoyuSave(gameId, revision),
     onSuccess: () => {
       message.success("已清空云端存档，即将重新开始");
       void queryClient.invalidateQueries({ queryKey: ["moyu-games"] });
@@ -363,6 +373,8 @@ export default function MoyuPlayPage() {
     },
     onError: (err: unknown) => {
       message.error(apiError(err, "清空存档失败"));
+      // 仅复查，不重新挂载游戏或丢弃尚未同步的本地进度。
+      if (apiStatus(err) === 409) handleRetrySync();
     },
   });
 
@@ -388,12 +400,13 @@ export default function MoyuPlayPage() {
   };
 
   const handleForceUpload = () => {
+    if (overwriteRevision === null) return;
     setConflictModalOpen(false);
     iframeRef.current?.contentWindow?.postMessage(
       {
         type: "zhange-moyu-force-upload",
         gameId,
-        expectedRevision: saveState.cloudRevision ?? saveState.revision,
+        expectedRevision: overwriteRevision,
       },
       window.location.origin,
     );
@@ -496,6 +509,8 @@ export default function MoyuPlayPage() {
   }
 
   const game = gameQuery.data;
+  const cloudReset = saveState.cloudExists === false;
+  const reloadLabel = cloudReset ? "载入重置后的游戏" : "下载并载入云存档";
   const isSaving = saveState.status === "saving";
   const isUploadError = saveState.status === "error";
   const retryCountdown = formatMoyuCountdownSeconds(saveState.retryAt, countdownNow);
@@ -563,12 +578,16 @@ export default function MoyuPlayPage() {
                 />
               </Tooltip>
               <Popconfirm
+                key={`${gameId}-${resetRevision}`}
+                disabled={resetRevision === null || resetSaveMutation.isPending}
                 title="清空云端存档？"
-                description="将删除本站数据库中你在这部游戏里的存档并重新开始，操作不可恢复。"
+                description={`将清空云存档 v${resetRevision} 并重新开始，当前未同步进度也会丢失。操作不可恢复。`}
                 okText="确认清空"
                 okButtonProps={{ danger: true }}
                 cancelText="取消"
-                onConfirm={() => resetSaveMutation.mutate()}
+                onConfirm={() => {
+                  if (resetRevision !== null) resetSaveMutation.mutate(resetRevision);
+                }}
               >
                 <Tooltip title="清空云端存档">
                   <Button
@@ -576,6 +595,7 @@ export default function MoyuPlayPage() {
                     danger
                     icon={<DeleteOutlined />}
                     aria-label="清空云端存档"
+                    disabled={resetRevision === null}
                     loading={resetSaveMutation.isPending}
                   />
                 </Tooltip>
@@ -708,7 +728,7 @@ export default function MoyuPlayPage() {
               }
               action={
                 <Space size={8}>
-                  {saveState.errorCode === 413 && saveState.revision > 0 ? (
+                  {saveState.errorCode === 413 && saveState.cloudExists ? (
                     <Button size="small" onClick={() => void handleExportSave()}>
                       下载上次云备份
                     </Button>
@@ -760,11 +780,11 @@ export default function MoyuPlayPage() {
             <Alert
               banner
               type="warning"
-              message="云端有更新的存档，自动存档已暂停"
+              message={saveState.message || "云端存档有变更，自动存档已暂停"}
               action={
                 <Space size={8}>
                   <Button size="small" type="primary" onClick={restartWithCloudSync}>
-                    下载并载入云存档
+                    {reloadLabel}
                   </Button>
                   <Button size="small" onClick={() => setConflictModalOpen(true)}>
                     处理冲突
@@ -788,17 +808,24 @@ export default function MoyuPlayPage() {
 
       <Modal
         open={conflictModalOpen && isMoyuConflictStatus(saveState.status)}
-        title={saveState.status === "conflict" ? "云存档冲突" : "检测到云端有新存档"}
+        title={
+          cloudReset
+            ? "云存档已重置"
+            : saveState.status === "conflict"
+              ? "云存档冲突"
+              : "检测到云端有新存档"
+        }
         onCancel={() => handlePauseSync("已暂停自动存档，当前会话不会覆盖云存档")}
         footer={
           <Space size={8} wrap>
             <Button onClick={() => handlePauseSync("已暂停自动存档，当前会话不会覆盖云存档")}>
               保持现状（暂停自动存档）
             </Button>
-            {saveState.status === "conflict" ? (
+            {overwriteRevision !== null ? (
               <Popconfirm
+                key={overwriteRevision}
                 title="用当前进度覆盖云端存档？"
-                description="云端最新版本将被当前会话内容替换，操作不可恢复。"
+                description={`云存档 v${overwriteRevision} 将被当前会话内容替换，操作不可恢复。`}
                 okText="确认覆盖"
                 okButtonProps={{ danger: true }}
                 cancelText="取消"
@@ -808,7 +835,7 @@ export default function MoyuPlayPage() {
               </Popconfirm>
             ) : null}
             <Button type="primary" icon={<CloudDownloadOutlined />} onClick={restartWithCloudSync}>
-              下载并载入云存档
+              {reloadLabel}
             </Button>
           </Space>
         }
@@ -818,7 +845,7 @@ export default function MoyuPlayPage() {
         </Typography.Paragraph>
         <div className="moyu-sync-compare">
           <div className="moyu-sync-compare-card">
-            <Typography.Text strong>云端存档（推荐）</Typography.Text>
+            <Typography.Text strong>{cloudReset ? "云端已清空" : "云端存档"}</Typography.Text>
             <div style={{ marginTop: 6, fontSize: 12, color: "rgba(0, 0, 0, 0.65)" }}>
               <div>版本：v{saveState.cloudRevision ?? "?"}</div>
               <div>时间：{formatMoyuSyncTime(saveState.cloudUpdatedAt, "暂无时间")}</div>

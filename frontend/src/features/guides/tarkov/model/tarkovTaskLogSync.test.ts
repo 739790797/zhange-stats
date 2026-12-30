@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TaskGraphWalkLimitError } from "./tarkovTaskLineLedger";
 import { clearedDoneAfter, clearedMarksForReplay } from "./tarkovTaskTree";
 import {
   accountHasQuestState,
@@ -899,5 +900,88 @@ describe("reset replay and manual unchecks", () => {
       started: [],
       failed: [],
     });
+  });
+
+  it("rf064: backfills deep prerequisite chains and cycles without silent truncation", () => {
+    const chain = Array.from({ length: 80 }, (_, idx) => ({
+      id: `c${idx}`,
+      prereq_ids: idx > 0 ? [`c${idx - 1}`] : [],
+    }));
+    const catalog = buildQuestLogCatalog(chain);
+    const folded = foldQuestEvents(new Map(), [ev("completed", "c79", "2026-01-01 10:00:00")]);
+    const applied = applyQuestLogState([], [], folded, catalog);
+    expect(applied.done.length).toBe(80);
+    expect(applied.done).toContain("c0");
+    expect(applied.done).toContain("c79");
+
+    // Cycle terminates cleanly and fills all reachable nodes
+    const cyclic = buildQuestLogCatalog([
+      { id: "x1", prereq_ids: ["x3"] },
+      { id: "x2", prereq_ids: ["x1"] },
+      { id: "x3", prereq_ids: ["x2"] },
+    ]);
+    const cycOut = applyQuestLogState(
+      [],
+      [],
+      foldQuestEvents(new Map(), [ev("completed", "x1", "2026-01-01 10:00:00")]),
+      cyclic,
+    );
+    expect([...cycOut.done].sort()).toEqual(["x1", "x2", "x3"]);
+
+    // Defensive safety limit fails loudly instead of silently truncating
+    expect(() =>
+      applyQuestLogState([], [], folded, catalog, [], undefined, { maxNodes: 10 }),
+    ).toThrow(TaskGraphWalkLimitError);
+  });
+
+  it("rf066: resolves BTR non-clique log replay identically regardless of insertion order", () => {
+    const btr = buildQuestLogCatalog([
+      { id: "price1", mutex_ids: ["choose"] },
+      { id: "price2", mutex_ids: ["choose"] },
+      { id: "choose", mutex_ids: ["price1", "price2"] },
+    ]);
+    const entries: Array<
+      [string, { kind: "completed"; at: string; everCompleted: boolean; completedAt: string }]
+    > = [
+      [
+        "price1",
+        {
+          kind: "completed",
+          at: "2026-01-01 11:00:00",
+          everCompleted: true,
+          completedAt: "2026-01-01 11:00:00",
+        },
+      ],
+      [
+        "choose",
+        {
+          kind: "completed",
+          at: "2026-01-01 10:00:00",
+          everCompleted: true,
+          completedAt: "2026-01-01 10:00:00",
+        },
+      ],
+      [
+        "price2",
+        {
+          kind: "completed",
+          at: "2026-01-01 12:00:00",
+          everCompleted: true,
+          completedAt: "2026-01-01 12:00:00",
+        },
+      ],
+    ];
+    for (const perm of [
+      [entries[0], entries[1], entries[2]],
+      [entries[0], entries[2], entries[1]],
+      [entries[1], entries[0], entries[2]],
+      [entries[1], entries[2], entries[0]],
+      [entries[2], entries[0], entries[1]],
+      [entries[2], entries[1], entries[0]],
+    ]) {
+      const out = applyQuestLogState([], [], new Map(perm), btr);
+      expect([...out.done].sort()).toEqual(["price1", "price2"]);
+      expect(out.failed).toEqual(["choose"]);
+    }
   });
 });

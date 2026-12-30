@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  TaskGraphWalkLimitError,
   applyTaskLineLedger,
+  collectDescendantIds,
   dropBlockedProgress,
   setTaskLineStatus,
   taskLineIndexFromTasks,
@@ -84,5 +86,79 @@ describe("dropBlockedProgress", () => {
       started: [],
       failed: [],
     });
+  });
+
+  it("rf061: does not fabricate completion for missing/disabled prereqs or wipe historical IDs", () => {
+    const partial = taskLineIndexFromTasks([{ id: "b", prereq_ids: ["gone"] }]);
+    expect(partial.missingPrereqById?.get("b")).toEqual(["gone"]);
+    expect(setTaskLineStatus([], [], "b", "done", [], partial)).toEqual({
+      done: ["b"],
+      started: [],
+      failed: [],
+    });
+    expect(setTaskLineStatus([], [], "b", "active", [], partial)).toEqual({
+      done: [],
+      started: ["b"],
+      failed: [],
+    });
+    // Historical account progress referencing "gone" must not be silently deleted.
+    expect(setTaskLineStatus(["gone"], [], "b", "done", [], partial)).toEqual({
+      done: ["gone", "b"],
+      started: [],
+      failed: [],
+    });
+    // Unknown blocker must not drop progress for live tasks.
+    const withMissingBlocker = taskLineIndexFromTasks([{ id: "live", blocked_by: ["gone"] }]);
+    expect(applyTaskLineLedger(["gone", "live"], [], [], withMissingBlocker)).toEqual({
+      done: ["gone", "live"],
+      started: [],
+      failed: [],
+    });
+  });
+
+  it("rf064: walks deep chains, wide graphs, cycles, and shared prereqs without silent truncation", () => {
+    // Deep chain of 80 nodes (well past former PREREQ_WALK_MAX=32)
+    const chain = Array.from({ length: 80 }, (_, idx) => ({
+      id: `n${idx}`,
+      prereq_ids: idx > 0 ? [`n${idx - 1}`] : [],
+    }));
+    const chainIdx = taskLineIndexFromTasks(chain);
+    const chainDone = setTaskLineStatus([], [], "n79", "done", [], chainIdx);
+    expect(chainDone.done.length).toBe(80);
+    expect(chainDone.done).toContain("n0");
+    expect(chainDone.done).toContain("n79");
+
+    // Wide graph of 400 descendants (well past former DESCENDANT_WALK_MAX=256)
+    const wide = [
+      { id: "root" },
+      ...Array.from({ length: 400 }, (_, idx) => ({ id: `w${idx}`, prereq_ids: ["root"] })),
+    ];
+    const wideIdx = taskLineIndexFromTasks(wide);
+    const descendants = collectDescendantIds("root", wideIdx.childrenById);
+    expect(descendants.length).toBe(400);
+    const wideCleared = setTaskLineStatus(
+      ["root", ...descendants],
+      [],
+      "root",
+      "todo",
+      [],
+      wideIdx,
+    );
+    expect(wideCleared.done).toEqual([]);
+
+    // Cycle + shared diamond prereq
+    const cyclic = taskLineIndexFromTasks([
+      { id: "a", prereq_ids: ["c"] },
+      { id: "b", prereq_ids: ["a"] },
+      { id: "c", prereq_ids: ["b"] },
+      { id: "d", prereq_ids: ["b", "c"] },
+    ]);
+    const cyclicDone = setTaskLineStatus([], [], "d", "done", [], cyclic);
+    expect([...cyclicDone.done].sort()).toEqual(["a", "b", "c", "d"]);
+
+    // Defensive safety limit fails loudly without partial mutation.
+    expect(() =>
+      setTaskLineStatus(["keep"], [], "n79", "done", [], chainIdx, { maxNodes: 10 }),
+    ).toThrow(TaskGraphWalkLimitError);
   });
 });

@@ -46,6 +46,7 @@
 - 动效沿用项目 CSS（`app-motion-page` / `app-motion-in`）、Ant Design 内建动画与 `MotionIn`；尊重系统减少动态效果设置，不另引入 AutoAnimate/Motion 等动画库。
 - 主要 CTA 使用 `type="primary"`，一个操作区保持一致尺寸；次要/取消/刷新用默认按钮，表格行/工具条用小号 link 或默认按钮，图标按钮用小号 text；破坏性操作须 `danger` 并二次确认。不要显式写默认 `size="middle"`、同一操作区混用 large/small，或用业务页原生 `<button>` 冒充主操作。
 - 主内容区维持键盘可达的跳转链接、明确 `main`/导航标签和换页后的焦点行为；标题与页面切换使用项目现有文档标题、回顶和错误边界能力。新增焦点交互不可只支持鼠标。
+- 可折叠侧栏或抽屉在收起时不得只依赖 `aria-hidden` 或位移隐藏保留可聚焦后代：须与展开状态同步设置 `inert`（React 18 下通过 DOM 属性与 `.inert` 同步）并在关闭前把栏内焦点归还触发开关或移出，避免卸载地图或丢失筛选、输入与滚动状态；窄屏抽屉还需支持 `Escape` 收起且尊重减少动态效果设置。
 - Modal 高度与窄屏宽度由全局 CSS 约束；不要在业务代码写死 `height`、`maxHeight: 720` 或 `72vh`。近全屏弹窗使用 `100dvh` 约束并让正文按需滚动，内容未溢出视口时不要制造滚动条。
 - 例外保持局部：QQ 官方登录图与塔科夫模块的专用控件；酒馆编辑器可使用 TipTap 但工具栏仍用 Ant Design，公式渲染使用 KaTeX/LaTeX 与现有识别流程，不另加编辑器/公式编辑器主题。塔科夫滚动条统一走 `tarkovScrollbar.css`，不要在模块 CSS 复制原生滚动条规则。
 
@@ -72,14 +73,15 @@
 - 明日方舟签到奖励优先使用随签到结果提供的官方图标，缺图时按国服 `item_table.json` 的 `resource_id` 对应条目的 `iconId` 查找站内 PNG。新记录和历史记录都在展示时解析，图片缺失时保留文字。卫戍协议按战报所属版本优先使用留档或官方图片，站内 PNG 用于缺图展示。技能的站内图片优先使用国服 `skill_table.json` 的 `iconId`，缺少对应 PNG 时按原技能 ID 查找。
 - 涉及仓生命周期、同步错误、资源解析的 pytest 必须使用本地 fixture、临时目录和注入的 Git runner；不得访问 GitHub/真实服务或执行 Git。更新失败要保留最后一份可用 checkout/raw。
 - 通用图鉴复用 `GuideRawPipeline`：每份上游文件一行 raw 记录；先保存被接受的原始来源，再纯函数解析；压缩、冷启动和失败不覆盖规则沿用已有实现。不要另造重复 raw 表/压缩管道，也不要把解析结果当上游权威。
-- 塔科夫图鉴回源只读 `json.tarkov.dev` 的 `/regular/` 与 `/pve/` dump；每张 `tarkov_*_raws` 表对应一份来源文件，缺少的 dump 字段就视为不存在，不以 GraphQL 补齐。新标点从 `maps` raw 投影。历史 GraphQL split 信封仅为旧 raw 行兼容，不能扩展成新回源路径。
-- 塔科夫 overlay 从已登记的本地 `data/repos/tarkov-data-overlay/dist/overlay.json` 在内存合并；不要把浏览器/raw URL 或额外 GraphQL 当作来源，也不要再落一份合并后的权威表。地图 SVG/瓦片、格仓轮廓属于展示资源，不是图鉴 API。
+- 塔科夫图鉴回源只读 `json.tarkov.dev` 的 `/regular/` 与 `/pve/` dump；每张 `tarkov_*_raws` 表对应一份来源文件，缺少的 dump 字段就视为不存在，不以 GraphQL 补齐。新标点从 `maps` raw 投影。
+- 塔科夫弹药与枪械的派生表数值列保持非空默认值以兼容既有表结构，不将历史库中的 `0` 臆测为缺失；缺失/空串/非有限/非法的数值字段从已缓存 raw 计算 `unknown_fields` 随接口增量返回（缺 raw 时为空列表），前端对 `unknown_fields` 中的字段显示 `—`、排序置后、散点图不绘制未知坐标。
+- 塔科夫图鉴与声望均以 `json.tarkov.dev` 的 `/regular/` 与 `/pve/` dump 为唯一权威源（已移除 `tarkov-data-overlay`）。地图 SVG/瓦片、格仓轮廓属于展示资源，不是图鉴 API。
 - 塔科夫工作台预览以 dump 枪图为底板，按槽位选择配件；缺少整枪坐标不意味着可把出图服务改成数据权威。image-gen 代理默认关闭，只有显式配置 `TARKOV_WORKBENCH_IMAGE_GEN=true` 才可启用。社区配装只 GET EFTForge 公开列表并投影为 dump 可装部件；不代投票/评论、不热链社区图片、不把其作为图鉴源，除短时 KV 外不持久化。枪匠约束来自 tasks dump 的 `buildWeapon`/`buildAttributes`，不 vendor 社区 JSON；工作台测试不得访问真实上游。
 - 终末地干员信息和“烟火生缘”客栈准备求解使用本地 EndfieldData；客栈不要求森空岛绑定或养成盒凭证，厨师从 `InnCharTable` 过滤，菜单缺口明确展示。没有来源的公式或信息不估算、不编造。
 
 ## 塔科夫本地文件边界
 
-- 截图与游戏日志通过浏览器授权的目录句柄读取，解析在前端进行。战局使用现有摘要 API，房间定位只传既定数字坐标；不上传日志原文或截图。权限与数据处理细节见 [`security.md`](security.md)「塔科夫图鉴与工具」。
+- 截图与游戏日志通过浏览器授权的目录句柄读取，解析在前端进行。战局使用现有摘要 API，房间定位只传既定数字坐标（`x`/`y`/`z`/`yaw` 与 `map_id`），不发送或广播截图 `file_name`、日志原文或截图（服务端兼容旧客户端传入的 `file_name` 并在入库/广播前剥离）。权限与数据处理细节见 [`security.md`](security.md)「塔科夫图鉴与工具」。
 
 ## 测试与成对更新
 

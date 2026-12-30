@@ -34,6 +34,7 @@ type Props = {
   hasConflicts: boolean;
   onAmmoChange: (ammoId: string) => void;
   lead?: ReactNode;
+  sourceNote?: string | null;
 };
 
 const EED_HINT =
@@ -104,15 +105,36 @@ export function TarkovWorkbenchStatsPane({
   hasConflicts,
   onAmmoChange,
   lead,
+  sourceNote,
 }: Props) {
   const [strength, setStrength] = useState(loadWorkbenchStrengthLevel);
   const [equipPenalty, setEquipPenalty] = useState(loadWorkbenchEquipErgoPenaltyPct);
+
+  const statsExtra = stats as
+    | (TarkovWorkbenchStats & {
+        price_partial?: boolean | null;
+        missing_price_ids?: string[] | null;
+        priced_count?: number | null;
+        price_total_count?: number | null;
+        arm_stamina?: number | null;
+      })
+    | null;
+  const missingPriceCount = statsExtra?.missing_price_ids?.length || 0;
+  const pricedCount = statsExtra?.priced_count;
+  const priceTotalCount = statsExtra?.price_total_count;
+  const isPartialPrice = Boolean(statsExtra?.price_partial);
 
   const ergo = stats?.ergonomics ?? 0;
   const weight = stats?.weight ?? 0;
   const equipErgo = workbenchEquipErgoModifier(equipPenalty);
   const eed = stats ? workbenchEvoErgoDelta(ergo, weight, equipErgo) : null;
-  const armStamina = stats ? workbenchArmStaminaSeconds(weight, ergo, strength, equipErgo) : null;
+  const useBackendStamina =
+    strength === 10 && equipPenalty === 0 && statsExtra?.arm_stamina != null;
+  const armStamina = stats
+    ? useBackendStamina
+      ? Number(statsExtra.arm_stamina)
+      : workbenchArmStaminaSeconds(weight, ergo, strength, equipErgo)
+    : null;
   const overswing = stats ? workbenchOverswing(ergo, weight, equipErgo) : false;
 
   const persistStrength = (value: number) => {
@@ -163,8 +185,25 @@ export function TarkovWorkbenchStatsPane({
           {ammoId ? formatWorkbenchMuzzleVelocity(stats?.muzzle_velocity) : "无弹药"}
         </StatRow>
         <StatRow label="弹匣容量">{stats?.mag_capacity ?? "—"}</StatRow>
-        <StatRow label="估价">{formatMoney(stats?.price_rub)}</StatRow>
+        <StatRow label="估价">
+          {stats?.price_rub == null ? (
+            "待估价"
+          ) : isPartialPrice ? (
+            <span>
+              {formatMoney(stats.price_rub)}（部分估价
+              {pricedCount != null && priceTotalCount != null
+                ? ` ${pricedCount}/${priceTotalCount} 件`
+                : missingPriceCount
+                  ? `，缺 ${missingPriceCount} 件`
+                  : ""}
+              ）
+            </span>
+          ) : (
+            formatMoney(stats.price_rub)
+          )}
+        </StatRow>
 
+        {sourceNote ? <p className={styles.hint}>{sourceNote}</p> : null}
         {hasConflicts ? <p className={styles.warn}>冲突件已标红，请卸下或更换</p> : null}
 
         <div className={styles.statTune}>

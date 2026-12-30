@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import format_datetime
-from typing import Any
+from typing import Any, NoReturn
 
 from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
@@ -21,7 +21,6 @@ from app.models.tarkov import (
     TarkovCatalogRawMixin,
     TarkovCraftsRaw,
     TarkovHideoutRaw,
-    TarkovOverlayRaw,
     TarkovItemsRaw,
     TarkovMapsRaw,
     TarkovTasksRaw,
@@ -40,10 +39,12 @@ from app.services.tarkov.http import (
     download_response,
     http_last_modified_iso,
 )
+from app.services.tarkov import raw_validation
 
 logger = logging.getLogger(__name__)
 
 RAW_LANG_MAIN = ""
+MAP_LOCK_FALLBACK = " · 沿用旧门锁 "
 
 JSON_RESOURCES: tuple[str, ...] = (
     "items",
@@ -70,7 +71,6 @@ RAW_MODELS: dict[str, type[TarkovCatalogRawMixin]] = {
     "hideout": TarkovHideoutRaw,
     "barters": TarkovBartersRaw,
     "crafts": TarkovCraftsRaw,
-    "overlay": TarkovOverlayRaw,
 }
 
 
@@ -149,20 +149,24 @@ def raw_model(resource: str) -> type[TarkovCatalogRawMixin]:
     return model
 
 
-def _decode_json(raw: bytes, *, label: str) -> dict[str, Any]:
+def _decode_json(
+    raw: bytes,
+    *,
+    label: str,
+    error_cls: type[Exception] = TarkovUpstreamError,
+) -> dict[str, Any]:
+    """按调用栏目的异常类型报告解码失败，由调用方决定是否允许降级。"""
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise TarkovUpstreamError(f"{label}解析失败") from exc
+        raise error_cls(f"{label}解析失败") from exc
     if not isinstance(payload, dict):
-        raise TarkovUpstreamError(f"{label}格式无效")
+        raise error_cls(f"{label}格式无效")
     return payload
 
 
 def unwrap_json_blob(payload: Any) -> Any:
-    if isinstance(payload, dict) and "data" in payload:
-        return payload["data"]
-    return payload
+    return raw_validation.unwrap_json_blob(payload)
 
 
 def download_resource_with_locale(
@@ -183,7 +187,7 @@ def download_resource_with_locale(
         timeout=timeout,
         error_cls=error_cls,
     )
-    payload = _decode_json(raw, label=resource)
+    payload = _decode_json(raw, label=resource, error_cls=error_cls)
     if not payload:
         raise error_cls(f"json.tarkov.dev {resource} 为空")
     try:
@@ -192,11 +196,12 @@ def download_resource_with_locale(
             timeout=locale_timeout,
             error_cls=error_cls,
         )
-        loc_payload = _decode_json(loc_raw, label=f"{resource}_{lang}")
-        loc_data = loc_payload.get("data")
-        if isinstance(loc_data, dict) and loc_data:
+        loc_payload = _decode_json(loc_raw, label=f"{resource}_{lang}", error_cls=error_cls)
+        if _locale_complete(loc_payload):
             payload = dict(payload)
-            payload["locale"] = loc_data
+            payload["locale"] = loc_payload["data"]
+        else:
+            logger.warning("json.tarkov.dev %s_%s locale 无可用内容", label or resource, lang)
     except error_cls:
         logger.warning("json.tarkov.dev %s_%s locale unavailable", label or resource, lang)
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -262,7 +267,7 @@ _SESSION_MEMO_KEY = "tarkov_raw_memo"
 
 
 def session_memo(db: Session) -> dict[Any, Any] | None:
-    """本事务内 raw 表头派生值（如 overlay token）的备忘；写 raw 或事务结束时清空。假 session 无 info 时为 None。"""
+    """本事务内 raw 表头派生值（如 guides token）的备忘；写 raw 或事务结束时清空。假 session 无 info 时为 None。"""
     info = getattr(db, "info", None)
     if not isinstance(info, dict):
         return None
@@ -303,43 +308,8 @@ def locale_synced(db: Session, resource: str, *, lang: str = "zh") -> str:
 
 
 def _raw_is_complete(resource: str, payload: dict[str, Any]) -> bool:
-    """单文件落库前的形状校验：宁可整份丢，也不拿半截响应覆盖上一份好 raw。
-
-    各资源复用自己的解析器（catalog / bosses / tasks …），避免两套判据漂移。
-    """
-    if not payload:
-        return False
-    data = unwrap_json_blob(payload)
-    if resource == "items":
-        from app.services.tarkov.items import items_container
-
-        return bool(items_container(payload))
-
-    if resource == "maps":
-        from app.services.tarkov.bosses import _maps_blob, _mobs_blob
-
-        return bool(_maps_blob(payload)) and bool(_mobs_blob(payload))
-
-    if resource == "tasks":
-        from app.services.tarkov.tasks import _tasks_map
-
-        return bool(_tasks_map(payload))
-
-    if resource == "traders":
-        from app.services.tarkov.traders import _traders_map
-
-        return bool(_traders_map(payload))
-
-    if resource == "hideout":
-        from app.services.tarkov.guides import parse_hideout_stations
-
-        return bool(parse_hideout_stations({"hideout": data}))
-
-    if resource in ("barters", "crafts"):
-        # 空表是合法状态（{"data": []}），但 dict / 空数据不是。
-        return isinstance(data, list)
-
-    return bool(data)
+    """单文件落库前的形状校验：委托独立结构校验模块，不反向导入领域解析器。"""
+    return raw_validation.raw_is_complete(resource, payload)
 
 
 def raw_row_header(
@@ -401,6 +371,11 @@ def load_locale_map(
     return data if isinstance(data, dict) else {}
 
 
+def _map_lock_fallback(note: str | None) -> str:
+    """只比较地图目录展示的回填标记，不让末尾的上游时间刷新缓存。"""
+    return (note or "").partition(MAP_LOCK_FALLBACK)[2].partition(" · ")[0]
+
+
 def persist_raw(
     db: Session,
     resource: str,
@@ -444,7 +419,11 @@ def persist_raw(
             note=note,
         )
         db.add(row)
-    elif changed or row.raw_json != raw_json:
+    elif (
+        changed
+        or row.raw_json != raw_json
+        or (resource == "maps" and not lang_key and _map_lock_fallback(row.note) != _map_lock_fallback(note))
+    ):
         row.source = source
         row.raw_json = raw_json
         row.synced_at = now
@@ -476,12 +455,16 @@ def persist_locale_if_present(
     lang: str = "zh",
 ) -> None:
     locale = payload.get("locale")
-    if not isinstance(locale, dict) or not locale:
+    if "locale" not in payload:
+        return
+    candidate = locale if isinstance(locale, dict) and "data" in locale else {"data": locale}
+    if not _locale_complete(candidate):
+        logger.warning("tarkov %s_%s locale 无可用内容，跳过写入", resource, lang)
         return
     persist_raw(
         db,
         resource,
-        locale if "data" in locale else {"data": locale},
+        candidate,
         lang=lang,
         source=source,
         note=f"{note} locale",
@@ -639,6 +622,95 @@ def download_site_json(
     )
 
 
+def _rollback_dump(db: Session, exc: OperationalError) -> NoReturn:
+    db.rollback()
+    raise TarkovUpstreamError(
+        "图鉴 raw 写入时数据库连接被断开。请重试；仍失败的话把 max_allowed_packet 调到 64M"
+    ) from exc
+
+
+def _publish_site_items(
+    db: Session,
+    dump: dict[str, dict[str, Any]],
+    *,
+    lang: str,
+    times: dict[str, str],
+    skip: set[str],
+    modified: set[str],
+) -> dict[str, dict[str, Any]]:
+    """物品主文件、可用译文和两张派生表单独提交，其他栏目不加入此事务。"""
+    from app.services.tarkov import items as items_svc
+
+    locale_key = resource_key("items", lang=lang)
+    candidate = dump.get(locale_key)
+    new_locale = locale_key not in skip and isinstance(candidate, dict) and _locale_complete(candidate)
+    new_main = "items" in dump and "items" not in skip
+    prefix = json_api_prefix()
+    saved: dict[str, dict[str, Any]] = {}
+    try:
+        if new_main:
+            payload = dump["items"]
+            if not isinstance(payload, dict) or not _raw_is_complete("items", payload):
+                raise items_svc.TarkovItemsError("上游内容不完整")
+            source = SOURCE_JSON_API
+            note = f"json.tarkov.dev/{prefix}/items"
+        else:
+            if "items" not in skip and not new_locale:
+                return {}
+            stored = load_raw_row(db, "items", with_json=True)
+            if stored is None and "items" not in skip:
+                # 单独接收译文且尚无主文件，沿用逐文件写入规则。
+                return {}
+            payload = decode_raw_json(stored.raw_json) if stored is not None else None
+            if not payload:
+                raise items_svc.TarkovItemsError("无可用物品 raw")
+            source, synced, note = raw_row_header(stored)
+            if "items" in skip:
+                dump["items"] = payload
+                saved["items"] = dict(
+                    ok=True,
+                    status="unchanged",
+                    source=source,
+                    synced_at=synced,
+                    upstream_at=times.get("items"),
+                    error=None,
+                )
+
+        # 语言错误不覆盖旧译文。派生使用和 load_main_payload 相同的中文读路径。
+        locale = candidate["data"] if new_locale and lang == "zh" else load_locale_map(db, "items", payload=payload)
+        ammo, guns = items_svc.project_items(source or "", merge_locale(payload, locale))
+        for key, res_lang, publish in (("items", None, new_main), (locale_key, lang, new_locale)):
+            if not publish:
+                continue
+            saved[key] = persist_raw(
+                db,
+                "items",
+                dump[key],
+                lang=res_lang,
+                source=SOURCE_JSON_API,
+                note=f"json.tarkov.dev/{prefix}/{key}",
+                commit=False,
+                upstream_at=times.get(key),
+                changed=key in modified,
+            )
+        items_svc.replace_derived_items(db, ammo, guns, source=source or "", note=note or "")
+        db.commit()
+        return saved
+    except (items_svc.TarkovItemsError, TarkovUpstreamError) as exc:
+        db.rollback()
+        error = f"{exc}，已保留上一份物品数据"
+        logger.warning("tarkov dump %s/items: %s", prefix, error)
+        return {
+            key: dict(ok=False, error=error, source=None, synced_at=None, upstream_at=None)
+            for key in (["items", locale_key] if new_locale else ["items"])
+        }
+    except OperationalError as exc:
+        _rollback_dump(db, exc)
+    except Exception:
+        db.rollback()
+        raise
+
+
 def persist_site_json(
     db: Session,
     dump: dict[str, dict[str, Any]],
@@ -649,7 +721,7 @@ def persist_site_json(
     unchanged: set[str] | None = None,
     changed: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    """逐文件先验形状再落库：不完整的响应整份丢，上一份好 raw 原样留着。
+    """物品先验证两份派生，再连同原文一起发布。其他文件逐份检查形状。
 
     上游把某个文件换成 {"data":{}} / {"errors":[...]} 时，落库等于拿半截数据覆盖
     全量图鉴；这里按资源复用各自解析器（_raw_is_complete）判断，不通过就直接跳过。
@@ -662,6 +734,7 @@ def persist_site_json(
     mode = parse_game_mode()
     specs = site_dump_specs(lang=lang)
     total = len(specs)
+    item_rows: dict[str, dict[str, Any]] = {}
     for index, (resource, res_lang, domain_id) in enumerate(specs, start=1):
         key = resource_key(resource, lang=res_lang)
         if on_progress is not None:
@@ -675,6 +748,14 @@ def persist_site_json(
                 }
             )
         payload = dump.get(key)
+        if key == "items":
+            item_rows = _publish_site_items(db, dump, lang=lang, times=times, skip=skip, modified=modified)
+        if key in item_rows:
+            saved = item_rows[key]
+            saved.update(id=domain_id, mode=mode)
+            saved.setdefault("status", "ok" if saved["ok"] else "error")
+            rows.append(saved)
+            continue
         if key in skip:
             rows.append(
                 {
@@ -689,7 +770,7 @@ def persist_site_json(
                 }
             )
             continue
-        if not isinstance(payload, dict) or not payload:
+        if not isinstance(payload, dict) or not payload or (res_lang and not _locale_complete(payload)):
             rows.append(
                 {
                     "id": domain_id,
@@ -699,26 +780,11 @@ def persist_site_json(
                     "synced_at": None,
                     "upstream_at": None,
                     "mode": mode,
-                    "error": "locale 不可用" if res_lang else "未下载到该资源",
+                    "error": "locale 无可用内容，跳过写入" if res_lang else "未下载到该资源",
                 }
             )
             continue
-        if res_lang:
-            if not _locale_complete(payload):
-                rows.append(
-                    {
-                        "id": domain_id,
-                        "ok": False,
-                        "status": "error",
-                        "source": None,
-                        "synced_at": None,
-                        "upstream_at": None,
-                        "mode": mode,
-                        "error": "locale 内容为空",
-                    }
-                )
-                continue
-        elif not _raw_is_complete(resource, payload):
+        if not res_lang and not _raw_is_complete(resource, payload):
             logger.warning("tarkov dump %s/%s 形状不完整，跳过落库保留旧 raw", prefix, key)
             rows.append(
                 {
@@ -733,6 +799,11 @@ def persist_site_json(
                 }
             )
             continue
+        note = f"json.tarkov.dev/{prefix}/{key}"
+        if key == "maps":
+            from app.services.tarkov.bosses import prepare_map_locks
+
+            payload, note = prepare_map_locks(db, payload, note)
         try:
             saved = persist_raw(
                 db,
@@ -740,7 +811,7 @@ def persist_site_json(
                 payload,
                 lang=res_lang,
                 source=SOURCE_JSON_API,
-                note=f"json.tarkov.dev/{prefix}/{key}",
+                note=note,
                 commit=False,
                 upstream_at=times.get(key),
                 changed=key in modified,
@@ -760,6 +831,9 @@ def persist_site_json(
                 }
             )
             continue
+        if key == "maps":
+            # 后续地图及门锁投影必须使用实际发布的正文。
+            dump[key] = payload
         saved["id"] = domain_id
         saved["mode"] = mode
         saved["status"] = "ok" if saved.get("ok") else "error"
@@ -767,11 +841,7 @@ def persist_site_json(
     try:
         db.commit()
     except OperationalError as exc:
-        db.rollback()
-        logger.exception("tarkov raw commit failed")
-        raise TarkovUpstreamError(
-            "图鉴 raw 写入时数据库连接被断开。请重试；仍失败的话把 max_allowed_packet 调到 64M"
-        ) from exc
+        _rollback_dump(db, exc)
     return rows
 
 
@@ -818,12 +888,8 @@ def stored_dump_validators(db: Session, *, lang: str = "zh") -> dict[str, str]:
 
 
 def _locale_complete(payload: dict[str, Any]) -> bool:
-    data = unwrap_json_blob(payload)
-    if isinstance(data, dict):
-        return bool(data)
-    if isinstance(data, list):
-        return True
-    return False
+    # 新下载的语言文件需要 data 信封。历史裸字典仍由 load_locale_map 兼容读取。
+    return raw_validation.locale_complete(payload)
 
 
 def locale_data(dump: dict[str, dict[str, Any]], resource: str, *, lang: str = "zh") -> dict[str, Any]:

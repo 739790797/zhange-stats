@@ -471,3 +471,132 @@ def test_task_dones_enforces_per_mode_row_caps(monkeypatch: pytest.MonkeyPatch) 
     assert len(dones.merge_objective_dones(db, user, [{"task_id": "a", "objective_id": "o3"}], game_mode="pvp")) == 2
     with pytest.raises(dones.TarkovTaskDonesError, match="最多记录"):
         dones.add_objective(db, user, "a", "o3", game_mode="pvp")
+
+
+def test_write_progress_atomic_remove_ids_and_precedence() -> None:
+    db = _session()
+    user = _user(db, "rm", "删除")
+    t_clear = now_naive()
+    dones.write_progress(
+        db,
+        user,
+        ["done-to-active", "done-keep", "done-only"],
+        ["started-only"],
+        replace=True,
+        game_mode="pvp",
+        failed_ids=["failed-only"],
+        now=t_clear,
+    )
+    done, started, failed = dones.write_progress(
+        db,
+        user,
+        ["done-keep", "new-done"],
+        ["done-to-active"],
+        replace=False,
+        game_mode="pvp",
+        remove_ids=["done-to-active", "done-keep", "done-only", "started-only", "failed-only"],
+        now=t_clear,
+    )
+    assert done == ["done-keep", "new-done"]
+    assert started == ["done-to-active"]
+    assert failed == []
+    cleared_ids = [row["task_id"] for row in dones.list_cleared(db, user.id, game_mode="pvp")]
+    assert cleared_ids == ["done-only", "done-to-active"]
+
+
+def test_write_progress_atomic_remove_objectives() -> None:
+    db = _session()
+    user = _user(db, "rmo", "去步骤")
+    dones.write_progress(
+        db,
+        user,
+        ["q1"],
+        [],
+        replace=True,
+        game_mode="pvp",
+        objective_dones=[
+            {"task_id": "q1", "objective_id": "o1"},
+            {"task_id": "q1", "objective_id": "o2"},
+        ],
+    )
+    done, started, failed = dones.write_progress(
+        db,
+        user,
+        [],
+        None,
+        replace=False,
+        game_mode="pvp",
+        remove_ids=["q1"],
+        remove_objectives=[{"task_id": "q1", "objective_id": "o1"}],
+    )
+    assert (done, started, failed) == ([], [], [])
+    assert dones.list_objective_dones(db, user.id, game_mode="pvp") == [
+        {"task_id": "q1", "objective_id": "o2"},
+    ]
+    assert [row["task_id"] for row in dones.list_cleared(db, user.id, game_mode="pvp")] == ["q1"]
+    # 若同时显式出现在 objective_dones 与 remove_objectives 中，保留显式写入项
+    dones.write_progress(
+        db,
+        user,
+        [],
+        None,
+        replace=False,
+        game_mode="pvp",
+        objective_dones=[{"task_id": "q1", "objective_id": "o2"}],
+        remove_objectives=[{"task_id": "q1", "objective_id": "o2"}],
+    )
+    assert dones.list_objective_dones(db, user.id, game_mode="pvp") == [
+        {"task_id": "q1", "objective_id": "o2"},
+    ]
+
+
+def test_rf067_diagnose_mutex_conflicts_and_preserve_unknown_or_out_of_order_ids() -> None:
+    db = _session()
+    user = _user(db, "g", "守卫")
+    # Unknown / disabled / out-of-order prereq IDs are preserved without hard-blocking.
+    done, started, failed = dones.write_progress(
+        db,
+        user,
+        ["child-without-prereq", "disabled-legacy", "price1", "price2"],
+        ["unknown-started"],
+        replace=True,
+        game_mode="pvp",
+    )
+    assert set(done) == {"child-without-prereq", "disabled-legacy", "price1", "price2"}
+    assert started == ["unknown-started"]
+    assert failed == []
+
+    # Hidden-not-deleted with case-insensitive catalog match.
+    shown_done, shown_started, shown_failed = dones.filter_visible_progress(
+        done,
+        started,
+        {"CHILD-WITHOUT-PREREQ", "price1", "price2"},
+        failed,
+    )
+    assert shown_done == ["child-without-prereq", "price1", "price2"]
+    assert shown_started == []
+    assert shown_failed == []
+    assert "disabled-legacy" in dones.list_task_ids(db, user.id, game_mode="pvp")
+
+    # Direct mutex diagnostics only flag direct edges, never non-conflicting BTR siblings.
+    btr_mutex = {"price1": ["choose"], "price2": ["choose"], "choose": ["price1", "price2"]}
+    assert dones.diagnose_mutex_conflicts(done, None) == []
+    assert dones.diagnose_mutex_conflicts(done, {}) == []
+    assert dones.diagnose_mutex_conflicts(["price1", "price2"], btr_mutex) == []
+    assert dones.diagnose_mutex_conflicts(["price1", "choose", "price2"], btr_mutex) == [
+        {"task_id": "choose", "conflicting_task_id": "price1"},
+        {"task_id": "choose", "conflicting_task_id": "price2"},
+    ]
+
+
+def test_is_contended_recognizes_sqlite_busy_errors() -> None:
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    busy = OperationalError("UPDATE ...", {}, sqlite3.OperationalError("database is locked"))
+    table_locked = OperationalError("UPDATE ...", {}, sqlite3.OperationalError("database table is locked"))
+    other = OperationalError("SELECT ...", {}, sqlite3.OperationalError("no such table: x"))
+    assert dones.is_contended(busy) is True
+    assert dones.is_contended(table_locked) is True
+    assert dones.is_contended(other) is False

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import math
 from pathlib import Path
@@ -24,6 +26,11 @@ COORD_ABS_MAX = 10_000
 BOX_MIN_SPAN = 0.5
 IMPORT_MAX = 200
 MAP_KEY_MAX = 64
+
+PLACE_SOURCE_UNKNOWN = "unknown"
+PLACE_SOURCE_SEED = "seed"
+PLACE_SOURCE_MANUAL = "manual"
+PLACE_SOURCES = (PLACE_SOURCE_UNKNOWN, PLACE_SOURCE_SEED, PLACE_SOURCE_MANUAL)
 
 # 与 frontend/src/features/guides/tarkov/model/tarkovMapPlaceLabels.ts 海岸线社区表对齐，迁移种入。
 SHORELINE_SEED: list[dict[str, Any]] = [
@@ -90,6 +97,53 @@ def place_seed_rows(
             row["bottom"] = item.get("bottom")
         rows.append(row)
     return rows
+
+
+def _canonical_snapshot_rows(map_key: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for index, item in enumerate(items, start=1):
+        rows.append(
+            {
+                "map_key": map_key,
+                "kind": str(item.get("kind") or "point"),
+                "name": str(item["name"]),
+                "x": item["x"],
+                "z": item["z"],
+                "x2": item.get("x2"),
+                "z2": item.get("z2"),
+                "label_x": item.get("label_x"),
+                "label_z": item.get("label_z"),
+                "size": int(item.get("size") or SIZE_DEFAULT),
+                "floor": str(item.get("floor") or ""),
+                "top": item.get("top"),
+                "bottom": item.get("bottom"),
+                "sort_order": index,
+            }
+        )
+    return rows
+
+
+def local_place_snapshots() -> dict[str, list[dict[str, Any]]]:
+    """返回所有内置本地地名快照（只读，不写库）。"""
+    snapshots: dict[str, list[dict[str, Any]]] = {
+        "shoreline": SHORELINE_SEED,
+        "streets-of-tarkov": STREETS_OF_TARKOV_SEED,
+    }
+    for map_key, items in UPSTREAM_PLACE_SEED.items():
+        snapshots[map_key] = items
+    return dict(sorted(snapshots.items()))
+
+
+def snapshot_version_for(map_key: str, items: list[dict[str, Any]]) -> str:
+    """规范化本地快照内容并计算确定性 SHA-256 指纹（不含时间戳）。"""
+    canonical = _canonical_snapshot_rows(map_key, items)
+    payload = json.dumps(
+        canonical,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 # 一次性快照：海关 / 工厂 / 立交等上游译名。已有行的图（海岸线、街区）不再覆盖。
@@ -226,6 +280,7 @@ def _row_out(row: TarkovMapPlace) -> dict[str, Any]:
         "top": row.top,
         "bottom": row.bottom,
         "sort_order": row.sort_order,
+        "source": row.source or PLACE_SOURCE_UNKNOWN,
     }
 
 
@@ -285,6 +340,7 @@ def create_place(db: Session, slug: str, raw: dict[str, Any]) -> dict[str, Any]:
     row = TarkovMapPlace(
         map_key=key,
         sort_order=_next_sort(db, key),
+        source=PLACE_SOURCE_MANUAL,
         created_at=now,
         updated_at=now,
         **item,
@@ -328,6 +384,7 @@ def update_place(
     row.floor = item["floor"]
     row.top = item["top"]
     row.bottom = item["bottom"]
+    row.source = PLACE_SOURCE_MANUAL
     row.updated_at = now_naive()
     db.flush()
     return _row_out(row)
@@ -359,6 +416,7 @@ def import_places(
             TarkovMapPlace(
                 map_key=key,
                 sort_order=index,
+                source=PLACE_SOURCE_MANUAL,
                 created_at=now,
                 updated_at=now,
                 **item,
@@ -366,3 +424,66 @@ def import_places(
         )
     db.flush()
     return list_places(db, slug)
+
+
+def preview_seed_snapshots(db: Session) -> list[dict[str, Any]]:
+    """只读预览：逐图返回本地快照版本指纹、行数、当前库内状态及影响评估。"""
+    counts = {
+        str(k): int(v)
+        for k, v in db.execute(
+            select(TarkovMapPlace.map_key, func.count(TarkovMapPlace.id)).group_by(TarkovMapPlace.map_key)
+        ).all()
+    }
+    items: list[dict[str, Any]] = []
+    for map_key, snapshot_items in local_place_snapshots().items():
+        existing_count = counts.get(map_key, 0)
+        is_empty = existing_count == 0
+        items.append(
+            {
+                "map_key": map_key,
+                "snapshot_version": snapshot_version_for(map_key, snapshot_items),
+                "snapshot_row_count": len(snapshot_items),
+                "is_empty": is_empty,
+                "existing_row_count": existing_count,
+                "impact": "empty_eligible" if is_empty else "occupied_protected",
+            }
+        )
+    return items
+
+
+def seed_map_places(
+    db: Session,
+    slug: str,
+    *,
+    snapshot_version: str,
+    confirm: bool,
+) -> dict[str, Any]:
+    """显式确认版本后导入本地快照；仅允许目标地图为空且版本完全匹配。"""
+    if confirm is not True:
+        raise TarkovMapPlacesError("须显式传入 confirm=true 确认导入", 400)
+    key = place_map_key(slug)
+    snapshot_items = local_place_snapshots().get(key)
+    if snapshot_items is None:
+        raise TarkovMapPlacesError(f"没有 {key} 的本地快照", 404)
+    expected_version = snapshot_version_for(key, snapshot_items)
+    provided_version = str(snapshot_version or "").strip().lower()
+    if not provided_version or not hmac.compare_digest(provided_version, expected_version):
+        raise TarkovMapPlacesError("快照版本不匹配或已过期，请重新预览", 409)
+    # 事务内复核目标地图仍为空，避免预览与写入之间的并发覆盖。
+    existing_stmt = select(TarkovMapPlace.id).where(TarkovMapPlace.map_key == key).limit(1)
+    if db.bind is not None and db.bind.dialect.name in ("mysql", "mariadb"):
+        existing_stmt = existing_stmt.with_for_update()
+    if db.scalar(existing_stmt) is not None:
+        raise TarkovMapPlacesError("此地已有地名数据，拒绝覆盖", 409)
+    now = now_naive()
+    rows = place_seed_rows(key, snapshot_items, now)
+    for row in rows:
+        db.add(TarkovMapPlace(**row, source=PLACE_SOURCE_SEED))
+    db.flush()
+    return {
+        "map_key": key,
+        "snapshot_version": expected_version,
+        "inserted_count": len(rows),
+        "source": PLACE_SOURCE_SEED,
+        "items": list_places(db, key),
+    }

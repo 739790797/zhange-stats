@@ -10,6 +10,7 @@ import {
 } from "@/features/guides/tarkov/model/tarkovMapFloors";
 import {
   svgFallbackUrl,
+  type TarkovDevFloorLayer,
   type TarkovDevMapLayer,
 } from "@/features/guides/tarkov/model/tarkovMapImages";
 import { sanitizeTarkovMapSvg } from "@/features/guides/tarkov/model/tarkovMapSvg";
@@ -19,6 +20,62 @@ import {
 } from "@/features/guides/tarkov/model/tarkovMapSvgOverlay";
 import styles from "../../TarkovMapViewer.module.css";
 import { type MapRuntime, SVG_BASE_PANE } from "../runtime";
+
+export function floorLayerSupportsStyle(
+  layer: Pick<TarkovDevFloorLayer, "svgLayer" | "tilePath">,
+  style: "svg" | "tile",
+  canSvg = true,
+  canTile = true,
+): boolean {
+  if (style === "svg") return canSvg && Boolean(layer.svgLayer);
+  return canTile && Boolean(layer.tilePath);
+}
+
+export function floorLayerUnavailableReason(
+  layer: Pick<TarkovDevFloorLayer, "svgLayer" | "tilePath">,
+  style: "svg" | "tile",
+  canSvg = true,
+  canTile = true,
+): string {
+  if (floorLayerSupportsStyle(layer, style, canSvg, canTile)) return "";
+  if (style === "svg") {
+    return floorLayerSupportsStyle(layer, "tile", canSvg, canTile)
+      ? "当前抽象图无该楼层，可切回卫星图"
+      : "当前底图无该楼层资源";
+  }
+  return floorLayerSupportsStyle(layer, "svg", canSvg, canTile)
+    ? "当前卫星图无该楼层，可切回抽象图"
+    : "当前底图无该楼层资源";
+}
+
+/** 自动定位目标楼层时，若当前样式缺该层而另一样式有，仅返回临时样式，不写回长期偏好。 */
+export function resolveTempStyleForFloor(
+  preferredStyle: "svg" | "tile",
+  floorName: string,
+  floors: readonly TarkovDevFloorLayer[],
+  canSvg: boolean,
+  canTile: boolean,
+): "svg" | "tile" | null {
+  if (!floorName) return null;
+  const target = floors.find((item) => item.name === floorName);
+  if (!target) return null;
+  if (floorLayerSupportsStyle(target, preferredStyle, canSvg, canTile)) return null;
+  const alternate = preferredStyle === "svg" ? "tile" : "svg";
+  return floorLayerSupportsStyle(target, alternate, canSvg, canTile) ? alternate : null;
+}
+
+export function resolveEffectiveFloorForStyle(
+  floorName: string,
+  style: "svg" | "tile",
+  floors: readonly TarkovDevFloorLayer[],
+  canSvg: boolean,
+  canTile: boolean,
+): string {
+  if (!floorName) return "";
+  const target = floors.find((item) => item.name === floorName);
+  if (!target) return "";
+  return floorLayerSupportsStyle(target, style, canSvg, canTile) ? floorName : "";
+}
 
 export function setSvgFloor(
   root: SVGSVGElement | undefined,

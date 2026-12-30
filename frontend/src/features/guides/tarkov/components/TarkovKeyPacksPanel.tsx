@@ -1,4 +1,6 @@
-import { Alert, Spin, Table, Tooltip } from "antd";
+import { getTarkovProgressSession } from "../model/tarkovProgressOwner";
+import { progressQueryFn } from "../model/tarkovProgressQuery";
+import { Alert, Spin, Table, Tooltip, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -27,6 +29,7 @@ import {
   firstPackSlugForQuery,
   formatKeyFleaTag,
   formatKeyLockTypeLine,
+  formatKeyMapUsageLinks,
   formatKeyObtainTags,
   formatKeyTagLine,
   formatKeyUsageMarks,
@@ -37,7 +40,14 @@ import {
   keyFleaSortValue,
   keyLockTypeSortValue,
   keyUsesSortValue,
-  applyTarkovKeyOwnsCache,
+  applyConfirmedTarkovKeyOwns,
+  enqueueTarkovKeyOwnOp,
+  fetchTarkovKeyOwnsVersioned,
+  getTarkovKeyOwnProjected,
+  hasPendingTarkovKeyOwns,
+  reconcileTarkovKeyOwnsFromQuery,
+  subscribeTarkovKeyOwnState,
+  tarkovKeyOwnsQueryKey,
   loadOwnedIds,
   packOwnedCount,
   readOwnedFilter,
@@ -100,16 +110,41 @@ function KeyTagList({ tags }: { tags: TarkovKeySourceTag[] }) {
   );
 }
 
-function UsageCell({ row }: { row: TarkovKeyPackKey }) {
+function UsageCell({
+  row,
+  onSelectMap,
+}: {
+  row: TarkovKeyPackKey;
+  onSelectMap?: (slug: string) => void;
+}) {
   const usage = formatKeyUsageText(row);
   const marks = formatKeyUsageMarks(row);
   const needs = formatKeyUsageNeedTags(row);
-  if (!usage && !marks.length && !needs.length) {
+  const mapLinks = onSelectMap ? formatKeyMapUsageLinks(row) : [];
+  if (!usage && !marks.length && !needs.length && !mapLinks.length) {
     return <span className={styles.dash}>—</span>;
   }
   return (
     <div className={styles.usage}>
       {usage ? <p className={styles.desc}>{usage}</p> : null}
+      {mapLinks.length ? (
+        <div className={styles.cellStack}>
+          {mapLinks.map((item) => (
+            <button
+              key={item.slug}
+              type="button"
+              className={styles.tag}
+              title={item.hint}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSelectMap?.(item.slug);
+              }}
+            >
+              {item.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {marks.length ? <span className={styles.marks}>{marks.join(" · ")}</span> : null}
       {needs.length ? <KeyTagList tags={needs} /> : null}
     </div>
@@ -119,6 +154,7 @@ function UsageCell({ row }: { row: TarkovKeyPackKey }) {
 export function TarkovKeyPacksPanel({ wiki = false }: { wiki?: boolean }) {
   const gameMode = useTarkovGameMode();
   const queryClient = useQueryClient();
+  const [session] = useState(getTarkovProgressSession);
   const [searchParams, setSearchParams] = useSearchParams();
   const q = (searchParams.get("q") || "").trim();
   const have = wiki ? "all" : readOwnedFilter(searchParams.get("have"));
@@ -131,68 +167,90 @@ export function TarkovKeyPacksPanel({ wiki = false }: { wiki?: boolean }) {
   );
   const [keyword, setKeyword] = useState(q);
   const qRef = useRef(q);
-  const migratedRef = useRef(false);
+  const migrationCheckedSessionRef = useRef<object | null>(null);
+  const migrationUnfinishedSessionRef = useRef<object | null>(null);
   const user = useAuthStore((s) => s.user);
-  const [ownedIds, setOwnedIds] = useState<string[]>(() => (wiki ? [] : loadOwnedIds()));
+  const [ownedIds, setOwnedIds] = useState<string[]>(() =>
+    !wiki && session.userId === (user?.id ?? null) && session.isCurrent()
+      ? getTarkovKeyOwnProjected(session, loadOwnedIds())
+      : [],
+  );
   const owned = useMemo(() => (wiki ? new Set<string>() : new Set(ownedIds)), [wiki, ownedIds]);
   const ownedIdsRef = useRef(ownedIds);
   ownedIdsRef.current = ownedIds;
-  const touchedRef = useRef(false);
 
-  const applyOwns = useCallback(
-    (ids: string[]) => {
-      ownedIdsRef.current = ids;
-      setOwnedIds(ids);
-      applyTarkovKeyOwnsCache(queryClient, ids);
-    },
-    [queryClient],
-  );
+  const setOwnedIdsIfChanged = useCallback((next: string[]) => {
+    const prev = ownedIdsRef.current;
+    if (prev.length === next.length && prev.every((id, idx) => id === next[idx])) {
+      return;
+    }
+    ownedIdsRef.current = next;
+    setOwnedIds(next);
+  }, []);
+
+  useEffect(() => {
+    if (wiki || session.userId == null || !session.isCurrent()) return;
+    return subscribeTarkovKeyOwnState(session, () => {
+      if (!session.isCurrent()) return;
+      setOwnedIdsIfChanged(getTarkovKeyOwnProjected(session));
+    });
+  }, [wiki, session, setOwnedIdsIfChanged]);
 
   const ownsQuery = useQuery({
-    queryKey: ["guides-tarkov-key-owns"],
-    queryFn: fetchTarkovKeyOwns,
+    queryKey: tarkovKeyOwnsQueryKey(session.userId),
+    queryFn: progressQueryFn(session, fetchTarkovKeyOwnsVersioned(session, fetchTarkovKeyOwns)),
     staleTime: 60_000,
-    enabled: !wiki && Boolean(user),
+    enabled: !wiki && Boolean(user) && session.userId === user?.id,
   });
 
-  const mergeMut = useMutation({
-    mutationFn: mergeTarkovKeyOwns,
-    onSuccess: (data) => applyOwns(data.item_ids || []),
-  });
-
-  const toggleMut = useMutation({
-    mutationFn: async ({
-      itemId,
-      nextHas,
-    }: {
-      itemId: string;
-      nextHas: boolean;
-      prevIds: string[];
-    }) => (nextHas ? addTarkovKeyOwn(itemId) : removeTarkovKeyOwn(itemId)),
-    onSuccess: (data) => applyOwns(data.item_ids || []),
-    onError: async (_error, vars) => {
-      const result = await ownsQuery.refetch();
-      if (result.isSuccess && Array.isArray(result.data?.item_ids)) {
-        applyOwns(result.data.item_ids);
-        return;
-      }
-      applyOwns(vars.prevIds);
+  const { mutate: mutateMerge, isPending: mergePending } = useMutation({
+    mutationFn: async (ids: string[]) => {
+      if (!session.isCurrent()) throw new Error("钥匙迁移已过期");
+      return mergeTarkovKeyOwns(ids);
+    },
+    onSuccess: (data) => {
+      if (!session.isCurrent()) return;
+      migrationUnfinishedSessionRef.current = null;
+      setOwnedIdsIfChanged(applyConfirmedTarkovKeyOwns(queryClient, session, data.item_ids || []));
+    },
+    onError: (error) => {
+      if (!session.isCurrent()) return;
+      migrationUnfinishedSessionRef.current = session;
+      message.error(apiError(error, "迁移本机钥匙失败"));
     },
   });
 
   useEffect(() => {
-    if (wiki) return;
-    const server = ownsQuery.data?.item_ids;
-    if (!ownsQuery.isSuccess || server == null || migratedRef.current) return;
-    migratedRef.current = true;
-    if (touchedRef.current) return;
-    const local = takeLocalOwnsForMigrate();
-    if (local?.length && !server.length) {
-      mergeMut.mutate(local);
-      return;
+    if (wiki || !session.isCurrent() || session.userId == null) return;
+    if (!ownsQuery.isSuccess || !ownsQuery.data) return;
+    const server = ownsQuery.data.item_ids;
+    if (!Array.isArray(server)) return;
+
+    if (migrationCheckedSessionRef.current !== session) {
+      migrationCheckedSessionRef.current = session;
+      if (!hasPendingTarkovKeyOwns(session) && !mergePending) {
+        const local = takeLocalOwnsForMigrate();
+        if (local?.length && !server.length) {
+          migrationUnfinishedSessionRef.current = session;
+          mutateMerge(local);
+          return;
+        }
+      }
     }
-    applyOwns(server);
-  }, [wiki, ownsQuery.isSuccess, ownsQuery.data, mergeMut, applyOwns]);
+
+    if (migrationUnfinishedSessionRef.current === session) return;
+    const projected = reconcileTarkovKeyOwnsFromQuery(session, ownsQuery.data);
+    if (projected) setOwnedIdsIfChanged(projected);
+  }, [
+    wiki,
+    ownsQuery.isSuccess,
+    ownsQuery.data,
+    ownsQuery.dataUpdatedAt,
+    mergePending,
+    mutateMerge,
+    session,
+    setOwnedIdsIfChanged,
+  ]);
 
   useEffect(() => {
     setKeyword(q);
@@ -242,13 +300,16 @@ export function TarkovKeyPacksPanel({ wiki = false }: { wiki?: boolean }) {
     setSearchParams(params, { replace: true });
   }, [q, packs, activeSlug, allMaps, activeKeys, owned, searchParams, setSearchParams]);
 
-  const setMap = (slug: string) => {
-    const params = new URLSearchParams(searchParams);
-    if (isAllPackSlug(slug)) params.delete("map");
-    else params.set("map", slug);
-    params.delete("page");
-    setSearchParams(params, { replace: true });
-  };
+  const setMap = useCallback(
+    (slug: string) => {
+      const params = new URLSearchParams(searchParams);
+      if (isAllPackSlug(slug)) params.delete("map");
+      else params.set("map", slug);
+      params.delete("page");
+      setSearchParams(params, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
 
   const setHave = (next: TarkovKeyOwnedFilter) => {
     const params = new URLSearchParams(searchParams);
@@ -260,18 +321,39 @@ export function TarkovKeyPacksPanel({ wiki = false }: { wiki?: boolean }) {
 
   const toggleOwned = useCallback(
     (itemId: string) => {
-      const prevIds = ownedIdsRef.current;
-      const nextHas = !prevIds.includes(itemId);
-      const next = toggleOwnedId(prevIds, itemId);
-      touchedRef.current = true;
-      ownedIdsRef.current = next;
-      setOwnedIds(next);
-      saveOwnedIds(next, true);
-      if (user) {
-        toggleMut.mutate({ itemId, nextHas, prevIds });
+      if (!session.isCurrent() || session.userId !== (user?.id ?? null)) return;
+      if (!user) {
+        const next = toggleOwnedId(ownedIdsRef.current, itemId);
+        ownedIdsRef.current = next;
+        setOwnedIds(next);
+        saveOwnedIds(next, true);
+        return;
       }
+      const baseConfirmed = Array.isArray(ownsQuery.data?.item_ids)
+        ? ownsQuery.data.item_ids
+        : ownedIdsRef.current;
+      void enqueueTarkovKeyOwnOp(
+        queryClient,
+        session,
+        baseConfirmed,
+        itemId,
+        (have) => (have ? removeTarkovKeyOwn(itemId) : addTarkovKeyOwn(itemId)),
+        {
+          onError: async (error) => {
+            if (!session.isCurrent()) return;
+            message.error(apiError(error, "更新钥匙拥有失败"));
+            const result = await ownsQuery.refetch();
+            if (!session.isCurrent()) return;
+            if (result.isSuccess && Array.isArray(result.data?.item_ids)) {
+              setOwnedIdsIfChanged(
+                applyConfirmedTarkovKeyOwns(queryClient, session, result.data.item_ids),
+              );
+            }
+          },
+        },
+      );
     },
-    [toggleMut, user],
+    [ownsQuery, queryClient, user, session, setOwnedIdsIfChanged],
   );
 
   const visible = filterPackKeys(activeKeys, q, have, owned);
@@ -379,11 +461,13 @@ export function TarkovKeyPacksPanel({ wiki = false }: { wiki?: boolean }) {
       {
         title: "用途",
         key: "usage",
-        render: (_: unknown, row) => <UsageCell row={row} />,
+        render: (_: unknown, row) => (
+          <UsageCell row={row} onSelectMap={allMaps ? setMap : undefined} />
+        ),
       },
     ];
     return wiki ? rest : [ownedCol, ...rest];
-  }, [owned, toggleOwned, wiki]);
+  }, [allMaps, owned, setMap, toggleOwned, wiki]);
 
   if (catalogQuery.isLoading && !catalogQuery.data) {
     return (

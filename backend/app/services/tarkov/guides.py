@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from dataclasses import dataclass
+from time import monotonic
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -19,9 +21,8 @@ from app.services.tarkov.game_mode import (
     parse_game_mode,
     run_for_modes,
 )
-from app.services.tarkov.overlay import parsed_cache_key
 from app.services.tarkov.http import TARKOV_DUMP_MAX_BYTES, download_bytes
-from app.services.tarkov.parse_cache import ModeCache
+from app.services.tarkov.parse_cache import ModeCache, parsed_cache_key
 from app.services.tarkov.tasks import TRADER_BY_ID
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,9 @@ logger = logging.getLogger(__name__)
 DOWNLOAD_TIMEOUT = 180
 PAGE_SIZE_DEFAULT = 50
 PAGE_SIZE_MAX = 100
+_RECIPE_KEYS = ("barters", "crafts")
+_RETRY_SECONDS = 30
+_retry_after: dict[str, float] = {}
 
 
 _parsed_cache: ModeCache[dict[str, Any]] = ModeCache()
@@ -110,6 +114,13 @@ def _download_json(url: str) -> dict[str, Any]:
     return payload
 
 
+def _download_recipe(resource: str) -> dict[str, Any]:
+    payload = _download_json(json_resource_url(resource))
+    if not isinstance(payload.get("data"), list):
+        raise TarkovGuidesError(f"json.tarkov.dev {resource} 格式无效")
+    return payload
+
+
 def download_json_guides(*, lang: str = "zh") -> GuidesUpstreamBundle:
     from app.services.tarkov import upstream as upstream_svc
 
@@ -119,15 +130,8 @@ def download_json_guides(*, lang: str = "zh") -> GuidesUpstreamBundle:
         raise TarkovGuidesError("json.tarkov.dev hideout 为空")
     locale = hideout_payload.get("locale") if isinstance(hideout_payload.get("locale"), dict) else {}
 
-    barters_payload = _download_json(json_resource_url("barters"))
-    barters = barters_payload.get("data")
-    if not isinstance(barters, list):
-        raise TarkovGuidesError("json.tarkov.dev barters 格式无效")
-
-    crafts_payload = _download_json(json_resource_url("crafts"))
-    crafts = crafts_payload.get("data")
-    if not isinstance(crafts, list):
-        raise TarkovGuidesError("json.tarkov.dev crafts 格式无效")
+    barters = _download_recipe("barters")["data"]
+    crafts = _download_recipe("crafts")["data"]
 
     return GuidesUpstreamBundle(
         source=SOURCE_JSON_API,
@@ -147,13 +151,68 @@ def _item_req(raw: Any) -> dict[str, Any] | None:
     item_id = _id_of(raw.get("item"))
     if not item_id:
         return None
-    count = _as_float(raw.get("count"), 1) or 1
+    raw_count = raw.get("count")
+    if raw_count is None or raw_count == "" or isinstance(raw_count, bool):
+        count = 1.0
+    else:
+        try:
+            count = float(raw_count)
+        except (TypeError, ValueError):
+            count = 1.0
+        if not math.isfinite(count) or count < 0:
+            count = 1.0
     attrs = raw.get("attributes") if isinstance(raw.get("attributes"), dict) else {}
+    raw_min_level = attrs.get("minLevel")
+    min_level: int | None = None
+    if raw_min_level is not None and not isinstance(raw_min_level, bool) and str(raw_min_level).strip() != "":
+        try:
+            parsed_lvl = int(raw_min_level)
+            if parsed_lvl > 0:
+                min_level = parsed_lvl
+        except (TypeError, ValueError):
+            min_level = None
+    base_id = str(raw.get("baseId") or "").strip()
     return {
         "id": item_id,
-        "count": int(count) if count == int(count) else count,
+        "count": 0.0 if count == 0 else (int(count) if count.is_integer() else count),
         "found_in_raid": bool(attrs.get("foundInRaid")),
+        "tool": bool(attrs.get("tool")),
+        "functional": bool(attrs.get("functional")),
+        "min_level": min_level,
+        "base_id": base_id,
     }
+
+
+def _craft_quest_item_req(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    item_id = _id_of(raw.get("item"))
+    if not item_id:
+        return None
+    raw_count = raw.get("count")
+    count = 1.0
+    if raw_count is not None and raw_count != "" and not isinstance(raw_count, bool):
+        try:
+            parsed = float(raw_count)
+            if math.isfinite(parsed) and parsed >= 0:
+                count = parsed
+        except (TypeError, ValueError):
+            count = 1.0
+    return {
+        "id": item_id,
+        "count": 0.0 if count == 0 else (int(count) if count.is_integer() else count),
+        "consumed": bool(raw.get("consumed", True)),
+    }
+
+
+def _optional_non_neg_int(value: Any) -> int | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
 
 
 def parse_hideout_stations(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -228,7 +287,6 @@ def parse_hideout_stations(payload: dict[str, Any]) -> list[dict[str, Any]]:
                         "name": _locale_lookup(locale, name_key) or name_key,
                         "value": _as_float(raw_bonus.get("value"), 0.0),
                         "passive": bool(raw_bonus.get("passive", True)),
-                        "production": bool(raw_bonus.get("production", False)),
                         "skill_id": skill_key,
                         "skill": _locale_lookup(locale, skill_key) or skill_key,
                         "slot_item_ids": slot_ids,
@@ -255,7 +313,6 @@ def parse_hideout_stations(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 "slug": slug or ident,
                 "name": name,
                 "image_link": str(raw.get("imageLink") or ""),
-                "level_count": len(levels),
                 "levels": levels,
             }
         )
@@ -295,6 +352,8 @@ def parse_barters(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 "trader_slug": slug,
                 "trader_name": tname.split("（", 1)[0] if tname else slug or trader_id,
                 "min_trader_level": _as_int(raw.get("minTraderLevel"), 0),
+                "buy_limit": _optional_non_neg_int(raw.get("buyLimit")),
+                "restock_amount": _optional_non_neg_int(raw.get("restockAmount")),
                 "task_unlock": _id_of(raw.get("taskUnlock")) or None,
                 "required_items": required,
                 "offered_item": offered,
@@ -315,6 +374,15 @@ def parse_crafts(payload: dict[str, Any]) -> list[dict[str, Any]]:
         station_id = _id_of(raw.get("station"))
         station = stations.get(station_id) or {}
         required = [req for req in (_item_req(x) for x in (raw.get("requiredItems") or [])) if req]
+        required_quest = [
+            req for req in (_craft_quest_item_req(x) for x in (raw.get("requiredQuestItems") or [])) if req
+        ]
+        editions_raw = raw.get("gameEditions")
+        game_editions = (
+            [str(ed).strip() for ed in editions_raw if ed is not None and str(ed).strip()]
+            if isinstance(editions_raw, list)
+            else []
+        )
         product = _item_req(raw.get("productItem")) or {}
         if not product.get("id"):
             continue
@@ -328,6 +396,8 @@ def parse_crafts(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 "duration": _as_int(raw.get("duration"), 0),
                 "task_unlock": _id_of(raw.get("taskUnlock")) or None,
                 "required_items": required,
+                "required_quest_items": required_quest,
+                "game_editions": game_editions,
                 "product_item": product,
             }
         )
@@ -350,11 +420,10 @@ def get_hideout_raw(db: Session) -> TarkovHideoutRaw | None:
 def guides_cache_token(db: Session) -> str:
     """藏身处 / 交换 / 制作的 raw 版本，给图鉴 ETag。
 
-    正文里的物品名与跳蚤价来自 items raw，藏身处 locale 与 overlay 另占独立行；
+    正文里的物品名与跳蚤价来自 items raw，藏身处 locale 另占独立行；
     任一变化都要换 token，否则浏览器一直吃旧 304。一次事务内只查一遍。
     """
     from app.services.tarkov import items as items_svc
-    from app.services.tarkov import overlay as overlay_svc
     from app.services.tarkov import upstream as upstream_svc
 
     memo = upstream_svc.session_memo(db)
@@ -365,15 +434,23 @@ def guides_cache_token(db: Session) -> str:
     for resource in ("hideout", "barters", "crafts"):
         _source, synced, _note = upstream_svc.raw_row_header(upstream_svc.load_raw_row(db, resource))
         parts.append(synced or "")
-        parts.append(upstream_svc.locale_synced(db, resource))
+        if resource == "hideout":
+            parts.append(upstream_svc.locale_synced(db, resource))
     _items_source, items_synced, _items_note = items_svc.items_raw_header(db)
     parts.append(items_synced or "")
     parts.append(upstream_svc.locale_synced(db, "items"))
-    parts.append(overlay_svc.overlay_cache_token(db))
     token = "|".join(parts)
     if memo is not None:
         memo[memo_key] = token
     return token
+
+
+def _legacy_guides(data: Any) -> dict[str, Any]:
+    """历史主行可能内嵌一份或两份配方，显式空列表也优先于独立行。"""
+    if isinstance(data, dict) and isinstance(data.get("hideout"), dict):
+        if any(isinstance(data.get(key), list) for key in _RECIPE_KEYS):
+            return data
+    return {}
 
 
 def assemble_guides_envelope(
@@ -385,27 +462,17 @@ def assemble_guides_envelope(
 ) -> dict[str, Any]:
     """三张 raw 表 / dump 文件 → parse 用的 {hideout, barters, crafts, locale}。"""
     unwrapped = _unwrap_part(hideout_payload)
-    if (
-        isinstance(unwrapped, dict)
-        and isinstance(unwrapped.get("hideout"), dict)
-        and (isinstance(unwrapped.get("barters"), list) or isinstance(unwrapped.get("crafts"), list))
-    ):
-        envelope = {
-            "hideout": unwrapped["hideout"],
-            "barters": unwrapped["barters"] if isinstance(unwrapped.get("barters"), list) else [],
-            "crafts": unwrapped["crafts"] if isinstance(unwrapped.get("crafts"), list) else [],
-            "locale": unwrapped["locale"] if isinstance(unwrapped.get("locale"), dict) else {},
-        }
-    else:
-        hideout = unwrapped if isinstance(unwrapped, dict) else {}
-        barters = _unwrap_part(barters_payload) if isinstance(barters_payload, dict) else None
-        crafts = _unwrap_part(crafts_payload) if isinstance(crafts_payload, dict) else None
-        envelope = {
-            "hideout": hideout,
-            "barters": barters if isinstance(barters, list) else [],
-            "crafts": crafts if isinstance(crafts, list) else [],
-            "locale": {},
-        }
+    legacy = _legacy_guides(unwrapped)
+    hideout = legacy.get("hideout", unwrapped)
+    envelope = {
+        "hideout": hideout if isinstance(hideout, dict) else {},
+        "locale": legacy["locale"] if isinstance(legacy.get("locale"), dict) else {},
+    }
+    for key, part in (("barters", barters_payload), ("crafts", crafts_payload)):
+        rows = legacy.get(key)
+        if not isinstance(rows, list):
+            rows = _unwrap_part(part)
+        envelope[key] = rows if isinstance(rows, list) else []
     if locale:
         envelope["locale"] = locale
     return envelope
@@ -516,7 +583,6 @@ def _unwrap_part(blob: dict[str, Any] | None) -> Any:
 
 
 def _load_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | None]:
-    from app.services.tarkov import overlay as overlay_svc
     from app.services.tarkov import upstream as upstream_svc
 
     source, payload, synced, note = upstream_svc.load_main_payload(
@@ -534,7 +600,6 @@ def _load_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | N
     )
     if not envelope.get("locale"):
         envelope["locale"] = upstream_svc.load_locale_map(db, "hideout", payload=payload)
-    envelope = overlay_svc.apply_loaded_overlay(db, "crafts", envelope)
     return source, envelope, synced, note
 
 
@@ -551,7 +616,7 @@ def _guides_parse_key(db: Session, hideout_synced: str | None) -> str:
 
 
 def load_parsed_guides(db: Session) -> tuple[str, dict[str, Any], str | None, str | None]:
-    """hideout / barters / crafts / locale / overlay 表头键未变则直接用进程缓存。"""
+    """hideout / barters / crafts / locale 表头键未变则直接用进程缓存。"""
     from app.services.tarkov import upstream as upstream_svc
 
     row = get_hideout_raw(db)
@@ -570,12 +635,63 @@ def load_parsed_guides(db: Session) -> tuple[str, dict[str, Any], str | None, st
     return source, parsed, synced_at, note
 
 
-def ensure_guides(db: Session) -> None:
-    sync_lock.fill_once(
-        db,
-        lambda: get_hideout_raw(db) is None,
-        lambda: sync_from_upstream(db, game_mode=parse_game_mode()),
+def _missing_guides(db: Session) -> tuple[str, ...]:
+    from app.services.tarkov import upstream as upstream_svc
+
+    # 路由在判断 304 前和列表组装前都会检查。只在当前事务内复用检查结果。
+    memo = upstream_svc.session_memo(db)
+    key = ("guides_missing", parse_game_mode())
+    if memo is not None and key in memo:
+        return memo[key]
+    data = _unwrap_part(upstream_svc.load_raw(db, "hideout"))
+    legacy = _legacy_guides(data)
+    stations = legacy.get("hideout", data)
+    if not isinstance(stations, dict) or not any(isinstance(row, dict) for row in stations.values()):
+        return ("hideout",)
+    missing = tuple(
+        resource
+        for resource in _RECIPE_KEYS
+        if not isinstance(legacy.get(resource), list)
+        and not isinstance(_unwrap_part(upstream_svc.load_raw(db, resource)), list)
     )
+    if memo is not None:
+        memo[key] = missing
+    return missing
+
+
+def _fill_guides(db: Session) -> None:
+    from app.services.tarkov import upstream as upstream_svc
+
+    # 仅在写锁内检查冷却。无论是否处于冷却期，其他同步补齐后都能立即读取。
+    mode = parse_game_mode()
+    message = "藏身处或配方数据尚未就绪，请稍后重试"
+    if monotonic() < _retry_after.get(mode, 0):
+        raise TarkovGuidesError(message)
+    missing = _missing_guides(db)
+    try:
+        if "hideout" in missing:
+            sync_from_upstream(db, game_mode=mode)
+        else:
+            for resource in missing:
+                upstream_svc.persist_raw(
+                    db,
+                    resource,
+                    _download_recipe(resource),
+                    source=SOURCE_JSON_API,
+                    note=f"json.tarkov.dev/{json_api_prefix()}/{resource}",
+                )
+        if _missing_guides(db):
+            raise TarkovGuidesError(message)
+    except (TarkovGuidesError, upstream_svc.TarkovUpstreamError) as exc:
+        db.rollback()
+        _retry_after[mode] = monotonic() + _RETRY_SECONDS
+        logger.warning("tarkov guides %s 补齐失败 %s", mode, missing)
+        raise TarkovGuidesError(message) from exc
+    _retry_after.pop(mode, None)
+
+
+def ensure_guides(db: Session) -> None:
+    sync_lock.fill_once(db, lambda: bool(_missing_guides(db)), lambda: _fill_guides(db))
 
 
 def _lookup_items(db: Session, item_ids: set[str]) -> dict[str, dict[str, Any]]:
@@ -588,15 +704,40 @@ def _lookup_items(db: Session, item_ids: set[str]) -> dict[str, dict[str, Any]]:
 def _enrich_item(req: dict[str, Any], items: dict[str, dict[str, Any]]) -> dict[str, Any]:
     item_id = str(req.get("id") or "")
     found = items.get(item_id) or {}
+    raw_count = req.get("count")
+    count = 1 if raw_count is None or raw_count == "" else raw_count
     return {
         "id": item_id,
         "name": found.get("name") or item_id,
         "short_name": found.get("short_name") or "",
         "icon_link": found.get("icon_link") or "",
         "types": found.get("types") or [],
-        "count": req.get("count") or 1,
+        "count": count,
         "found_in_raid": bool(req.get("found_in_raid")),
         "flea_price": found.get("last_low_price") or found.get("avg24h_price"),
+        "tool": bool(req.get("tool")),
+        "functional": bool(req.get("functional")),
+        "min_level": req.get("min_level"),
+        "base_id": str(req.get("base_id") or ""),
+    }
+
+
+def _enrich_quest_item(
+    req: dict[str, Any],
+    items: dict[str, dict[str, Any]],
+    quest_items: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    item_id = str(req.get("id") or "")
+    found = items.get(item_id) or (quest_items or {}).get(item_id) or {}
+    raw_count = req.get("count")
+    count = 1 if raw_count is None or raw_count == "" else raw_count
+    return {
+        "id": item_id,
+        "name": found.get("name") or item_id,
+        "short_name": found.get("short_name") or found.get("shortName") or "",
+        "icon_link": found.get("icon_link") or found.get("baseImageLink") or found.get("iconLink") or "",
+        "count": count,
+        "consumed": bool(req.get("consumed", True)),
     }
 
 
@@ -659,22 +800,6 @@ def list_hideout(db: Session) -> dict[str, Any]:
     }
 
 
-def get_hideout_station(db: Session, slug: str) -> dict[str, Any]:
-    key = (slug or "").strip().lower()
-    if not key:
-        raise TarkovGuidesError("藏身处 slug 无效")
-    catalog = list_hideout(db)
-    for row in catalog.get("items") or []:
-        if str(row.get("slug") or "").lower() == key or str(row.get("id") or "").lower() == key:
-            return {
-                **row,
-                "source": catalog.get("source"),
-                "synced_at": catalog.get("synced_at"),
-                "note": catalog.get("note"),
-            }
-    raise TarkovGuidesError(f"未找到藏身处模块: {slug}")
-
-
 def _paginate(rows: list[dict[str, Any]], page: int, page_size: int) -> dict[str, Any]:
     size = min(max(page_size, 1), PAGE_SIZE_MAX)
     total = len(rows)
@@ -696,77 +821,86 @@ def _ref_display_name(ref: dict[str, Any], items: dict[str, dict[str, Any]]) -> 
     return str(found.get("name") or ident or "")
 
 
-def _barter_ids(rows: list[dict[str, Any]]) -> set[str]:
+def _load_task_unlock_labels(db: Session) -> dict[str, str]:
+    """只读读取已缓存 tasks raw，补齐制作/交换配方解锁任务中文名。"""
+    try:
+        from app.services.tarkov import item_sources as item_sources_svc
+        from app.services.tarkov import tasks as tasks_svc
+
+        if tasks_svc.get_tasks_raw(db) is None:
+            return {}
+        task_rows, task_locale, tasks_status = item_sources_svc._load_task_rows_with_status(db)
+        if tasks_status != "available" or not task_rows:
+            return {}
+        return item_sources_svc._task_name_map(task_rows, task_locale)
+    except Exception:  # noqa: BLE001
+        logger.debug("guides task unlock labels skipped", exc_info=True)
+        return {}
+
+
+def _attach_task_unlock_names(rows: list[dict[str, Any]], labels: dict[str, str]) -> None:
+    if not labels:
+        return
+    for row in rows:
+        task_id = str(row.get("task_unlock") or "").strip()
+        if task_id and not row.get("task_unlock_name"):
+            name = labels.get(task_id, "")
+            if name:
+                row["task_unlock_name"] = name
+
+
+def _load_task_quest_items(db: Session) -> dict[str, dict[str, Any]]:
+    """只读读取已缓存 tasks raw 中的 questItems 及其译名，补齐制作任务前置道具显示。"""
+    try:
+        from app.services.tarkov import tasks as tasks_svc
+
+        if tasks_svc.get_tasks_raw(db) is None:
+            return {}
+        _src, payload, _synced, _note = tasks_svc._load_payload(db)
+        locale = tasks_svc._locale_map(payload)
+        raw_qis = tasks_svc._quest_items_map(payload)
+        out: dict[str, dict[str, Any]] = {}
+        for qid, raw in raw_qis.items():
+            if not isinstance(raw, dict):
+                continue
+            name = tasks_svc._locale_lookup(locale, f"{qid} Name", f"{qid} name") or str(raw.get("name") or "")
+            if tasks_svc._is_placeholder_name(qid, name):
+                name = str(raw.get("normalizedName") or qid)
+            short = tasks_svc._locale_lookup(locale, f"{qid} ShortName", f"{qid} shortName") or str(
+                raw.get("shortName") or ""
+            )
+            if tasks_svc._is_placeholder_name(qid, short):
+                short = ""
+            out[qid] = {
+                "name": name,
+                "short_name": short,
+                "icon_link": str(raw.get("baseImageLink") or raw.get("iconLink") or ""),
+            }
+        return out
+    except Exception:  # noqa: BLE001
+        logger.debug("guides quest items skipped", exc_info=True)
+        return {}
+
+
+def _craft_ids(rows: list[dict[str, Any]]) -> set[str]:
     needed: set[str] = set()
     for row in rows:
         needed |= _collect_ids(row.get("required_items") or [])
-        offered = row.get("offered_item") or {}
-        if offered.get("id"):
-            needed.add(str(offered["id"]))
+        needed |= _collect_ids(row.get("required_quest_items") or [])
+        product = row.get("product_item") or {}
+        if product.get("id"):
+            needed.add(str(product["id"]))
     return needed
 
 
-def _barter_haystack(row: dict[str, Any], items: dict[str, dict[str, Any]]) -> str:
+def _craft_haystack(row: dict[str, Any], items: dict[str, dict[str, Any]]) -> str:
     return " ".join(
         [
-            str(row.get("trader_name") or ""),
-            _ref_display_name(row.get("offered_item") or {}, items),
+            str(row.get("station_name") or ""),
+            _ref_display_name(row.get("product_item") or {}, items),
             *(_ref_display_name(req, items) for req in (row.get("required_items") or [])),
         ]
     ).lower()
-
-
-def list_barters(
-    db: Session,
-    *,
-    trader: str | None = None,
-    q: str | None = None,
-    page: int = 1,
-    page_size: int = PAGE_SIZE_DEFAULT,
-) -> dict[str, Any]:
-    ensure_guides(db)
-    source, parsed, synced_at, note = load_parsed_guides(db)
-    rows = list(parsed.get("barters") or [])
-    trader_key = (trader or "").strip().lower()
-    if trader_key:
-        rows = [
-            r
-            for r in rows
-            if trader_key
-            in {
-                str(r.get("trader_slug") or "").lower(),
-                str(r.get("trader_id") or "").lower(),
-            }
-        ]
-    needle = (q or "").strip().lower()
-    # 先过滤 / 翻页再补物品名：855 行全量富化没有必要（翻页后只富化这一页）。
-    if needle:
-        items = _lookup_items(db, _barter_ids(rows))
-        rows = [row for row in rows if needle in _barter_haystack(row, items)]
-    paged = _paginate(rows, page, page_size)
-    if not needle:
-        items = _lookup_items(db, _barter_ids(paged["items"]))
-    public: list[dict[str, Any]] = []
-    for row in paged["items"]:
-        required = [_enrich_item(req, items) for req in (row.get("required_items") or [])]
-        offered = _enrich_item(row.get("offered_item") or {}, items)
-        public.append({**row, "required_items": required, "offered_item": offered})
-    paged["items"] = public
-    traders = sorted(
-        {
-            (str(r.get("trader_slug") or ""), str(r.get("trader_name") or ""))
-            for r in (parsed.get("barters") or [])
-            if r.get("trader_slug")
-        }
-    )
-    return {
-        **paged,
-        "barter_count": paged["total"],
-        "traders": [{"slug": slug, "name": name} for slug, name in traders if slug],
-        "source": source,
-        "synced_at": synced_at,
-        "note": note,
-    }
 
 
 def list_crafts(
@@ -791,31 +925,38 @@ def list_crafts(
                 str(r.get("station_id") or "").lower(),
             }
         ]
-    needed: set[str] = set()
-    for row in rows:
-        needed |= _collect_ids(row.get("required_items") or [])
-        product = row.get("product_item") or {}
-        if product.get("id"):
-            needed.add(str(product["id"]))
-    items = _lookup_items(db, needed)
     needle = (q or "").strip().lower()
+    # 先过滤 / 翻页再补物品名：非搜索路径只富化当前页；搜索路径保留全量匹配语义。
+    if needle:
+        items = _lookup_items(db, _craft_ids(rows))
+        rows = [row for row in rows if needle in _craft_haystack(row, items)]
+    paged = _paginate(rows, page, page_size)
+    if not needle:
+        items = _lookup_items(db, _craft_ids(paged["items"]))
     public: list[dict[str, Any]] = []
-    for row in rows:
+    unlock_labels = (
+        _load_task_unlock_labels(db)
+        if any(row.get("task_unlock") and not row.get("task_unlock_name") for row in paged["items"])
+        else {}
+    )
+    has_quest_reqs = any(row.get("required_quest_items") for row in paged["items"])
+    quest_items = _load_task_quest_items(db) if has_quest_reqs else {}
+    for row in paged["items"]:
         required = [_enrich_item(req, items) for req in (row.get("required_items") or [])]
+        required_quest = [
+            _enrich_quest_item(req, items, quest_items) for req in (row.get("required_quest_items") or [])
+        ]
         product = _enrich_item(row.get("product_item") or {}, items)
-        packed = {**row, "required_items": required, "product_item": product}
-        if needle:
-            blob = " ".join(
-                [
-                    str(packed.get("station_name") or ""),
-                    str(product.get("name") or ""),
-                    *(str(x.get("name") or "") for x in required),
-                ]
-            ).lower()
-            if needle not in blob:
-                continue
-        public.append(packed)
-    paged = _paginate(public, page, page_size)
+        public.append(
+            {
+                **row,
+                "required_items": required,
+                "required_quest_items": required_quest,
+                "product_item": product,
+            }
+        )
+    _attach_task_unlock_names(public, unlock_labels)
+    paged["items"] = public
     stations = sorted(
         {
             (str(r.get("station_slug") or ""), str(r.get("station_name") or ""))

@@ -4,9 +4,12 @@ import {
   escortChipLabel,
   formatEscortComposition,
   formatEscortMember,
+  formatSpawnChanceLabel,
   isSameMobCountVariants,
   resolveBossSpawnGroups,
+  type BossSpawnChanceStatus,
   type BossSpawnEscortChip,
+  type BossSpawnFieldStatus,
   type BossSpawnGroup,
   type BossSpawnGroupApi,
   type BossSpawnGroupInput,
@@ -58,10 +61,15 @@ export type HeatmapSpawnPoint = {
 export type HeatmapRecipe = {
   chance: string;
   chancePct: number;
+  chanceKnown?: boolean;
+  chanceStatus?: BossSpawnChanceStatus;
   land: string;
   escorts: BossSpawnEscortChip[];
   escortLabel: string;
   locations?: string[];
+  isEscortWave?: boolean;
+  parentSlug?: string;
+  parentName?: string;
 };
 
 export type HeatmapMapEntry = {
@@ -127,25 +135,46 @@ function mapOrder(slug: string, name: string): number {
   return 80;
 }
 
-function locClusterKey(group: BossSpawnGroup, slug: string, name: string): string {
-  const key = mapKey(slug, name);
-  const names = group.locations
-    .filter((row) => mapKey(row.mapSlug, row.mapName) === key)
-    .map((row) => row.name)
-    .sort()
-    .join("|");
-  return `${names}::${group.landLabel}`;
-}
-
 function recipeLabel(chances: string[]): string {
   const cleaned = chances.map((row) => row.trim()).filter(Boolean);
   if (!cleaned.length) return "";
   const uniq = [...new Set(cleaned)];
   if (uniq.length === 1) return uniq[0] || "";
-  const pcts = cleaned.map(parseChancePct);
+  const pcts = cleaned.flatMap((row) =>
+    [...row.matchAll(/(\d+(?:\.\d+)?)/g)].map((m) => Number(m[1])),
+  );
+  if (!pcts.length) return uniq.join(" / ");
   const lo = Math.min(...pcts);
   const hi = Math.max(...pcts);
   return lo === hi ? `${hi}%` : `${lo}–${hi}%`;
+}
+
+function summarizePlacementChances(
+  rows: readonly { chance: string; chanceKnown?: boolean; chanceStatus?: BossSpawnChanceStatus }[],
+): string {
+  const knownTexts = rows
+    .filter(
+      (row) =>
+        row.chanceKnown !== false &&
+        row.chance.trim() &&
+        row.chance !== "未知" &&
+        row.chance !== "无效",
+    )
+    .map((row) => row.chance);
+  const hasInvalid = rows.some((row) => row.chanceStatus === "invalid" || row.chance === "无效");
+  const hasMissing = rows.some(
+    (row) =>
+      row.chanceStatus === "missing" || row.chanceStatus === "partial" || row.chanceKnown === false,
+  );
+  if (!knownTexts.length) {
+    if (hasInvalid) return "无效";
+    if (hasMissing) return "未知";
+    return "";
+  }
+  const base = recipeLabel(knownTexts);
+  if (hasInvalid) return `${base}·含无效`;
+  if (hasMissing) return `${base}·含未知`;
+  return base;
 }
 
 function uniqueNames(names: readonly string[]): string[] {
@@ -164,10 +193,15 @@ function toRecipe(row: Placement): HeatmapRecipe {
   return {
     chance: row.chance,
     chancePct: row.chancePct,
+    ...(row.chanceKnown !== undefined ? { chanceKnown: row.chanceKnown } : {}),
+    ...(row.chanceStatus !== undefined ? { chanceStatus: row.chanceStatus } : {}),
     land: row.land,
     escorts: row.escorts,
     escortLabel: row.escorts.length ? row.escorts.map(escortChipLabel).join(" · ") : "无随从",
     locations: uniqueNames(row.locations),
+    ...(row.isEscortWave ? { isEscortWave: true } : {}),
+    ...(row.parentSlug ? { parentSlug: row.parentSlug } : {}),
+    ...(row.parentName ? { parentName: row.parentName } : {}),
   };
 }
 
@@ -176,7 +210,13 @@ function toEscortRow(row: BossSpawnEscortChip): HeatmapHoverEscort {
     slug: row.slug,
     name: (row.name || row.slug || "随从").trim() || "随从",
     count: row.count,
-    chance: Number(row.chance) || 0,
+    ...(row.countKnown !== undefined ? { countKnown: row.countKnown } : {}),
+    ...(row.countStatus !== undefined ? { countStatus: row.countStatus } : {}),
+    ...(row.countValue !== undefined ? { countValue: row.countValue } : {}),
+    chance: Number.isFinite(row.chance) ? row.chance : 0,
+    ...(row.chanceKnown !== undefined ? { chanceKnown: row.chanceKnown } : {}),
+    ...(row.chanceStatus !== undefined ? { chanceStatus: row.chanceStatus } : {}),
+    ...(row.chanceValue !== undefined ? { chanceValue: row.chanceValue } : {}),
   };
 }
 
@@ -184,7 +224,13 @@ export type HeatmapHoverEscort = {
   slug: string;
   name: string;
   count: number;
+  countKnown?: boolean;
+  countStatus?: BossSpawnFieldStatus;
+  countValue?: number | null;
   chance: number;
+  chanceKnown?: boolean;
+  chanceStatus?: BossSpawnFieldStatus;
+  chanceValue?: number | null;
 };
 
 export type HeatmapSquadSize = {
@@ -592,7 +638,9 @@ function uniqueSpawnPoints(rows: readonly HeatmapSpawnPoint[]): HeatmapSpawnPoin
   const out: HeatmapSpawnPoint[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
-    const token = `${row.name}\t${row.x.toFixed(2)}\t${row.y.toFixed(2)}\t${row.z.toFixed(2)}`;
+    const rawY: number | null | undefined = row.y;
+    const yKey = typeof rawY === "number" && Number.isFinite(rawY) ? rawY.toFixed(2) : "null";
+    const token = `${row.name}\t${row.x.toFixed(2)}\t${yKey}\t${row.z.toFixed(2)}`;
     if (seen.has(token)) continue;
     seen.add(token);
     out.push(row);
@@ -615,11 +663,14 @@ export function heatmapSpawnLocationOptions(
   }
   return [...byName.entries()].map(([name, pts]) => {
     const n = pts.length;
+    const finiteYs = pts
+      .map((row) => row.y as number | null | undefined)
+      .filter((y): y is number => typeof y === "number" && Number.isFinite(y));
     return {
       name,
       chance: pts[0]?.chance ?? 0,
       x: pts.reduce((sum, row) => sum + row.x, 0) / n,
-      y: pts.reduce((sum, row) => sum + row.y, 0) / n,
+      y: finiteYs.length ? finiteYs.reduce((sum, y) => sum + y, 0) / finiteYs.length : 0,
       z: pts.reduce((sum, row) => sum + row.z, 0) / n,
     };
   });
@@ -719,11 +770,15 @@ type Placement = {
   name: string;
   chance: string;
   chancePct: number;
+  chanceKnown?: boolean;
+  chanceStatus?: BossSpawnChanceStatus;
   land: string;
   escorts: BossSpawnEscortChip[];
-  cluster: string;
   locations: string[];
   spawnPoints: HeatmapSpawnPoint[];
+  isEscortWave?: boolean;
+  parentSlug?: string;
+  parentName?: string;
 };
 
 function collectPlacements(rows: readonly HeatmapBossInput[]): Placement[] {
@@ -735,20 +790,34 @@ function collectPlacements(rows: readonly HeatmapBossInput[]): Placement[] {
       for (const map of group.maps) {
         const slug = map.slug || map.name;
         if (!slug) continue;
-        const chance = (map.spawnChance || group.sharedSpawnChance || "").trim();
+        const rawChance = (map.spawnChance || group.sharedSpawnChance || "").trim();
+        const chanceStatus = map.spawnChanceStatus ?? group.spawnChanceStatus;
+        const chanceKnown =
+          map.spawnChanceKnown !== undefined
+            ? map.spawnChanceKnown
+            : group.spawnChanceKnown !== undefined
+              ? group.spawnChanceKnown
+              : chanceStatus
+                ? chanceStatus === "known"
+                : Boolean(rawChance);
+        const chance = formatSpawnChanceLabel(rawChance, chanceKnown, chanceStatus);
         out.push({
           boss,
           slug,
           name: map.name || map.slug,
           chance,
-          chancePct: parseChancePct(chance),
+          chancePct: chanceKnown ? parseChancePct(rawChance) : 0,
+          chanceKnown,
+          ...(chanceStatus ? { chanceStatus } : {}),
           land: group.landLabel,
           escorts: group.escorts,
-          cluster: locClusterKey(group, map.slug, map.name),
           locations: mapLocationRows(group, map.slug, map.name)
             .map((row) => row.name.trim())
             .filter(Boolean),
           spawnPoints: collectSpawnPoints(mapLocationRows(group, map.slug, map.name)),
+          ...(group.isEscortWave ? { isEscortWave: true } : {}),
+          ...(group.parentSlug ? { parentSlug: group.parentSlug } : {}),
+          ...(group.parentName ? { parentName: group.parentName } : {}),
         });
       }
     }
@@ -756,42 +825,9 @@ function collectPlacements(rows: readonly HeatmapBossInput[]): Placement[] {
   return out;
 }
 
-function detectPoolSlugs(placements: Placement[]): Set<string> {
-  const byMap = new Map<string, Placement[]>();
-  for (const row of placements) {
-    if (!isNamedBossId(row.boss.id)) continue;
-    const key = mapKey(row.slug, row.name);
-    const list = byMap.get(key) || [];
-    list.push(row);
-    byMap.set(key, list);
-  }
-  const pools = new Set<string>();
-  for (const [mapId, list] of byMap) {
-    const clusters = new Map<string, Placement[]>();
-    for (const row of list) {
-      const bucket = clusters.get(row.cluster) || [];
-      bucket.push(row);
-      clusters.set(row.cluster, bucket);
-    }
-    for (const cluster of clusters.values()) {
-      const bossIds = [...new Set(cluster.map((row) => row.boss.id))];
-      if (bossIds.length < 2) continue;
-      const sum = bossIds.reduce((acc, id) => {
-        const max = Math.max(
-          ...cluster.filter((row) => row.boss.id === id).map((row) => row.chancePct),
-        );
-        return acc + max;
-      }, 0);
-      if (sum >= 95 && sum <= 105) pools.add(mapId);
-    }
-  }
-  return pools;
-}
-
-/** 总览热力：格子写出生率；多区域写成 N个区域；五选一只在具名 Boss 同点+概率加总≈100% 时标。 */
+/** 总览热力：格子写出生率；多区域写成 N个区域；不根据概率加总推断五选一互斥关系。 */
 export function buildBossHeatmap(rows: readonly HeatmapBossInput[]): HeatmapModel {
   const placements = collectPlacements(rows);
-  const poolSlugs = detectPoolSlugs(placements);
   const bosses: HeatmapBoss[] = [];
   const seenBoss = new Set<string>();
   for (const row of rows) {
@@ -809,7 +845,7 @@ export function buildBossHeatmap(rows: readonly HeatmapBossInput[]): HeatmapMode
       slug: row.slug,
       name: row.name,
       short: mapColumnShort(row.name, row.slug),
-      pool: poolSlugs.has(key),
+      pool: false,
     });
   }
   const maps = [...mapMeta.values()].sort((a, b) => {
@@ -835,12 +871,13 @@ export function buildBossHeatmap(rows: readonly HeatmapBossInput[]): HeatmapMode
         };
       }
       const locationCount = new Set(hits.flatMap((row) => row.locations)).size;
+      const knownPctHits = hits.filter((row) => row.chanceKnown !== false);
       return {
-        label: recipeLabel(hits.map((row) => row.chance)),
+        label: summarizePlacementChances(hits),
         recipeCount: hits.length,
         locationCount,
         pool: col.pool,
-        chancePct: Math.max(...hits.map((row) => row.chancePct)),
+        chancePct: knownPctHits.length ? Math.max(...knownPctHits.map((row) => row.chancePct)) : 0,
         recipes: hits.map(toRecipe),
         spawnPoints: uniqueSpawnPoints(hits.flatMap((row) => row.spawnPoints)),
       };

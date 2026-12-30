@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { tarkovRaidRoomHref } from "./tarkovHomeNav";
 import {
+  applyRoomSnapshot,
+  raidRoomPickDockMapId,
   applyRoomWsEvent,
   keepRaidRoomPresence,
   raidRoomLiveSig,
@@ -101,8 +103,11 @@ describe("raid room helpers", () => {
     expect(isNewerRoomSnapshot({ seq: 5 }, { seq: 4 })).toBe(true);
     expect(isNewerRoomSnapshot({ seq: 4 }, { seq: 4 })).toBe(true);
     expect(isNewerRoomSnapshot({ seq: 3 }, { seq: 4 })).toBe(false);
-    // 没有序号（老服务端 / 本地草稿）一律接受，别把状态卡死。
-    expect(isNewerRoomSnapshot({}, { seq: 4 })).toBe(true);
+    // 兼容未编号的新房和老服务端，但不能擦除已有的正序号。
+    expect(isNewerRoomSnapshot({}, { seq: 4 })).toBe(false);
+    expect(isNewerRoomSnapshot({ seq: 0 }, { seq: 4 })).toBe(false);
+    expect(isNewerRoomSnapshot({}, { seq: 0 })).toBe(true);
+    expect(isNewerRoomSnapshot({ seq: 0 }, null)).toBe(true);
     expect(isNewerRoomSnapshot({ seq: 4 }, {})).toBe(true);
     expect(isNewerRoomSnapshot({ seq: 1 }, null)).toBe(true);
     expect(raidRoomLiveStatus([1, 2], [])).toBe("preparing");
@@ -415,10 +420,78 @@ describe("raid room helpers", () => {
     ).toEqual([]);
   });
 
+  it.each([undefined, "one"])("orders HTTP and WS snapshots with generation %s", (generation) => {
+    const base: RaidRoomSnapshotLike = {
+      public_id: "alpha",
+      service_generation: generation,
+      map_slug: "customs",
+      host_user_id: 1,
+      host_display_name: "甲",
+      members: [{ user_id: 1, display_name: "甲", online: false }],
+      view_maps: [{ user_id: 1, map_slug: "customs" }],
+    };
+    const read = (next: RaidRoomSnapshotLike, current: RaidRoomSnapshotLike | null) =>
+      applyRoomSnapshot(current, next, "alpha", 1);
+    const old = { ...base, seq: 10, title: "HTTP" };
+    const fresh = applyRoomWsEvent<RaidRoomSnapshotLike>(
+      read(old, null),
+      {
+        event: "snapshot",
+        seq: 0,
+        snapshot: { ...base, seq: 11, title: "WS", host_user_id: 2 },
+        online_user_ids: [1],
+        online_clients: [{ user_id: 1, clients: ["web"] }],
+      },
+      1,
+    );
+    const expected = {
+      seq: 11,
+      title: "WS",
+      is_host: false,
+      is_member: true,
+      can_edit: true,
+      members: [{ user_id: 1, online: true, clients: ["web"] }],
+    };
+    expect(fresh).toMatchObject(expected);
+    for (const next of [
+      old,
+      base,
+      { ...old, seq: 0 },
+      { ...old, seq: 55, service_generation: "other" },
+      { ...old, seq: 55, public_id: "beta" },
+    ]) {
+      expect(read(next, fresh)).toBe(fresh);
+    }
+    expect(read({ ...old, seq: 11, view_maps: [] }, fresh)).toMatchObject({
+      ...expected,
+      title: "HTTP",
+      is_host: true,
+      can_edit: false,
+    });
+    const restarted = applyRoomWsEvent(
+      fresh,
+      {
+        event: "snapshot",
+        service_generation: "new",
+        snapshot: { ...base, service_generation: "new", seq: 0 },
+        online_user_ids: [],
+      },
+      1,
+      true,
+    );
+    expect(restarted).toMatchObject({
+      seq: 0,
+      service_generation: "new",
+      is_host: true,
+      members: [{ online: false }],
+    });
+    expect(read(old, restarted)).toBe(restarted);
+  });
+
   it("matches floors and applies snapshot / presence", () => {
     expect(markMatchesFloor({ floor: "" }, "")).toBe(true);
     expect(markMatchesFloor({ floor: "bunker" }, "")).toBe(false);
-    const room = {
+    const room: RaidRoomSnapshotLike = {
       public_id: "1",
       map_slug: "",
       view_maps: [{ user_id: 2, map_slug: "customs" }],
@@ -743,5 +816,63 @@ describe("raid room helpers", () => {
         ],
       }),
     );
+  });
+
+  it("ignores stale and future-skewed goon sightings when picking default dock map", () => {
+    const now = Date.parse("2026-12-30T12:00:00Z");
+    const mapOptionIds = ["customs", "woods", "shoreline", "lighthouse"];
+
+    expect(
+      raidRoomPickDockMapId({
+        goonStatus: {
+          map_slug: "lighthouse",
+          seen_at: new Date(now - 60 * 1000).toISOString(),
+        },
+        overlapSlugs: ["woods"],
+        mapOptionIds,
+        currentMapId: "customs",
+        nowMs: now,
+      }),
+    ).toBe("lighthouse");
+
+    expect(
+      raidRoomPickDockMapId({
+        goonStatus: {
+          map_slug: "lighthouse",
+          seen_at: new Date(now - (3 * 3600 + 1) * 1000).toISOString(),
+        },
+        overlapSlugs: ["woods"],
+        mapOptionIds,
+        currentMapId: "customs",
+        nowMs: now,
+      }),
+    ).toBe("woods");
+
+    expect(
+      raidRoomPickDockMapId({
+        goonStatus: {
+          map_slug: "lighthouse",
+          seen_at: new Date(now + 301 * 1000).toISOString(),
+        },
+        overlapSlugs: ["shoreline"],
+        mapOptionIds,
+        currentMapId: "customs",
+        nowMs: now,
+      }),
+    ).toBe("shoreline");
+
+    expect(
+      raidRoomPickDockMapId({
+        goonStatus: {
+          map_slug: "lighthouse",
+          seen_at: new Date(now - 60 * 1000).toISOString(),
+          stale: true,
+        },
+        overlapSlugs: ["woods"],
+        mapOptionIds,
+        currentMapId: "customs",
+        nowMs: now,
+      }),
+    ).toBe("woods");
   });
 });

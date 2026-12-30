@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,8 +18,7 @@ from sqlalchemy.orm import Session
 from app.services.tarkov import catalog as catalog_svc
 from app.services.tarkov import items as items_svc
 from app.services.tarkov.items import TarkovItemsError
-from app.services.tarkov.overlay import parsed_cache_key
-from app.services.tarkov.parse_cache import ModeCache
+from app.services.tarkov.parse_cache import ModeCache, parsed_cache_key
 
 logger = logging.getLogger(__name__)
 
@@ -34,19 +34,26 @@ class TarkovWorkbenchError(Exception):
         self.status_code = status_code
 
 
-def _as_float(value: Any, default: float = 0.0) -> float:
-    if value is None or value == "":
-        return default
+def _optional_float(value: Any) -> float | None:
+    """解析数值；缺失、布尔、非法字符串、NaN/Inf 返回 None，真实 0 保留 0.0。"""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
     try:
-        return float(value)
+        num = float(value)
     except (TypeError, ValueError):
-        return default
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _as_float(value: Any, default: float = 0.0) -> float:
+    parsed = _optional_float(value)
+    return default if parsed is None else parsed
 
 
 def _optional_prop_float(props: dict[str, Any] | None, key: str) -> float | None:
-    if not props or key not in props or props.get(key) in (None, ""):
+    if not props or key not in props:
         return None
-    return _as_float(props.get(key))
+    return _optional_float(props.get(key))
 
 
 # dump 的 COI 为 100m 处米制散布；合成 MOA 用 34.36（与 EFTForge stats.py 同一常数）。
@@ -191,13 +198,15 @@ class WbSlot:
 
 
 def _source_names(item_id: str, raw: dict[str, Any]) -> tuple[str, str]:
-    """dump 英文名（未 overlay 中文）。出图站检索要用这个，不能用中文名。"""
+    """dump 英文名，占位符时用 readable_normalized_name 兜底供出图站检索。"""
     name = str(raw.get("name") or "").strip()
     short = str(raw.get("shortName") or "").strip()
     if name == f"{item_id} Name":
         name = ""
     if short == f"{item_id} ShortName":
         short = ""
+    if not name:
+        name = catalog_svc.readable_normalized_name(raw.get("normalizedName"))
     return name, short
 
 
@@ -235,6 +244,7 @@ class WbItem:
     velocity_mod: float = 0.0
     accuracy_mod: float = 0.0
     initial_speed: float = 0.0
+    normalized_name: str = ""
 
 
 @dataclass
@@ -364,6 +374,7 @@ def build_index(source: str, payload: dict[str, Any]) -> WorkbenchIndex:
             velocity_mod=_as_float(raw.get("velocity")),
             accuracy_mod=accuracy_mod,
             initial_speed=_optional_prop_float(props, "initialSpeed") or 0.0,
+            normalized_name=str(raw.get("normalizedName") or "").strip(),
         )
         items[item_id] = wb
         for slot in item_slots:
@@ -424,33 +435,107 @@ def _factory_ids_for(index: WorkbenchIndex, gun_id: str, weapon: WbItem) -> list
     return list(weapon.factory_ids)
 
 
+_FACTORY_BACKTRACK_LIMIT = 2000
+
+
 def map_factory_pairs(index: WorkbenchIndex, gun_id: str) -> list[tuple[str, str]]:
     try:
         gun = _require_gun(index, gun_id)
     except TarkovWorkbenchError:
         return []
-    remaining = _factory_ids_for(index, gun_id, gun)
-    pairs: list[tuple[str, str]] = []
+    raw_remaining = [fid for fid in _factory_ids_for(index, gun_id, gun) if fid and fid != gun.id]
+    if not raw_remaining:
+        return []
 
-    def fill(item_id: str) -> None:
-        item = index.items.get(item_id)
-        if not item:
+    def _greedy(items_left: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
+        rem = list(items_left)
+        matched: list[tuple[str, str]] = []
+        open_slots: list[WbSlot] = list(gun.slots)
+        while open_slots and rem:
+            # 优先匹配候选最少的槽位（MRV），避免宽容槽抢占受限槽唯一可用件。
+            best_idx = -1
+            best_matches: list[str] = []
+            for idx, slot in enumerate(open_slots):
+                allowed = set(slot.allowed_ids)
+                matches = [fid for fid in rem if fid in allowed]
+                if not matches:
+                    continue
+                if best_idx < 0 or len(matches) < len(best_matches):
+                    best_idx = idx
+                    best_matches = matches
+                    if len(best_matches) == 1:
+                        break
+            if best_idx < 0:
+                break
+            slot = open_slots.pop(best_idx)
+            chosen = best_matches[0]
+            rem.remove(chosen)
+            matched.append((slot.id, chosen))
+            child = index.items.get(chosen)
+            if child and child.slots:
+                # 就地插入子槽（保持与原先 DFS 展开一致的稳定顺序）。
+                open_slots[best_idx:best_idx] = child.slots
+        return matched, rem
+
+    greedy_pairs, greedy_rem = _greedy(raw_remaining)
+    if not greedy_rem:
+        return greedy_pairs
+
+    best_pairs: list[tuple[str, str]] = greedy_pairs
+    steps = [0]
+
+    def _backtrack(
+        open_slots: list[WbSlot],
+        rem: list[str],
+        chosen: list[tuple[str, str]],
+    ) -> None:
+        nonlocal best_pairs
+        if len(chosen) > len(best_pairs):
+            best_pairs = list(chosen)
+        if not rem or not open_slots or steps[0] >= _FACTORY_BACKTRACK_LIMIT:
             return
-        for slot in item.slots:
+        if len(chosen) + len(rem) <= len(best_pairs):
+            return
+        steps[0] += 1
+        # 选一个至少有候选匹配且候选最少的槽位做分支（含“跳过该槽”分支）。
+        pick_idx = -1
+        pick_matches: list[str] = []
+        for idx, slot in enumerate(open_slots):
             allowed = set(slot.allowed_ids)
-            found = ""
-            for fid in remaining:
-                if fid in allowed:
-                    found = fid
-                    break
-            if not found:
+            matches: list[str] = []
+            seen_m: set[str] = set()
+            for fid in rem:
+                if fid in allowed and fid not in seen_m:
+                    seen_m.add(fid)
+                    matches.append(fid)
+            if not matches:
                 continue
-            remaining.remove(found)
-            pairs.append((slot.id, found))
-            fill(found)
+            if pick_idx < 0 or len(matches) < len(pick_matches):
+                pick_idx = idx
+                pick_matches = matches
+                if len(pick_matches) == 1:
+                    break
+        if pick_idx < 0:
+            return
+        slot = open_slots[pick_idx]
+        rest_slots = open_slots[:pick_idx] + open_slots[pick_idx + 1 :]
+        for cand in pick_matches:
+            next_rem = list(rem)
+            next_rem.remove(cand)
+            next_slots = list(rest_slots)
+            child = index.items.get(cand)
+            if child and child.slots:
+                next_slots.extend(child.slots)
+            chosen.append((slot.id, cand))
+            _backtrack(next_slots, next_rem, chosen)
+            chosen.pop()
+            if len(best_pairs) == len(raw_remaining) or steps[0] >= _FACTORY_BACKTRACK_LIMIT:
+                return
+        # 允许跳过该槽（防止它占用只适合更深层转接槽的件）。
+        _backtrack(rest_slots, rem, chosen)
 
-    fill(gun.id)
-    return pairs
+    _backtrack(list(gun.slots), list(raw_remaining), [])
+    return best_pairs
 
 
 def _pairs_map(pairs: list[tuple[str, str]]) -> dict[str, str]:
@@ -546,6 +631,131 @@ def _conflict_ids(index: WorkbenchIndex, installed_ids: list[str]) -> list[str]:
     return flagged
 
 
+def inspect_build(
+    index: WorkbenchIndex,
+    gun: WbItem,
+    pairs: list[tuple[str, str]],
+    ammo_id: str | None = None,
+    *,
+    max_pairs: int = MAX_TREE_NODES,
+) -> dict[str, Any]:
+    """统一执行可达性、存在性、允许关系、重复槽、冲突、必填槽与截断诊断。"""
+    rejected_pairs: list[dict[str, str]] = []
+    seen_slots: set[str] = set()
+    duplicate_slots: list[str] = []
+    valid_map: dict[str, str] = {}
+    valid_candidates: list[tuple[str, str]] = []
+
+    # 收集从根可达的槽位定义，兼容测试中仅追加到 item.slots 而未同步写入 index.slots 的场景。
+    reachable_slot_defs: dict[str, WbSlot] = {}
+    raw_by_slot: dict[str, str] = {}
+    for slot_id, item_id in pairs:
+        sid = str(slot_id or "").strip()
+        iid = str(item_id or "").strip()
+        if sid and iid and sid not in raw_by_slot:
+            raw_by_slot[sid] = iid
+
+    def _collect_reachable_defs(item_id: str, seen_items: set[str]) -> None:
+        item = index.items.get(item_id)
+        if not item:
+            return
+        for slot in item.slots:
+            reachable_slot_defs.setdefault(slot.id, slot)
+            child_id = raw_by_slot.get(slot.id, "")
+            if child_id and child_id in slot.allowed_ids and child_id not in seen_items:
+                seen_items.add(child_id)
+                _collect_reachable_defs(child_id, seen_items)
+                seen_items.discard(child_id)
+
+    _collect_reachable_defs(gun.id, {gun.id})
+
+    for slot_id, item_id in pairs:
+        sid = str(slot_id or "").strip()
+        iid = str(item_id or "").strip()
+        if not sid or not iid:
+            continue
+        if sid in seen_slots:
+            if sid not in duplicate_slots:
+                duplicate_slots.append(sid)
+            rejected_pairs.append({"slot_id": sid, "item_id": iid, "reason": "duplicate_slot"})
+            continue
+        seen_slots.add(sid)
+        slot = reachable_slot_defs.get(sid) or index.slots.get(sid)
+        if slot is None:
+            rejected_pairs.append({"slot_id": sid, "item_id": iid, "reason": "unknown_slot"})
+            continue
+        if iid not in slot.allowed_ids:
+            reason = "unknown_item" if iid not in index.items else "not_allowed"
+            rejected_pairs.append({"slot_id": sid, "item_id": iid, "reason": reason})
+            continue
+        if iid not in index.items:
+            rejected_pairs.append({"slot_id": sid, "item_id": iid, "reason": "unknown_item"})
+            continue
+        valid_map[sid] = iid
+        valid_candidates.append((sid, iid))
+
+    accepted_pairs: list[tuple[str, str]] = []
+    accepted_slot_ids: set[str] = set()
+    missing_required_slots: list[str] = []
+    cycle_slot_ids: list[str] = []
+    truncated = False
+    path: set[str] = {gun.id}
+
+    def walk(item_id: str) -> None:
+        nonlocal truncated
+        item = index.items.get(item_id)
+        if not item:
+            return
+        for slot in item.slots:
+            child_id = valid_map.get(slot.id, "")
+            if not child_id:
+                if slot.required and slot.id not in missing_required_slots:
+                    missing_required_slots.append(slot.id)
+                continue
+            if child_id in path:
+                cycle_slot_ids.append(slot.id)
+                rejected_pairs.append({"slot_id": slot.id, "item_id": child_id, "reason": "cycle"})
+                if slot.required and slot.id not in missing_required_slots:
+                    missing_required_slots.append(slot.id)
+                continue
+            if len(accepted_pairs) >= max_pairs:
+                truncated = True
+                rejected_pairs.append({"slot_id": slot.id, "item_id": child_id, "reason": "truncated"})
+                continue
+            accepted_pairs.append((slot.id, child_id))
+            accepted_slot_ids.add(slot.id)
+            path.add(child_id)
+            walk(child_id)
+            path.discard(child_id)
+
+    walk(gun.id)
+
+    for sid, iid in valid_candidates:
+        if sid not in accepted_slot_ids and sid not in cycle_slot_ids:
+            if not truncated or sid not in {r["slot_id"] for r in rejected_pairs if r["reason"] == "truncated"}:
+                rejected_pairs.append({"slot_id": sid, "item_id": iid, "reason": "unreachable"})
+
+    accepted_ids = [iid for _, iid in accepted_pairs]
+    conflicts = _conflict_ids(index, accepted_ids)
+    req_ammo = (ammo_id or "").strip()
+    accepted_ammo = compatible_ammo_id(gun, req_ammo)
+    ammo_rejected = req_ammo if (req_ammo and accepted_ammo is None) else None
+    complete = (
+        not rejected_pairs and not missing_required_slots and not conflicts and not truncated and ammo_rejected is None
+    )
+    return {
+        "accepted_pairs": accepted_pairs,
+        "rejected_pairs": rejected_pairs,
+        "duplicate_slots": duplicate_slots,
+        "missing_required_slots": missing_required_slots,
+        "conflicts": conflicts,
+        "truncated": truncated,
+        "complete": complete,
+        "ammo_id": accepted_ammo,
+        "ammo_rejected": ammo_rejected,
+    }
+
+
 def calculate_stats(
     index: WorkbenchIndex,
     gun_id: str,
@@ -553,8 +763,9 @@ def calculate_stats(
     ammo_id: str | None = None,
 ) -> dict[str, Any]:
     gun = _require_gun(index, gun_id)
-    installed = _pairs_map(pairs)
-    mod_ids = _collect_installed_ids(index, gun.id, installed)
+    diag = inspect_build(index, gun, pairs, ammo_id)
+    accepted_pairs = diag["accepted_pairs"]
+    mod_ids = [iid for _, iid in accepted_pairs]
     ergo = gun.ergo
     weight = gun.weight
     recoil_mod = 0.0
@@ -562,7 +773,9 @@ def calculate_stats(
     sighting = gun.sighting_range
     mag_capacity = 0
     price = gun.price_rub or 0
-    priced = 1 if gun.price_rub else 0
+    priced_count = 1 if gun.price_rub and gun.price_rub > 0 else 0
+    price_total_count = 1
+    missing_price_ids: list[str] = [] if priced_count else [gun.id]
     barrel_coi: float | None = None
     accuracy_pct = 0.0
     for mod_id in mod_ids:
@@ -581,23 +794,38 @@ def calculate_stats(
             sighting = mod.sighting_range
         if mod.mag_capacity > mag_capacity:
             mag_capacity = mod.mag_capacity
-        if mod.price_rub:
+        price_total_count += 1
+        if mod.price_rub and mod.price_rub > 0:
             price += mod.price_rub
-            priced += 1
+            priced_count += 1
+        else:
+            missing_price_ids.append(mod.id)
     recoil_v = round(gun.recoil_v * (1 + recoil_mod))
     recoil_h = round(gun.recoil_h * (1 + recoil_mod))
-    ammo = index.items.get(ammo_id or "") if ammo_id else None
+    ammo = index.items.get(diag["ammo_id"] or "") if diag["ammo_id"] else None
     if ammo and ammo.is_ammo and mag_capacity:
         weight += ammo.weight * mag_capacity
-        if ammo.price_rub:
+        price_total_count += 1
+        if ammo.price_rub and ammo.price_rub > 0:
             price += ammo.price_rub * mag_capacity
-            priced += 1
+            priced_count += 1
+        else:
+            missing_price_ids.append(ammo.id)
     eed_kg = 0.0007556 * (ergo**2) + 0.02736 * ergo + 2.9159
     evo_weight = weight - eed_kg
     muzzle_velocity = None
     if ammo and ammo.is_ammo and ammo.initial_speed > 0:
         muzzle_velocity = round(ammo.initial_speed * (1 + velocity_pct / 100))
     base_coi = barrel_coi if barrel_coi is not None else gun.center_of_impact
+    price_complete = priced_count == price_total_count and price_total_count > 0
+    price_partial = 0 < priced_count < price_total_count
+    unknown_fields: list[str] = []
+    if not sighting:
+        unknown_fields.append("sighting_range")
+    if not mag_capacity:
+        unknown_fields.append("mag_capacity")
+    if not priced_count:
+        unknown_fields.append("price_rub")
     return {
         "ergonomics": round(ergo, 2),
         "recoil_vertical": recoil_v,
@@ -605,7 +833,7 @@ def calculate_stats(
         "weight": round(weight, 3),
         "sighting_range": sighting or None,
         "mag_capacity": mag_capacity or None,
-        "price_rub": price if priced else None,
+        "price_rub": price if priced_count else None,
         "conflicts": _conflict_ids(index, mod_ids),
         "overswing": evo_weight > 0,
         "ammo_id": ammo.id if ammo and ammo.is_ammo else None,
@@ -613,6 +841,12 @@ def calculate_stats(
         "muzzle_velocity": muzzle_velocity,
         "arm_stamina": arm_stamina_seconds(weight, ergo),
         "evo_ergo_delta": evo_ergo_delta(ergo, weight),
+        "priced_count": priced_count,
+        "price_total_count": price_total_count,
+        "price_complete": price_complete,
+        "price_partial": price_partial,
+        "missing_price_ids": missing_price_ids,
+        "unknown_fields": unknown_fields,
     }
 
 
@@ -698,33 +932,7 @@ def compatible_pairs(
     pairs: list[tuple[str, str]],
 ) -> list[tuple[str, str]]:
     """丢掉本站 dump 不认识、或不从枪槽树可达的槽/件。"""
-    installed: dict[str, str] = {}
-    for slot_id, item_id in _pairs_map(pairs).items():
-        slot = index.slots.get(slot_id)
-        if slot is None or item_id not in slot.allowed_ids:
-            continue
-        installed[slot_id] = item_id
-    out: list[tuple[str, str]] = []
-    path: set[str] = {gun.id}
-
-    def walk(item_id: str) -> None:
-        if len(out) >= _MAX_COMPAT_PAIRS:
-            return
-        item = index.items.get(item_id)
-        if not item:
-            return
-        for slot in item.slots:
-            child_id = installed.get(slot.id, "")
-            # 成环剪掉，同 _collect_installed_ids
-            if not child_id or child_id in path:
-                continue
-            out.append((slot.id, child_id))
-            path.add(child_id)
-            walk(child_id)
-            path.discard(child_id)
-
-    walk(gun.id)
-    return out
+    return inspect_build(index, gun, pairs, max_pairs=_MAX_COMPAT_PAIRS)["accepted_pairs"]
 
 
 def compatible_ammo_id(gun: WbItem, ammo_id: str | None) -> str | None:
@@ -742,12 +950,12 @@ def validate_build(
     pairs: list[tuple[str, str]],
     ammo_id: str | None = None,
 ) -> None:
-    """拒绝不属于该槽的配件、以及枪械不允许的弹药。"""
+    """拒绝不属于该槽的配件、不存在的物品、以及枪械不允许的弹药。"""
     for slot_id, item_id in _pairs_map(pairs).items():
         slot = index.slots.get(slot_id)
         if slot is None:
             raise TarkovWorkbenchError("槽位无效", status_code=400)
-        if item_id not in slot.allowed_ids:
+        if item_id not in slot.allowed_ids or item_id not in index.items:
             raise TarkovWorkbenchError("配件不属于该槽位", status_code=400)
     ammo = (ammo_id or "").strip()
     if ammo and gun.allowed_ammo and ammo not in gun.allowed_ammo:
@@ -763,9 +971,17 @@ def calculate(
     index = load_index(db)
     gun = _require_gun(index, gun_id)
     validate_build(index, gun, pairs, ammo_id)
-    installed = _pairs_map(pairs)
-    stats = calculate_stats(index, gun.id, pairs, ammo_id)
+    diag = inspect_build(index, gun, pairs, ammo_id)
+    installed = _pairs_map(diag["accepted_pairs"])
+    stats = calculate_stats(index, gun.id, diag["accepted_pairs"], diag["ammo_id"])
     return {
         "slots": build_slot_tree(index, gun.id, installed),
         "stats": stats,
+        "diagnostics": {
+            "rejected_pairs": diag["rejected_pairs"],
+            "duplicate_slots": diag["duplicate_slots"],
+            "missing_required_slots": diag["missing_required_slots"],
+            "truncated": diag["truncated"],
+            "complete": diag["complete"],
+        },
     }

@@ -16,8 +16,7 @@ from sqlalchemy.orm import Session
 from app.services.tarkov import guides as guides_svc
 from app.services.tarkov import tasks as tasks_svc
 from app.services.tarkov.guides import TarkovGuidesError
-from app.services.tarkov.overlay import parsed_cache_key
-from app.services.tarkov.parse_cache import ModeCache
+from app.services.tarkov.parse_cache import ModeCache, parsed_cache_key
 from app.services.tarkov.tasks import TarkovTasksError
 
 logger = logging.getLogger(__name__)
@@ -108,11 +107,16 @@ def _reward_count_for_item(blob: Any, item_id: str) -> float | None:
 
 def _copy_trade_row(row: dict[str, Any], *, product_key: str) -> dict[str, Any]:
     product = row.get(product_key)
-    return {
+    out = {
         **row,
         "required_items": [dict(req) if isinstance(req, dict) else req for req in (row.get("required_items") or [])],
         product_key: dict(product) if isinstance(product, dict) else product,
     }
+    if "required_quest_items" in row:
+        out["required_quest_items"] = [
+            dict(req) if isinstance(req, dict) else req for req in (row.get("required_quest_items") or [])
+        ]
+    return out
 
 
 def _task_label(raw: dict[str, Any], locale: dict[str, Any]) -> str:
@@ -596,10 +600,15 @@ def _enrich_sources(db: Session, sources: dict[str, Any]) -> dict[str, Any]:
             needed.add(str(offered["id"]))
     for row in sources.get("crafts") or []:
         needed |= guides_svc._collect_ids(row.get("required_items") or [])
+        needed |= guides_svc._collect_ids(row.get("required_quest_items") or [])
         product = row.get("product_item") or {}
         if isinstance(product, dict) and product.get("id"):
             needed.add(str(product["id"]))
     items = guides_svc._lookup_items(db, needed)
+    has_quest_reqs = any(
+        isinstance(row, dict) and row.get("required_quest_items") for row in (sources.get("crafts") or [])
+    )
+    quest_items = guides_svc._load_task_quest_items(db) if has_quest_reqs else {}
     sources["barters"] = [
         {
             **row,
@@ -621,6 +630,11 @@ def _enrich_sources(db: Session, sources: dict[str, Any]) -> dict[str, Any]:
                 for req in (row.get("required_items") or [])
                 if isinstance(req, dict)
             ],
+            "required_quest_items": [
+                guides_svc._enrich_quest_item(req, items, quest_items)
+                for req in (row.get("required_quest_items") or [])
+                if isinstance(req, dict)
+            ],
             "product_item": guides_svc._enrich_item(row.get("product_item") or {}, items),
         }
         for row in (sources.get("crafts") or [])
@@ -629,19 +643,26 @@ def _enrich_sources(db: Session, sources: dict[str, Any]) -> dict[str, Any]:
     return sources
 
 
-def _load_guide_rows(
+def _load_guide_rows_with_status(
     db: Session,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], str]:
     if guides_svc.get_hideout_raw(db) is None:
-        return [], [], []
+        return [], [], [], "unsynced"
     try:
         _source, parsed, _synced, _note = guides_svc.load_parsed_guides(db)
     except TarkovGuidesError as exc:
         logger.warning("item sources guides unavailable: %s", exc)
-        return [], [], []
+        return [], [], [], "error"
     barters = parsed.get("barters") if isinstance(parsed.get("barters"), list) else []
     crafts = parsed.get("crafts") if isinstance(parsed.get("crafts"), list) else []
     stations = parsed.get("stations") if isinstance(parsed.get("stations"), list) else []
+    return barters, crafts, stations, "available"
+
+
+def _load_guide_rows(
+    db: Session,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    barters, crafts, stations, _status = _load_guide_rows_with_status(db)
     return barters, crafts, stations
 
 
@@ -659,21 +680,26 @@ def _task_rows_from_payload(
     return rows, locale
 
 
-def _load_task_rows(db: Session) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _load_task_rows_with_status(db: Session) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     raw_row = tasks_svc.get_tasks_raw(db)
     if raw_row is None:
-        return [], {}
+        return [], {}, "unsynced"
     synced = raw_row.synced_at.isoformat() if raw_row.synced_at else None
     hit = _task_source_cache.get(parsed_cache_key(db, synced, resource="tasks"))
     if hit is not None:
-        return hit
+        return hit[0], hit[1], "available"
     try:
         _source, payload, synced_at, _note = tasks_svc._load_payload(db)
     except TarkovTasksError as exc:
         logger.warning("item sources tasks unavailable: %s", exc)
-        return [], {}
+        return [], {}, "error"
     rows, locale = _task_rows_from_payload(payload)
     _task_source_cache.put(parsed_cache_key(db, synced_at, resource="tasks"), (rows, locale))
+    return rows, locale, "available"
+
+
+def _load_task_rows(db: Session) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    rows, locale, _status = _load_task_rows_with_status(db)
     return rows, locale
 
 
@@ -727,6 +753,19 @@ def collect_item_drops(
     return out
 
 
+def _load_boss_rows_with_status(db: Session) -> tuple[list[dict[str, Any]], str]:
+    from app.services.tarkov import bosses as bosses_svc
+
+    if bosses_svc.get_maps_raw(db) is None:
+        return [], "unsynced"
+    try:
+        _source, rows, _synced, _note = bosses_svc.load_parsed_bosses(db)
+    except Exception:  # noqa: BLE001
+        logger.warning("item drop sources unavailable", exc_info=True)
+        return [], "error"
+    return rows, "available"
+
+
 def _load_boss_rows(db: Session) -> list[dict[str, Any]]:
     from app.services.tarkov import bosses as bosses_svc
 
@@ -735,16 +774,16 @@ def _load_boss_rows(db: Session) -> list[dict[str, Any]]:
 
 
 def attach_item_sources(db: Session, detail: dict[str, Any]) -> None:
-    """物品详情反查来源与用途；缺 dump 时保持空列表，不挡详情页。"""
-    detail["sources"] = empty_item_sources()
-    detail["uses"] = empty_item_uses()
+    """物品详情反查来源与用途；缺 dump 或读取失败时保留空列表并附带 resource_status，不挡详情页。"""
+    detail["sources"] = {**empty_item_sources(), "resource_status": {}}
+    detail["uses"] = {**empty_item_uses(), "resource_status": {}}
     item_id = str(detail.get("id") or "").strip()
     if not item_id:
         return
     try:
-        barters, crafts, stations = _load_guide_rows(db)
-        tasks, locale = _load_task_rows(db)
-        detail["sources"] = _enrich_sources(
+        barters, crafts, stations, guides_status = _load_guide_rows_with_status(db)
+        tasks, locale, tasks_status = _load_task_rows_with_status(db)
+        sources = _enrich_sources(
             db,
             collect_item_sources(
                 item_id,
@@ -754,7 +793,7 @@ def attach_item_sources(db: Session, detail: dict[str, Any]) -> None:
                 locale=locale,
             ),
         )
-        detail["uses"] = _enrich_sources(
+        uses = _enrich_sources(
             db,
             collect_item_uses(
                 item_id,
@@ -765,11 +804,39 @@ def attach_item_sources(db: Session, detail: dict[str, Any]) -> None:
                 locale=locale,
             ),
         )
+        sources["resource_status"] = {
+            "barters": guides_status,
+            "crafts": guides_status,
+            "quest_rewards": tasks_status,
+        }
+        uses["resource_status"] = {
+            "barters": guides_status,
+            "crafts": guides_status,
+            "hideout": guides_status,
+            "tasks": tasks_status,
+        }
+        detail["sources"] = sources
+        detail["uses"] = uses
     except Exception:  # noqa: BLE001
         logger.warning("item sources unavailable", exc_info=True)
+        detail["sources"]["resource_status"] = {
+            "barters": "error",
+            "crafts": "error",
+            "quest_rewards": "error",
+            "drops": "error",
+        }
+        detail["uses"]["resource_status"] = {
+            "barters": "error",
+            "crafts": "error",
+            "hideout": "error",
+            "tasks": "error",
+        }
         return
     try:
-        detail["sources"]["drops"] = collect_item_drops(item_id, _load_boss_rows(db))
+        boss_rows, drops_status = _load_boss_rows_with_status(db)
+        detail["sources"]["drops"] = collect_item_drops(item_id, boss_rows) if drops_status == "available" else []
+        detail["sources"]["resource_status"]["drops"] = drops_status
     except Exception:  # noqa: BLE001
         logger.warning("item drop sources unavailable", exc_info=True)
         detail["sources"]["drops"] = []
+        detail["sources"]["resource_status"]["drops"] = "error"

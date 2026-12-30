@@ -1,12 +1,13 @@
 """枪匠任务：从 tasks dump 的 buildWeapon 投影约束，在工作台索引上对照 / 求解。
 
 不 vendor EFTForge 的手抄 JSON。类别组保留 dump 嵌套（内层 OR、组间 AND）。
-求解是约束满足 + 局部替换，不是 HiGHS；装不上的转接座会判不可行。
+先局部替换，未达标时只对可完整枚举的小槽树判定无解。
 """
 
 from __future__ import annotations
 
 import copy
+from itertools import product
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -38,9 +39,29 @@ _ATTR_KEYS = {
 
 _MIN_CMP = {">=", ">", "=>"}
 _MAX_CMP = {"<=", "<", "=<"}
+_EQ_CMP = {"==", "="}
+_NEQ_CMP = {"!=", "<>"}
+
+_SUPPORTED_LIVE_FIELDS = {
+    "ergonomics",
+    "recoil_sum",
+    "weight",
+    "mag_capacity",
+    "sighting_range",
+}
+
+_SUPPORTED_LIVE_KEYS = {
+    "min_ergonomics",
+    "max_recoil_sum",
+    "max_weight",
+    "min_mag_capacity",
+    "max_mag_capacity",
+    "min_sighting_range",
+}
 
 _CANDIDATES_PER_SLOT = 24
 _SEARCH_ITERS = 80
+_EXACT_COMBINATIONS = 256
 
 
 def _named_id(row: dict[str, Any] | None) -> str:
@@ -60,8 +81,32 @@ def _constraint_field(name: str) -> str:
     return _ATTR_KEYS.get(key, "")
 
 
-def constraints_from_attributes(attrs: list[dict[str, Any]] | None) -> dict[str, float]:
+def constraint_details_from_attributes(attrs: list[dict[str, Any]] | None) -> dict[str, Any]:
     out: dict[str, float] = {}
+    rules: list[dict[str, Any]] = []
+    conflicts: list[str] = []
+    strict_min: dict[str, bool] = {}
+    strict_max: dict[str, bool] = {}
+    exact_vals: dict[str, float] = {}
+    neq_vals: dict[str, set[float]] = {}
+    seen_sources: dict[tuple[str, str], dict[str, float]] = {}
+
+    def _merge_min(field: str, value: float, strict: bool) -> None:
+        key = f"min_{field}"
+        if key not in out or value > out[key]:
+            out[key] = value
+            strict_min[field] = strict
+        elif value == out[key] and strict:
+            strict_min[field] = True
+
+    def _merge_max(field: str, value: float, strict: bool) -> None:
+        key = f"max_{field}"
+        if key not in out or value < out[key]:
+            out[key] = value
+            strict_max[field] = strict
+        elif value == out[key] and strict:
+            strict_max[field] = True
+
     for row in attrs or []:
         if not isinstance(row, dict):
             continue
@@ -70,24 +115,70 @@ def constraints_from_attributes(attrs: list[dict[str, Any]] | None) -> dict[str,
         if not field:
             continue
         raw = row.get("value")
-        if raw is None or raw == "":
-            continue
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
+        parsed = wb._optional_float(raw)
+        if parsed is None:
             continue
         method = str(row.get("compare_method") or "").strip()
-        if tasks_svc._attribute_is_unconstrained(name, method, value):
+        if tasks_svc._attribute_is_unconstrained(name, method, parsed):
             continue
-        if method in _MIN_CMP or (not method and field == "ergonomics"):
-            out[f"min_{field}"] = value
+        source = str(row.get("source") or "").strip()
+        rules.append(
+            {
+                "field": field,
+                "name": name,
+                "compare_method": method,
+                "value": parsed,
+                "source": source,
+            }
+        )
+        if source:
+            bucket = seen_sources.setdefault((field, method), {})
+            if source not in bucket:
+                bucket[source] = parsed
+            for other_src, other_val in bucket.items():
+                if other_src != source and other_val != parsed:
+                    msg = f"{name or field}: 来源差异 ({other_src}={other_val}, {source}={parsed})"
+                    if msg not in conflicts:
+                        conflicts.append(msg)
+        if method in _EQ_CMP:
+            if field in exact_vals and exact_vals[field] != parsed:
+                msg = f"{field}: 矛盾等值条件 ({exact_vals[field]} vs {parsed})"
+                if msg not in conflicts:
+                    conflicts.append(msg)
+            exact_vals[field] = parsed
+            _merge_min(field, parsed, False)
+            _merge_max(field, parsed, False)
+        elif method in _NEQ_CMP:
+            neq_vals.setdefault(field, set()).add(parsed)
+        elif method in _MIN_CMP or (not method and field == "ergonomics"):
+            _merge_min(field, parsed, method == ">")
         elif method in _MAX_CMP or (not method and field in {"recoil_sum", "weight"}):
-            out[f"max_{field}"] = value
-        elif method in _MIN_CMP:
-            out[f"min_{field}"] = value
-        elif method in _MAX_CMP:
-            out[f"max_{field}"] = value
-    return out
+            _merge_max(field, parsed, method == "<")
+
+    for field in {k.split("_", 1)[1] for k in out}:
+        min_key = f"min_{field}"
+        max_key = f"max_{field}"
+        if min_key in out and max_key in out:
+            lo = out[min_key]
+            hi = out[max_key]
+            if lo > hi or (lo == hi and (strict_min.get(field) or strict_max.get(field))):
+                msg = f"{field}: 矛盾边界 ({lo} 与 {hi})"
+                if msg not in conflicts:
+                    conflicts.append(msg)
+        if field in exact_vals and exact_vals[field] in neq_vals.get(field, set()):
+            msg = f"{field}: 等值与不等值矛盾 ({exact_vals[field]})"
+            if msg not in conflicts:
+                conflicts.append(msg)
+
+    return {
+        "constraints": out,
+        "constraint_rules": rules,
+        "constraint_conflicts": conflicts,
+    }
+
+
+def constraints_from_attributes(attrs: list[dict[str, Any]] | None) -> dict[str, float]:
+    return constraint_details_from_attributes(attrs)["constraints"]
 
 
 def _raw_objective_map(raw_task: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -138,6 +229,7 @@ def collect_gunsmith_tasks(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 cats = [_named_pack(row) for row in (obj.get("contains_category") or []) if _named_id(row)]
                 cat_groups = [[row] for row in cats]
             required = [_named_pack(row) for row in (obj.get("contains_all") or []) if _named_id(row)]
+            details = constraint_details_from_attributes(obj.get("attributes"))
             out.append(
                 {
                     "id": f"{detail['id']}:{obj_id}" if obj_id else str(detail["id"]),
@@ -150,7 +242,9 @@ def collect_gunsmith_tasks(payload: dict[str, Any]) -> list[dict[str, Any]]:
                     "weapon_id": weapon_id,
                     "weapon_name": str((weapon or {}).get("name") or weapon_id),
                     "weapon_image": str((weapon or {}).get("icon_link") or ""),
-                    "constraints": constraints_from_attributes(obj.get("attributes")),
+                    "constraints": details["constraints"],
+                    "constraint_rules": details["constraint_rules"],
+                    "constraint_conflicts": details["constraint_conflicts"],
                     "required_items": required,
                     "required_category_groups": [
                         [_named_pack(row) for row in group if _named_id(row)] for group in cat_groups if group
@@ -269,7 +363,7 @@ def _fill_gunsmith_display_names(
 def collect_gunsmith_tasks_cached(db: Session) -> tuple[str, str | None, str | None, list[dict[str, Any]]]:
     """任务 raw 表头未变就复用投影结果；求解每次都要这条目，别每次重解析任务 dump。"""
     from app.services.tarkov import upstream as upstream_svc
-    from app.services.tarkov.overlay import parsed_cache_key
+    from app.services.tarkov.parse_cache import parsed_cache_key
 
     tasks_svc.ensure_tasks(db)
     row = tasks_svc.get_tasks_raw(db)
@@ -439,8 +533,9 @@ def evaluate_build(
     ammo_id: str | None = None,
 ) -> dict[str, Any]:
     pairs = _pairs_list(installed)
-    stats = wb.calculate_stats(index, gun.id, pairs, ammo_id)
-    installed_ids = set(_installed_ids(index, gun, installed))
+    diag = wb.inspect_build(index, gun, pairs, ammo_id)
+    stats = wb.calculate_stats(index, gun.id, diag["accepted_pairs"], diag["ammo_id"])
+    installed_ids = {iid for _, iid in diag["accepted_pairs"]}
     items = [index.items.get(iid) for iid in installed_ids]
     missing_items: list[dict[str, str]] = []
     for row in spec.get("required_items") or []:
@@ -460,7 +555,22 @@ def evaluate_build(
     weight = float(stats.get("weight") or 0)
     mag = int(stats.get("mag_capacity") or 0)
     sight = int(stats.get("sighting_range") or 0)
+    values_by_field: dict[str, float] = {
+        "ergonomics": ergo,
+        "recoil_sum": float(recoil_sum),
+        "weight": weight,
+        "mag_capacity": float(mag),
+        "sighting_range": float(sight),
+    }
+    satisfied: list[str] = []
     unmet: list[str] = []
+    unverified: list[str] = []
+    constraint_conflicts = list(spec.get("constraint_conflicts") or [])
+    unknown_fields = set(stats.get("unknown_fields") or [])
+
+    def _add_unique(bucket: list[str], key: str) -> None:
+        if key not in bucket:
+            bucket.append(key)
 
     def _gap(key: str, actual: float, want_min: bool) -> None:
         raw = constraints.get(key)
@@ -468,26 +578,86 @@ def evaluate_build(
             return
         need = float(raw)
         if want_min and actual < need:
-            unmet.append(key)
-        if not want_min and actual > need:
-            unmet.append(key)
+            _add_unique(unmet, key)
+        elif not want_min and actual > need:
+            _add_unique(unmet, key)
+        else:
+            _add_unique(satisfied, key)
 
-    _gap("min_ergonomics", ergo, True)
+    if "min_ergonomics" in constraints and "ergonomics" in unknown_fields:
+        _add_unique(unverified, "min_ergonomics")
+    else:
+        _gap("min_ergonomics", ergo, True)
     _gap("max_recoil_sum", recoil_sum, False)
-    _gap("max_weight", weight, False)
+    if "max_weight" in constraints and "weight" in unknown_fields:
+        _add_unique(unverified, "max_weight")
+    else:
+        _gap("max_weight", weight, False)
     _gap("min_mag_capacity", mag, True)
     max_mag = constraints.get("max_mag_capacity")
-    if max_mag is not None and (mag <= 0 or mag > float(max_mag)):
-        unmet.append("max_mag_capacity")
+    if max_mag is not None:
+        if mag <= 0 or mag > float(max_mag):
+            _add_unique(unmet, "max_mag_capacity")
+        else:
+            _add_unique(satisfied, "max_mag_capacity")
     _gap("min_sighting_range", sight, True)
+
+    # 未支持在线核验的已投影条件（耐久、格仓尺寸、未知字段等）必须显式进入 unverified。
+    for key, val in constraints.items():
+        if val is None or key in _SUPPORTED_LIVE_KEYS:
+            continue
+        _add_unique(unverified, key)
+
+    # 对照保留了比较符的严格/等值/不等值规则。
+    for rule in spec.get("constraint_rules") or []:
+        if not isinstance(rule, dict):
+            continue
+        r_field = str(rule.get("field") or "")
+        r_cmp = str(rule.get("compare_method") or "").strip()
+        r_val = wb._optional_float(rule.get("value"))
+        if r_val is None or r_field not in _SUPPORTED_LIVE_FIELDS:
+            if r_field:
+                _add_unique(unverified, f"{r_field}({r_cmp or '='})" if r_cmp else r_field)
+            continue
+        actual = values_by_field[r_field]
+        if r_cmp == ">" and not (actual > r_val):
+            _add_unique(unmet, f"min_{r_field}")
+        elif r_cmp == "<" and not (actual < r_val):
+            _add_unique(unmet, f"max_{r_field}")
+        elif r_cmp in _EQ_CMP and actual != r_val:
+            _add_unique(unmet, f"min_{r_field}" if actual < r_val else f"max_{r_field}")
+        elif r_cmp in _NEQ_CMP and actual == r_val:
+            _add_unique(unmet, f"neq_{r_field}")
+
+    # 确保同一 key 不既在 satisfied 又在 unmet。
+    satisfied = [k for k in satisfied if k not in unmet]
     conflicts = list(stats.get("conflicts") or [])
-    ok = not missing_items and not missing_categories and not unmet and not conflicts
+    missing_required_slots = list(diag.get("missing_required_slots") or [])
+    ok = (
+        not missing_items
+        and not missing_categories
+        and not missing_required_slots
+        and not unmet
+        and not conflicts
+        and not constraint_conflicts
+    )
+    if not ok:
+        verification_status = "failed"
+    elif unverified:
+        verification_status = "partial"
+    else:
+        verification_status = "verified"
     return {
         "ok": ok,
         "stats": stats,
         "missing_items": missing_items,
         "missing_categories": missing_categories,
+        "missing_required_slots": missing_required_slots,
+        "satisfied_constraints": satisfied,
         "unmet_constraints": unmet,
+        "unverified_constraints": unverified,
+        "constraint_conflicts": constraint_conflicts,
+        "verification_status": verification_status,
         "conflicts": conflicts,
         "recoil_sum": recoil_sum,
     }
@@ -532,31 +702,39 @@ def _place_item(
     return _set_item(index, base, slot_id, item_id)
 
 
-def _candidate_ids(slot: wb.WbSlot, index: wb.WorkbenchIndex) -> list[str]:
-    scored: list[tuple[float, float, float, str]] = []
+def _candidate_ids(slot: wb.WbSlot, index: wb.WorkbenchIndex, constraints: dict[str, float]) -> list[str]:
+    scored = []
     for item_id in slot.allowed_ids:
         item = index.items.get(item_id)
         if not item:
             continue
-        scored.append((item.recoil_mod, -item.ergo, item.weight, item_id))
+        # 先保留满足弹匣和瞄距门槛的件，避免被无关的后坐、人机等挤出候选。
+        capacity_gap = max(0, constraints.get("min_mag_capacity", 0) - item.mag_capacity)
+        if "max_mag_capacity" in constraints:
+            limit = constraints["max_mag_capacity"]
+            capacity_gap += max(0, item.mag_capacity - limit) if item.mag_capacity else max(1, limit)
+        sight_gap = max(0, constraints.get("min_sighting_range", 0) - item.sighting_range)
+        missed = int(capacity_gap > 0) + int(sight_gap > 0)
+        scored.append((missed, capacity_gap, sight_gap, item.recoil_mod, -item.ergo, item.weight, item_id))
     scored.sort()
-    return [row[3] for row in scored[:_CANDIDATES_PER_SLOT]]
+    return [row[-1] for row in scored[:_CANDIDATES_PER_SLOT]]
 
 
-def _score_state(
-    index: wb.WorkbenchIndex,
-    gun: wb.WbItem,
-    installed: dict[str, str],
-    spec: dict[str, Any],
-    ammo_id: str | None,
-) -> tuple:
-    check = evaluate_build(index, gun, installed, spec, ammo_id)
+def _score_state(check: dict[str, Any], spec: dict[str, Any]) -> tuple:
     stats = check["stats"]
+    # 同样未达标时允许逐件缩小差距。按门槛归一化，避免把重量和射程直接相加。
+    gap = 0.0
+    for key in check["unmet_constraints"]:
+        field = key.split("_", 1)[1]
+        actual = check["recoil_sum"] if field == "recoil_sum" else (stats.get(field) or 0)
+        need = spec["constraints"][key]
+        gap += abs(need - actual) / max(abs(need), 1)
     return (
         len(check["missing_items"]),
         len(check["missing_categories"]),
         len(check["conflicts"]),
         len(check["unmet_constraints"]),
+        gap,
         int(stats.get("price_rub") or 10**9),
         -float(stats.get("ergonomics") or 0),
         int(check.get("recoil_sum") or 0),
@@ -596,22 +774,26 @@ def _search_best_build(
     installed: dict[str, str],
     spec: dict[str, Any],
     ammo: str | None,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], str]:
     best = dict(installed)
-    best_score = _score_state(index, gun, best, spec, ammo)
+    best_score = _score_state(evaluate_build(index, gun, best, spec, ammo), spec)
+    constraints = spec.get("constraints") or {}
+    stopped = "not_found"
     for _ in range(_SEARCH_ITERS):
         improved = False
         for slot in _reachable_slots(index, gun, best):
             current = best.get(slot.id, "")
-            candidates = _candidate_ids(slot, index)
-            if current and current not in candidates:
-                candidates.insert(0, current)
+            candidates = _candidate_ids(slot, index, constraints)
+            if len(slot.allowed_ids) > _CANDIDATES_PER_SLOT:
+                stopped = "budget_exhausted"
             trial_ids = ([""] + candidates) if not slot.required else candidates
             for item_id in trial_ids:
                 if item_id == current:
                     continue
                 nxt = _set_item(index, best, slot.id, item_id or None)
-                score = _score_state(index, gun, nxt, spec, ammo)
+                if wb._pairs_map(wb.compatible_pairs(index, gun, _pairs_list(nxt))) != nxt:
+                    continue
+                score = _score_state(evaluate_build(index, gun, nxt, spec, ammo), spec)
                 if score < best_score:
                     best = nxt
                     best_score = score
@@ -620,21 +802,73 @@ def _search_best_build(
             if improved:
                 break
         if not improved:
-            break
-    return best
+            return best, stopped
+    return best, "budget_exhausted"
 
 
-def _format_infeasible_reason(check: dict[str, Any]) -> str:
+def _try_exact_search(
+    index: wb.WorkbenchIndex,
+    gun: wb.WbItem,
+    spec: dict[str, Any],
+    ammo: str | None,
+    best: dict[str, str],
+    stopped: str,
+) -> tuple[dict[str, str], str]:
+    """从空槽起覆盖所有可达组合。槽 ID 歧义、缺件或超界时不能据此证明无解。"""
+    slots: dict[str, list[str]] = {}
+    pending = [gun]
+    combinations = 1
+    while pending:
+        for slot in pending.pop().slots:
+            if slot.id in slots or index.slots.get(slot.id) is not slot or (slot.required and not slot.allowed_ids):
+                return best, "insufficient_data"
+            combinations *= len(slot.allowed_ids) + 1
+            if combinations > _EXACT_COMBINATIONS:
+                return best, stopped
+            slots[slot.id] = ["", *slot.allowed_ids]
+            for ident in slot.allowed_ids:
+                item = index.items.get(ident)
+                if item is None:
+                    return best, "insufficient_data"
+                pending.append(item)
+
+    best_score = _score_state(evaluate_build(index, gun, best, spec, ammo), spec)
+    for choices in product(*slots.values()):
+        trial = {sid: iid for sid, iid in zip(slots, choices, strict=True) if iid}
+        # 上级件未安装时，子槽必须为空。也不把卸空必装槽作为新解。
+        if len(wb.compatible_pairs(index, gun, _pairs_list(trial))) != len(trial):
+            continue
+        if any(slot.required and slot.id not in trial for slot in _reachable_slots(index, gun, trial)):
+            continue
+        check = evaluate_build(index, gun, trial, spec, ammo)
+        if check["ok"]:
+            return trial, "optimal"
+        score = _score_state(check, spec)
+        if score < best_score:
+            best, best_score = trial, score
+    return best, "infeasible"
+
+
+def _format_reason(status: str, check: dict[str, Any]) -> str:
     bits: list[str] = []
     if check["missing_items"]:
         bits.append("缺少必装件")
     if check["missing_categories"]:
         bits.append("缺少指定类别")
+    if check.get("missing_required_slots"):
+        bits.append("缺少必装槽位")
+    if check.get("constraint_conflicts"):
+        bits.append("约束条件存在矛盾")
     if check["unmet_constraints"]:
         bits.append("属性未达标")
     if check["conflicts"]:
         bits.append("配件冲突")
-    return "、".join(bits) or "当前过滤下无解"
+    prefix = {
+        "not_found": "局部搜索未找到满足要求的方案",
+        "budget_exhausted": "搜索预算已用尽，尚未找到满足要求的方案",
+        "insufficient_data": "图鉴数据不足，无法确认是否有解",
+    }.get(status)
+    return "，".join(filter(None, (prefix, "、".join(bits))))
 
 
 def solve_spec(
@@ -643,44 +877,46 @@ def solve_spec(
     spec: dict[str, Any],
     ammo_id: str | None = None,
 ) -> dict[str, Any]:
-    ammo = wb.compatible_ammo_id(gun, ammo_id) or (gun.default_ammo_id or None)
-    installed = wb._pairs_map(wb.map_factory_pairs(index, gun.id))
+    requested_ammo = (ammo_id or "").strip() or None
+    ammo = wb.compatible_ammo_id(gun, requested_ammo) or wb.compatible_ammo_id(gun, gun.default_ammo_id)
+    ammo_substituted = bool(requested_ammo and requested_ammo != (ammo or ""))
+    ammo_substitution_reason = "incompatible_ammo" if ammo_substituted else None
+    factory = [pair for pair in wb.map_factory_pairs(index, gun.id) if pair[1] in index.items]
+    installed = wb._pairs_map(wb.compatible_pairs(index, gun, factory))
     for row in spec.get("required_items") or []:
         ident = _named_id(row)
-        if not ident or ident in set(_installed_ids(index, gun, installed)):
+        if ident not in index.items or ident in set(_installed_ids(index, gun, installed)):
             continue
         nxt = _place_item(index, gun, installed, ident)
-        if nxt is None:
-            name = str(row.get("name") or ident)
-            return {
-                "status": "infeasible",
-                "reason": f"无法安装必装件 {name}",
-                "pairs": _pairs_list(installed),
-                "checklist": evaluate_build(index, gun, installed, spec, ammo),
-            }
-        installed = nxt
+        if nxt is not None:
+            installed = wb._pairs_map(wb.compatible_pairs(index, gun, _pairs_list(nxt)))
     for group in spec.get("required_category_groups") or []:
         nxt = _place_required_category_group(index, gun, installed, group)
-        if nxt is None:
-            label = " / ".join(str(row.get("name") or row.get("id") or "") for row in group)
-            return {
-                "status": "infeasible",
-                "reason": f"无法安装类别 {label}".strip(),
-                "pairs": _pairs_list(installed),
-                "checklist": evaluate_build(index, gun, installed, spec, ammo),
-            }
-        installed = nxt
+        if nxt is not None:
+            installed = wb._pairs_map(wb.compatible_pairs(index, gun, _pairs_list(nxt)))
 
-    best = _search_best_build(index, gun, installed, spec, ammo)
+    best, status = _search_best_build(index, gun, installed, spec, ammo)
     check = evaluate_build(index, gun, best, spec, ammo)
-    status = "optimal" if check["ok"] else "infeasible"
-    reason = "" if check["ok"] else _format_infeasible_reason(check)
+    if check["ok"]:
+        status = "optimal"
+    elif any(row["id"] not in index.items for row in check["missing_items"]) or any(
+        not any(_item_matches_group(item, group_ids) for item in index.items.values())
+        for group_ids in map(_group_ids, check["missing_categories"])
+    ):
+        status = "insufficient_data"
+    else:
+        best, status = _try_exact_search(index, gun, spec, ammo, best, status)
+        check = evaluate_build(index, gun, best, spec, ammo)
+    accepted = wb.compatible_pairs(index, gun, _pairs_list(best))
     return {
         "status": status,
-        "reason": reason,
-        "pairs": _pairs_list(best),
+        "reason": _format_reason(status, check),
+        "pairs": accepted,
         "checklist": check,
         "ammo_id": ammo,
+        "requested_ammo_id": requested_ammo,
+        "ammo_substituted": ammo_substituted,
+        "ammo_substitution_reason": ammo_substitution_reason,
     }
 
 
@@ -703,7 +939,10 @@ def solve_gunsmith_task(
         "task_id": spec["task_id"],
         "objective_id": spec["objective_id"],
         "weapon_id": gun.id,
-        "ammo_id": result.get("ammo_id") or ammo_id,
+        "ammo_id": result.get("ammo_id"),
+        "requested_ammo_id": result.get("requested_ammo_id"),
+        "ammo_substituted": bool(result.get("ammo_substituted")),
+        "ammo_substitution_reason": result.get("ammo_substitution_reason"),
         "pairs": [{"slot_id": a, "item_id": b} for a, b in result["pairs"]],
         "stats": stats,
         "checklist": result.get("checklist") or {},

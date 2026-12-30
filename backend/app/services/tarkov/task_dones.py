@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -89,11 +95,20 @@ def _reset_row(
         TarkovUserTaskReset.user_id == user_id,
         TarkovUserTaskReset.game_mode == mode,
     )
+    if lock and db.get_bind().dialect.name == "sqlite":
+        # SQLite 忽略 FOR UPDATE。先开启写事务（即使首次写入还没有边界行），再读取确认版本。
+        reset = TarkovUserTaskReset
+        db.execute(
+            update(reset)
+            .where(reset.user_id == user_id, reset.game_mode == mode)
+            .values(updated_at=reset.updated_at)
+            .execution_options(synchronize_session=False)
+        )
     if create:
         _ensure_reset_row(db, user_id, mode)
     if lock:
         # 清空 / 推进下限 / 带 epoch 的写入要读到别的请求已提交的 epoch，并挡住同时进来的另一笔
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return db.scalars(stmt).one_or_none()
 
 
@@ -102,12 +117,15 @@ def _ensure_reset_row(db: Session, user_id: int, mode: str) -> None:
 
     顺序不能反：先 `SELECT … FOR UPDATE` 一行不存在的记录，InnoDB 拿的是间隙锁，两笔首次写边界
     （两个标签页 / 两台设备）都拿到间隙锁再各自插入，就互等成 1213 死锁，而死锁会回滚整笔事务，
-    savepoint 兜不住。先插：撞主键的那笔等对方提交后得到 1062（只作废这一句），
-    在 savepoint 里吞掉即可，随后的加锁读读到的是对方已提交的行。
-    例外：MariaDB ≥11.6.2 默认快照隔离，加锁读碰上本事务读视图之后才提交的行会回 1020
-    并整笔回滚；路由层把 1020 / 1213 回成 409（见 is_contended），前端重拉账号再来。
+    所以使用一次插入并保留已有行。MariaDB 快照隔离下插入本身也可能触发 1020，
+    这时回滚到已失效的保存点会再报 1305，掩盖原本应由路由转换为 409 的并发错误。
     """
     if _reset_row_exists(db, user_id, mode):
+        return
+    if db.get_bind().dialect.name in {"mysql", "mariadb"}:
+        reset = TarkovUserTaskReset.__table__
+        stmt = mysql_insert(reset).values(user_id=user_id, game_mode=mode, updated_at=_stamp())
+        db.execute(stmt.on_duplicate_key_update(user_id=reset.c.user_id))
         return
     try:
         with db.begin_nested():
@@ -258,6 +276,15 @@ def _drop_cleared(
     db.execute(stmt.execution_options(synchronize_session=False))
 
 
+def _assert_epoch(current: int, expected: int | None, *, required: bool = False) -> None:
+    if expected is None:
+        if required and current > 0:
+            raise TarkovTaskDonesError("任务进度已在别处清空或重置，请刷新后再同步", 409)
+        return
+    if int(expected) != current:
+        raise TarkovTaskDonesError("任务进度已在别处清空或重置，请刷新后再同步", 409)
+
+
 def check_epoch(
     db: Session,
     user_id: int,
@@ -273,19 +300,21 @@ def check_epoch(
     """
     row = _reset_row(db, user_id, _mode(game_mode), lock=True)
     current = int(row.epoch or 0) if row is not None else 0
-    if expected is None:
-        if required and current > 0:
-            raise TarkovTaskDonesError("任务进度已在别处清空或重置，请刷新后再同步", 409)
-        return
-    if int(expected) != current:
-        raise TarkovTaskDonesError("任务进度已在别处清空或重置，请刷新后再同步", 409)
+    _assert_epoch(current, expected, required=required)
 
 
 def is_contended(exc: Exception) -> bool:
-    """并发改同一账号边界时的瞬时错（见 _CONTENDED_ERRNOS）。路由按 409 回，前端会重拉账号再来。"""
+    """并发改同一账号边界时的瞬时错（见 _CONTENDED_ERRNOS 与 SQLite 锁竞争）。路由按 409 回，前端会重拉账号再来。"""
     if not isinstance(exc, OperationalError):
         return False
-    args = getattr(getattr(exc, "orig", None), "args", None) or ()
+    orig = getattr(exc, "orig", None)
+    if isinstance(orig, sqlite3.OperationalError):
+        errcode = getattr(orig, "sqlite_errorcode", None)
+        if errcode in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+            return True
+        msg = str(orig).lower()
+        return "database is locked" in msg or "database table is locked" in msg
+    args = getattr(orig, "args", None) or ()
     try:
         return bool(args) and int(args[0]) in _CONTENDED_ERRNOS
     except (TypeError, ValueError):
@@ -309,10 +338,94 @@ def _wipe_ledger(db: Session, user_id: int, mode: str) -> None:
         )
 
 
+@dataclass(frozen=True)
+class TaskLedgerSnapshot:
+    done: list[str]
+    started: list[str]
+    failed: list[str]
+    objectives: list[dict[str, str]]
+    cleared: list[dict[str, str]]
+    revision: str
+
+
+def ledger_snapshot(
+    db: Session, user_id: int, *, game_mode: str | None = None, lock: bool = False
+) -> TaskLedgerSnapshot:
+    """展示和版本共用同一批行。目录隐藏、状态优先级遮住的记录也会被清空，必须参与版本。"""
+    mode = _mode(game_mode)
+
+    def rows(model, *columns):
+        stmt = select(*columns).where(model.user_id == user_id, model.game_mode == mode).order_by(*columns)
+        # InnoDB 普通读可能还在鉴权时的旧快照上。清空时在边界锁内对每类账做当前读。
+        if lock:
+            stmt = stmt.with_for_update()
+        return [tuple(row) for row in db.execute(stmt)]
+
+    done, started, failed = (
+        rows(model, model.created_at, model.task_id)
+        for model in (TarkovUserTaskDone, TarkovUserTaskStarted, TarkovUserTaskFailed)
+    )
+    objective = TarkovUserTaskObjectiveDone
+    objectives = rows(objective, objective.created_at, objective.task_id, objective.objective_id)
+    cancel = TarkovUserTaskCleared
+    cleared = rows(cancel, cancel.task_id, cancel.cleared_at)
+    reset = TarkovUserTaskReset
+    sequence = select(reset.ledger_seq).where(reset.user_id == user_id, reset.game_mode == mode)
+    serial = db.scalar(sequence.with_for_update() if lock else sequence) or 0
+    # 沿用原有完整账摘要，额外区分两次内容相同的确认（包括无变化的 DELETE）。
+    content = json.dumps(
+        [user_id, mode, done, started, failed, objectives, cleared, serial], default=datetime.isoformat
+    )
+    ids = _prioritize_progress([key for _, key in done], [key for _, key in started], [key for _, key in failed])
+    return TaskLedgerSnapshot(
+        *ids,
+        objectives=[{"task_id": key, "objective_id": step} for _, key, step in objectives],
+        cleared=[{"task_id": key, "cleared_at": format_clock(at) or ""} for key, at in cleared],
+        revision=hashlib.sha256(content.encode()).hexdigest(),
+    )
+
+
+def read_task_ledger(db: Session, user_id: int) -> tuple[dict[str, Any], TaskLedgerSnapshot]:
+    # SQLite 默认只在 DML 前开启事务，多表读取也要固定在同一份快照。
+    if db.get_bind().dialect.name == "sqlite":
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN")
+    return task_boundary(db, user_id), ledger_snapshot(db, user_id)
+
+
+def claim_ledger_write(
+    db: Session,
+    user_id: int,
+    expect_epoch: int | None,
+    expect_revision: str | None,
+    *,
+    game_mode: str | None = None,
+) -> None:
+    """同一账号、模式的写入共用重置行锁。版本和本次差量一起提交或回滚。"""
+    if expect_epoch is None or not expect_revision:
+        raise TarkovTaskDonesError("缺少任务进度版本，请升级或刷新页面后重试", 409)
+    mode = _mode(game_mode)
+    row = _reset_row(db, user_id, mode, create=True, lock=True)
+    conflict = "任务进度已变化，请刷新核对后重试"
+    if row is None or row.epoch != expect_epoch or row.ledger_seq >= 2**63 - 1:
+        raise TarkovTaskDonesError(conflict, 409)
+    if ledger_snapshot(db, user_id, game_mode=mode, lock=True).revision != expect_revision:
+        raise TarkovTaskDonesError(conflict, 409)
+    # InnoDB 的普通读可能仍停留在鉴权快照。不能用它做增删，也不能拿它拼接确认。
+    if db.get_bind().dialect.name in {"mysql", "mariadb"}:
+        if ledger_snapshot(db, user_id, game_mode=mode).revision != expect_revision:
+            raise TarkovTaskDonesError(conflict, 409)
+    row.ledger_seq += 1
+    db.flush()
+
+
 def clear_progress(
     db: Session,
     user: User,
     *,
+    expect_epoch: int | None,
+    expect_revision: str | None,
     game_mode: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -321,12 +434,15 @@ def clear_progress(
     下一次带日志的同步整表替换进度。已有回放下限就沿用，没有则从该角色第一次出现回放；
     不把点击时刻抬成下限。要丢掉更早的日志，由玩家在同步日历里选定转生归档。
     """
+    if expect_epoch is None or not expect_revision:
+        raise TarkovTaskDonesError("缺少清空确认版本，请升级或刷新页面后重新确认", 409)
     mode = _mode(game_mode)
     stamp = _stamp(now)
-    # 先锁边界行再清账：同时进来、已过 epoch 检查的批量写入要么在清空之前提交，要么等清空提交后被 409
     row = _reset_row(db, user.id, mode, create=True, lock=True)
     if row is None:
         raise RuntimeError(f"failed to create tarkov task reset row user_id={user.id} mode={mode}")
+    if row.epoch != expect_epoch or ledger_snapshot(db, user.id, game_mode=mode, lock=True).revision != expect_revision:
+        raise TarkovTaskDonesError("任务进度已变化，请刷新后重新确认清空", 409)
     _wipe_ledger(db, user.id, mode)
     _drop_cleared(db, user.id, mode)
     pending = row.pending_clear_at
@@ -343,10 +459,12 @@ def record_profile(
     profile_id: str,
     *,
     game_mode: str | None = None,
+    expect_epoch: int | None = None,
 ) -> dict[str, Any]:
     """记下日志里当前模式的游戏 ProfileId（不动下限、不加 epoch）。
 
     这样之后在新浏览器 / 登出后同步时，账号知道当前角色是谁，日志里残留的旧角色不会被当成「换了角色」。
+    提供 expect_epoch 且与当前 epoch 不匹配时回 409，防止旧请求覆盖新边界的角色元数据。
     """
     mode = _mode(game_mode)
     profile = str(profile_id or "").strip()
@@ -355,6 +473,7 @@ def record_profile(
     row = _reset_row(db, user.id, mode, create=True, lock=True)
     if row is None:
         raise RuntimeError(f"failed to create tarkov task reset row user_id={user.id} mode={mode}")
+    _assert_epoch(int(row.epoch or 0), expect_epoch)
     if row.profile_id != profile:
         row.profile_id = profile
         row.updated_at = _stamp()
@@ -518,15 +637,20 @@ def list_progress(
     *,
     game_mode: str | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
-    done = list_task_ids(db, user_id, game_mode=game_mode)
+    return _prioritize_progress(
+        list_task_ids(db, user_id, game_mode=game_mode),
+        list_started_ids(db, user_id, game_mode=game_mode),
+        list_failed_ids(db, user_id, game_mode=game_mode),
+    )
+
+
+def _prioritize_progress(
+    done: list[str], started: list[str], failed: list[str]
+) -> tuple[list[str], list[str], list[str]]:
     done_set = set(done)
-    failed = [ident for ident in list_failed_ids(db, user_id, game_mode=game_mode) if ident not in done_set]
+    failed = [ident for ident in failed if ident not in done_set]
     failed_set = set(failed)
-    started = [
-        ident
-        for ident in list_started_ids(db, user_id, game_mode=game_mode)
-        if ident not in done_set and ident not in failed_set
-    ]
+    started = [ident for ident in started if ident not in done_set and ident not in failed_set]
     return done, started, failed
 
 
@@ -536,18 +660,34 @@ def filter_visible_progress(
     catalog: set[str] | None,
     failed: list[str] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
-    """进度账是冗余 id 表。目录里没有的（overlay disabled 等）只隐藏、不删行。
+    """进度账是冗余 id 表。目录里没有的（disabled 等）只隐藏、不删行。
 
     catalog 为 None 表示图鉴不可用，原样返回。
     """
     failed_ids = failed or []
     if catalog is None:
         return done, started, failed_ids
+    normalized_catalog = {str(ident).strip().lower() for ident in catalog if str(ident).strip()}
     return (
-        [ident for ident in done if ident in catalog],
-        [ident for ident in started if ident in catalog],
-        [ident for ident in failed_ids if ident in catalog],
+        [ident for ident in done if str(ident).strip().lower() in normalized_catalog],
+        [ident for ident in started if str(ident).strip().lower() in normalized_catalog],
+        [ident for ident in failed_ids if str(ident).strip().lower() in normalized_catalog],
     )
+
+
+def diagnose_mutex_conflicts(
+    done_ids: Iterable[str],
+    mutex_by_id: dict[str, Any] | None,
+) -> list[dict[str, str]]:
+    """复用 task_lines 直接互斥边语义，诊断已完成集合里的直接冲突对。
+
+    目录不可用或为空时返回空列表；不做连通分量，也不删行或阻断写入。
+    """
+    if not mutex_by_id:
+        return []
+    from app.services.tarkov.task_lines import find_direct_mutex_conflicts
+
+    return find_direct_mutex_conflicts(done_ids, mutex_by_id)
 
 
 def list_objective_dones(
@@ -1158,6 +1298,87 @@ def fill_objectives_for_done_tasks(
     return merge_objective_dones(db, user, pairs, game_mode=game_mode, now=now)
 
 
+def _remove_progress_ids(
+    db: Session,
+    user: User,
+    mode: str,
+    remove_ids: Iterable[str],
+    *,
+    exclude: set[str] | None = None,
+    now: datetime | None = None,
+    mark_cleared: bool = True,
+) -> None:
+    """同事务内按 remove_done 语义取消任务：删三本账，仅对原已完成任务记清除时刻。"""
+    excluded = exclude or set()
+    targets = [ident for ident in _incoming_ids(list(remove_ids)) if ident not in excluded]
+    if not targets:
+        return
+    target_set = set(targets)
+    done_rows = list(
+        db.scalars(
+            select(TarkovUserTaskDone).where(
+                TarkovUserTaskDone.user_id == user.id,
+                TarkovUserTaskDone.game_mode == mode,
+                TarkovUserTaskDone.task_id.in_(targets),
+            )
+        ).all()
+    )
+    cleared_ids: list[str] = []
+    removed = False
+    for row in done_rows:
+        cleared_ids.append(str(row.task_id))
+        db.delete(row)
+        removed = True
+    if cleared_ids and mark_cleared:
+        _mark_cleared(db, user.id, mode, cleared_ids, now or now_naive())
+    for model in (TarkovUserTaskStarted, TarkovUserTaskFailed):
+        for row in db.scalars(
+            select(model).where(
+                model.user_id == user.id,
+                model.game_mode == mode,
+                model.task_id.in_(targets),
+            )
+        ).all():
+            if str(row.task_id) in target_set:
+                db.delete(row)
+                removed = True
+    if removed:
+        db.flush()
+
+
+def _remove_objective_pairs(
+    db: Session,
+    user: User,
+    mode: str,
+    items: Iterable[dict[str, str]],
+    *,
+    exclude: set[tuple[str, str]] | None = None,
+) -> None:
+    """同事务内按 remove_objective 语义删除指定小步骤。"""
+    excluded = exclude or set()
+    targets = [pair for pair in _incoming_objective_pairs(list(items)) if pair not in excluded]
+    if not targets:
+        return
+    target_set = set(targets)
+    task_ids = sorted({task_id for task_id, _ in targets})
+    removed = False
+    for offset in range(0, len(task_ids), 500):
+        chunk = task_ids[offset : offset + 500]
+        rows = db.scalars(
+            select(TarkovUserTaskObjectiveDone).where(
+                TarkovUserTaskObjectiveDone.user_id == user.id,
+                TarkovUserTaskObjectiveDone.game_mode == mode,
+                TarkovUserTaskObjectiveDone.task_id.in_(chunk),
+            )
+        ).all()
+        for row in rows:
+            if (str(row.task_id), str(row.objective_id)) in target_set:
+                db.delete(row)
+                removed = True
+    if removed:
+        db.flush()
+
+
 def write_progress(
     db: Session,
     user: User,
@@ -1170,30 +1391,46 @@ def write_progress(
     objective_dones: list[Any] | None = None,
     failed_ids: list[Any] | None = None,
     mark_cleared: bool = True,
+    remove_ids: Iterable[str] | None = None,
+    remove_objectives: Iterable[dict[str, str]] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
+    mode = _mode(game_mode)
+    if remove_ids is not None:
+        _remove_progress_ids(
+            db,
+            user,
+            mode,
+            remove_ids,
+            exclude=set(_incoming_ids(task_ids)),
+            now=now,
+            mark_cleared=mark_cleared,
+        )
     if replace:
-        replace_dones(db, user, task_ids, game_mode=game_mode, now=now, mark_cleared=mark_cleared)
+        replace_dones(db, user, task_ids, game_mode=mode, now=now, mark_cleared=mark_cleared)
         if started_ids is not None:
-            replace_starteds(db, user, started_ids, game_mode=game_mode, now=now)
+            replace_starteds(db, user, started_ids, game_mode=mode, now=now)
         if failed_ids is not None:
-            replace_faileds(db, user, failed_ids, game_mode=game_mode, now=now)
+            replace_faileds(db, user, failed_ids, game_mode=mode, now=now)
         if objective_dones is not None:
-            replace_objective_dones(db, user, objective_dones, game_mode=game_mode, now=now)
+            replace_objective_dones(db, user, objective_dones, game_mode=mode, now=now)
             # 转生重置会交空列表清掉旧步骤；已完成任务仍按目录补齐，和标完成一致。
             if not _incoming_objective_pairs(objective_dones):
                 fill_objectives_for_done_tasks(
                     db,
                     user,
-                    list_task_ids(db, user.id, game_mode=_mode(game_mode)),
-                    game_mode=game_mode,
+                    list_task_ids(db, user.id, game_mode=mode),
+                    game_mode=mode,
                     now=now,
                 )
     else:
-        merge_dones(db, user, task_ids, game_mode=game_mode, now=now)
+        merge_dones(db, user, task_ids, game_mode=mode, now=now)
         if started_ids is not None:
-            merge_starteds(db, user, started_ids, game_mode=game_mode, now=now)
+            merge_starteds(db, user, started_ids, game_mode=mode, now=now)
         if failed_ids is not None:
-            merge_faileds(db, user, failed_ids, game_mode=game_mode, now=now)
+            merge_faileds(db, user, failed_ids, game_mode=mode, now=now)
         if objective_dones is not None:
-            merge_objective_dones(db, user, objective_dones, game_mode=game_mode, now=now)
-    return list_progress(db, user.id, game_mode=game_mode)
+            merge_objective_dones(db, user, objective_dones, game_mode=mode, now=now)
+    if remove_objectives is not None:
+        excluded_pairs = set(_incoming_objective_pairs(objective_dones)) if objective_dones is not None else None
+        _remove_objective_pairs(db, user, mode, remove_objectives, exclude=excluded_pairs)
+    return list_progress(db, user.id, game_mode=mode)

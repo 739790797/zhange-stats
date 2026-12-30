@@ -71,7 +71,20 @@ describe("groupBossSpawnWaves", () => {
     expect(groups[0].showLocationChance).toBe(false);
     expect(groups[1].maps.map((row) => row.slug)).toEqual(["icebreaker"]);
     expect(groups[1].sharedSpawnChance).toBe("100%");
-    expect(groups[1].escorts).toEqual([{ slug: "rogue", name: "游荡者", count: 2, chance: 1 }]);
+    expect(groups[1].escorts).toEqual([
+      {
+        slug: "rogue",
+        name: "游荡者",
+        count: 2,
+        countKnown: true,
+        countStatus: "known",
+        countValue: 2,
+        chance: 1,
+        chanceKnown: true,
+        chanceStatus: "known",
+        chanceValue: 1,
+      },
+    ]);
   });
 
   it("keeps maps on one row when combo matches but spawn chance differs", () => {
@@ -194,5 +207,138 @@ describe("escort combo labels", () => {
         { maps: [{ slug: "icebreaker", name: "破冰船", spawnChance: "100%" }] },
       ]),
     ).toEqual([null, null]);
+  });
+});
+
+describe("RF-099 missing / invalid / explicit zero handling", () => {
+  it("never turns missing or invalid escort count or chance into 0% or x0", () => {
+    const group = spawnGroupFromApi({
+      maps: [
+        {
+          slug: "customs",
+          name: "海关",
+          spawn_chance: "",
+          spawn_chance_known: false,
+          spawn_chance_status: "missing",
+        },
+      ],
+      spawn_chance_known: false,
+      spawn_chance_status: "missing",
+      land_label: "时间未知",
+      spawn_time: null,
+      spawn_time_known: false,
+      spawn_time_status: "missing",
+      locations: [
+        {
+          map: "海关",
+          map_slug: "customs",
+          name: "MissingLoc",
+          chance: 0,
+          chance_known: false,
+          chance_status: "missing",
+          chance_value: null,
+        },
+        {
+          map: "海关",
+          map_slug: "customs",
+          name: "InvalidLoc",
+          chance: "bad",
+          chance_known: false,
+          chance_status: "invalid",
+        },
+        {
+          map: "海关",
+          map_slug: "customs",
+          name: "ZeroLoc",
+          chance: 0,
+          chance_known: true,
+          chance_status: "known",
+          chance_value: 0,
+        },
+      ],
+      escorts: [
+        {
+          slug: "g1",
+          name: "G1",
+          count: 0,
+          count_known: false,
+          count_status: "missing",
+          chance: 0,
+          chance_known: false,
+          chance_status: "missing",
+        },
+        { slug: "g2", name: "G2", count: -1, chance: "bad" },
+        {
+          slug: "g3",
+          name: "G3",
+          count: 0,
+          count_known: true,
+          count_status: "known",
+          count_value: 0,
+          chance: 0,
+          chance_known: true,
+          chance_status: "known",
+          chance_value: 0,
+        },
+      ],
+    });
+    expect(group.maps[0]?.spawnChanceKnown).toBe(false);
+    expect(group.maps[0]?.spawnChanceStatus).toBe("missing");
+    expect(group.showLocationChance).toBe(true);
+    expect(group.locations[0]?.chanceKnown).toBe(false);
+    expect(group.locations[0]?.chanceStatus).toBe("missing");
+    expect(group.locations[1]?.chanceStatus).toBe("invalid");
+    expect(group.locations[2]?.chanceKnown).toBe(true);
+    expect(group.locations[2]?.chanceValue).toBe(0);
+    expect(escortChipLabel(group.escorts[0]!)).toBe("G1 数量未知（概率未知）");
+    expect(escortChipLabel(group.escorts[1]!)).toBe("G2 数量无效（概率无效）");
+    expect(escortChipLabel(group.escorts[2]!)).toBe("G3 ×0（0%）");
+  });
+
+  it("preserves RF-101 parent wave metadata and escort amounts", () => {
+    const group = spawnGroupFromApi({
+      maps: [
+        {
+          slug: "reserve",
+          name: "储备站",
+          spawn_chance: "30%",
+          spawn_chance_known: true,
+          spawn_chance_status: "known",
+        },
+      ],
+      land_label: "15分钟",
+      spawn_time: 900,
+      spawn_time_known: true,
+      spawn_time_status: "known",
+      is_escort_wave: true,
+      parent_mob_id: "bossA",
+      parent_slug: "boss-a",
+      parent_name: "Boss A",
+      parent_wave_key: "reserve:bossA:0",
+      parent_spawn_chance: "30%",
+      parent_spawn_chance_known: true,
+      parent_spawn_chance_status: "known",
+      escort_amounts: [
+        {
+          slug: "g",
+          name: "G",
+          count: 2,
+          count_known: true,
+          count_status: "known",
+          count_value: 2,
+          chance: 0.5,
+          chance_known: true,
+          chance_status: "known",
+          chance_value: 0.5,
+        },
+      ],
+    });
+    expect(group.isEscortWave).toBe(true);
+    expect(group.parentMobId).toBe("bossA");
+    expect(group.parentSlug).toBe("boss-a");
+    expect(group.parentName).toBe("Boss A");
+    expect(group.parentSpawnChance).toBe("30%");
+    expect(group.escortAmounts).toHaveLength(1);
+    expect(escortQtyLabel(group.escortAmounts![0]!)).toBe("×2（50%）");
   });
 });

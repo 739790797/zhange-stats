@@ -29,6 +29,9 @@ const VARIANT_PARENT: Record<string, string> = {
   "ground-zero-tutorial": "ground-zero",
 };
 
+/** assets.tarkov.dev 尚无 SVG 或瓦片的新地图，避免拼接 404 缩略图。 */
+const NO_THUMB_SLUGS = new Set(["end-of-the-line"]);
+
 const STALE_TARKOV_DEV_THUMB =
   /(?:^https?:\/\/)?(?:www\.)?tarkov\.dev\/maps\/[^/?#]+_thumb\.jpg(?:\?.*)?$/i;
 
@@ -56,6 +59,6 @@ export function tarkovMapThumbUrl(slug: string, apiThumb?: string | null): strin
   const api = (apiThumb || "").trim();
   if (api && !isStaleTarkovDevMapThumb(api)) return api;
   const key = canonicalMapSlug(slug);
-  if (!key) return "";
+  if (!key || NO_THUMB_SLUGS.has(key)) return "";
   return MAP_THUMB_ASSETS[key] || pascalSvgUrl(key);
 }

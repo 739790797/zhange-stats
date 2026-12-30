@@ -1,5 +1,10 @@
 import type { ReactNode } from "react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  getTarkovProgressSession,
+  subscribeTarkovProgressSession,
+  TARKOV_PROGRESS_OWNER_KEY,
+} from "../model/tarkovProgressOwner";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovBosses } from "@/features/guides/tarkov/api/guidesApi";
@@ -9,9 +14,12 @@ import {
   TARKOV_HOME_PATH,
   TARKOV_TOP_NAV,
   buildTarkovBossNavGroups,
+  isElementVisibleForFocus,
   isTarkovAdminPath,
+  isTarkovHomePathname,
   parseTarkovMaintainMode,
   isTarkovTopNavActive,
+  resolveTarkovSiteSearchTarget,
   tarkovGuideShellFills,
   tarkovPageTitle,
   type TarkovNavStatus,
@@ -27,6 +35,7 @@ import { TarkovLiveWatchProvider } from "@/features/guides/tarkov/providers/tark
 import { useTarkovLiveWatch } from "@/features/guides/tarkov/hooks/useTarkovLiveWatch";
 import { useTarkovGuestProgressImport } from "@/features/guides/tarkov/hooks/useTarkovGuestProgressImport";
 import { TarkovGoonTrackerProvider } from "@/features/guides/tarkov/providers/tarkovGoonTrackerLive";
+import { TarkovRestockReminderProvider } from "@/features/guides/tarkov/providers/tarkovRestockReminderContext";
 import {
   formatLiveWatchLogLine,
   formatLiveWatchShotLine,
@@ -156,6 +165,24 @@ type Props = {
   children: ReactNode;
 };
 
+// 登录代次先于归属写入。等待最后一次写入后再挂载读写个人进度的面板。
+function subscribeReadySession(listener: () => void) {
+  const stop = subscribeTarkovProgressSession(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === TARKOV_PROGRESS_OWNER_KEY) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    stop();
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function getReadySession() {
+  const session = getTarkovProgressSession();
+  return session.isCurrent() ? session : null;
+}
+
 /** 攻略暗色全幅外壳 + 顶栏，首页与弹药/枪械等内页共用。 */
 export function TarkovGuideShell({ children }: Props) {
   const { pathname } = useLocation();
@@ -164,14 +191,16 @@ export function TarkovGuideShell({ children }: Props) {
   const me = useAuthStore((s) => s.user);
   const isAdmin = isAdminUser(me);
   const [progressGen, setProgressGen] = useState(0);
-  useTarkovGuestProgressImport(me?.id, () => setProgressGen((n) => n + 1));
+  const session = useSyncExternalStore(subscribeReadySession, getReadySession);
+  useTarkovGuestProgressImport(session ? me?.id : undefined, () => setProgressGen((n) => n + 1));
   const maintainMode = parseTarkovMaintainMode(searchParams.get("maintain"));
   const adminActive = isTarkovAdminPath(pathname, searchParams.toString());
   const qParam = (searchParams.get("q") || "").trim();
-  const [draft, setDraft] = useState(
-    pathname === TARKOV_HOME_PATH || pathname === `${TARKOV_HOME_PATH}/` ? qParam : "",
-  );
+  const onHome = isTarkovHomePathname(pathname);
+  const [draft, setDraft] = useState(onHome ? qParam : "");
   const searchRef = useRef<HTMLInputElement>(null);
+  const prevSearchFocusRef = useRef<HTMLElement | null>(null);
+  const focusedSearchTargetRef = useRef<HTMLElement | null>(null);
   const bodyRef = useRef<HTMLElement>(null);
   const gameMode = useTarkovGameMode();
   useTarkovDocumentTitle(tarkovPageTitle(pathname, searchParams.toString()));
@@ -180,29 +209,70 @@ export function TarkovGuideShell({ children }: Props) {
     focusWithoutVisibleRing(bodyRef.current);
   }, [pathname]);
   useEffect(() => {
-    if (pathname === TARKOV_HOME_PATH || pathname === `${TARKOV_HOME_PATH}/`) {
+    if (onHome) {
       setDraft(qParam);
     }
-  }, [pathname, qParam]);
+  }, [onHome, qParam]);
   useEffect(() => {
+    const hasVisibleDialog = () => {
+      const dialogs = document.querySelectorAll<HTMLElement>(
+        '[role="dialog"][aria-modal="true"], .ant-modal-wrap',
+      );
+      for (const dialog of dialogs) {
+        if (isElementVisibleForFocus(dialog)) return true;
+      }
+      return false;
+    };
+    const pickSearchTarget = (): HTMLElement | null => {
+      if (pathname.includes("raid-prep")) {
+        const dock = document.getElementById("raid-prep-search");
+        if (isElementVisibleForFocus(dock)) return dock;
+      }
+      if (isElementVisibleForFocus(searchRef.current)) {
+        return searchRef.current;
+      }
+      const fallbacks = document.querySelectorAll<HTMLElement>("[data-tarkov-search-target]");
+      for (const el of fallbacks) {
+        if (isElementVisibleForFocus(el)) return el;
+      }
+      return null;
+    };
     const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === "Escape") {
+        const active = document.activeElement;
+        const ownedTarget = focusedSearchTargetRef.current;
+        const prev = prevSearchFocusRef.current;
+        if (ownedTarget && active === ownedTarget && prev && isElementVisibleForFocus(prev)) {
+          event.preventDefault();
+          prevSearchFocusRef.current = null;
+          focusedSearchTargetRef.current = null;
+          prev.focus();
+        }
+        return;
+      }
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) {
         return;
       }
-      const target = event.target as HTMLElement | null;
+      const target = event.target instanceof HTMLElement ? event.target : null;
       const tag = target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || target?.isContentEditable) {
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
+        return;
+      }
+      if (target?.closest('[role="dialog"], [aria-modal="true"]') || hasVisibleDialog()) {
+        return;
+      }
+      const searchTarget = pickSearchTarget();
+      if (!searchTarget) {
         return;
       }
       event.preventDefault();
-      if (pathname.includes("raid-prep")) {
-        const dock = document.getElementById("raid-prep-search");
-        if (dock) {
-          dock.focus();
-          return;
-        }
+      const currentActive = document.activeElement;
+      if (currentActive instanceof HTMLElement && currentActive !== searchTarget) {
+        prevSearchFocusRef.current = currentActive;
+        focusedSearchTargetRef.current = searchTarget;
       }
-      searchRef.current?.focus();
+      searchTarget.focus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -219,155 +289,162 @@ export function TarkovGuideShell({ children }: Props) {
   }, [bossesQuery.data]);
 
   const fills = tarkovGuideShellFills(pathname, searchParams.get("tab"));
+  if (!session || session.userId !== (me?.id ?? null)) {
+    return (
+      <TarkovThemed>
+        <main id="tarkov-main" tabIndex={-1} className={styles.body}>
+          <p role="status">正在确认本机进度归属。若未自动恢复，请检查浏览器存储空间并刷新页面。</p>
+        </main>
+      </TarkovThemed>
+    );
+  }
   return (
     <TarkovThemed>
       {/* 换人或导入访客进度后整棵重挂：各面板的 state 是从本机进度初始化的，不能沿用上一位的 */}
-      <TarkovLiveWatchProvider key={`${me?.id ?? "guest"}:${progressGen}`}>
+      <TarkovLiveWatchProvider key={session.generation + ":" + progressGen}>
         <TarkovGoonTrackerProvider>
-          <div className={`${styles.shell} zhange-theme-tarkov`}>
-            <a className={styles.skipLink} href="#tarkov-main">
-              跳到正文
-            </a>
-            <header className={styles.topbar}>
-              <div className={styles.topbarInner}>
-                <div className={styles.topLeft}>
-                  <Link to={TARKOV_HOME_PATH} className={styles.brand} aria-label="逃离塔科夫">
-                    <TarkovGameLogo />
-                  </Link>
-                  <TarkovRaidRoomHeaderLink />
-                  <TarkovLiveWatchStatus />
-                </div>
-                <nav className={styles.nav} aria-label="攻略栏目">
-                  {navItems.map((item) => {
-                    const extraHrefs = (item.groups ?? []).flatMap((g) =>
-                      g.items.map((link) => link.href),
-                    );
-                    const active =
-                      item.id === "maps" && maintainMode
-                        ? false
-                        : isTarkovTopNavActive(item.href, pathname, extraHrefs);
-                    const bossMenu = item.id === "bosses";
-                    return (
-                      <div key={item.id} className={styles.navItem}>
-                        <Link
-                          to={item.href}
-                          className={`${styles.navLink} ${active ? styles.navLinkActive : ""}`}
-                          aria-current={active ? "page" : undefined}
-                          aria-haspopup={item.groups ? "menu" : undefined}
-                        >
-                          {item.label}
-                          {item.groups ? <NavCaret /> : null}
-                        </Link>
-                        {item.groups ? (
-                          <div className={styles.dropdown} role="menu">
-                            {item.groups.map((group) => (
-                              <div
-                                key={group.id}
-                                className={`${styles.dropCol} ${
-                                  bossMenu ? styles.dropColBosses : ""
-                                }`}
-                              >
-                                <p className={styles.dropHead}>{group.label}</p>
-                                {group.items.map((link) =>
-                                  link.status === "soon" ? (
-                                    <span
-                                      key={link.id}
-                                      className={`${styles.dropLink} ${styles.dropLinkSoon}`}
-                                      aria-disabled="true"
-                                    >
-                                      {link.label}
-                                      <TarkovSoonMark status={link.status} />
-                                    </span>
-                                  ) : (
-                                    <Link
-                                      key={link.id}
-                                      to={link.href}
-                                      className={styles.dropLink}
-                                      role="menuitem"
-                                    >
-                                      {link.label}
-                                    </Link>
-                                  ),
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                  {isAdmin ? (
-                    <div className={styles.navItem}>
-                      <Link
-                        to={TARKOV_ADMIN_NAV.href}
-                        className={`${styles.navLink} ${adminActive ? styles.navLinkActive : ""}`}
-                        aria-current={adminActive ? "page" : undefined}
-                        aria-haspopup="menu"
-                      >
-                        {TARKOV_ADMIN_NAV.label}
-                        <NavCaret />
-                      </Link>
-                      <div className={styles.dropdown} role="menu">
-                        {(TARKOV_ADMIN_NAV.groups ?? []).map((group) => (
-                          <div key={group.id} className={styles.dropCol}>
-                            <p className={styles.dropHead}>{group.label}</p>
-                            {group.items.map((link) => (
-                              <Link
-                                key={link.id}
-                                to={link.href}
-                                className={styles.dropLink}
-                                role="menuitem"
-                              >
-                                {link.label}
-                              </Link>
-                            ))}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-                </nav>
-                <div className={styles.topRight}>
-                  <TarkovGameModeSwitch />
-                  <form
-                    className={styles.topSearch}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const next = draft.trim();
-                      navigate(
-                        next
-                          ? `${TARKOV_HOME_PATH}?q=${encodeURIComponent(next)}`
-                          : TARKOV_HOME_PATH,
+          <TarkovRestockReminderProvider>
+            <div className={`${styles.shell} zhange-theme-tarkov`}>
+              <a className={styles.skipLink} href="#tarkov-main">
+                跳到正文
+              </a>
+              <header className={styles.topbar}>
+                <div className={styles.topbarInner}>
+                  <div className={styles.topLeft}>
+                    <Link to={TARKOV_HOME_PATH} className={styles.brand} aria-label="逃离塔科夫">
+                      <TarkovGameLogo />
+                    </Link>
+                    <TarkovRaidRoomHeaderLink />
+                    <TarkovLiveWatchStatus />
+                  </div>
+                  <nav className={styles.nav} aria-label="攻略栏目">
+                    {navItems.map((item) => {
+                      const extraHrefs = (item.groups ?? []).flatMap((g) =>
+                        g.items.map((link) => link.href),
                       );
-                    }}
-                  >
-                    <input
-                      ref={searchRef}
-                      value={draft}
-                      onChange={(event) => setDraft(event.target.value)}
-                      placeholder="搜索…"
-                      aria-label="全站搜索攻略"
-                      autoComplete="off"
-                      enterKeyHint="search"
-                    />
-                    <kbd className={styles.topKbd}>/</kbd>
-                  </form>
-                  <div className={styles.tracker}>
-                    <TarkovMeHeaderLink />
+                      const active =
+                        item.id === "maps" && maintainMode
+                          ? false
+                          : isTarkovTopNavActive(item.href, pathname, extraHrefs);
+                      const bossMenu = item.id === "bosses";
+                      return (
+                        <div key={item.id} className={styles.navItem}>
+                          <Link
+                            to={item.href}
+                            className={`${styles.navLink} ${active ? styles.navLinkActive : ""}`}
+                            aria-current={active ? "page" : undefined}
+                            aria-haspopup={item.groups ? "menu" : undefined}
+                          >
+                            {item.label}
+                            {item.groups ? <NavCaret /> : null}
+                          </Link>
+                          {item.groups ? (
+                            <div className={styles.dropdown} role="menu">
+                              {item.groups.map((group) => (
+                                <div
+                                  key={group.id}
+                                  className={`${styles.dropCol} ${
+                                    bossMenu ? styles.dropColBosses : ""
+                                  }`}
+                                >
+                                  <p className={styles.dropHead}>{group.label}</p>
+                                  {group.items.map((link) =>
+                                    link.status === "soon" ? (
+                                      <span
+                                        key={link.id}
+                                        className={`${styles.dropLink} ${styles.dropLinkSoon}`}
+                                        aria-disabled="true"
+                                      >
+                                        {link.label}
+                                        <TarkovSoonMark status={link.status} />
+                                      </span>
+                                    ) : (
+                                      <Link
+                                        key={link.id}
+                                        to={link.href}
+                                        className={styles.dropLink}
+                                        role="menuitem"
+                                      >
+                                        {link.label}
+                                      </Link>
+                                    ),
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                    {isAdmin ? (
+                      <div className={styles.navItem}>
+                        <Link
+                          to={TARKOV_ADMIN_NAV.href}
+                          className={`${styles.navLink} ${adminActive ? styles.navLinkActive : ""}`}
+                          aria-current={adminActive ? "page" : undefined}
+                          aria-haspopup="menu"
+                        >
+                          {TARKOV_ADMIN_NAV.label}
+                          <NavCaret />
+                        </Link>
+                        <div className={styles.dropdown} role="menu">
+                          {(TARKOV_ADMIN_NAV.groups ?? []).map((group) => (
+                            <div key={group.id} className={styles.dropCol}>
+                              <p className={styles.dropHead}>{group.label}</p>
+                              {group.items.map((link) => (
+                                <Link
+                                  key={link.id}
+                                  to={link.href}
+                                  className={styles.dropLink}
+                                  role="menuitem"
+                                >
+                                  {link.label}
+                                </Link>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </nav>
+                  <div className={styles.topRight}>
+                    <TarkovGameModeSwitch />
+                    <form
+                      className={styles.topSearch}
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const target = resolveTarkovSiteSearchTarget(draft, pathname, searchParams);
+                        navigate(target.to, { replace: target.replace });
+                      }}
+                    >
+                      <input
+                        ref={searchRef}
+                        value={draft}
+                        onChange={(event) => setDraft(event.target.value)}
+                        placeholder="搜索…"
+                        aria-label="全站搜索攻略"
+                        autoComplete="off"
+                        enterKeyHint="search"
+                      />
+                      <kbd className={styles.topKbd}>/</kbd>
+                    </form>
+                    <div className={styles.tracker}>
+                      <TarkovMeHeaderLink />
+                    </div>
                   </div>
                 </div>
-              </div>
-            </header>
-            <main
-              ref={bodyRef}
-              id="tarkov-main"
-              tabIndex={-1}
-              className={`${styles.body}${fills ? ` ${styles.bodyFill}` : ""}`}
-            >
-              <div className={styles.bodyPage}>{children}</div>
-              {fills ? null : <IcpBeianFooter variant="tarkov" />}
-            </main>
-          </div>
+              </header>
+              <main
+                ref={bodyRef}
+                id="tarkov-main"
+                tabIndex={-1}
+                className={`${styles.body}${fills ? ` ${styles.bodyFill}` : ""}`}
+              >
+                <div className={styles.bodyPage}>{children}</div>
+                {fills ? null : <IcpBeianFooter variant="tarkov" />}
+              </main>
+            </div>
+          </TarkovRestockReminderProvider>
         </TarkovGoonTrackerProvider>
       </TarkovLiveWatchProvider>
     </TarkovThemed>

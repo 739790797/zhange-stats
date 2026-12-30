@@ -67,7 +67,6 @@ def test_git_repo_sync_timeout_can_be_configured_per_job(monkeypatch) -> None:
 
     assert config["arknights_repo_sync"]["timeout_minutes"] == 95
     assert config["endfield_repo_sync"]["timeout_minutes"] == 40
-    assert config["tarkov_overlay_repo_sync"]["timeout_minutes"] == 30
     assert config["tarkov_svg_repo_sync"]["timeout_minutes"] == 30
 
 

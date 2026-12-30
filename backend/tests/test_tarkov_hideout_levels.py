@@ -130,3 +130,48 @@ def test_hideout_levels_openapi_requires_login() -> None:
     paths = (schema.get("paths") or {}).get("/api/guides/tarkov/hideout-levels") or {}
     assert paths.get("get", {}).get("security")
     assert paths.get("put", {}).get("security")
+
+
+def test_list_levels_never_auto_downgrades_but_user_downgrade_cascades() -> None:
+    db = _session()
+    user = _user(db, "b")
+    original = [
+        {"id": "gen", "slug": "generator", "levels": [{"level": 1}, {"level": 2}]},
+        {
+            "id": "bench",
+            "slug": "workbench",
+            "levels": [
+                {"level": 1, "station_requirements": [{"station_id": "gen", "level": 1}]},
+                {"level": 2, "station_requirements": [{"station_id": "gen", "level": 2}]},
+            ],
+        },
+    ]
+    non_monotonic = [
+        {"id": "gen", "slug": "generator", "levels": [{"level": 1}, {"level": 2}]},
+        {
+            "id": "bench",
+            "slug": "workbench",
+            "levels": [
+                {"level": 1, "station_requirements": [{"station_id": "gen", "level": 2}]},
+                {"level": 2, "station_requirements": [{"station_id": "gen", "level": 1}]},
+            ],
+        },
+    ]
+    token = use_game_mode("pvp")
+    try:
+        levels_svc.set_level(db, user, original, "gen", 1)
+        levels_svc.set_level(db, user, original, "bench", 1)
+        # Catalog changes so bench L1 now requires gen L2: read must NOT auto-downgrade!
+        listed = {r["station_id"]: r["level"] for r in levels_svc.list_levels(db, user.id, non_monotonic)}
+        assert listed == {"bench": 1, "gen": 1}
+        assert {(r.station_id, r.level) for r in db.query(TarkovUserHideoutLevel).all()} == {
+            ("bench", 1),
+            ("gen", 1),
+        }
+        # Now build gen->2 and bench->2 under non-monotonic catalog; downgrading gen->1 cascades bench->0.
+        levels_svc.set_level(db, user, non_monotonic, "gen", 2)
+        levels_svc.set_level(db, user, non_monotonic, "bench", 2)
+        after = {r["station_id"]: r["level"] for r in levels_svc.set_level(db, user, non_monotonic, "gen", 1)}
+        assert after == {"gen": 1, "bench": 0}
+    finally:
+        reset_game_mode(token)

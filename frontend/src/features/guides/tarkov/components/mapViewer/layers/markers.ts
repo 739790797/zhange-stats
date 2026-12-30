@@ -96,6 +96,12 @@ function withFloorFade(
 
 function extractPopupExtraHtml(row: TarkovMapExtract): string {
   const lines: string[] = [];
+  const ext = row as TarkovMapExtract & {
+    target_map_name?: string | null;
+    conditions?: string | null;
+  };
+  if (ext.target_map_name) lines.push(escapeHtml(`前往：${ext.target_map_name}`));
+  if (ext.conditions) lines.push(escapeHtml(`条件：${ext.conditions}`));
   const switches = (row.switches || [])
     .map((item) => (item.name || item.id || "").trim())
     .filter(Boolean);
@@ -202,6 +208,26 @@ export function collectBossMarkers(
         if (point.x == null || point.z == null) return;
         const locLabel = loc.name ? tarkovMapLabel(loc.name, mapKey) : "";
         const icon = tarkovBossMarkerIcon(boss.kind);
+        const bossExtra = boss as TarkovMapBoss & {
+          switches?: Array<{ id?: string; name?: string }>;
+          spawn_triggers?: string[];
+        };
+        const isRawToken = (value: string) =>
+          /^[0-9a-f]{40}$/i.test(value) || /^(?:autoId_|switch_)/i.test(value);
+        const switchNames = [
+          ...new Set(
+            (bossExtra.switches || [])
+              .map((sw) => String(sw.name || "").trim())
+              .filter((name) => Boolean(name) && !isRawToken(name)),
+          ),
+        ];
+        const triggers = [
+          ...new Set(
+            (bossExtra.spawn_triggers || [])
+              .map((t) => String(t).trim())
+              .filter((t) => Boolean(t) && !isRawToken(t)),
+          ),
+        ];
         out.push(
           withFloorFade(point, floor, floorBands, {
             id: `boss:${boss.id || bossIndex}:${locIndex}:${pointIndex}`,
@@ -213,6 +239,12 @@ export function collectBossMarkers(
             tooltipHtml: [
               `<strong>${escapeHtml(label)}</strong>`,
               chance ? `<div>出生率 ${escapeHtml(chance)}</div>` : "",
+              switchNames.length
+                ? `<div>触发开关：${escapeHtml(switchNames.join("、"))}</div>`
+                : "",
+              !switchNames.length && triggers.length
+                ? `<div>触发条件：${escapeHtml(triggers.join("、"))}</div>`
+                : "",
               locLabel && locLabel !== label ? `<div>${escapeHtml(locLabel)}</div>` : "",
             ]
               .filter(Boolean)
@@ -269,6 +301,38 @@ export function collectLockMarkers(
       marker.zIndex = (marker.zIndex ?? 0) + 20;
     }
     out.push(marker);
+  });
+  return out;
+}
+
+export type TarkovMapPadlockLike = {
+  id?: string | null;
+  x?: number | null;
+  y?: number | null;
+  z?: number | null;
+};
+
+export function collectPadlockMarkers(
+  padlocks: ReadonlyArray<TarkovMapPadlockLike>,
+  floor: string,
+  floorBands: ReturnType<typeof mapLayerFloorBands>,
+): TarkovCanvasMarker[] {
+  const out: TarkovCanvasMarker[] = [];
+  const iconUrl = tarkovLockIconUrl();
+  padlocks.forEach((row, index) => {
+    if (row.x == null || row.z == null) return;
+    out.push(
+      withFloorFade(row, floor, floorBands, {
+        id: `padlock:${row.id || index}`,
+        x: row.x,
+        z: row.z,
+        iconUrl,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
+        tooltipHtml: "<strong>挂锁</strong>",
+        zIndex: CANVAS_Z.lock - 5,
+      }),
+    );
   });
   return out;
 }

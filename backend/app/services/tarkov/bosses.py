@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -26,7 +27,12 @@ logger = logging.getLogger(__name__)
 
 DOWNLOAD_TIMEOUT = 180
 # 目录投影变了就改这里，避免浏览器凭旧 ETag 一直 304。
-CATALOG_PROJECTION_REV = "20261015-boss-fold"
+CATALOG_PROJECTION_REV = "20261230-upstream-only-v3"
+
+CHANCE_STATUS_KNOWN = "known"
+CHANCE_STATUS_MISSING = "missing"
+CHANCE_STATUS_INVALID = "invalid"
+CHANCE_STATUS_PARTIAL = "partial"
 
 
 SLUG_ALIASES = {
@@ -38,6 +44,7 @@ SLUG_ALIASES = {
     "usec": "vs-rf-sniper",
     # 同一单位的分身 slug，详情页收成一条。
     "boss-bully-black-div": "black-division",
+    "follower-bully-black-div": "black-division",
     "pmc-bot-black-div": "black-division",
     # 合并前单条记录用过的 normalizedName。
     "black-div": "black-division",
@@ -162,6 +169,7 @@ MAP_ZH: dict[str, str] = {
     "the-labyrinth": "迷宫",
     "icebreaker": "破冰船",
     "terminal": "码头",
+    "end-of-the-line": "末路",
 }
 
 # 手册分类 id 与 frontend TARKOV_HANDBOOK_ROOTS / 子类对齐；dump 无游戏槽位，按手册+types 归栏。
@@ -378,7 +386,7 @@ BOSS_I18N: dict[str, dict[str, str]] = {
     "rogue": {
         "description": "游荡者守卫着灯塔地图的污水处理厂及周边区域。主要行为是巡逻，但常会在屋顶占据防御位置并使用固定武器。他们会攻击所有进入区域的玩家，但对 Scav 和 USEC 阵营的 PMC 稍显宽容。游荡者因高生命值、激光般精准的枪法及超远射程而极度危险。受伤时，他们会跑向掩体并使用医疗物品。",
     },
-    "exusecfree": {
+    "ex-usec-free": {
         "description": "1.1.5 灯塔重做后，游荡者离开污水处理厂，改在山地别墅与岩石区活动。仍是精英小队，不是具名 Boss。",
     },
     "sanitar": {
@@ -413,22 +421,99 @@ class BossesUpstreamBundle:
     note: str
 
 
-def _as_int(value: Any, default: int | None = 0) -> int | None:
-    if value is None or value == "":
-        return default
+def _parse_optional_float(value: Any) -> tuple[float | None, str]:
+    """解析数值并区分 known / missing / invalid；拒绝 bool / NaN / Inf。"""
+    if value is None:
+        return None, CHANCE_STATUS_MISSING
+    if isinstance(value, bool):
+        return None, CHANCE_STATUS_INVALID
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None, CHANCE_STATUS_MISSING
+        value = text
     try:
-        return int(value)
+        parsed = float(value)
     except (TypeError, ValueError):
-        return default
+        return None, CHANCE_STATUS_INVALID
+    if not math.isfinite(parsed):
+        return None, CHANCE_STATUS_INVALID
+    return parsed, CHANCE_STATUS_KNOWN
+
+
+def _parse_optional_int(value: Any) -> tuple[int | None, str]:
+    """解析整数并区分 known / missing / invalid；拒绝 bool / NaN / Inf / 小数。"""
+    if value is None:
+        return None, CHANCE_STATUS_MISSING
+    if isinstance(value, bool):
+        return None, CHANCE_STATUS_INVALID
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None, CHANCE_STATUS_MISSING
+        value = text
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            return None, CHANCE_STATUS_INVALID
+        return int(value), CHANCE_STATUS_KNOWN
+    try:
+        return int(value), CHANCE_STATUS_KNOWN
+    except (TypeError, ValueError):
+        return None, CHANCE_STATUS_INVALID
+
+
+def _parse_chance(value: Any) -> tuple[float | None, str]:
+    """解析概率 [0, 1]，显式 0 保持 known，缺失或越界/非法区分开。"""
+    parsed, status = _parse_optional_float(value)
+    if status != CHANCE_STATUS_KNOWN or parsed is None:
+        return None, status
+    if parsed < 0 or parsed > 1:
+        return None, CHANCE_STATUS_INVALID
+    return parsed, CHANCE_STATUS_KNOWN
+
+
+def _parse_count(value: Any) -> tuple[int | None, str]:
+    """解析非负人数，显式 0 保持 known，缺失或负数/非法区分开。"""
+    parsed, status = _parse_optional_int(value)
+    if status != CHANCE_STATUS_KNOWN or parsed is None:
+        return None, status
+    if parsed < 0:
+        return None, CHANCE_STATUS_INVALID
+    return parsed, CHANCE_STATUS_KNOWN
+
+
+def _chance_bucket_key(chance: float | None, status: str) -> tuple[str, int | None]:
+    if status == CHANCE_STATUS_KNOWN and chance is not None:
+        return (CHANCE_STATUS_KNOWN, round(float(chance) * 10000))
+    return (status or CHANCE_STATUS_MISSING, None)
+
+
+def _summarize_chance_entries(
+    entries: list[tuple[float | None, str]],
+) -> tuple[str, bool, str]:
+    """汇总波次概率列表，返回 (文案, 全部已知, 状态)。"""
+    if not entries:
+        return "", False, CHANCE_STATUS_MISSING
+    known = [float(c) for c, st in entries if st == CHANCE_STATUS_KNOWN and c is not None]
+    statuses = [st or CHANCE_STATUS_MISSING for _, st in entries]
+    if not known:
+        if any(st == CHANCE_STATUS_INVALID for st in statuses):
+            return "", False, CHANCE_STATUS_INVALID
+        return "", False, CHANCE_STATUS_MISSING
+    text = _spawn_percent(known)
+    if len(known) == len(entries):
+        return text, True, CHANCE_STATUS_KNOWN
+    return text, False, CHANCE_STATUS_PARTIAL
+
+
+def _as_int(value: Any, default: int | None = 0) -> int | None:
+    parsed, status = _parse_optional_int(value)
+    return parsed if status == CHANCE_STATUS_KNOWN else default
 
 
 def _as_float(value: Any, default: float | None = None) -> float | None:
-    if value is None or value == "":
-        return default
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
+    parsed, status = _parse_optional_float(value)
+    return parsed if status == CHANCE_STATUS_KNOWN else default
 
 
 def _id_of(value: Any) -> str:
@@ -439,8 +524,18 @@ def _id_of(value: Any) -> str:
     return str(value).strip()
 
 
-def map_xyz(raw: Any) -> dict[str, float] | None:
-    """解析游戏坐标；接受 {x,y,z}、嵌套 position、或 [x,y,z]。"""
+def _opt_coord_y(value: Any) -> float | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
+
+
+def map_xyz(raw: Any) -> dict[str, float | None] | None:
+    """解析游戏坐标；接受 {x,y,z}、嵌套 position、或 [x,y,z]。缺失或无效 y 保留为 None。"""
     if isinstance(raw, dict):
         nested = raw.get("position")
         if isinstance(nested, dict) or isinstance(nested, (list, tuple)):
@@ -452,17 +547,21 @@ def map_xyz(raw: Any) -> dict[str, float] | None:
             z = float(raw.get("z"))
         except (TypeError, ValueError):
             return None
-        try:
-            y = float(raw.get("y") or 0)
-        except (TypeError, ValueError):
-            y = 0.0
-        return {"x": x, "y": y, "z": z}
+        if not (math.isfinite(x) and math.isfinite(z)):
+            return None
+        return {"x": x, "y": _opt_coord_y(raw.get("y")), "z": z}
     if isinstance(raw, (list, tuple)) and len(raw) >= 2:
         try:
             x = float(raw[0])
             if len(raw) >= 3:
-                return {"x": x, "y": float(raw[1]), "z": float(raw[2])}
-            return {"x": x, "y": 0.0, "z": float(raw[1])}
+                z = float(raw[2])
+                if not (math.isfinite(x) and math.isfinite(z)):
+                    return None
+                return {"x": x, "y": _opt_coord_y(raw[1]), "z": z}
+            z = float(raw[1])
+            if not (math.isfinite(x) and math.isfinite(z)):
+                return None
+            return {"x": x, "y": None, "z": z}
         except (TypeError, ValueError):
             return None
     return None
@@ -501,42 +600,62 @@ def _maps_blob(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return blob if isinstance(blob, dict) else {}
 
 
+def _missing_lock_fields(row: Any) -> bool:
+    return isinstance(row, dict) and "locks" not in row and "accessKeys" not in row
+
+
 def copy_missing_map_locks(
     new_maps: dict[str, Any],
     old_maps: dict[str, Any],
 ) -> int:
-    """精简写入若丢掉 locks / accessKeys，按 id 或 normalizedName 从旧包补回。"""
-    by_slug: dict[str, dict[str, Any]] = {}
+    """只补完全省略门锁字段的地图。显式空列表清空旧值，变体不向母图取值。"""
+    from app.services.tarkov.maps import resolve_map_slug
+
+    def slug(row: dict[str, Any]) -> str:
+        return resolve_map_slug(str(row.get("normalizedName") or ""))
+
+    by_slug: dict[str, dict[str, Any] | None] = {}
     for raw in old_maps.values():
-        if not isinstance(raw, dict):
-            continue
-        slug = str(raw.get("normalizedName") or "").strip().lower()
-        if slug:
-            by_slug[slug] = raw
+        if isinstance(raw, dict) and (name := slug(raw)):
+            # ID 变化时只采用唯一匹配，不能让字典顺序决定恢复哪张图的门锁。
+            by_slug[name] = raw if name not in by_slug else None
+
     copied = 0
     for key, raw in new_maps.items():
-        if not isinstance(raw, dict):
+        if not _missing_lock_fields(raw):
             continue
-        if (isinstance(raw.get("locks"), list) and raw.get("locks")) or (
-            isinstance(raw.get("accessKeys"), list) and raw.get("accessKeys")
-        ):
-            continue
-        prev = old_maps.get(key) if isinstance(old_maps.get(key), dict) else None
-        if prev is None:
-            slug = str(raw.get("normalizedName") or "").strip().lower()
-            prev = by_slug.get(slug)
+        prev = old_maps.get(key)
+        name = slug(raw)
+        if not isinstance(prev, dict) or (name and slug(prev) and name != slug(prev)):
+            prev = by_slug.get(name)
         if not isinstance(prev, dict):
             continue
-        locks = prev.get("locks") if isinstance(prev.get("locks"), list) else None
-        access = prev.get("accessKeys") if isinstance(prev.get("accessKeys"), list) else None
-        if not locks and not access:
-            continue
-        if locks:
-            raw["locks"] = locks
-        if access:
-            raw["accessKeys"] = access
-        copied += 1
+        fields = {k: prev[k] for k in ("locks", "accessKeys") if isinstance(prev.get(k), list) and prev[k]}
+        if fields:
+            raw.update(fields)
+            copied += 1
     return copied
+
+
+def prepare_map_locks(db: Session, payload: dict[str, Any], note: str) -> tuple[dict[str, Any], str]:
+    """全量和单栏共用一次补齐，保留下载原件，并在地图备注中区分旧门锁。"""
+    from app.services.tarkov import upstream as upstream_svc
+
+    maps = _maps_blob(payload)
+    if not any(_missing_lock_fields(row) for row in maps.values()):
+        return payload, note
+    previous = upstream_svc.load_raw(db, "maps")
+    if not previous:
+        return payload, note
+    rows = {key: dict(row) if isinstance(row, dict) else row for key, row in maps.items()}
+    count = copy_missing_map_locks(rows, _maps_blob(previous))
+    if not count:
+        return payload, note
+    if isinstance(payload.get("data"), dict):
+        payload = {**payload, "data": {**payload["data"], "maps": rows}}
+    else:
+        payload = {**payload, "maps": rows}
+    return payload, f"{note}{upstream_svc.MAP_LOCK_FALLBACK}{count} 张地图"
 
 
 def _mobs_blob(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -596,70 +715,6 @@ def _body_part_zh(part_id: str, locale_key: str, locale: dict[str, Any]) -> str:
     if loc and not loc.startswith("QuestCondition"):
         return loc
     return BODY_PART_ZH.get(part_id, part_id)
-
-
-def _slim_locations(raw: Any, locale: dict[str, Any]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    if not isinstance(raw, list):
-        return out
-    for row in raw:
-        if not isinstance(row, dict):
-            continue
-        key = str(row.get("spawnKey") or row.get("name") or "").strip()
-        name = _locale_lookup(locale, key) or str(row.get("name") or key)
-        chance = _as_float(row.get("chance"), 0) or 0
-        if not name:
-            continue
-        positions = _slim_positions(row.get("positions"))
-        if not positions:
-            point = map_xyz(row)
-            if point:
-                positions.append(point)
-        out.append({"name": name, "chance": chance, "positions": positions})
-    return out
-
-
-def _slim_escorts(raw: Any) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    if not isinstance(raw, list):
-        return out
-    for row in raw:
-        if not isinstance(row, dict):
-            continue
-        mob_id = str(row.get("mob") or "").strip()
-        amounts: list[dict[str, Any]] = []
-        for amt in row.get("amount") or []:
-            if not isinstance(amt, dict):
-                continue
-            amounts.append(
-                {
-                    "chance": _as_float(amt.get("chance"), 0) or 0,
-                    "count": _as_int(amt.get("count"), 0) or 0,
-                }
-            )
-        if mob_id:
-            out.append({"mob": mob_id, "amount": amounts})
-    return out
-
-
-def _slim_health(raw: Any) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    if not isinstance(raw, list):
-        return out
-    for row in raw:
-        if not isinstance(row, dict):
-            continue
-        part_id = str(row.get("id") or "").strip()
-        if not part_id:
-            continue
-        out.append(
-            {
-                "id": part_id,
-                "bodyPart": str(row.get("bodyPart") or ""),
-                "max": _as_int(row.get("max"), 0) or 0,
-            }
-        )
-    return out
 
 
 def _slim_item_ids(raw: Any) -> list[str]:
@@ -1086,92 +1141,6 @@ def build_equipment_slots(
     return out
 
 
-def slim_maps_payload(
-    payload: dict[str, Any],
-    locale: dict[str, Any],
-) -> dict[str, Any]:
-    maps_out: dict[str, Any] = {}
-    for key, raw in _maps_blob(payload).items():
-        if not isinstance(raw, dict):
-            continue
-        bosses: list[dict[str, Any]] = []
-        for spawn in raw.get("bosses") or []:
-            if not isinstance(spawn, dict):
-                continue
-            mob_id = str(spawn.get("mob") or "").strip()
-            if not mob_id:
-                continue
-            bosses.append(
-                {
-                    "mob": mob_id,
-                    "spawnChance": _as_float(spawn.get("spawnChance"), 0) or 0,
-                    "spawnTime": _as_int(spawn.get("spawnTime"), -1),
-                    "spawnTimeRandom": bool(spawn.get("spawnTimeRandom")),
-                    "spawnTrigger": (
-                        str(spawn.get("spawnTrigger")).strip() if spawn.get("spawnTrigger") not in (None, "") else ""
-                    ),
-                    "spawnLocations": _slim_locations(spawn.get("spawnLocations"), locale),
-                    "escorts": _slim_escorts(spawn.get("escorts")),
-                }
-            )
-        extracts: list[dict[str, Any]] = []
-        for extract in raw.get("extracts") or []:
-            if not isinstance(extract, dict):
-                continue
-            item = {
-                "id": str(extract.get("id") or ""),
-                "name": str(extract.get("name") or ""),
-                "faction": str(extract.get("faction") or ""),
-            }
-            point = map_xyz(extract)
-            if point:
-                item["position"] = point
-            extracts.append(item)
-        transits: list[dict[str, Any]] = []
-        for transit in raw.get("transits") or []:
-            if not isinstance(transit, dict):
-                continue
-            item = {
-                "id": str(transit.get("id") or ""),
-                "description": str(transit.get("description") or ""),
-                "name": str(transit.get("name") or transit.get("description") or ""),
-            }
-            point = map_xyz(transit)
-            if point:
-                item["position"] = point
-            transits.append(item)
-        maps_out[str(key)] = {
-            "id": str(raw.get("id") or key),
-            "name": str(raw.get("name") or ""),
-            "normalizedName": str(raw.get("normalizedName") or ""),
-            "description": str(raw.get("description") or ""),
-            "wiki": str(raw.get("wiki") or ""),
-            "raidDuration": _as_int(raw.get("raidDuration"), 0) or 0,
-            "players": str(raw.get("players") or ""),
-            "minPlayerLevel": _as_int(raw.get("minPlayerLevel"), 0) or 0,
-            "maxPlayerLevel": _as_int(raw.get("maxPlayerLevel"), 0) or 0,
-            "extracts": extracts,
-            "transits": transits,
-            "bosses": bosses,
-        }
-
-    mobs_out: dict[str, Any] = {}
-    for key, raw in _mobs_blob(payload).items():
-        if not isinstance(raw, dict):
-            continue
-        mobs_out[str(key)] = {
-            "id": str(raw.get("id") or key),
-            "name": str(raw.get("name") or ""),
-            "normalizedName": str(raw.get("normalizedName") or ""),
-            "imagePortraitLink": str(raw.get("imagePortraitLink") or ""),
-            "imagePosterLink": str(raw.get("imagePosterLink") or ""),
-            "health": _slim_health(raw.get("health")),
-            "items": _slim_item_ids(raw.get("items")),
-            "equipment": _slim_equipment(raw.get("equipment")),
-        }
-    return {"maps": maps_out, "mobs": mobs_out, "locale": locale}
-
-
 def download_json_api_maps(*, lang: str = "zh") -> BossesUpstreamBundle:
     from app.services.tarkov import upstream as upstream_svc
 
@@ -1338,49 +1307,36 @@ def assign_boss_slugs(mobs_by_id: dict[str, dict[str, Any]]) -> dict[str, str]:
     return out
 
 
-def _escorts_label(escorts: list[dict[str, Any]]) -> str:
-    if not escorts:
-        return "—"
-    by_map: dict[str, list[dict[str, Any]]] = {}
-    for row in escorts:
-        key = str(row.get("map_slug") or row.get("map") or "")
-        by_map.setdefault(key, []).append(row)
-    totals: list[int] = []
-    for group in by_map.values():
-        sure = [int(e.get("count") or 0) for e in group if float(e.get("chance") or 0) >= 0.99]
-        if sure:
-            totals.append(sum(sure))
-        else:
-            totals.append(sum(int(e.get("count") or 0) for e in group))
-    totals = [n for n in totals if n > 0]
-    if not totals:
-        return "—"
-    lo, hi = min(totals), max(totals)
-    if lo == hi:
-        return f"×{lo}"
-    return f"×{lo}–{hi}"
-
-
 def land_label(
     spawn_time: int | None,
     *,
     random: bool = False,
     trigger: str = "",
     raid_duration: int = 0,
+    spawn_time_status: str | None = None,
 ) -> str:
-    """落地文案：开局 / N分钟 / 触发 / 9999 或超局时则与战局时间无关。
+    """落地文案：开局 / N分钟 / 触发 / 9999 或超局时则与战局时间无关 / 时间未知或无效。
 
     spawnTimeRandom 不单独成文案：社区按开局落地，不按局内随机时间。
+    缺失或无效的 spawn_time 不再冒充 -1（开局）。
     """
     trig = str(trigger or "").strip()
-    if random:
-        return "开局"
-    time = -1 if spawn_time is None else int(spawn_time)
+    if spawn_time is None:
+        if trig:
+            return "触发后落地"
+        if random:
+            return "开局"
+        if spawn_time_status == CHANCE_STATUS_INVALID:
+            return "时间无效"
+        return "时间未知"
+    time = int(spawn_time)
     raid_sec = max(int(raid_duration or 0), 0) * 60
     if time >= 9999 or (raid_sec > 0 and time > raid_sec):
         return "与战局时间无关"
     if trig:
         return "触发后落地"
+    if random:
+        return "开局"
     if time <= -1:
         return "开局"
     if time >= 60:
@@ -1389,35 +1345,68 @@ def land_label(
     return f"{time}秒"
 
 
-def _location_chance(
-    spawn_chance: float,
+def _resolve_location_chance(
+    spawn_chance: float | None,
     loc: dict[str, Any],
     locations: list[Any],
-) -> float:
-    loc_chance = float(loc.get("chance") or 0)
-    multi = len(locations) > 1
+    *,
+    spawn_chance_status: str | None = None,
+) -> tuple[float | None, bool, str, bool]:
+    """解析地点概率，返回 (chance, known, status, inherited_from_wave)。
+
+    - 显式 0 保持 known=True、0.0，不再回退波次概率。
+    - 缺失或无效返回 None 与 missing/invalid，不伪造 0 或波次概率。
+    - 地点权重 >= 0.999（100% 必选/均摊）时，沿用波次概率；波次概率未知时保持未知。
+    """
+    _ = locations  # 保留参数签名兼容
+    loc_chance, loc_status = _parse_chance(loc.get("chance"))
+    if loc_status != CHANCE_STATUS_KNOWN or loc_chance is None:
+        return None, False, loc_status, False
     if loc_chance >= 0.999:
-        chance = spawn_chance
-    elif multi and loc_chance == 1:
-        chance = spawn_chance
-    else:
-        chance = loc_chance
-    if chance == 0:
-        chance = spawn_chance
+        wave_status = spawn_chance_status or (
+            CHANCE_STATUS_KNOWN if spawn_chance is not None else CHANCE_STATUS_MISSING
+        )
+        if wave_status == CHANCE_STATUS_KNOWN and spawn_chance is not None:
+            return float(spawn_chance), True, CHANCE_STATUS_KNOWN, True
+        return None, False, wave_status, True
+    return float(loc_chance), True, CHANCE_STATUS_KNOWN, False
+
+
+def _location_chance(
+    spawn_chance: float | None,
+    loc: dict[str, Any],
+    locations: list[Any],
+    *,
+    spawn_chance_status: str | None = None,
+) -> float | None:
+    chance, _, _, _ = _resolve_location_chance(
+        spawn_chance,
+        loc,
+        locations,
+        spawn_chance_status=spawn_chance_status,
+    )
     return chance
 
 
-def _escort_recipe_key(escorts: list[dict[str, Any]]) -> tuple[tuple[str, int, float], ...]:
-    return tuple(
-        sorted(
-            (
-                str(e.get("slug") or ""),
-                int(e.get("count") or 0),
-                round(float(e.get("chance") or 0), 4),
-            )
-            for e in escorts
+def _escort_recipe_key(escorts: list[dict[str, Any]]) -> tuple[tuple[str, str, int | None, str, int | None], ...]:
+    items: list[tuple[str, str, int | None, str, int | None]] = []
+    for e in escorts:
+        count_status = str(
+            e.get("count_status") or (CHANCE_STATUS_KNOWN if e.get("count_known", True) else CHANCE_STATUS_MISSING)
         )
-    )
+        raw_count = e.get("count_value") if "count_value" in e else e.get("count")
+        count_key = int(raw_count) if count_status == CHANCE_STATUS_KNOWN and raw_count is not None else None
+        chance_status = str(
+            e.get("chance_status") or (CHANCE_STATUS_KNOWN if e.get("chance_known", True) else CHANCE_STATUS_MISSING)
+        )
+        raw_chance = e.get("chance_value") if "chance_value" in e else e.get("chance")
+        chance_key = (
+            round(float(raw_chance) * 10000)
+            if chance_status == CHANCE_STATUS_KNOWN and raw_chance is not None
+            else None
+        )
+        items.append((str(e.get("slug") or ""), count_status, count_key, chance_status, chance_key))
+    return tuple(sorted(items))
 
 
 def _escort_slug(
@@ -1436,6 +1425,39 @@ def _escort_slug(
     return _kebab_id(mob_id) if mob_id else ""
 
 
+def _pack_escort_entry(
+    *,
+    mob_id: str,
+    slug: str,
+    name: str,
+    count: int | None,
+    count_status: str,
+    chance: float | None,
+    chance_status: str,
+    map_name: str = "",
+    map_slug: str = "",
+) -> dict[str, Any]:
+    count_known = count_status == CHANCE_STATUS_KNOWN and count is not None
+    chance_known = chance_status == CHANCE_STATUS_KNOWN and chance is not None
+    entry: dict[str, Any] = {
+        "mob_id": mob_id,
+        "slug": slug,
+        "name": name,
+        "count": int(count) if count_known else 0,
+        "count_known": count_known,
+        "count_status": count_status,
+        "count_value": int(count) if count_known else None,
+        "chance": float(chance) if chance_known else 0.0,
+        "chance_known": chance_known,
+        "chance_status": chance_status,
+        "chance_value": float(chance) if chance_known else None,
+    }
+    if map_name or map_slug:
+        entry["map"] = map_name
+        entry["map_slug"] = map_slug
+    return entry
+
+
 def _wave_escorts(
     spawn: dict[str, Any],
     mobs: dict[str, dict[str, Any]],
@@ -1450,23 +1472,104 @@ def _wave_escorts(
         if not isinstance(esc, dict):
             continue
         esc_mob_id = str(esc.get("mob") or "").strip()
+        if not esc_mob_id:
+            continue
         esc_mob = mobs.get(esc_mob_id) if isinstance(mobs.get(esc_mob_id), dict) else {}
         esc_slug = _escort_slug(esc_mob_id, esc_mob, slugs)
         esc_name = _mob_name(esc_mob_id, esc_mob, locale) if esc_mob else esc_mob_id
-        for amt in esc.get("amount") or [{"chance": 1, "count": 1}]:
-            if not isinstance(amt, dict):
-                continue
+        raw_amounts = esc.get("amount")
+        valid_amounts = [amt for amt in raw_amounts if isinstance(amt, dict)] if isinstance(raw_amounts, list) else []
+        if not valid_amounts:
             escorts.append(
-                {
-                    "slug": esc_slug,
-                    "name": esc_name,
-                    "count": int(amt.get("count") or 0),
-                    "chance": float(amt.get("chance") or 0),
-                    "map": map_name,
-                    "map_slug": map_slug,
-                }
+                _pack_escort_entry(
+                    mob_id=esc_mob_id,
+                    slug=esc_slug,
+                    name=esc_name,
+                    count=None,
+                    count_status=CHANCE_STATUS_MISSING,
+                    chance=None,
+                    chance_status=CHANCE_STATUS_MISSING,
+                    map_name=map_name,
+                    map_slug=map_slug,
+                )
+            )
+            continue
+        for amt in valid_amounts:
+            count, count_status = _parse_count(amt.get("count"))
+            chance, chance_status = _parse_chance(amt.get("chance"))
+            escorts.append(
+                _pack_escort_entry(
+                    mob_id=esc_mob_id,
+                    slug=esc_slug,
+                    name=esc_name,
+                    count=count,
+                    count_status=count_status,
+                    chance=chance,
+                    chance_status=chance_status,
+                    map_name=map_name,
+                    map_slug=map_slug,
+                )
             )
     return escorts
+
+
+def _merge_location_entry(
+    target: list[dict[str, Any]],
+    incoming: dict[str, Any],
+) -> None:
+    inc_val = incoming.get("chance_value")
+    inc_status = incoming.get("chance_status") or CHANCE_STATUS_KNOWN
+    inc_key = (
+        str(incoming.get("map_slug") or ""),
+        str(incoming.get("name") or ""),
+        inc_status,
+        round(float(inc_val) * 10000) if inc_status == CHANCE_STATUS_KNOWN and inc_val is not None else None,
+    )
+    for existing in target:
+        ex_val = existing.get("chance_value")
+        ex_status = existing.get("chance_status") or CHANCE_STATUS_KNOWN
+        ex_key = (
+            str(existing.get("map_slug") or ""),
+            str(existing.get("name") or ""),
+            ex_status,
+            round(float(ex_val) * 10000) if ex_status == CHANCE_STATUS_KNOWN and ex_val is not None else None,
+        )
+        if ex_key == inc_key:
+            seen_pos = {
+                (
+                    round(float(p["x"]), 2),
+                    None if p.get("y") is None else round(float(p["y"]), 2),
+                    round(float(p["z"]), 2),
+                )
+                for p in existing.get("positions") or []
+            }
+            for p in incoming.get("positions") or []:
+                pkey = (
+                    round(float(p["x"]), 2),
+                    None if p.get("y") is None else round(float(p["y"]), 2),
+                    round(float(p["z"]), 2),
+                )
+                if pkey not in seen_pos:
+                    seen_pos.add(pkey)
+                    existing.setdefault("positions", []).append(p)
+            return
+    target.append(incoming)
+
+
+def _strip_escort_for_group(e: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "mob_id": str(e.get("mob_id") or ""),
+        "slug": str(e.get("slug") or ""),
+        "name": str(e.get("name") or ""),
+        "count": int(e.get("count") or 0),
+        "count_known": bool(e.get("count_known", True)),
+        "count_status": str(e.get("count_status") or CHANCE_STATUS_KNOWN),
+        "count_value": e.get("count_value") if "count_value" in e else int(e.get("count") or 0),
+        "chance": float(e.get("chance") or 0),
+        "chance_known": bool(e.get("chance_known", True)),
+        "chance_status": str(e.get("chance_status") or CHANCE_STATUS_KNOWN),
+        "chance_value": e.get("chance_value") if "chance_value" in e else float(e.get("chance") or 0),
+    }
 
 
 def _build_spawn_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1477,59 +1580,136 @@ def _build_spawn_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
         waves = list(m.get("waves") or [])
         if not waves:
             for spawn in m.get("spawns") or []:
+                spawn_chance = spawn.get("chance")
+                spawn_chance_status = str(
+                    spawn.get("chance_status")
+                    or (CHANCE_STATUS_KNOWN if spawn_chance is not None else CHANCE_STATUS_MISSING)
+                )
                 waves.append(
                     {
-                        "chance": float(spawn.get("chance") or 0),
+                        "chance": spawn_chance,
+                        "chance_known": spawn_chance_status == CHANCE_STATUS_KNOWN and spawn_chance is not None,
+                        "chance_status": spawn_chance_status,
                         "locations": spawn.get("locations") or [],
                         "escorts": m.get("escorts") or [],
-                        "spawn_time": -1,
+                        "escort_amounts": [],
+                        "spawn_time": None,
+                        "spawn_time_known": False,
+                        "spawn_time_status": CHANCE_STATUS_MISSING,
                         "spawn_time_random": False,
                         "trigger": "",
+                        "is_escort": bool(spawn.get("is_escort")),
+                        "parent_mob_id": str(spawn.get("parent_mob_id") or ""),
+                        "parent_slug": str(spawn.get("parent_slug") or ""),
+                        "parent_name": str(spawn.get("parent_name") or ""),
+                        "parent_wave_key": str(spawn.get("parent_wave_key") or ""),
                     }
                 )
         for wave in waves:
-            spawn_chance = float(wave.get("chance") or 0)
-            land = land_label(
-                _as_int(wave.get("spawn_time"), -1),
-                random=bool(wave.get("spawn_time_random")),
-                trigger=str(wave.get("trigger") or ""),
-                raid_duration=raid,
+            raw_chance = wave.get("chance")
+            chance_status = str(
+                wave.get("chance_status") or (CHANCE_STATUS_KNOWN if raw_chance is not None else CHANCE_STATUS_MISSING)
             )
-            escorts = [
-                {
-                    "slug": str(e.get("slug") or ""),
-                    "name": str(e.get("name") or ""),
-                    "count": int(e.get("count") or 0),
-                    "chance": float(e.get("chance") or 0),
-                }
-                for e in (wave.get("escorts") or [])
-                if isinstance(e, dict)
+            spawn_chance = (
+                float(raw_chance) if chance_status == CHANCE_STATUS_KNOWN and raw_chance is not None else None
+            )
+            spawn_chance_known = spawn_chance is not None and chance_status == CHANCE_STATUS_KNOWN
+
+            raw_time = wave.get("spawn_time")
+            time_status = str(
+                wave.get("spawn_time_status")
+                or (CHANCE_STATUS_KNOWN if raw_time is not None else CHANCE_STATUS_MISSING)
+            )
+            spawn_time = int(raw_time) if time_status == CHANCE_STATUS_KNOWN and raw_time is not None else None
+            spawn_time_known = spawn_time is not None and time_status == CHANCE_STATUS_KNOWN
+            spawn_time_random = bool(wave.get("spawn_time_random"))
+            trigger = str(wave.get("trigger") or "").strip()
+            land = land_label(
+                spawn_time,
+                random=spawn_time_random,
+                trigger=trigger,
+                raid_duration=raid,
+                spawn_time_status=time_status,
+            )
+
+            is_escort_wave = bool(wave.get("is_escort"))
+            parent_mob_id = str(wave.get("parent_mob_id") or "")
+            parent_slug = str(wave.get("parent_slug") or "")
+            parent_name = str(wave.get("parent_name") or "")
+            parent_wave_key = str(wave.get("parent_wave_key") or "")
+
+            escorts = [_strip_escort_for_group(e) for e in (wave.get("escorts") or []) if isinstance(e, dict)]
+            escort_amounts = [
+                _strip_escort_for_group(e) for e in (wave.get("escort_amounts") or []) if isinstance(e, dict)
             ]
-            key = (_escort_recipe_key(escorts), land)
+            recipe_items = escort_amounts if is_escort_wave else escorts
+            chance_key = _chance_bucket_key(spawn_chance, chance_status)
+            timing_key = (
+                time_status,
+                spawn_time if not spawn_time_random else None,
+                spawn_time_random,
+                trigger,
+                land,
+            )
+            key = (
+                is_escort_wave,
+                parent_mob_id if is_escort_wave else "",
+                _escort_recipe_key(recipe_items),
+                chance_key,
+                timing_key,
+            )
             bucket = buckets.get(key)
             if bucket is None:
+                chance_text = _spawn_percent([spawn_chance]) if spawn_chance_known else ""
                 bucket = {
                     "maps": [],
                     "land_label": land,
                     "locations": [],
                     "escorts": escorts,
+                    "escort_amounts": escort_amounts,
                     "chances": [],
+                    "chance_entries": [],
+                    "spawn_chance_known": spawn_chance_known,
+                    "spawn_chance_status": chance_status,
+                    "spawn_time": spawn_time,
+                    "spawn_time_known": spawn_time_known,
+                    "spawn_time_status": time_status,
+                    "spawn_time_random": spawn_time_random,
+                    "spawn_trigger": trigger,
+                    "is_escort_wave": is_escort_wave,
+                    "parent_mob_id": parent_mob_id,
+                    "parent_slug": parent_slug,
+                    "parent_name": parent_name,
+                    "parent_wave_key": parent_wave_key,
+                    "parent_spawn_chance": chance_text if is_escort_wave else "",
+                    "parent_spawn_chance_known": spawn_chance_known if is_escort_wave else False,
+                    "parent_spawn_chance_status": chance_status if is_escort_wave else "",
                 }
                 buckets[key] = bucket
                 order.append(key)
-            chance_text = _spawn_percent([spawn_chance])
+            chance_text = _spawn_percent([spawn_chance]) if spawn_chance_known else ""
             map_id = str(m.get("id") or "")
             map_slug = str(m.get("slug") or "")
-            if not any(item.get("id") == map_id or item.get("slug") == map_slug for item in bucket["maps"]):
+            existing_map = next(
+                (item for item in bucket["maps"] if item.get("id") == map_id or item.get("slug") == map_slug),
+                None,
+            )
+            if existing_map is None:
                 bucket["maps"].append(
                     {
                         "id": map_id,
                         "slug": map_slug,
                         "name": str(m.get("name") or map_slug),
                         "spawn_chance": chance_text,
+                        "spawn_chance_known": spawn_chance_known,
+                        "spawn_chance_status": chance_status,
+                        "wave_count": 1,
                     }
                 )
                 bucket["chances"].append(chance_text)
+                bucket["chance_entries"].append((spawn_chance, chance_status))
+            else:
+                existing_map["wave_count"] = int(existing_map.get("wave_count") or 1) + 1
             locs = wave.get("locations") or []
             for loc in locs:
                 if not isinstance(loc, dict):
@@ -1537,36 +1717,86 @@ def _build_spawn_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
                 name = str(loc.get("name") or "").strip()
                 if not name:
                     continue
-                bucket["locations"].append(
+                resolved, loc_known, loc_status, inherited = _resolve_location_chance(
+                    spawn_chance,
+                    loc,
+                    locs,
+                    spawn_chance_status=chance_status,
+                )
+                _merge_location_entry(
+                    bucket["locations"],
                     {
                         "map": m.get("name") or "",
                         "map_slug": map_slug,
                         "name": name,
-                        "chance": _location_chance(spawn_chance, loc, locs),
+                        "chance": float(resolved) if resolved is not None else 0.0,
+                        "chance_known": loc_known,
+                        "chance_status": loc_status,
+                        "chance_value": resolved,
+                        "chance_inherited": inherited,
                         "positions": _location_positions(loc),
-                    }
+                    },
                 )
     groups: list[dict[str, Any]] = []
     for key in order:
         bucket = buckets[key]
-        chances = [c for c in bucket["chances"] if c]
-        shared = (
-            chances[0]
-            if chances and len(chances) == len(bucket["maps"]) and all(c == chances[0] for c in chances)
-            else ""
-        )
-        loc_keys = {round(float(loc.get("chance") or 0) * 1000) for loc in bucket["locations"]}
+        shared, shared_known, shared_status = _summarize_chance_entries(bucket["chance_entries"])
+        if shared_status not in (CHANCE_STATUS_KNOWN,) or len(bucket["maps"]) == 0:
+            shared_text = ""
+        else:
+            chances = [c for c in bucket["chances"] if c]
+            shared_text = (
+                chances[0]
+                if chances and len(chances) == len(bucket["maps"]) and all(c == chances[0] for c in chances)
+                else ""
+            )
+        loc_keys = {
+            (
+                str(loc.get("chance_status") or CHANCE_STATUS_KNOWN),
+                round(float(loc["chance_value"]) * 1000)
+                if loc.get("chance_known") and loc.get("chance_value") is not None
+                else None,
+            )
+            for loc in bucket["locations"]
+        }
+        has_unknown_loc = any(not loc.get("chance_known", True) for loc in bucket["locations"])
         groups.append(
             {
                 "maps": bucket["maps"],
-                "shared_spawn_chance": shared,
+                "shared_spawn_chance": shared_text,
+                "spawn_chance_known": bucket["spawn_chance_known"] and shared_known,
+                "spawn_chance_status": bucket["spawn_chance_status"],
                 "land_label": bucket["land_label"],
+                "spawn_time": bucket["spawn_time"],
+                "spawn_time_known": bucket["spawn_time_known"],
+                "spawn_time_status": bucket["spawn_time_status"],
+                "spawn_time_random": bucket["spawn_time_random"],
+                "spawn_trigger": bucket["spawn_trigger"],
                 "locations": bucket["locations"],
                 "escorts": bucket["escorts"],
-                "show_location_chance": len(loc_keys) > 1,
+                "escort_amounts": bucket["escort_amounts"],
+                "is_escort_wave": bucket["is_escort_wave"],
+                "parent_mob_id": bucket["parent_mob_id"],
+                "parent_slug": bucket["parent_slug"],
+                "parent_name": bucket["parent_name"],
+                "parent_wave_key": bucket["parent_wave_key"],
+                "parent_spawn_chance": bucket["parent_spawn_chance"],
+                "parent_spawn_chance_known": bucket["parent_spawn_chance_known"],
+                "parent_spawn_chance_status": bucket["parent_spawn_chance_status"],
+                "show_location_chance": len(loc_keys) > 1 or has_unknown_loc,
             }
         )
     return groups
+
+
+def _format_spawn_summary_label(text: str, status: str) -> str:
+    if status == CHANCE_STATUS_KNOWN:
+        return text
+    if status == CHANCE_STATUS_PARTIAL:
+        return f"{text}·含未知" if text else "部分未知"
+    if status == CHANCE_STATUS_INVALID:
+        return "无效"
+    return "未知"
 
 
 def _finish_boss_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -1574,17 +1804,39 @@ def _finish_boss_row(row: dict[str, Any]) -> dict[str, Any]:
     map_names: list[str] = []
     escorts: list[dict[str, Any]] = []
     locations: list[dict[str, Any]] = []
-    map_chances: list[float] = []
+    all_chance_entries: list[tuple[float | None, str]] = []
     for m in row["maps"]:
-        map_names.append(str(m.get("name") or m.get("slug") or ""))
-        chances = [float(s.get("chance") or 0) for s in m.get("spawns") or []]
-        map_chances.extend(chances)
-        pct = _spawn_percent(chances)
-        if pct:
-            spawn_bits.append(f"{pct}（{m.get('name')}）")
+        map_name = str(m.get("name") or m.get("slug") or "")
+        map_names.append(map_name)
+        spawns = list(m.get("spawns") or [])
+        chance_entries = [
+            (
+                float(s["chance"])
+                if s.get("chance_status") == CHANCE_STATUS_KNOWN and s.get("chance") is not None
+                else None,
+                str(
+                    s.get("chance_status")
+                    or (CHANCE_STATUS_KNOWN if s.get("chance") is not None else CHANCE_STATUS_MISSING)
+                ),
+            )
+            for s in spawns
+        ]
+        all_chance_entries.extend(chance_entries)
+        pct, _, status = _summarize_chance_entries(chance_entries)
+        label = _format_spawn_summary_label(pct, status)
+        if label:
+            escort_only = bool(spawns) and all(bool(s.get("is_escort")) for s in spawns)
+            prefix = "随父波次 " if escort_only else ""
+            spawn_bits.append(f"{prefix}{label}（{map_name}）")
         escorts.extend(m.get("escorts") or [])
-        for spawn in m.get("spawns") or []:
-            spawn_chance = float(spawn.get("chance") or 0)
+        for spawn in spawns:
+            raw_chance = spawn.get("chance")
+            spawn_chance_status = str(
+                spawn.get("chance_status") or (CHANCE_STATUS_KNOWN if raw_chance is not None else CHANCE_STATUS_MISSING)
+            )
+            spawn_chance = (
+                float(raw_chance) if spawn_chance_status == CHANCE_STATUS_KNOWN and raw_chance is not None else None
+            )
             locs = spawn.get("locations") or []
             for loc in locs:
                 if not isinstance(loc, dict):
@@ -1592,33 +1844,42 @@ def _finish_boss_row(row: dict[str, Any]) -> dict[str, Any]:
                 name = str(loc.get("name") or "").strip()
                 if not name:
                     continue
+                resolved, loc_known, loc_status, inherited = _resolve_location_chance(
+                    spawn_chance,
+                    loc,
+                    locs,
+                    spawn_chance_status=spawn_chance_status,
+                )
                 locations.append(
                     {
                         "map": m.get("name"),
                         "map_slug": m.get("slug"),
                         "name": name,
-                        "chance": _location_chance(spawn_chance, loc, locs),
+                        "chance": float(resolved) if resolved is not None else 0.0,
+                        "chance_known": loc_known,
+                        "chance_status": loc_status,
+                        "chance_value": resolved,
+                        "chance_inherited": inherited,
                         "positions": _location_positions(loc),
                     }
                 )
     row["maps_label"] = "、".join([n for n in map_names if n])
     row["spawn_label"] = "，".join(spawn_bits)
-    row["spawn_short"] = _spawn_percent(map_chances)
     row["escorts"] = escorts
-    row["escorts_label"] = _escorts_label(escorts)
     row["spawn_locations"] = locations
     row["spawn_groups"] = _build_spawn_groups(row)
     return row
 
 
-def _spawn_percent(chances: list[float]) -> str:
-    if not chances:
+def _spawn_percent(chances: list[float | None]) -> str:
+    known = [float(c) for c in chances if c is not None]
+    if not known:
         return ""
-    lo = min(chances)
-    hi = max(chances)
+    lo = min(known)
+    hi = max(known)
     lo_p = round(lo * 100)
     hi_p = round(hi * 100)
-    if lo_p == hi_p or hi_p == 100:
+    if lo_p == hi_p:
         return f"{hi_p}%"
     return f"{lo_p}–{hi_p}%"
 
@@ -1632,7 +1893,7 @@ def _project_mob(
 ) -> dict[str, Any]:
     norm = str(raw.get("normalizedName") or "").strip()
     static = BOSS_STATIC.get(slug) or BOSS_STATIC.get(norm) or BOSS_STATIC.get(mob_id) or {}
-    i18n = BOSS_I18N.get(slug) or BOSS_I18N.get(norm) or {}
+    i18n = BOSS_I18N.get(slug) or BOSS_I18N.get(norm) or BOSS_I18N.get(mob_id.lower()) or {}
     if _exusec_family(mob_id, slug):
         static = static or BOSS_STATIC.get("rogue") or {}
         i18n = i18n or BOSS_I18N.get("rogue") or {}
@@ -1668,7 +1929,7 @@ def _project_mob(
 
 # 列表只留一条：码头 / 破冰船 / 实验室的黑色军团，以及灯塔 / 破冰船的游荡者。
 _FOLD_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
-    ("blackDivision", ("bossBullyBlackDiv", "pmcBotBlackDiv"), "black-division"),
+    ("blackDivision", ("bossBullyBlackDiv", "followerBullyBlackDiv", "pmcBotBlackDiv"), "black-division"),
     ("exUsecFree", ("ExUsec",), "ex-usec-free"),
 )
 
@@ -1712,17 +1973,29 @@ def collapse_folded_bosses(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     by_id = {str(row.get("id") or ""): row for row in rows}
     drop: set[str] = set()
     touched: set[str] = set()
+    folded_slug_map: dict[str, tuple[str, str]] = {}
     for canonical_id, member_ids, slug in _FOLD_GROUPS:
         present = [by_id[item] for item in (canonical_id, *member_ids) if item in by_id]
         if len(present) < 2:
             continue
         primary = by_id.get(canonical_id) or present[0]
+        primary_name = str(primary.get("name") or "")
+        folded_slug_map[str(primary.get("id") or "")] = (slug, primary_name)
         for extra in present:
             if extra is primary:
                 continue
             _absorb_boss_maps(primary, extra)
             _prefer_richer_gear(primary, extra)
-            drop.add(str(extra.get("id") or ""))
+            extra_id = str(extra.get("id") or "")
+            drop.add(extra_id)
+            folded_slug_map[extra_id] = (slug, primary_name)
+            for parent_id in extra.get("parent_ids") or []:
+                if (
+                    parent_id
+                    and parent_id != primary.get("id")
+                    and parent_id not in primary.setdefault("parent_ids", [])
+                ):
+                    primary["parent_ids"].append(parent_id)
         primary["slug"] = slug
         touched.add(str(primary.get("id") or ""))
     kept: list[dict[str, Any]] = []
@@ -1731,6 +2004,21 @@ def collapse_folded_bosses(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if ident in drop:
             continue
         row["parent_ids"] = [parent for parent in (row.get("parent_ids") or []) if parent and parent != ident]
+        # 若护卫的父级 mob 被折叠，同步把可跳转的 parent_slug 更新为合并后的 slug，保留原始 parent_mob_id 供追溯。
+        for m in row.get("maps") or []:
+            for wave in m.get("waves") or []:
+                if not wave.get("is_escort"):
+                    continue
+                pmob = str(wave.get("parent_mob_id") or "")
+                mapped = folded_slug_map.get(pmob)
+                if mapped:
+                    new_slug, new_name = mapped
+                    if wave.get("parent_slug") != new_slug:
+                        wave["parent_slug"] = new_slug
+                        touched.add(ident)
+                    if not wave.get("parent_name") and new_name:
+                        wave["parent_name"] = new_name
+                        touched.add(ident)
         if ident in touched:
             _finish_boss_row(row)
         kept.append(row)
@@ -1755,7 +2043,7 @@ def parse_boss_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
         map_name = _map_zh(map_raw, locale)
         map_id = str(map_raw.get("id") or "").strip()
         raid_duration = _as_int(map_raw.get("raidDuration"), 0) or 0
-        for spawn in map_raw.get("bosses") or []:
+        for wave_idx, spawn in enumerate(map_raw.get("bosses") or []):
             if not isinstance(spawn, dict):
                 continue
             mob_id = str(spawn.get("mob") or "").strip()
@@ -1769,7 +2057,8 @@ def parse_boss_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 map_name=map_name,
                 raid_duration=int(raid_duration),
             )
-            spawn_chance = _as_float(spawn.get("spawnChance"), 0) or 0
+            spawn_chance, spawn_chance_status = _parse_chance(spawn.get("spawnChance"))
+            spawn_chance_known = spawn_chance_status == CHANCE_STATUS_KNOWN and spawn_chance is not None
             escorts = _wave_escorts(
                 spawn,
                 mobs,
@@ -1779,33 +2068,48 @@ def parse_boss_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 slugs=slugs,
             )
             locations = spawn.get("spawnLocations") or []
-            spawn_time = _as_int(spawn.get("spawnTime"), -1)
-            if spawn_time is None:
-                spawn_time = -1
+            spawn_time, spawn_time_status = _parse_optional_int(spawn.get("spawnTime"))
+            spawn_time_known = spawn_time_status == CHANCE_STATUS_KNOWN and spawn_time is not None
+            spawn_time_random = bool(spawn.get("spawnTimeRandom"))
+            trigger = str(spawn.get("spawnTrigger") or "").strip()
+            wave_key = f"{map_slug or map_id}:{mob_id}:{wave_idx}"
             map_entry["spawns"].append(
                 {
                     "chance": spawn_chance,
+                    "chance_known": spawn_chance_known,
+                    "chance_status": spawn_chance_status,
                     "locations": locations,
+                    "is_escort": False,
                 }
             )
             map_entry["waves"].append(
                 {
+                    "wave_key": wave_key,
                     "chance": spawn_chance,
+                    "chance_known": spawn_chance_known,
+                    "chance_status": spawn_chance_status,
                     "locations": locations,
                     "escorts": escorts,
+                    "escort_amounts": [],
                     "spawn_time": spawn_time,
-                    "spawn_time_random": bool(spawn.get("spawnTimeRandom")),
-                    "trigger": str(spawn.get("spawnTrigger") or "").strip(),
+                    "spawn_time_known": spawn_time_known,
+                    "spawn_time_status": spawn_time_status,
+                    "spawn_time_random": spawn_time_random,
+                    "trigger": trigger,
+                    "is_escort": False,
                 }
             )
             if not map_entry["escorts"]:
                 map_entry["escorts"] = escorts
-            for esc in spawn.get("escorts") or []:
-                if not isinstance(esc, dict):
+
+            grouped_escorts: dict[str, list[dict[str, Any]]] = {}
+            for esc_entry in escorts:
+                emob = str(esc_entry.get("mob_id") or "").strip()
+                if not emob or emob == mob_id:
                     continue
-                esc_mob_id = str(esc.get("mob") or "").strip()
-                if not esc_mob_id or esc_mob_id == mob_id:
-                    continue
+                grouped_escorts.setdefault(emob, []).append(esc_entry)
+
+            for esc_mob_id, esc_entries in grouped_escorts.items():
                 esc_row = by_id.get(esc_mob_id)
                 if esc_row is None:
                     continue
@@ -1819,7 +2123,42 @@ def parse_boss_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
                     map_name=map_name,
                     raid_duration=int(raid_duration),
                 )
-                esc_map["spawns"].append({"chance": spawn_chance, "locations": []})
+                parent_slug = slugs.get(mob_id, "")
+                parent_name = str(row.get("name") or mob_id)
+                esc_map["spawns"].append(
+                    {
+                        "chance": spawn_chance,
+                        "chance_known": spawn_chance_known,
+                        "chance_status": spawn_chance_status,
+                        "locations": locations,
+                        "is_escort": True,
+                        "parent_mob_id": mob_id,
+                        "parent_slug": parent_slug,
+                        "parent_name": parent_name,
+                        "parent_wave_key": wave_key,
+                    }
+                )
+                esc_map["waves"].append(
+                    {
+                        "wave_key": f"{wave_key}:escort:{esc_mob_id}",
+                        "chance": spawn_chance,
+                        "chance_known": spawn_chance_known,
+                        "chance_status": spawn_chance_status,
+                        "locations": locations,
+                        "escorts": [],
+                        "escort_amounts": [_strip_escort_for_group(e) for e in esc_entries],
+                        "spawn_time": spawn_time,
+                        "spawn_time_known": spawn_time_known,
+                        "spawn_time_status": spawn_time_status,
+                        "spawn_time_random": spawn_time_random,
+                        "trigger": trigger,
+                        "is_escort": True,
+                        "parent_mob_id": mob_id,
+                        "parent_slug": parent_slug,
+                        "parent_name": parent_name,
+                        "parent_wave_key": wave_key,
+                    }
+                )
 
     rows: list[dict[str, Any]] = []
     for row in by_id.values():
@@ -1856,7 +2195,6 @@ def persist_maps_bundle(db: Session, bundle: BossesUpstreamBundle) -> dict[str, 
     if not rows:
         raise TarkovBossesError("未解析到 BOSS 数据")
     now = now_naive()
-    previous = upstream_svc.load_raw(db, "maps")
     store = {k: v for k, v in bundle.payload.items() if k != "locale"}
     if isinstance(store.get("maps"), dict):
         store = {
@@ -1865,14 +2203,13 @@ def persist_maps_bundle(db: Session, bundle: BossesUpstreamBundle) -> dict[str, 
                 "mobs": store.get("mobs") or {},
             }
         }
-    if isinstance(previous, dict):
-        copy_missing_map_locks(_maps_blob(store), _maps_blob(previous))
+    store, note = prepare_map_locks(db, store, bundle.note)
     upstream_svc.persist_raw(
         db,
         "maps",
         store,
         source=bundle.source,
-        note=bundle.note,
+        note=note,
         commit=False,
     )
     upstream_svc.persist_locale_if_present(
@@ -1892,7 +2229,7 @@ def persist_maps_bundle(db: Session, bundle: BossesUpstreamBundle) -> dict[str, 
         "boss_count": len(rows),
         "source": bundle.source,
         "synced_at": now.isoformat() if now else None,
-        "note": bundle.note,
+        "note": note,
     }
 
 
@@ -1923,18 +2260,19 @@ def _load_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | N
 
 
 def load_parsed_bosses(db: Session) -> tuple[str, list[dict[str, Any]], str | None, str | None]:
-    """地图表头 synced_at 未变则直接用进程缓存，不再读地图 raw。"""
+    """地图和中文表头均未变时复用进程缓存，不再读取两份 raw 正文。"""
     from app.services.tarkov import upstream as upstream_svc
 
     row = get_maps_raw(db)
+    locale_at = upstream_svc.locale_synced(db, "maps")
     if row is not None:
         source, synced, note = upstream_svc.raw_row_header(row)
-        hit = _parsed_cache.get(cache_key(synced or ""))
+        hit = _parsed_cache.get(cache_key(synced or "", locale_at))
         if hit is not None:
             return source or "", hit, synced, note
     source, payload, synced_at, note = _load_payload(db)
     rows = parse_boss_rows(payload)
-    _parsed_cache.put(cache_key(synced_at or ""), rows)
+    _parsed_cache.put(cache_key(synced_at or "", locale_at), rows)
     return source, rows, synced_at, note
 
 
@@ -1944,6 +2282,32 @@ def ensure_maps(db: Session) -> None:
         lambda: get_maps_raw(db) is None,
         lambda: sync_from_upstream(db, game_mode=parse_game_mode()),
     )
+
+
+def _map_detail_summary(m: dict[str, Any]) -> dict[str, Any]:
+    spawns = list(m.get("spawns") or [])
+    entries = [
+        (
+            float(s["chance"])
+            if s.get("chance_status") == CHANCE_STATUS_KNOWN and s.get("chance") is not None
+            else None,
+            str(
+                s.get("chance_status")
+                or (CHANCE_STATUS_KNOWN if s.get("chance") is not None else CHANCE_STATUS_MISSING)
+            ),
+        )
+        for s in spawns
+    ]
+    pct, known, status = _summarize_chance_entries(entries)
+    return {
+        "id": m.get("id") or "",
+        "slug": m.get("slug") or "",
+        "name": m.get("name") or "",
+        "spawn_chance": pct,
+        "spawn_chance_known": known,
+        "spawn_chance_status": status,
+        "wave_count": len(m.get("waves") or spawns),
+    }
 
 
 def _public_summary(row: dict[str, Any]) -> dict[str, Any]:
@@ -1956,8 +2320,6 @@ def _public_summary(row: dict[str, Any]) -> dict[str, Any]:
         "behavior_zh": row.get("behavior_zh") or "",
         "maps_label": row.get("maps_label") or "",
         "spawn_label": row.get("spawn_label") or "",
-        "spawn_short": row.get("spawn_short") or "",
-        "escorts_label": row.get("escorts_label") or "",
         "health_total": int(row.get("health_total") or 0),
         "portrait_link": row.get("portrait_link") or "",
         "poster_link": row.get("poster_link") or "",
@@ -2037,15 +2399,7 @@ def get_boss_detail(db: Session, slug: str) -> dict[str, Any]:
         "description": row.get("description") or "",
         "bio": row.get("bio") or "",
         "health": row.get("health") or [],
-        "maps": [
-            {
-                "id": m.get("id") or "",
-                "slug": m.get("slug") or "",
-                "name": m.get("name") or "",
-                "spawn_chance": _spawn_percent([float(s.get("chance") or 0) for s in m.get("spawns") or []]),
-            }
-            for m in row.get("maps") or []
-        ],
+        "maps": [_map_detail_summary(m) for m in row.get("maps") or []],
         "spawn_locations": row.get("spawn_locations") or [],
         "escorts": row.get("escorts") or [],
         "equipment_slots": equipment_slots,

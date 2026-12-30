@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 # MariaDB 11.6+ 快照隔离（1020 ER_CHECKREAD）/ 锁等待超时（1205）/ 死锁（1213）
@@ -420,14 +420,20 @@ def load_day_checkin_results(
     *,
     member_id: int,
     checkin_date: Any,
+    account_key: str | None = None,
+    role_keys: set[tuple[str, str]] | None = None,
 ) -> list[CheckinResult] | None:
-    """有今日日志则返回；无则 None（调用方应回源）。"""
-    rows = db.scalars(
-        select(log_model).where(
-            log_model.member_id == member_id,
-            log_model.checkin_date == checkin_date,
-        )
-    ).all()
+    """只读当前身份的今日日志；未知身份不能与旧库的 NULL 记录匹配。"""
+    stmt = select(log_model).where(log_model.member_id == member_id, log_model.checkin_date == checkin_date)
+    if hasattr(log_model, "account_key"):
+        if not account_key:
+            return None
+        stmt = stmt.where(log_model.account_key == account_key)
+    if role_keys is not None:
+        if not role_keys:
+            return []
+        stmt = stmt.where(tuple_(log_model.game_code, log_model.role_uid).in_(role_keys))
+    rows = db.scalars(stmt).all()
     if not rows:
         return None
     return [
@@ -453,12 +459,20 @@ def today_done_from_logs(
     member_id: int,
     checkin_date: Any,
     role_keys: set[tuple[str, str]] | None = None,
+    account_key: str | None = None,
 ) -> list[CheckinResult] | None:
     """今日 logs 全部为成功态则返回结果，否则 None。调度跳过以 logs 为准。
 
     role_keys: 仅检查这些 (game_code, role_uid)；为 None 时检查全日全部角色。
     """
-    cached = load_day_checkin_results(db, log_model, member_id=member_id, checkin_date=checkin_date)
+    cached = load_day_checkin_results(
+        db,
+        log_model,
+        member_id=member_id,
+        checkin_date=checkin_date,
+        account_key=account_key,
+        role_keys=role_keys,
+    )
     if not cached:
         return None
     if role_keys is None:
@@ -490,6 +504,7 @@ def upsert_day_checkin_logs(
     results: list[CheckinResult],
     now: Any,
     source: str = LOG_SOURCE_STATUS,
+    account_key: str | None = None,
 ) -> None:
     """按今日角色键 upsert 签到/查询结果。
 
@@ -498,6 +513,10 @@ def upsert_day_checkin_logs(
     已有 action 行不会被 status 写回降成 status。
     """
     source = LOG_SOURCE_ACTION if source == LOG_SOURCE_ACTION else LOG_SOURCE_STATUS
+    # 身份未知时只返回现场结果，不新建以后无法归属的日志。
+    scoped = hasattr(log_model, "account_key")
+    if scoped and not account_key:
+        return
     for r in results:
         role_uid = str(r.role_uid or "-")
         game_code = str(r.game_code or "")
@@ -505,20 +524,26 @@ def upsert_day_checkin_logs(
         if r.extra_text:
             message = f"{message}\n{r.extra_text}" if message else r.extra_text
         # 明日方舟执行记录：成功态只落 award，不写状态句
-        awards_text = r.awards_text
+        awards_text = r.awards_text if is_success_status(r.status) else None
+        awards = r.awards if is_success_status(r.status) else None
         if source == LOG_SOURCE_ACTION and game_code == "arknights" and is_success_status(r.status):
             awards_text = (r.awards_text or "").strip() or None
             message = awards_text or ""
-        filters = (
+        filters_list = [
             log_model.member_id == member_id,
             log_model.checkin_date == checkin_date,
             log_model.game_code == game_code,
             log_model.role_uid == role_uid,
-        )
+        ]
+        if scoped:
+            filters_list.append(log_model.account_key == account_key)
+        filters = tuple(filters_list)
         row = _select_one_for_update(db, log_model, filters)
         extra: dict[str, Any] = {}
         if hasattr(log_model, "awards_json"):
-            extra["awards_json"] = dumps_awards_json(r.awards)
+            extra["awards_json"] = dumps_awards_json(awards)
+        if scoped:
+            extra["account_key"] = account_key
         if row is None:
             create_kw: dict[str, Any] = dict(
                 member_id=member_id,
@@ -540,21 +565,23 @@ def upsert_day_checkin_logs(
             row = _insert_unless_taken(db, log_model, create_kw, filters)
             if row is None:
                 continue
+        # 旧库中未确认的奖励不能在后来成功时变成补奖依据。
+        was_signed = is_success_status(row.status)
         row.game_name = r.game_name or row.game_name
         row.role_name = r.role_name or row.role_name
         row.channel_name = r.channel_name or row.channel_name
         # 已签状态受保护：上游残缺查询 / 瞬时报错 / 跳过判定均不得将今日已签降级覆盖
-        status_protected = is_success_status(row.status) and not is_success_status(r.status)
+        status_protected = was_signed and not is_success_status(r.status)
         if not status_protected:
             row.status = r.status
             # 状态被保护时，勿用「今日尚未签到」等查询文案覆盖执行摘要
             row.message = message or row.message
         # 奖励文案：同步残缺 / B 服「已签」空 awards 不得覆盖此前 POST 落库的明细
-        prev_text = row.awards_text
-        prev_items = loads_awards_json(getattr(row, "awards_json", None))
+        prev_text = row.awards_text if was_signed else None
+        prev_items = loads_awards_json(getattr(row, "awards_json", None)) if was_signed else None
         row.awards_text = prefer_richer_awards(prev_text, awards_text)
         if hasattr(row, "awards_json"):
-            row.awards_json = dumps_awards_json(prefer_richer_award_items(prev_text, prev_items, awards_text, r.awards))
+            row.awards_json = dumps_awards_json(prefer_richer_award_items(prev_text, prev_items, awards_text, awards))
         if source == LOG_SOURCE_ACTION and game_code == "arknights" and is_success_status(r.status):
             # 方舟执行摘要只保留 award（合并后），不写「今日已签到」等状态句
             row.message = row.awards_text or ""
@@ -598,38 +625,33 @@ def upsert_and_reload_day_results(
     results: list[CheckinResult],
     now: Any,
     source: str = LOG_SOURCE_STATUS,
+    account_key: str | None = None,
 ) -> list[CheckinResult]:
-    """写入并读回合并后的今日结果（供接口返回，避免带回残缺 awards）。
-
-    logs 无独立 extra_text 列（写入时并入 message）；读回后从现场 results
-    按角色键回填，避免追放每日任务等展示字段丢失。
-    """
-    if results:
-        upsert_day_checkin_logs(
-            db,
-            log_model,
-            member_id=member_id,
-            bind_id=bind_id,
-            checkin_date=checkin_date,
-            results=results,
-            now=now,
-            source=source,
-        )
-        db.flush()
-    cached = load_day_checkin_results(
+    """日志可保留过去的成功，响应的角色、状态、文案和任务进度则必须来自本次上游。"""
+    if not results:
+        return []
+    upsert_day_checkin_logs(
         db,
         log_model,
         member_id=member_id,
+        bind_id=bind_id,
         checkin_date=checkin_date,
+        results=results,
+        now=now,
+        source=source,
+        account_key=account_key,
     )
-    if cached is None:
-        return results
-    extras = {(str(r.game_code or ""), str(r.role_uid or "")): r.extra_text for r in results if r.extra_text}
-    if not extras:
-        return cached
-    for row in cached:
-        key = (str(row.game_code or ""), str(row.role_uid or ""))
-        text = extras.get(key)
-        if text:
-            row.extra_text = text
-    return cached
+    db.flush()
+    signed = {(r.game_code, r.role_uid) for r in results if is_success_status(r.status) and r.role_uid}
+    cached = load_day_checkin_results(
+        db, log_model, member_id=member_id, checkin_date=checkin_date, account_key=account_key, role_keys=signed
+    )
+    by_role = {(r.game_code, r.role_uid): r for r in cached or [] if is_success_status(r.status)}
+    merged = []
+    for live in results:
+        if not is_success_status(live.status):
+            merged.append(replace(live, awards_text=None, awards=None))
+            continue
+        row = by_role.get((live.game_code, live.role_uid))
+        merged.append(replace(live, awards_text=row.awards_text, awards=row.awards) if row else live)
+    return merged

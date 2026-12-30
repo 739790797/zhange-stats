@@ -533,6 +533,58 @@ export function itemListingHref(slug: string): string {
   return `${handbookHref(parent)}?child=${encodeURIComponent(childId)}`;
 }
 
+/**
+ * 合并目标地址（可自带 `?child=...`）与来源查询参数，严格分开 pathname 和查询对象，
+ * 避免拼接双问号。显式非空 `child` 优先于旧分类推导值，重复 `child` 归一化为首个非空值。
+ */
+export function mergeLegacyItemRedirectHref(
+  targetHref: string,
+  incoming: URLSearchParams,
+  opts?: { dropKeys?: readonly string[]; derivedChildId?: string },
+): string {
+  const qIndex = targetHref.indexOf("?");
+  const pathname = qIndex >= 0 ? targetHref.slice(0, qIndex) : targetHref;
+  const targetQs = qIndex >= 0 ? targetHref.slice(qIndex + 1) : "";
+  const merged = new URLSearchParams(targetQs);
+  const drop = new Set(opts?.dropKeys ?? []);
+  drop.add("child");
+
+  const derivedChild = (opts?.derivedChildId || "").trim() || (merged.get("child") || "").trim();
+  const explicitChild =
+    incoming
+      .getAll("child")
+      .map((value) => value.trim())
+      .find(Boolean) || "";
+
+  for (const [key, value] of incoming.entries()) {
+    if (drop.has(key)) continue;
+    merged.append(key, value);
+  }
+
+  const finalChild = explicitChild || derivedChild;
+  if (finalChild) merged.set("child", finalChild);
+  else merged.delete("child");
+
+  const qs = merged.toString();
+  return qs ? `${pathname}?${qs}` : pathname;
+}
+
+/** 旧 `/guides/tarkov/items?tab=...` 重定向规范化入口。 */
+export function resolveLegacyItemsHubRedirect(params: URLSearchParams): string {
+  const tab = (params.get("tab") || "").trim();
+  const typeKey = tab ? resolveItemTypeKey(tab) : undefined;
+  const leaf = !tab || typeKey ? undefined : itemPageBySlug(tab);
+  const target = typeKey
+    ? itemTypeHref(typeKey)
+    : leaf
+      ? itemListingHref(leaf.slug)
+      : ITEMS_DEFAULT_PATH;
+  return mergeLegacyItemRedirectHref(target, params, {
+    dropKeys: ["tab"],
+    derivedChildId: leaf?.categoryIds[0],
+  });
+}
+
 export type ItemBrowseKind = "ammo" | "guns" | "catalog";
 
 export function itemBrowseKind(

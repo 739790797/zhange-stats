@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session, defer, joinedload, load_only, selectinload
@@ -851,6 +852,41 @@ def list_comments(db: Session, slug: str) -> list[dict]:
         .all()
     )
     return [comment_to_out(r) for r in rows]
+
+
+def list_comment_page(db: Session, slug: str, *, cursor: str | None = None) -> dict:
+    """Page roots chronologically; replies do not consume root slots."""
+    article_id = db.scalar(select(Article.id).where(Article.slug == slug, Article.status == STATUS_PUBLISHED))
+    if article_id is None:
+        _raise(404, "文章不存在")
+    comment = ArticleComment
+    roots = select(comment.id, comment.created_at).where(comment.article_id == article_id, comment.parent_id.is_(None))
+    if cursor is not None:
+        try:
+            stamp, raw_id = cursor.split("|")
+            after = datetime.fromisoformat(stamp)
+            last_id = int(raw_id)
+            if after.tzinfo is not None or not 1 <= last_id <= 2_147_483_647 or after.year < 1000:
+                raise ValueError
+        except ValueError:
+            _raise(400, "评论游标无效")
+        roots = roots.where(or_(comment.created_at > after, (comment.created_at == after) & (comment.id > last_id)))
+    order = (comment.created_at.asc(), comment.id.asc())
+    page = db.execute(roots.order_by(*order).limit(DEFAULT_PAGE_SIZE + 1)).all()
+    next_cursor = None
+    if len(page) > DEFAULT_PAGE_SIZE:
+        page.pop()
+        next_cursor = f"{page[-1].created_at.isoformat()}|{page[-1].id}"
+    if not page:
+        return {"items": [], "next_cursor": None}
+    ids = [r.id for r in page]
+    rows = db.scalars(
+        select(comment)
+        .options(joinedload(comment.user).joinedload(User.member))
+        .where(comment.article_id == article_id, or_(comment.id.in_(ids), comment.parent_id.in_(ids)))
+        .order_by(*order)
+    ).unique()
+    return {"items": [comment_to_out(r) for r in rows], "next_cursor": next_cursor}
 
 
 def add_comment(

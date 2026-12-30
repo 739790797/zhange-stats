@@ -16,6 +16,7 @@ import {
   itemBrowseKind,
   ITEMS_BASE_PATH,
   itemPageBySlug,
+  mergeLegacyItemRedirectHref,
 } from "@/features/guides/tarkov/model/tarkovItemTypes";
 
 const TarkovAmmoScatterPanel = lazy(() =>
@@ -57,11 +58,10 @@ export default function TarkovItemTypePage() {
     if (!parent) {
       return <Navigate to={TARKOV_HOME_PATH} replace />;
     }
-    const next = new URLSearchParams(searchParams);
-    const childId = page.categoryIds[0];
-    if (childId && !next.get("child")) next.set("child", childId);
-    const qs = next.toString();
-    return <Navigate to={`${handbookHref(parent)}${qs ? `?${qs}` : ""}`} replace />;
+    const target = mergeLegacyItemRedirectHref(handbookHref(parent), searchParams, {
+      derivedChildId: page.categoryIds[0],
+    });
+    return <Navigate to={target} replace />;
   }
 
   const kind = itemBrowseKind(page, activeChild);

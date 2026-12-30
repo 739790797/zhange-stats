@@ -21,6 +21,8 @@ from app.models.play_session import PlaySession
 from app.models.presence_segment import PresenceSegment
 from app.services.checkin import binding
 from app.services.checkin.attempts import load_attempts, record_checkin_attempt
+from app.services.checkin.common import CheckinResult
+from app.services.checkin.orchestrator import query_today_for_bind
 from app.services.checkin.registry import get_checkin_adapters
 
 # 成员长期历史随成员生命周期保留，平台凭据变动不清理。
@@ -258,3 +260,26 @@ def test_after_bind_survives_a_failed_checkin(db, monkeypatch) -> None:
     binding.after_bind(skland, db, bind)
 
     assert bind.auto_checkin is True
+
+
+@pytest.mark.parametrize("platform", ["skland", "taygedo", "exilium", "kujiequ"])
+def test_live_roles_are_not_extended_from_past_logs(db, monkeypatch, platform) -> None:
+    adapter = get_checkin_adapters()[platform]
+    db.add(Member(id=1, nickname="m1"))
+    bind = _row(adapter.bind_model, member_id=1, auto_checkin=False)
+    db.add(bind)
+    db.commit()
+    results = [CheckinResult("game", "游戏", "old", "旧角色", "官服", "ok", "成功", awards_text="旧奖励")]
+    monkeypatch.setattr(adapter, "load_session", lambda *_: object())
+    monkeypatch.setattr(adapter, "save_session", lambda *_: None)
+    monkeypatch.setattr(adapter, "query_today_all", lambda session: (session, list(results)))
+
+    def live():
+        return query_today_for_bind(adapter, db, bind, force=True)["results"]
+
+    assert live()[0]["awards_text"] == "旧奖励"
+    binding.after_bind(adapter, db, bind)
+    results[:] = [CheckinResult("game", "游戏", "new", "新角色", "官服", "unknown", "待确认")]
+    assert [(r["role_uid"], r["status"], r["awards_text"]) for r in live()] == [("new", "unknown", None)]
+    results.clear()
+    assert live() == []

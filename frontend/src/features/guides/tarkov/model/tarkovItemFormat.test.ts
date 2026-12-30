@@ -9,6 +9,7 @@ import {
   DEFAULT_AMMO_HINT,
   extractContentLines,
   extractGridPockets,
+  formatOfferPrice,
   formatPropValue,
   formatPropertyList,
   innerSlots,
@@ -18,8 +19,11 @@ import {
   numProp,
   parseItemBuyOffers,
   parseVendorOffers,
+  resolveCompatibleAmmoSet,
+  selectBestTraderOffer,
   splitVendorOffers,
   strProp,
+  vendorOfferKey,
   boolProp,
 } from "./tarkovItemFormat";
 
@@ -206,7 +210,6 @@ describe("formatPropertyList links", () => {
         },
       ],
       defaultPreset: { id: "p1", name: "AK default", types: ["preset"] },
-      usedOnMaps: [{ name: "海关", normalizedName: "customs" }],
       categories: [
         { id: "54009119af1c881c07000029", name: "Item" },
         { id: "5b47574386f77428ca22b342", name: "钥匙" },
@@ -238,9 +241,6 @@ describe("formatPropertyList links", () => {
         id: "p1",
         types: ["preset"],
       },
-    ]);
-    expect(rows.find((r) => r.key === "usedOnMaps")?.links).toEqual([
-      { label: "海关", href: "/guides/tarkov/maps/customs" },
     ]);
     expect(rows.find((r) => r.key === "categories")?.links).toEqual([
       { label: "钥匙", href: "/guides/tarkov/items/keys" },
@@ -371,7 +371,7 @@ describe("parseVendorOffers", () => {
 });
 
 describe("parseItemBuyOffers", () => {
-  it("merges buyFor and buyFromTrader, first vendor wins", () => {
+  it("merges buyFor and buyFromTrader using full condition key, preserving distinct offers", () => {
     const offers = parseItemBuyOffers({
       buyFor: [
         {
@@ -382,6 +382,12 @@ describe("parseItemBuyOffers", () => {
         },
       ],
       buyFromTrader: [
+        {
+          price: 100,
+          currency: "RUB",
+          priceRUB: 100,
+          trader: { name: "Prapor", normalizedName: "prapor" },
+        },
         {
           price: 200,
           currency: "RUB",
@@ -398,6 +404,7 @@ describe("parseItemBuyOffers", () => {
     });
     expect(offers.map((row) => [row.vendor, row.priceRub])).toEqual([
       ["prapor", 100],
+      ["prapor", 200],
       ["therapist", 50],
     ]);
   });
@@ -505,5 +512,136 @@ describe("prototype key guards", () => {
     const proto = { weight: 99 };
     const inherited = Object.create(proto) as Record<string, unknown>;
     expect(formatPropertyList(inherited)).toEqual([]);
+  });
+});
+
+describe("RF-092 compatible ammo resolution", () => {
+  it("keeps allowed ammo strict and annotates default-not-in-allowed conflict", () => {
+    const res = resolveCompatibleAmmoSet(["a2", "a2", "a3"], "a1");
+    expect(res).toEqual({
+      confirmedIds: ["a2", "a3"],
+      defaultId: "a1",
+      defaultInAllowed: false,
+      hasConflict: true,
+    });
+
+    const rows = formatPropertyList({
+      defaultAmmo: { id: "a1", name: "M855", types: ["ammo"] },
+      allowedAmmo: [{ id: "a2", name: "M995", types: ["ammo"] }],
+    });
+    const ammo = rows.find((r) => r.key === "allowedAmmo");
+    // Must NOT silently insert a1 into allowedAmmo
+    expect(ammo?.links?.map((l) => l.id)).toEqual(["a2"]);
+    expect(ammo?.note).toContain("不在已确认允许弹药列表中");
+  });
+
+  it("shows defaultAmmo separately when allowedAmmo is missing", () => {
+    const rows = formatPropertyList({
+      defaultAmmo: { id: "a1", name: "M855", types: ["ammo"] },
+    });
+    const def = rows.find((r) => r.key === "defaultAmmo");
+    expect(def?.links?.[0]?.id).toBe("a1");
+    expect(def?.note).toContain("未提供允许弹药列表");
+  });
+});
+
+describe("RF-094 / RF-095 / RF-096 vendor offers", () => {
+  it("never copies foreign raw price into priceRub and refuses cross-currency best selection", () => {
+    const offers = parseVendorOffers([
+      { trader: "peacekeeper", price: 100, currency: "USD" },
+      { trader: "prapor", price: 5000, currency: "RUB" },
+    ]);
+    expect(offers[0].priceRub).toBeNull();
+    expect(offers[0].comparable).toBe(false);
+    expect(offers[1].priceRub).toBe(5000);
+    expect(selectBestTraderOffer(offers)).toBeNull();
+
+    // Same foreign currency without RUB equivalent IS comparable
+    const usdOnly = parseVendorOffers([
+      { trader: "peacekeeper", price: 80, currency: "USD" },
+      { trader: "skier", price: 120, currency: "USD" },
+    ]);
+    expect(selectBestTraderOffer(usdOnly)?.vendor).toBe("skier");
+
+    // Trusted RUB equivalents across currencies ARE comparable
+    const rubEquiv = parseVendorOffers([
+      { trader: "peacekeeper", price: 100, currency: "USD", priceRUB: 12000 },
+      { trader: "prapor", price: 9000, currency: "RUB" },
+    ]);
+    expect(selectBestTraderOffer(rubEquiv)?.vendor).toBe("peacekeeper");
+  });
+
+  it("preserves unknown currency and real zero price formatting", () => {
+    const offers = parseVendorOffers([
+      { trader: "prapor", price: 0, currency: "RUB" },
+      { trader: "skier", price: 500, currency: "" },
+    ]);
+    expect(formatOfferPrice(offers[0])).toBe("0 ₽");
+    expect(offers[1].currencyKnown).toBe(false);
+    expect(formatOfferPrice(offers[1])).toBe("500（币种未知）");
+  });
+
+  it("keeps multiple offers from the same trader with distinct unlock/limit/price keys", () => {
+    const offers = parseItemBuyOffers({
+      buyFor: [
+        {
+          vendor: "prapor",
+          price: 1000,
+          currency: "RUB",
+          minTraderLevel: 1,
+          buyLimit: 60,
+          taskUnlock: { id: "t1", name: "Debut" },
+        },
+        {
+          vendor: "prapor",
+          price: 800,
+          currency: "RUB",
+          minTraderLevel: 2,
+          buyLimit: 120,
+          taskUnlock: "t2",
+        },
+      ],
+    });
+    expect(offers).toHaveLength(2);
+    expect(vendorOfferKey(offers[0])).not.toBe(vendorOfferKey(offers[1]));
+    expect(offers[0].buyLimit).toBe(60);
+    expect(offers[0].taskUnlockId).toBe("t1");
+    expect(offers[1].buyLimit).toBe(120);
+    expect(offers[1].taskUnlockId).toBe("t2");
+  });
+});
+
+describe("batch 2 property formatting", () => {
+  it("formats stimEffects with skill, duration, and delay", () => {
+    const out = formatPropValue("stimEffects", [
+      { type: "技能", skill: "力量", value: 1, duration: 60, delay: 5 },
+      { type: "健康恢复", value: 2, duration: 30 },
+    ]);
+    expect(out).toContain("力量");
+    expect(out).toContain("+1");
+    expect(out).toContain("60");
+    expect(out).toContain("5");
+    expect(out).toContain("健康恢复");
+    expect(out).toContain("30");
+  });
+
+  it("formats zeroingDistances and increaseSize and skips internal keys", () => {
+    const rows = formatPropertyList({
+      zeroingDistances: [[50, 100, 150]],
+      increaseSize: { right: 1, down: 2 },
+      increaseSizeForced: true,
+      locale: { foo: "bar" },
+      blocksEyewear: true,
+      blocksHeadwear: false,
+    });
+    const keys = rows.map((r) => r.key);
+    expect(keys).toContain("zeroingDistances");
+    expect(keys).toContain("increaseSize");
+    expect(keys).toContain("blocksEyewear");
+    expect(keys).toContain("blocksHeadwear");
+    expect(keys).not.toContain("increaseSizeForced");
+    expect(keys).not.toContain("locale");
+    expect(rows.find((r) => r.key === "zeroingDistances")?.value).toContain("50");
+    expect(rows.find((r) => r.key === "increaseSize")?.value).toMatch(/1/);
   });
 });

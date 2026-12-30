@@ -12,6 +12,10 @@ from app.services.platform_features import is_feature_enabled
 def require_feature(feature_id: str):
     def _dep(db: Session = Depends(get_db)) -> None:
         if not is_feature_enabled(db, feature_id):
-            raise HTTPException(status_code=403, detail="该功能未启用")
+            raise HTTPException(
+                status_code=403,
+                detail="该功能未启用",
+                headers={"X-Feature-Disabled": feature_id},
+            )
 
     return _dep

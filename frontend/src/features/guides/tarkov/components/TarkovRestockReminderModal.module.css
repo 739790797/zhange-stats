@@ -1,0 +1,109 @@
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 4px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.avatar {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  object-position: top center;
+  background: #101010;
+  border: 1px solid var(--hb-border);
+  border-radius: 2px;
+}
+
+.meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.name {
+  color: var(--hb-text);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.modeTag {
+  padding: 1px 6px;
+  border: 1px solid var(--hb-orange-dim);
+  color: var(--hb-orange);
+  font-family: var(--hb-mono);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.desc {
+  margin: 4px 0 0;
+  color: var(--hb-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sliderWrap {
+  padding: 0 22px 4px;
+}
+
+.controlHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.controlLabel {
+  color: var(--hb-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.controlValue {
+  color: var(--hb-orange);
+  font-family: var(--hb-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  padding: 10px 12px;
+  background: var(--zhange-color-surface-strong, #1c1e16);
+  border: 1px solid var(--hb-border);
+  color: var(--hb-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.footerLeft,
+.footerRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -244,6 +244,26 @@ describe("buildTraderTaskForest", () => {
     expect(findNode(forest, "p")).toBeUndefined();
     expect(collectIds(forest).sort()).toEqual(["a", "c"]);
   });
+
+  it("rf061: flags missing/disabled prereqs instead of treating them as normal foreign extras", () => {
+    const a = task("a", "本商前置", { trader_slug: "prapor" });
+    const c = task("c", "后续", {
+      trader_slug: "prapor",
+      prereq_ids: ["a", "p", "gone"],
+    });
+    const p = task("p", "外商前置", { trader_slug: "skier" });
+    const forest = buildTraderTaskForest(
+      [a, c],
+      new Map([
+        ["a", a],
+        ["c", c],
+        ["p", p],
+      ]),
+    );
+    const node = findNode(forest, "c");
+    expect(node?.extraPrereqIds).toEqual(["p"]);
+    expect(node?.missingPrereqIds).toEqual(["gone"]);
+  });
 });
 
 describe("splitFlowForest", () => {

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { TarkovAmmoItem } from "@/features/guides/tarkov/api/guidesApi";
-import { ammoScatterAxisMax, filterAmmoByIds } from "./tarkovAmmoScatter";
+import {
+  ammoProjectileCount,
+  ammoScatterAxisMax,
+  ammoTotalDamage,
+  filterAmmoByIds,
+} from "./tarkovAmmoScatter";
 
 function ammo(partial: Partial<TarkovAmmoItem> & Pick<TarkovAmmoItem, "id">): TarkovAmmoItem {
   return {
@@ -9,6 +14,7 @@ function ammo(partial: Partial<TarkovAmmoItem> & Pick<TarkovAmmoItem, "id">): Ta
     caliber: "Caliber556x45NATO",
     ammo_type: "bullet",
     damage: 0,
+    projectile_count: 1,
     penetration: 0,
     armor_damage: 0,
     initial_speed: 0,
@@ -22,7 +28,6 @@ function ammo(partial: Partial<TarkovAmmoItem> & Pick<TarkovAmmoItem, "id">): Ta
     ricochet_chance: 0,
     icon_link: "",
     pack_icon_link: "",
-    pack_item_id: "",
     ...partial,
   };
 }
@@ -48,5 +53,14 @@ describe("ammoScatterAxisMax", () => {
         ammo({ id: "b", penetration: 50, damage: 72 }),
       ]),
     ).toEqual({ x: 50, y: 90 });
+  });
+});
+
+describe("ammoProjectileCount / ammoTotalDamage", () => {
+  it("computes multi-pellet buckshot total damage and defaults missing to 1", () => {
+    expect(ammoProjectileCount({ projectile_count: 8 })).toBe(8);
+    expect(ammoProjectileCount({})).toBe(1);
+    expect(ammoTotalDamage({ damage: 39, projectile_count: 8 })).toBe(312);
+    expect(ammoTotalDamage({ damage: 54 })).toBe(54);
   });
 });

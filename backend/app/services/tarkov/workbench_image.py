@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
+from app.core.biz_logging import format_safe_event, safe_url_label
 from app.core.config import get_settings
 from app.services.tarkov import workbench as wb
 
@@ -189,8 +190,15 @@ def build_spt_items(
 
 
 def search_name(gun: wb.WbItem) -> str:
-    """出图站检索只要英文；中文 overlay 名点不到结果。"""
-    return (gun.name_en or gun.short_name_en or gun.id).strip()
+    """出图站检索只要英文；占位符时回退到可读 normalizedName，避免输入 24 位 hex ID。"""
+    from app.services.tarkov import catalog as catalog_svc
+
+    return (
+        gun.name_en
+        or gun.short_name_en
+        or catalog_svc.readable_normalized_name(getattr(gun, "normalized_name", ""))
+        or gun.id
+    ).strip()
 
 
 def static_image_url(gun: wb.WbItem, kind: str) -> str | None:
@@ -256,15 +264,20 @@ def sanitize_status_message(raw: str | None) -> str | None:
 
 def image_status() -> dict[str, Any]:
     settings = get_settings()
-    if not settings.TARKOV_WORKBENCH_IMAGE_GEN:
+    proxy_enabled = bool(settings.TARKOV_WORKBENCH_IMAGE_GEN)
+    if not proxy_enabled:
         return {
             "enabled": False,
+            "proxy_enabled": False,
+            "static_available": True,
             "busy": False,
             "message": "预览出图已关闭",
         }
     backend = _active_backend()
     return {
         "enabled": True,
+        "proxy_enabled": True,
+        "static_available": True,
         "busy": backend.busy,
         "message": sanitize_status_message(backend.last_error),
     }
@@ -280,6 +293,8 @@ def render_build_image(
     wb.validate_build(index, gun, pairs)
     kind = classify_build(index, gun, pairs)
     static = static_image_url(gun, kind if kind != "custom" else "factory")
+    proxy_enabled = bool(get_settings().TARKOV_WORKBENCH_IMAGE_GEN)
+    static_source = "static" if static else "none"
     if kind in ("bare", "factory"):
         return {
             "kind": kind,
@@ -287,16 +302,21 @@ def render_build_image(
             "busy": False,
             "message": None,
             "enabled": True,
+            "proxy_enabled": proxy_enabled,
+            "image_available": bool(static),
+            "source": static_source,
         }
 
-    settings = get_settings()
-    if not settings.TARKOV_WORKBENCH_IMAGE_GEN:
+    if not proxy_enabled:
         return {
             "kind": "unavailable",
             "image_url": static,
             "busy": False,
             "message": "预览出图已关闭",
             "enabled": False,
+            "proxy_enabled": False,
+            "image_available": bool(static),
+            "source": static_source,
         }
 
     ordered = ordered_pairs(index, gun, pairs)
@@ -310,6 +330,9 @@ def render_build_image(
             "busy": False,
             "message": None,
             "enabled": True,
+            "proxy_enabled": True,
+            "image_available": True,
+            "source": "proxy",
         }
 
     backend = _active_backend()
@@ -328,25 +351,49 @@ def render_build_image(
             "busy": True,
             "message": None,
             "enabled": True,
+            "proxy_enabled": True,
+            "image_available": bool(static),
+            "source": static_source,
         }
     except Exception as exc:
-        logger.warning("workbench image-gen failed: %s", exc)
+        logger.warning(
+            "%s",
+            format_safe_event(
+                "workbench_image_gen_failed",
+                stage="generate",
+                source="image_gen",
+                error=exc,
+            ),
+        )
         return {
             "kind": "unavailable",
             "image_url": static,
             "busy": False,
             "message": "改装预览图暂时不可用",
             "enabled": True,
+            "proxy_enabled": True,
+            "image_available": bool(static),
+            "source": static_source,
         }
     safe = accept_generated_image_url(str(url or ""))
     if not safe:
-        logger.warning("workbench image-gen rejected url=%s", url)
+        logger.warning(
+            "%s",
+            format_safe_event(
+                "workbench_image_gen_rejected",
+                stage="accept_url",
+                source=safe_url_label(url, allowed_hosts=frozenset({_IMAGE_GEN_HOST})),
+            ),
+        )
         return {
             "kind": "unavailable",
             "image_url": static,
             "busy": False,
             "message": "改装预览图暂时不可用",
             "enabled": True,
+            "proxy_enabled": True,
+            "image_available": bool(static),
+            "source": static_source,
         }
     _cache_put(cache_key, safe)
     return {
@@ -355,4 +402,7 @@ def render_build_image(
         "busy": False,
         "message": None,
         "enabled": True,
+        "proxy_enabled": True,
+        "image_available": True,
+        "source": "proxy",
     }

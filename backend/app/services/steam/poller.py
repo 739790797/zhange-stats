@@ -7,7 +7,7 @@ import threading
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.core.biz_logging import clear_log_until_change, log_until_change
 from app.core.timeutil import ensure, now_naive
@@ -18,8 +18,10 @@ from app.models.presence_segment import PresenceSegment
 from app.services.adapters.steam import SteamAdapter, SteamPresence
 from app.services.checkin.common import is_mariadb_transient_write_error
 from app.services.job_runs_prune import fail_job_run
-from app.services.steam.game_names import prefer_display_name, resolve_app_names
+from app.services.steam.bind import lock_steam_member
+from app.services.steam.game_names import fetch_missing_app_names, prefer_display_name, read_app_name_cache
 from app.services.steam.persona import apply_steam_persona_name
+from app.services.steam.segments import close_superseded, open_steam_rows
 
 logger = logging.getLogger(__name__)
 
@@ -46,40 +48,15 @@ def _aware(dt: datetime) -> datetime:
     return ensure(dt).replace(tzinfo=None)
 
 
-def _open_rows_by_member(db: Session, model, member_ids: list[int]) -> dict[int, list]:
-    """一次查出这些成员仍未结束的 steam 行，按成员分组、每组 started_at 倒序。"""
-    if not member_ids:
-        return {}
-    rows = db.scalars(
-        select(model)
-        .where(
-            model.member_id.in_(member_ids),
-            model.ended_at.is_(None),
-            model.source == "steam",
-        )
-        .order_by(model.member_id, model.started_at.desc())
-    ).all()
-    out: dict[int, list] = {}
-    for row in rows:
-        out.setdefault(int(row.member_id), []).append(row)
-    return out
-
-
 def _collapse_duplicate_opens(
     open_segs: list[PresenceSegment],
     open_plays: list[PlaySession],
     now: datetime,
     stats: dict,
 ) -> tuple[PresenceSegment | None, PlaySession | None]:
-    """Keep at most one open presence / play session per member."""
-    for seg in open_segs[1:]:
-        seg.ended_at = now
-        seg.last_seen_at = now
-        stats["presence_closed"] += 1
-    for play in open_plays[1:]:
-        play.ended_at = now
-        play.last_seen_at = now
-        stats["closed"] += 1
+    """只切分开放段，已结束历史不参与。"""
+    stats["presence_closed"] += close_superseded(open_segs, now)
+    stats["closed"] += close_superseded(open_plays, now)
     return (
         open_segs[0] if open_segs else None,
         open_plays[0] if open_plays else None,
@@ -229,8 +206,7 @@ def _maybe_close_stale(
     stats: dict,
 ) -> None:
     """Steam 未返回该玩家时：仅在超时后收尾，避免短暂隐私/抖动误关。"""
-    open_seg = open_segs[0] if open_segs else None
-    open_play = open_plays[0] if open_plays else None
+    open_seg, open_play = _collapse_duplicate_opens(open_segs, open_plays, now, stats)
     if open_seg is None and open_play is None:
         return
     last_candidates = []
@@ -239,9 +215,15 @@ def _maybe_close_stale(
     if open_play is not None:
         last_candidates.append(_aware(open_play.last_seen_at))
     last = max(last_candidates)
-    if now - last < stale_after:
+    if _aware(now) - last < stale_after:
         return
-    _close_open_sessions(open_segs, open_plays, now, stats)
+    # 已切分的旧段不能再延长到超时时刻。
+    _close_open_sessions(
+        [open_seg] if open_seg is not None else [],
+        [open_play] if open_play is not None else [],
+        now,
+        stats,
+    )
     stats["stale_closed"] = stats.get("stale_closed", 0) + 1
 
 
@@ -294,17 +276,15 @@ def _run_steam_presence_poll_locked(db: Session) -> dict:
         if not steam_key:
             raise RuntimeError("STEAM_API_KEY 未配置")
 
-        members = (
-            db.scalars(
-                select(Member)
-                .options(joinedload(Member.user))
-                .where(Member.steam_id.isnot(None), Member.steam_id != "")
+        # 固定取样时的归属；查询期间转绑给新成员也不能把旧样本交给新主人。
+        steam_to_mid = {
+            sid: mid
+            for mid, sid in db.execute(
+                select(Member.id, Member.steam_id).where(Member.steam_id.isnot(None), Member.steam_id != "")
             )
-            .unique()
-            .all()
-        )
-        stats["members"] = len(members)
-        if not members:
+        }
+        stats["members"] = len(steam_to_mid)
+        if not steam_to_mid:
             job.status = "ok"
             job.message = "无可轮询成员（未绑定 steam_id）"
             job.stats = stats
@@ -312,9 +292,9 @@ def _run_steam_presence_poll_locked(db: Session) -> dict:
             db.commit()
             return {"status": job.status, "message": job.message, "stats": stats}
 
-        by_steam = {m.steam_id: m for m in members if m.steam_id}
+        db.commit()  # 快照只有标量，取摘要期间不占用连接。
         adapter = SteamAdapter(steam_key)
-        steam_ids = list(by_steam.keys())
+        steam_ids = list(steam_to_mid)
 
         all_presences: list[SteamPresence] = []
         for i in range(0, len(steam_ids), 100):
@@ -324,40 +304,29 @@ def _run_steam_presence_poll_locked(db: Session) -> dict:
 
         presence_map = {p.steam_id: p for p in all_presences}
         # 商店名可能要回源，放在逐成员写库之前，循环里不再打 HTTP
-        names = resolve_app_names(
+        names, missing = read_app_name_cache(
             db,
             [p.game_id for p in presence_map.values() if p.status == "playing" and p.game_id],
         )
-        # 结束网络 I/O 前的读视图，按最新快照逐成员加载，避免 MariaDB 1020、过期对象 N+1 或并发删成员触发 ObjectDeletedError
-        db.commit()
-        steam_to_mid: dict[str, int] = {
-            sid: int(mid)
-            for mid, sid in db.execute(select(Member.id, Member.steam_id).where(Member.steam_id.in_(steam_ids))).all()
-            if sid
-        }
+        db.commit()  # 商店回源只使用普通值，持久化缓存另开短事务。
+        names.update(fetch_missing_app_names(missing))
         now = _now()
         # interval 已从调度配置读取
         stale_after = timedelta(minutes=interval * 3)
 
-        for steam_id in steam_ids:
-            mid = steam_to_mid.get(steam_id)
-            if mid is None:
-                continue
+        for steam_id, mid in steam_to_mid.items():
             presence = presence_map.get(steam_id)
             succeeded = False
             for attempt in range(2):
                 snapshot_stats = dict(stats)
                 try:
-                    member = (
-                        db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == mid))
-                        .unique()
-                        .one_or_none()
-                    )
+                    member = lock_steam_member(db, mid)
                     if member is None or member.steam_id != steam_id:
+                        db.rollback()  # 释放当前成员的写锁，不带到下一人。
                         succeeded = True
                         break
-                    segs = _open_rows_by_member(db, PresenceSegment, [mid]).get(mid, [])
-                    plays = _open_rows_by_member(db, PlaySession, [mid]).get(mid, [])
+                    segs = open_steam_rows(db, PresenceSegment, mid)
+                    plays = open_steam_rows(db, PlaySession, mid)
                     with db.begin_nested():
                         if presence is None:
                             stats["skipped_private"] += 1

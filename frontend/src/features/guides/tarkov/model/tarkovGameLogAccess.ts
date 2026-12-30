@@ -258,13 +258,21 @@ export function saveTarkovDirectoryDisplayPath(
 }
 
 async function queryDirPermission(handle: ReadableDir, mode: FsMode): Promise<FsPermission> {
-  if (typeof handle.queryPermission !== "function") return "granted";
-  return withTarkovDirectoryTimeout(() => handle.queryPermission({ mode }));
+  if (typeof handle.queryPermission !== "function") {
+    return mode === "readwrite" ? "denied" : "granted";
+  }
+  const permission = await withTarkovDirectoryTimeout(() => handle.queryPermission({ mode }));
+  if (mode === "readwrite") return permission === "granted" ? "granted" : permission || "denied";
+  return permission;
 }
 
 async function requestDirPermission(handle: ReadableDir, mode: FsMode): Promise<FsPermission> {
-  if (typeof handle.requestPermission !== "function") return "granted";
-  return handle.requestPermission({ mode });
+  if (typeof handle.requestPermission !== "function") {
+    return mode === "readwrite" ? "denied" : "granted";
+  }
+  const permission = await handle.requestPermission({ mode });
+  if (mode === "readwrite") return permission === "granted" ? "granted" : permission || "denied";
+  return permission;
 }
 
 export async function queryLogsDirPermission(handle: ReadableDir): Promise<FsPermission> {
@@ -283,6 +291,9 @@ export async function requestScreenshotsDirPermission(
   handle: ReadableDir,
   mode: FsMode = "read",
 ): Promise<FsPermission> {
+  if (mode === "readwrite" && typeof handle.requestPermission !== "function") {
+    return "denied";
+  }
   const permission = await requestDirPermission(handle, mode);
   if (mode === "readwrite" && permission !== "granted")
     return queryScreenshotsDirPermission(handle);
@@ -290,6 +301,7 @@ export async function requestScreenshotsDirPermission(
 }
 
 export async function screenshotsDirCanWrite(handle: ReadableDir): Promise<boolean> {
+  if (typeof handle.queryPermission !== "function") return false;
   return (await queryDirPermission(handle, "readwrite").catch(() => "denied")) === "granted";
 }
 
@@ -630,36 +642,67 @@ export async function peekSessionFingerprint(
   return (await statSessionLogs(handle, folder, cache)).fingerprint;
 }
 
+/** 上一启动夹只补读一次快照。超时不取消底层 I/O，迟到的结果不能写进当前缓存。 */
+export async function readPreviousLogSession(
+  handle: ReadableDir,
+  folder: string,
+  cache: TarkovLogReadCache,
+  isCurrent: () => boolean,
+): Promise<TarkovLogSessionRead | "missing" | "unavailable" | "denied"> {
+  const snapshot = {
+    ...cache,
+    sessionDirs: new Map(cache.sessionDirs),
+    texts: new Map(cache.texts),
+  };
+  let active = true;
+  try {
+    return await withTarkovDirectoryTimeout(async () => {
+      const stat = await statSessionLogs(handle, folder, snapshot);
+      if (!active || !isCurrent()) return "unavailable" as const;
+      return readStattedSessionLogs(stat, snapshot);
+    });
+  } catch (error) {
+    const name = error instanceof Error || error instanceof DOMException ? error.name : "";
+    if (name === "NotFoundError") return "missing";
+    if (name === "NotAllowedError" || name === "SecurityError") return "denied";
+    return "unavailable";
+  } finally {
+    active = false;
+  }
+}
+
 /**
- * 读这一轮的快照。大小与修改时间都没变就沿用上一轮的文本。
- * 变长时交给 readTarkovLogText 只读新追加的字节。
+ * 读这一轮的快照。大小与修改时间都没变且未要求复核时沿用上一轮的文本。
+ * 变长时交给 readTarkovLogText 校验首部与旧边界并只读新追加的字节。
  */
 async function readStattedFile(
   row: TarkovLogSessionStat["files"][number],
   prev: TarkovLogCachedText | undefined,
+  opts?: { revalidate?: boolean },
 ): Promise<TarkovLogCachedText> {
   const seen = fileFingerprint(row.meta);
-  if (prev && prev.seen === seen) return prev;
+  if (prev && prev.seen === seen && !opts?.revalidate) return prev;
   let entry: TarkovLogTextEntry;
   try {
-    entry = await readTarkovLogText(row.meta.name, row.file, prev?.entry);
+    entry = await readTarkovLogText(row.meta.name, row.file, prev?.entry, opts);
   } catch {
     // 取快照之后游戏又写了文件，浏览器会拒读旧快照；重取一次。
-    entry = await readTarkovLogText(row.meta.name, await row.handle.getFile(), prev?.entry);
+    entry = await readTarkovLogText(row.meta.name, await row.handle.getFile(), prev?.entry, opts);
   }
   return { entry, seen };
 }
 
-/** 与 readSessionLogs 结果相同；带缓存时没变的文件不读，变长的只读新字节。 */
+/** 与 readSessionLogs 结果相同；带缓存时没变的文件不读，变长的只读新字节；revalidate 时复核首尾探针。 */
 export async function readStattedSessionLogs(
   stat: TarkovLogSessionStat,
   cache?: TarkovLogReadCache,
+  opts?: { revalidate?: boolean },
 ): Promise<TarkovLogSessionRead> {
   const prevTexts = cache?.texts.get(stat.folder);
   const nextTexts = new Map<string, TarkovLogCachedText>();
   const files: TarkovLogFileRead[] = [];
   for (const row of stat.files) {
-    const cached = await readStattedFile(row, prevTexts?.get(row.meta.name));
+    const cached = await readStattedFile(row, prevTexts?.get(row.meta.name), opts);
     nextTexts.set(row.meta.name, cached);
     files.push(cached.entry.read);
   }

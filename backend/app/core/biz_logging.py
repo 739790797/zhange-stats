@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 from typing import Any, Iterator, TypeVar
+from urllib.parse import urlparse
 
 from app.core.config import get_settings
 from app.core.timeutil import BEIJING
@@ -204,3 +206,66 @@ def configure_runtime_logging() -> int:
 def record_timestamp(record: logging.LogRecord) -> str:
     created = datetime.fromtimestamp(record.created, tz=BEIJING)
     return created.strftime("%Y-%m-%d %H:%M:%S")
+
+
+_LOCAL_HOST_SUFFIXES: tuple[str, ...] = (".localhost", ".local", ".internal", ".home.arpa")
+
+
+def safe_error_type(exc: object) -> str:
+    """只返回异常类名，避免原始异常文本把地址、查询串或本地路径写入日志。"""
+    if isinstance(exc, BaseException):
+        return type(exc).__name__
+    return "unknown"
+
+
+def safe_url_label(url: object, *, allowed_hosts: Collection[str] = ()) -> str:
+    """将 URL 投影为受控来源类别，不保留凭据、路径、查询串、片段或任意主机名。"""
+    text = str(url or "").strip()
+    if not text:
+        return "empty"
+    if text.startswith("/") and not text.startswith("//"):
+        return "relative"
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return "invalid"
+    scheme = (parsed.scheme or "").lower()
+    if scheme in ("data", "blob", "file"):
+        return scheme
+    if scheme not in ("http", "https"):
+        return "other" if scheme else "invalid"
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return f"{scheme}:invalid"
+    allowed = {str(item).strip().lower().rstrip(".") for item in allowed_hosts if item}
+    if host in allowed:
+        return f"{scheme}:allowed"
+    if host == "localhost" or any(host.endswith(suffix) for suffix in _LOCAL_HOST_SUFFIXES):
+        return f"{scheme}:local"
+    try:
+        addr = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return f"{scheme}:external"
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    if addr.is_loopback:
+        return f"{scheme}:loopback"
+    if addr.is_global and not addr.is_private and not addr.is_link_local and not addr.is_reserved:
+        return f"{scheme}:ip_public"
+    return f"{scheme}:ip_private"
+
+
+def format_safe_event(
+    event: str,
+    *,
+    stage: str,
+    source: str | None = None,
+    error: object | None = None,
+) -> str:
+    """构造最小化的结构化日志文本（固定事件、阶段、来源类别、错误类型）。"""
+    parts = [f"event={event}", f"stage={stage}"]
+    if source:
+        parts.append(f"source={source}")
+    if error is not None:
+        parts.append(f"error_type={safe_error_type(error)}")
+    return " ".join(parts)

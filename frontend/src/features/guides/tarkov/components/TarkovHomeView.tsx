@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovSiteSearch } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
@@ -9,11 +9,10 @@ import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmc
 import { transparentThumbUrl } from "@/features/guides/tarkov/model/tarkovItemImages";
 import {
   TARKOV_HOME_ITEM_GROUPS,
-  TARKOV_HOME_TRADERS,
   TARKOV_MAPS,
   buildHomeSearchIndex,
   buildSiteSearchSections,
-  traderPortraitUrl,
+  resolveTarkovSiteSearchTarget,
   type TarkovMapCard,
   type TarkovSiteSearchRow,
 } from "@/features/guides/tarkov/model/tarkovHomeNav";
@@ -23,12 +22,18 @@ import {
   TARKOV_PUBLIC_DISCLAIMER,
 } from "@/features/legal/model/legalDocs";
 import { TarkovHomeToolRail } from "@/features/guides/tarkov/components/TarkovHomeToolRail";
+import { TarkovOnlinePlayersCard } from "@/features/guides/tarkov/components/TarkovOnlinePlayersCard";
+import { TarkovRestockSection } from "@/features/guides/tarkov/components/TarkovRestockSection";
 import {
   TarkovRaidPrepEntryModal,
   type RaidPrepEntryStep,
 } from "@/features/guides/tarkov/components/TarkovRaidPrepEntryModal";
 import { TarkovGoonSightingHint } from "@/features/guides/tarkov/components/TarkovGoonTrackerBanner";
-import { sameGoonMap } from "@/features/guides/tarkov/model/tarkovGoonTracker";
+import {
+  activeGoonMapSlug,
+  sameGoonMap,
+  type GoonStatusLike,
+} from "@/features/guides/tarkov/model/tarkovGoonTracker";
 import { useTarkovGoonTracker } from "@/features/guides/tarkov/hooks/useTarkovGoonTracker";
 import styles from "./TarkovHomeView.module.css";
 
@@ -118,7 +123,15 @@ function HomeTile({
 function MapCard({ item }: { item: TarkovMapCard }) {
   const soon = item.status === "soon" || Boolean(item.comingSoon);
   const { status } = useTarkovGoonTracker();
-  const goon = !soon && sameGoonMap(item.id, status?.map_slug);
+  const matched = !soon && sameGoonMap(item.id, status?.map_slug);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!matched) return undefined;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, [matched]);
+  const goon = matched && sameGoonMap(item.id, activeGoonMapSlug(status as GoonStatusLike, nowMs));
   return (
     <HomeTile
       href={item.href}
@@ -175,7 +188,9 @@ function SearchResultRow({ hit }: { hit: TarkovSiteSearchRow }) {
 export function TarkovHomeView() {
   const gameMode = useTarkovGameMode();
   const { faction } = useTarkovPmcFaction();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [entryOpen, setEntryOpen] = useState(false);
   const [entryStep, setEntryStep] = useState<RaidPrepEntryStep>("create");
   const committed = (searchParams.get("q") || "").trim();
@@ -199,14 +214,33 @@ export function TarkovHomeView() {
   }, [committed]);
 
   const commitSearch = (value: string) => {
-    const next = value.trim();
-    const params = new URLSearchParams(searchParams);
-    if (next) params.set("q", next);
-    else params.delete("q");
-    setSearchParams(params, { replace: true });
+    const target = resolveTarkovSiteSearchTarget(value, pathname, searchParams);
+    navigate(target.to, { replace: target.replace });
   };
 
   const waiting = searching && searchQuery.isLoading && !searchQuery.data;
+  const resourceStatus = searchQuery.data?.resource_status;
+  const degradedNotices: string[] = [];
+  if (resourceStatus) {
+    const labels: Record<string, string> = {
+      items: "物品",
+      tasks: "任务",
+      traders: "商人",
+      bosses: "BOSS",
+    };
+    const unsynced: string[] = [];
+    const failed: string[] = [];
+    const partial: string[] = [];
+    for (const [key, label] of Object.entries(labels)) {
+      const st = resourceStatus[key];
+      if (st === "unsynced") unsynced.push(label);
+      else if (st === "error") failed.push(label);
+      else if (st === "partial") partial.push(label);
+    }
+    if (failed.length) degradedNotices.push(`${failed.join("、")}数据读取失败`);
+    if (unsynced.length) degradedNotices.push(`${unsynced.join("、")}尚未同步`);
+    if (partial.length) degradedNotices.push(`${partial.join("、")}数据部分不完整`);
+  }
 
   const openEntry = (step: RaidPrepEntryStep) => {
     setEntryStep(step);
@@ -217,6 +251,11 @@ export function TarkovHomeView() {
     <>
       {searchQuery.isError ? (
         <div className={styles.empty}>{apiError(searchQuery.error, "搜索失败")}</div>
+      ) : null}
+      {degradedNotices.length ? (
+        <div className={styles.empty} role="status">
+          部分搜索结果不可用：{degradedNotices.join("；")}
+        </div>
       ) : null}
       {waiting ? (
         <div className={styles.empty}>搜索中…</div>
@@ -231,7 +270,7 @@ export function TarkovHomeView() {
             </div>
           </section>
         ))
-      ) : searchQuery.isError ? null : (
+      ) : searchQuery.isError || degradedNotices.length ? null : (
         <div className={styles.empty}>无匹配结果</div>
       )}
     </>
@@ -257,6 +296,7 @@ export function TarkovHomeView() {
             onChange={(e) => setDraft(e.target.value)}
             placeholder="搜物品、任务、地图、商人、BOSS…"
             aria-label="全站搜索攻略"
+            data-tarkov-search-target="home"
             autoComplete="off"
             enterKeyHint="search"
           />
@@ -276,6 +316,8 @@ export function TarkovHomeView() {
             results
           ) : (
             <>
+              <TarkovOnlinePlayersCard />
+
               <section>
                 <SectionHead title="联机大厅" en="Lobby" />
                 <div className={styles.raidActions}>
@@ -329,25 +371,7 @@ export function TarkovHomeView() {
                 </div>
               </section>
 
-              <section>
-                <SectionHead title="商人" en="Traders" />
-                <div className={styles.traderGrid}>
-                  {TARKOV_HOME_TRADERS.map((item) => (
-                    <Link key={item.id} to={item.href} className={styles.traderCard}>
-                      <img
-                        className={styles.traderAvatar}
-                        src={traderPortraitUrl(item.id)}
-                        alt=""
-                        width={72}
-                        height={72}
-                        loading="lazy"
-                        decoding="async"
-                      />
-                      <div className={styles.traderEnglish}>{item.english}</div>
-                    </Link>
-                  ))}
-                </div>
-              </section>
+              <TarkovRestockSection />
             </>
           )}
         </div>

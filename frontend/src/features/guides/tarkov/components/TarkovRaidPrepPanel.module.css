@@ -2216,12 +2216,28 @@
     width: auto;
     max-height: min(62vh, 520px);
     transform: translateY(110%);
-    transition: transform 0.2s ease;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform 0.2s ease,
+      visibility 0s linear 0.2s;
     box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
   }
 
   .stage[data-dock="open"] .dock {
     transform: none;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      transform 0.2s ease,
+      visibility 0s linear 0s;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dock,
+    .stage[data-dock="open"] .dock {
+      transition: none;
+    }
   }
 
   .resizeHandle {

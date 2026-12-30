@@ -96,8 +96,13 @@ import {
   type TarkovDevMapLayer,
 } from "@/features/guides/tarkov/model/tarkovMapImages";
 import {
+  cancelAccountMapFilters,
+  getAccountMapFilterSyncState,
   pullAccountMapFilters,
+  retryAccountMapFilters,
   scheduleAccountMapFilters,
+  subscribeAccountMapFilterSync,
+  type TarkovMapFilterSyncState,
 } from "@/features/guides/tarkov/model/tarkovMapFilterAccount";
 import { onTarkovProgressOwnerReset } from "@/features/guides/tarkov/model/tarkovProgressOwner";
 import {
@@ -134,14 +139,21 @@ import {
   attachInteractiveTiles,
   attachPanPerfGuards,
   attachZoomControl,
+  resolveEffectiveFloorForStyle,
+  resolveTempStyleForFloor,
   setSvgBakedTextHidden,
   setSvgFloor,
 } from "./mapViewer/layers/base";
 import {
   addBoardMarks,
+  clearLocalDraft,
+  createStrokeGestureController,
+  lineAnchorCancelReason,
   parkLocalStroke,
   renderLocalDraft,
+  resolveLineAnchorClick,
   strokeToMark,
+  type LineStartAnchor,
 } from "./mapViewer/layers/board";
 import {
   addBtrMarkers,
@@ -152,9 +164,11 @@ import {
   collectLockMarkers,
   collectLootContainerMarkers,
   collectLootLooseMarkers,
+  collectPadlockMarkers,
   collectPlayerSpawnMarkers,
   collectStationaryMarkers,
   collectSwitchMarkers,
+  type TarkovMapPadlockLike,
 } from "./mapViewer/layers/markers";
 import { addLabelMarkers, addPlaceBoxes } from "./mapViewer/layers/places";
 import {
@@ -182,6 +196,7 @@ type Props = {
   bosses?: TarkovMapBoss[];
   spawns?: TarkovMapSpawn[];
   locks?: TarkovMapLock[];
+  padlocks?: TarkovMapPadlockLike[];
   hazards?: TarkovMapHazard[];
   switches?: TarkovMapSwitch[];
   stationaryWeapons?: TarkovMapStationaryWeapon[];
@@ -225,6 +240,9 @@ type Props = {
   /** 侧栏任务人：self=默认只勾自己；all=全开（测试房要看到「帮」点） */
   questPeopleStartOn?: "self" | "all";
   highlightTaskId?: string;
+  highlightObjectiveId?: string;
+  /** 从任务详情带上下文跳入时，临时确保任务图层可见而不覆盖用户偏好。 */
+  ensureQuestsVisible?: boolean;
   overlayMode?: TarkovMapOverlayMode;
   layerChrome?: "full" | "floors";
   /** 外部请求将地图平移到指定游戏坐标（seq 递增可重复定位同一点） */
@@ -267,6 +285,7 @@ export function TarkovMapViewer({
   bosses = EMPTY_LIST,
   spawns = EMPTY_LIST,
   locks = EMPTY_LIST,
+  padlocks = EMPTY_LIST,
   hazards = EMPTY_LIST,
   switches = EMPTY_LIST,
   stationaryWeapons = EMPTY_LIST,
@@ -302,6 +321,8 @@ export function TarkovMapViewer({
   questSkippedByTask,
   questPeopleStartOn = "self",
   highlightTaskId = "",
+  highlightObjectiveId = "",
+  ensureQuestsVisible = false,
   overlayMode = "all",
   layerChrome = "full",
   focusRequest,
@@ -332,7 +353,16 @@ export function TarkovMapViewer({
   const onTextMoveRef = useRef(onTextMove);
   const canDragTextMarkRef = useRef(canDragTextMark);
   const textDragGuardRef = useRef(false);
-  const lineStartRef = useRef<StrokePoint | null>(null);
+  const lineStartRef = useRef<LineStartAnchor | null>(null);
+  const cancelStrokeRef = useRef<() => void>(() => {});
+  const autoLocateFloorRef = useRef<(targetFloor: string) => void>(() => {});
+  const [lineNotice, setLineNotice] = useState("");
+  const lineNoticeTimerRef = useRef<number | null>(null);
+  const [tempStyleOverride, setTempStyleOverride] = useState<{
+    mapKey: string;
+    floor: string;
+    style: "svg" | "tile";
+  } | null>(null);
   const textInputRef = useRef<HTMLInputElement | null>(null);
   const textDraftRef = useRef<MapTextDraft | null>(null);
   const textDraftGen = useRef(0);
@@ -399,12 +429,73 @@ export function TarkovMapViewer({
     [interactive],
   );
   const floorNames = useMemo(() => floors.map((layer) => layer.name), [floors]);
-  const style = resolveMapStyle(prefs.style, canSvg, canTile);
-  styleRef.current = style;
-  const floor = resolveMapFloor(
+  const preferredStyle = resolveMapStyle(prefs.style, canSvg, canTile);
+  const rawFloor = resolveMapFloor(
     prefs.floorsByMap[interactive?.key || ""],
     floorNames,
     defaultShownFloorName(interactive?.layers),
+  );
+  const activeTempStyle =
+    tempStyleOverride &&
+    tempStyleOverride.mapKey === (interactive?.key || "") &&
+    tempStyleOverride.floor === rawFloor
+      ? resolveTempStyleForFloor(preferredStyle, rawFloor, floors, canSvg, canTile)
+      : null;
+  const style = activeTempStyle ?? preferredStyle;
+  styleRef.current = style;
+  const floor = resolveEffectiveFloorForStyle(rawFloor, style, floors, canSvg, canTile);
+  const showLineNotice = useCallback((text: string) => {
+    setLineNotice(text);
+    if (lineNoticeTimerRef.current !== null) {
+      window.clearTimeout(lineNoticeTimerRef.current);
+    }
+    lineNoticeTimerRef.current = window.setTimeout(() => {
+      lineNoticeTimerRef.current = null;
+      setLineNotice("");
+    }, 2600);
+  }, []);
+  useEffect(
+    () => () => {
+      if (lineNoticeTimerRef.current !== null) {
+        window.clearTimeout(lineNoticeTimerRef.current);
+        lineNoticeTimerRef.current = null;
+      }
+    },
+    [],
+  );
+  const autoLocateFloor = useCallback(
+    (nextFloor: string) => {
+      const mapKey = interactive?.key || "";
+      if (!mapKey) return;
+      const neededStyle = resolveTempStyleForFloor(
+        preferredStyle,
+        nextFloor,
+        floors,
+        canSvg,
+        canTile,
+      );
+      if (neededStyle) {
+        setTempStyleOverride({ mapKey, floor: nextFloor, style: neededStyle });
+      } else {
+        setTempStyleOverride(null);
+      }
+      if (nextFloor !== rawFloor || nextFloor !== floorRef.current) {
+        updatePrefsRef.current((prev) => withMapFloor(prev, mapKey, nextFloor));
+      }
+    },
+    [canSvg, canTile, floors, interactive?.key, preferredStyle, rawFloor],
+  );
+  autoLocateFloorRef.current = autoLocateFloor;
+  const handleManualStyleSelect = useCallback((nextStyle: "svg" | "tile") => {
+    setTempStyleOverride(null);
+    updatePrefsRef.current({ style: nextStyle });
+  }, []);
+  const handleManualFloorSelect = useCallback(
+    (nextFloor: string) => {
+      setTempStyleOverride(null);
+      updatePrefsRef.current((prev) => withMapFloor(prev, interactive?.key || "", nextFloor));
+    },
+    [interactive?.key],
   );
   const floorBands = useMemo(() => mapLayerFloorBands(interactive), [interactive]);
   const markerFloorBands = useMemo(
@@ -595,6 +686,13 @@ export function TarkovMapViewer({
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const prevUserIdRef = useRef<number | null>(userId);
+  const [filterSync, setFilterSync] = useState<TarkovMapFilterSyncState>(
+    getAccountMapFilterSyncState,
+  );
+  useEffect(
+    () => subscribeAccountMapFilterSync(() => setFilterSync(getAccountMapFilterSyncState())),
+    [],
+  );
 
   const updatePrefs = useCallback(
     (
@@ -625,6 +723,7 @@ export function TarkovMapViewer({
     const userChanged = prevUserIdRef.current !== userId;
     prevUserIdRef.current = userId;
     if (userChanged) {
+      cancelAccountMapFilters();
       accountFilterEdited.current = false;
       const fresh = loadTarkovMapViewerPrefs();
       prefsRef.current = fresh;
@@ -633,7 +732,14 @@ export function TarkovMapViewer({
     if (userId === null) return;
     let stop = false;
     void pullAccountMapFilters(() => accountFilterEdited.current).then((remote) => {
-      if (stop || !remote || accountFilterEdited.current) return;
+      if (
+        stop ||
+        !remote ||
+        accountFilterEdited.current ||
+        useAuthStore.getState().user?.id !== userId
+      ) {
+        return;
+      }
       prefsRef.current = remote;
       setPrefs(remote);
       saveTarkovMapViewerPrefs(remote);
@@ -642,6 +748,14 @@ export function TarkovMapViewer({
       stop = true;
     };
   }, [userId]);
+
+  useEffect(() => {
+    if (!ensureQuestsVisible || overlayMode !== "all" || !highlightTaskId) return;
+    if (prefsRef.current.showQuests) return;
+    const next = { ...prefsRef.current, showQuests: true };
+    prefsRef.current = next;
+    setPrefs(next);
+  }, [ensureQuestsVisible, overlayMode, highlightTaskId, highlightObjectiveId]);
 
   useEffect(() => {
     onFloorChange?.(floor);
@@ -717,8 +831,7 @@ export function TarkovMapViewer({
         svgPane.style.zIndex = "250";
         svgPane.style.pointerEvents = "none";
       }
-      const pointers = new Set<number>();
-      let strokePoints: StrokePoint[] = [];
+      const gesture = createStrokeGestureController(0.7);
       let strokeFloor = "";
       let lastDraftAt = 0;
 
@@ -731,108 +844,138 @@ export function TarkovMapViewer({
         if (lockDrag) map.dragging.disable();
         else map.dragging.enable();
       };
-      const emitDraft = (pts: StrokePoint[], force = false) => {
+      const releaseCapture = (pointerId: number | null) => {
+        if (pointerId === null) return;
+        try {
+          map.getContainer().releasePointerCapture(pointerId);
+        } catch {
+          /* ignore */
+        }
+      };
+      const emitDraft = (pts: StrokePoint[], floorAtStroke: string, force = false) => {
         const now = Date.now();
         if (!force && now - lastDraftAt < DRAFT_THROTTLE_MS) return;
         lastDraftAt = now;
         const compact = pts.length ? simplifyStroke(pts) : [];
-        onDraftStrokeRef.current?.(compact.length ? { floor: strokeFloor, points: compact } : null);
+        onDraftStrokeRef.current?.(
+          compact.length ? { floor: floorAtStroke, points: compact } : null,
+        );
       };
-      const finishStroke = () => {
-        if (!drawingRef.current) return;
-        drawingRef.current = false;
-        restoreMapDrag();
-        const simplified = simplifyStroke(strokePoints);
-        strokePoints = [];
-        emitDraft([], true);
-        if (!simplified.length) {
-          runtime.localStroke?.remove();
-          runtime.localStroke = undefined;
+      const cancelStroke = (pointerId?: number) => {
+        const activeId = gesture.activePointerId();
+        const cancelledStroke = gesture.cancel(pointerId);
+        if (!cancelledStroke) {
+          if (pointerId === undefined && runtime.localStroke) {
+            clearLocalDraft(runtime);
+          }
           return;
         }
-        parkLocalStroke(runtime, simplified, colorOf(), strokeFloor);
-        commitStrokeRef.current({ floor: strokeFloor, points: simplified });
-      };
-      const cancelStroke = () => {
-        if (!drawingRef.current) return;
+        const floorAtStroke = strokeFloor;
+        strokeFloor = "";
         drawingRef.current = false;
+        releaseCapture(activeId);
         restoreMapDrag();
-        strokePoints = [];
-        runtime.localStroke?.remove();
-        runtime.localStroke = undefined;
-        emitDraft([], true);
+        clearLocalDraft(runtime);
+        emitDraft([], floorAtStroke, true);
       };
+      cancelStrokeRef.current = () => cancelStroke();
       const onPointerDown = (event: PointerEvent) => {
         if (event.pointerType === "mouse" && event.button !== 0) return;
         const target = event.target as HTMLElement | null;
         if (target?.closest(".leaflet-control")) return;
         if (drawModeRef.current !== "pen") return;
-        pointers.add(event.pointerId);
-        if (pointers.size > 1) {
-          cancelStroke();
+        if (spaceHeldRef.current || rightPanHeldRef.current) return;
+        const prevActiveId = gesture.activePointerId();
+        const latlng = map.mouseEventToLatLng(event as unknown as MouseEvent);
+        const startFloor = floorRef.current;
+        const started = gesture.down(event.pointerId, { x: latlng.lng, z: latlng.lat }, startFloor);
+        if (!started) {
+          const prevFloor = strokeFloor;
+          strokeFloor = "";
+          drawingRef.current = false;
+          releaseCapture(prevActiveId);
+          restoreMapDrag();
+          clearLocalDraft(runtime);
+          emitDraft([], prevFloor || startFloor, true);
           return;
         }
-        if (spaceHeldRef.current || rightPanHeldRef.current) return;
-        if (drawingRef.current) finishStroke();
-        if (runtime.localStroke) {
-          runtime.live.removeLayer(runtime.localStroke);
-          if (!runtime.mine.hasLayer(runtime.localStroke)) {
-            runtime.mine.addLayer(runtime.localStroke);
-          }
-          runtime.localStroke = undefined;
-        }
-        const latlng = map.mouseEventToLatLng(event as unknown as MouseEvent);
+        clearLocalDraft(runtime);
+        strokeFloor = startFloor;
         drawingRef.current = true;
-        strokeFloor = floorRef.current;
-        strokePoints = [{ x: latlng.lng, z: latlng.lat }];
         map.dragging.disable();
         try {
           map.getContainer().setPointerCapture(event.pointerId);
         } catch {
           /* 部分浏览器对已捕获指针会抛错 */
         }
-        renderLocalDraft(runtime, strokePoints, colorOf());
-        emitDraft(strokePoints, true);
+        const initialPoints = [{ x: latlng.lng, z: latlng.lat }];
+        renderLocalDraft(runtime, initialPoints, colorOf());
+        emitDraft(initialPoints, startFloor, true);
         event.preventDefault();
         event.stopPropagation();
       };
       const onPointerMove = (event: PointerEvent) => {
         if (!drawingRef.current) return;
         const latlng = map.mouseEventToLatLng(event as unknown as MouseEvent);
-        const next = { x: latlng.lng, z: latlng.lat };
-        const prev = strokePoints[strokePoints.length - 1];
-        if (prev && Math.hypot(next.x - prev.x, next.z - prev.z) < 0.7) return;
-        strokePoints.push(next);
-        if (strokePoints.length >= 2000) {
-          strokePoints = simplifyStroke(strokePoints);
+        const pts = gesture.move(event.pointerId, { x: latlng.lng, z: latlng.lat });
+        if (!pts) return;
+        const nextPts = pts.length >= 2000 ? simplifyStroke(pts) : pts;
+        if (nextPts !== pts) {
+          pts.splice(0, pts.length, ...nextPts);
         }
-        renderLocalDraft(runtime, strokePoints, colorOf());
-        emitDraft(strokePoints);
+        renderLocalDraft(runtime, pts, colorOf());
+        emitDraft(pts, strokeFloor);
         event.preventDefault();
       };
       const onPointerUp = (event: PointerEvent) => {
-        pointers.delete(event.pointerId);
-        if (drawingRef.current) finishStroke();
+        const result = gesture.up(event.pointerId);
+        if (!result) return;
+        strokeFloor = "";
+        drawingRef.current = false;
+        releaseCapture(event.pointerId);
+        restoreMapDrag();
+        const simplified = simplifyStroke(result.points);
+        emitDraft([], result.floor, true);
+        if (!simplified.length) {
+          clearLocalDraft(runtime);
+          return;
+        }
+        parkLocalStroke(runtime, simplified, colorOf(), result.floor);
+        commitStrokeRef.current({ floor: result.floor, points: simplified });
+      };
+      const onPointerCancel = (event: PointerEvent) => {
+        cancelStroke(event.pointerId);
       };
       const onDrawBlur = () => {
-        pointers.clear();
-        cancelStroke();
+        const activeId = gesture.activePointerId();
+        const cancelledStroke = gesture.blur();
+        if (!cancelledStroke) {
+          if (runtime.localStroke) clearLocalDraft(runtime);
+          return;
+        }
+        const floorAtStroke = strokeFloor;
+        strokeFloor = "";
+        drawingRef.current = false;
+        releaseCapture(activeId);
+        restoreMapDrag();
+        clearLocalDraft(runtime);
+        emitDraft([], floorAtStroke, true);
       };
       const container = map.getContainer();
       container.addEventListener("pointerdown", onPointerDown, true);
       container.addEventListener("pointermove", onPointerMove, true);
       window.addEventListener("pointerup", onPointerUp, true);
-      window.addEventListener("pointercancel", onPointerUp, true);
-      window.addEventListener("lostpointercapture", onPointerUp, true);
+      window.addEventListener("pointercancel", onPointerCancel, true);
+      window.addEventListener("lostpointercapture", onPointerCancel, true);
       window.addEventListener("blur", onDrawBlur);
       detachDraw = () => {
-        pointers.clear();
-        cancelStroke();
+        cancelStrokeRef.current = () => {};
+        onDrawBlur();
         container.removeEventListener("pointerdown", onPointerDown, true);
         container.removeEventListener("pointermove", onPointerMove, true);
         window.removeEventListener("pointerup", onPointerUp, true);
-        window.removeEventListener("pointercancel", onPointerUp, true);
-        window.removeEventListener("lostpointercapture", onPointerUp, true);
+        window.removeEventListener("pointercancel", onPointerCancel, true);
+        window.removeEventListener("lostpointercapture", onPointerCancel, true);
         window.removeEventListener("blur", onDrawBlur);
       };
 
@@ -952,6 +1095,8 @@ export function TarkovMapViewer({
       svgAbort.abort();
       detachDraw();
       detachImgFallback();
+      clearLocalDraft(runtime);
+      runtime.live.clearLayers();
       runtime.svgRoot?.replaceChildren();
       runtime.svgRoot = undefined;
       runtimeRef.current = null;
@@ -1007,7 +1152,9 @@ export function TarkovMapViewer({
       runtime.svgOverlay?.remove();
       runtime.tileLayer?.addTo(map);
       runtime.tileLayer?.setOpacity(
-        mapBaseOffLevel(floor, keepBaseOpaque) ? MAP_OFF_LEVEL_OPACITY : 1,
+        mapBaseOffLevel(runtime.floorTiles.has(floor) ? floor : "", keepBaseOpaque)
+          ? MAP_OFF_LEVEL_OPACITY
+          : 1,
       );
       for (const [name, tile] of runtime.floorTiles) {
         if (name === floor) tile.addTo(map);
@@ -1025,10 +1172,7 @@ export function TarkovMapViewer({
     if (isMapDrawTool(drawModeRef.current)) return false;
     const nextFloor = overlayFloorForSpan(target.row.height, floorBandsRef.current, target.row.at);
     if (nextFloor !== floorRef.current) {
-      const mapKey = interactiveKeyRef.current;
-      if (mapKey) {
-        updatePrefsRef.current((prev) => withMapFloor(prev, mapKey, nextFloor));
-      }
+      autoLocateFloorRef.current(nextFloor);
       return true;
     }
     const taskId = (target.row.taskId || "").trim();
@@ -1147,6 +1291,7 @@ export function TarkovMapViewer({
       overlayMode,
     ],
   );
+  const [showPadlocks, setShowPadlocks] = useState(false);
   const hazardCanvasMarkers = useMemo(
     () =>
       showHazards
@@ -1196,6 +1341,10 @@ export function TarkovMapViewer({
     [lootLoose, lootLooseKinds, showLootLoose, floor, markerFloorBands],
   );
 
+  const padlockCanvasMarkers = useMemo(
+    () => (showPadlocks ? collectPadlockMarkers(padlocks, floor, markerFloorBands) : EMPTY_LIST),
+    [padlocks, showPadlocks, floor, markerFloorBands],
+  );
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!ready || !runtime?.map || !interactive) return;
@@ -1203,6 +1352,7 @@ export function TarkovMapViewer({
       ...spawnCanvasMarkers,
       ...bossCanvasMarkers,
       ...lockCanvasMarkers,
+      ...padlockCanvasMarkers,
       ...hazardCanvasMarkers,
       ...switchCanvasMarkers,
       ...stationaryCanvasMarkers,
@@ -1213,6 +1363,7 @@ export function TarkovMapViewer({
     spawnCanvasMarkers,
     bossCanvasMarkers,
     lockCanvasMarkers,
+    padlockCanvasMarkers,
     hazardCanvasMarkers,
     switchCanvasMarkers,
     stationaryCanvasMarkers,
@@ -1467,10 +1618,9 @@ export function TarkovMapViewer({
   useEffect(() => {
     const map = runtimeRef.current?.map;
     if (!ready || !map || !focusRequest) return;
-    const mapKey = interactive?.key || "";
     const nextFloor = overlayFloorForPoint(focusRequest.y, floorBands, focusRequest);
-    if (mapKey && nextFloor !== floorRef.current) {
-      updatePrefs((prev) => withMapFloor(prev, mapKey, nextFloor));
+    if (interactive?.key && nextFloor !== floorRef.current) {
+      autoLocateFloorRef.current(nextFloor);
     }
     const latLng = L.latLng(pos(focusRequest));
     const fly = () => {
@@ -1523,10 +1673,9 @@ export function TarkovMapViewer({
     if (playerFixSigRef.current === sig) return;
     const hadFix = Boolean(playerFixSigRef.current);
     playerFixSigRef.current = sig;
-    const mapKey = interactive?.key || "";
     const nextFloor = overlayFloorForPoint(follow.y, floorBands, follow);
-    if (mapKey && nextFloor !== floorRef.current) {
-      updatePrefs((prev) => withMapFloor(prev, mapKey, nextFloor));
+    if (interactive?.key && nextFloor !== floorRef.current) {
+      autoLocateFloorRef.current(nextFloor);
     }
     const latLng = L.latLng(pos({ x: follow.x, z: follow.z }));
     if (hadFix) {
@@ -1589,6 +1738,35 @@ export function TarkovMapViewer({
     runtimeRef.current?.iconCanvas?.setInteractive(!drawing);
   }, [drawMode, placeEdit?.mode, spaceHeld, rightPanHeld, ready]);
 
+  const interactiveKey = interactive?.key || "";
+  useEffect(() => {
+    if (drawMode !== "pen") cancelStrokeRef.current();
+  }, [drawMode]);
+
+  useEffect(() => {
+    const reason = lineAnchorCancelReason(lineStartRef.current, interactiveKey, floor);
+    if (!reason) return;
+    lineStartRef.current = null;
+    showLineNotice(
+      reason === "map" ? "已切换地图，已取消当前直线起点" : "已切换楼层，已取消当前直线起点",
+    );
+  }, [interactiveKey, floor, showLineNotice]);
+
+  useEffect(() => {
+    if (drawMode !== "line") {
+      lineStartRef.current = null;
+      return undefined;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !lineStartRef.current) return;
+      event.preventDefault();
+      lineStartRef.current = null;
+      showLineNotice("已取消当前直线起点");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawMode, showLineNotice]);
+
   useEffect(() => {
     if (drawMode !== "line") lineStartRef.current = null;
     const map = runtimeRef.current?.map;
@@ -1604,7 +1782,7 @@ export function TarkovMapViewer({
       const mode = drawModeRef.current;
       if (mode !== "pin" && mode !== "line" && mode !== "text") return;
       if (spaceHeldRef.current || rightPanHeldRef.current) return;
-      const floor = floorRef.current;
+      const currentFloor = floorRef.current;
       const x = event.latlng.lng;
       const z = event.latlng.lat;
       if (mode === "text") {
@@ -1612,28 +1790,39 @@ export function TarkovMapViewer({
         const point = map.latLngToContainerPoint(event.latlng);
         const gen = textDraftGen.current + 1;
         textDraftGen.current = gen;
-        const next = { gen, floor, x, z, left: point.x, top: point.y };
+        const next = { gen, floor: currentFloor, x, z, left: point.x, top: point.y };
         textDraftRef.current = next;
         setTextDraft(next);
         return;
       }
       if (mode === "pin") {
-        onPinRef.current?.({ floor, x, z });
+        onPinRef.current?.({ floor: currentFloor, x, z });
         return;
       }
-      const start = lineStartRef.current;
-      if (!start) {
-        lineStartRef.current = { x, z };
+      const outcome = resolveLineAnchorClick(lineStartRef.current, {
+        mapKey: interactiveKeyRef.current,
+        floor: currentFloor,
+        x,
+        z,
+      });
+      lineStartRef.current = outcome.next;
+      if (outcome.action === "cancelled") {
+        showLineNotice(
+          outcome.reason === "map"
+            ? "已切换地图，已取消当前直线起点"
+            : "已切换楼层，已取消当前直线起点",
+        );
         return;
       }
-      lineStartRef.current = null;
-      onLineRef.current?.({ floor, x: start.x, z: start.z, x2: x, z2: z });
+      if (outcome.action === "commit") {
+        onLineRef.current?.(outcome.mark);
+      }
     };
     map.on("click", onClick);
     return () => {
       map.off("click", onClick);
     };
-  }, [drawMode, ready]);
+  }, [drawMode, ready, showLineNotice]);
 
   useEffect(() => {
     if (drawMode === "text") return;
@@ -1692,8 +1881,18 @@ export function TarkovMapViewer({
     const map = runtimeRef.current?.map;
     if (!ready || !map) return undefined;
     let start: { x: number; z: number } | null = null;
+    let activePointerId: number | null = null;
     let draft: L.Rectangle | null = null;
     const clearDraft = () => {
+      const pointerId = activePointerId;
+      activePointerId = null;
+      if (pointerId !== null) {
+        try {
+          map.getContainer().releasePointerCapture(pointerId);
+        } catch {
+          /* ignore */
+        }
+      }
       draft?.remove();
       draft = null;
       if (start) {
@@ -1713,6 +1912,7 @@ export function TarkovMapViewer({
       const target = event.target as HTMLElement | null;
       if (target?.closest(".leaflet-control")) return;
       const latlng = map.mouseEventToLatLng(event as unknown as MouseEvent);
+      activePointerId = event.pointerId;
       start = { x: latlng.lng, z: latlng.lat };
       map.dragging.disable();
       try {
@@ -1724,7 +1924,9 @@ export function TarkovMapViewer({
       event.stopPropagation();
     };
     const onMove = (event: PointerEvent) => {
-      if (!start || placeEditRef.current?.mode !== "box") return;
+      if (!start || activePointerId !== event.pointerId || placeEditRef.current?.mode !== "box") {
+        return;
+      }
       const latlng = map.mouseEventToLatLng(event as unknown as MouseEvent);
       const bounds = L.latLngBounds(pos(start), pos({ x: latlng.lng, z: latlng.lat }));
       if (!draft) {
@@ -1740,8 +1942,7 @@ export function TarkovMapViewer({
       }
     };
     const onUp = (event: PointerEvent) => {
-      if (!start || placeEditRef.current?.mode !== "box") {
-        clearDraft();
+      if (!start || activePointerId !== event.pointerId || placeEditRef.current?.mode !== "box") {
         return;
       }
       const latlng = map.mouseEventToLatLng(event as unknown as MouseEvent);
@@ -1758,20 +1959,24 @@ export function TarkovMapViewer({
       }
       placeEditRef.current?.onBox?.(box);
     };
+    const onCancel = (event: PointerEvent) => {
+      if (activePointerId !== null && event.pointerId !== activePointerId) return;
+      clearDraft();
+    };
     const container = map.getContainer();
     container.addEventListener("pointerdown", onDown, true);
     container.addEventListener("pointermove", onMove, true);
     window.addEventListener("pointerup", onUp, true);
-    window.addEventListener("pointercancel", onUp, true);
-    window.addEventListener("lostpointercapture", clearDraft, true);
+    window.addEventListener("pointercancel", onCancel, true);
+    window.addEventListener("lostpointercapture", onCancel, true);
     window.addEventListener("blur", clearDraft);
     return () => {
       clearDraft();
       container.removeEventListener("pointerdown", onDown, true);
       container.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
-      window.removeEventListener("pointercancel", onUp, true);
-      window.removeEventListener("lostpointercapture", clearDraft, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("lostpointercapture", onCancel, true);
       window.removeEventListener("blur", clearDraft);
     };
   }, [placeEdit?.mode, ready]);
@@ -1887,6 +2092,8 @@ export function TarkovMapViewer({
     <TarkovMapFullscreenRootContext.Provider value={fullscreenCtxValue}>
       <div
         ref={setWrapEl}
+        data-highlight-task={highlightTaskId || undefined}
+        data-highlight-objective={highlightObjectiveId || undefined}
         className={`${styles.wrap} ${fill ? styles.wrapFill : ""} ${isMapDrawTool(drawMode) ? styles.wrapDraw : ""} ${drawMode === "text" ? styles.wrapText : ""} ${drawMode === "erase" ? styles.wrapErase : ""} ${isPlaceEditTool(placeEdit?.mode) ? styles.wrapPlaceEdit : ""} ${placeEdit?.mode === "select" ? styles.wrapPlaceSelect : ""} ${spaceHeld || rightPanHeld ? styles.wrapSpace : ""} ${mapFullscreen ? styles.wrapFullscreen : ""} ${showSidebars ? "" : styles.wrapSidebarsClosed} ${className}`.trim()}
         onPointerDown={() => {
           if (shotResumeOnceRef.current) return;
@@ -1898,6 +2105,11 @@ export function TarkovMapViewer({
         <div className={styles.map} ref={mapDivRef} />
         {topRight ? <div className={styles.topRight}>{topRight}</div> : null}
         {toolbar ? <div className={styles.toolbar}>{toolbar}</div> : null}
+        {lineNotice ? (
+          <div className={styles.note} role="status" aria-live="polite">
+            {lineNotice}
+          </div>
+        ) : null}
         {textDraft ? (
           <form
             className={styles.textDraft}
@@ -1954,10 +2166,15 @@ export function TarkovMapViewer({
                 prefs={prefs}
                 overlay={overlay}
                 updatePrefs={updatePrefs}
+                onStyleSelect={handleManualStyleSelect}
+                onFloorSelect={handleManualFloorSelect}
                 extractKindOptions={extractKindOptions}
                 bosses={bosses}
                 spawns={spawns}
                 locks={locks}
+                padlocksCount={padlocks.length}
+                showPadlocks={showPadlocks}
+                onTogglePadlocks={() => setShowPadlocks((v) => !v)}
                 hazards={hazards}
                 switches={switches}
                 stationaryWeapons={stationaryWeapons}
@@ -1975,6 +2192,61 @@ export function TarkovMapViewer({
                 questPersonOff={questPersonOff}
                 onQuestPersonOffChange={setQuestPersonOff}
               />
+            ) : null}
+            {loggedIn && filterSync.phase !== "idle" ? (
+              <div
+                className={styles.topLeftExtra}
+                data-sync-phase={filterSync.phase}
+                role={filterSync.phase === "error" ? "alert" : "status"}
+                aria-live="polite"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  padding: "4px 8px",
+                  borderRadius: 4,
+                  fontSize: 12,
+                  lineHeight: 1.35,
+                  color: filterSync.phase === "error" ? "#ffd2cc" : "#d8d5c2",
+                  background:
+                    filterSync.phase === "error"
+                      ? "rgba(74, 24, 20, 0.9)"
+                      : "rgba(24, 24, 20, 0.85)",
+                  border:
+                    filterSync.phase === "error"
+                      ? "1px solid rgba(232, 106, 94, 0.65)"
+                      : "1px solid rgba(90, 92, 74, 0.55)",
+                }}
+              >
+                <span title={filterSync.error ?? undefined}>
+                  {filterSync.phase === "pending"
+                    ? "筛选待保存"
+                    : filterSync.phase === "saving"
+                      ? "筛选保存中…"
+                      : filterSync.phase === "saved"
+                        ? "筛选已保存"
+                        : filterSync.error || "筛选保存失败"}
+                </span>
+                {filterSync.phase === "error" ? (
+                  <button
+                    type="button"
+                    onClick={() => void retryAccountMapFilters()}
+                    style={{
+                      flex: "none",
+                      border: "1px solid rgba(232, 106, 94, 0.75)",
+                      background: "transparent",
+                      color: "#ffe4e0",
+                      borderRadius: 3,
+                      padding: "1px 6px",
+                      fontSize: 12,
+                      cursor: "pointer",
+                    }}
+                  >
+                    重试
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : null}

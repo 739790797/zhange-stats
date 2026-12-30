@@ -85,3 +85,58 @@ def test_search_site_blank_query_skips_db():
     assert out["q"] == ""
     assert out["items"] == []
     assert out["task_count"] == 0
+    assert out["resource_status"] == {}
+
+
+def test_search_site_matches_english_name_and_exposes_resource_status(monkeypatch):
+    from app.api.guides.schemas import TarkovSiteSearchOut
+
+    monkeypatch.setattr(search.items_svc, "get_items_raw", lambda _db: object())
+    monkeypatch.setattr(
+        search.catalog_svc,
+        "peek_catalog_items",
+        lambda _db: [
+            {
+                "id": "i1",
+                "name": "医疗隐私包",
+                "short_name": "医疗包",
+                "normalized_name": "health-care-privacy-kit",
+                "icon_link": "",
+                "types": ["barter"],
+            }
+        ],
+    )
+    monkeypatch.setattr(search.tasks_svc, "get_tasks_raw", lambda _db: None)
+    monkeypatch.setattr(search.traders_svc, "get_traders_raw", lambda _db: object())
+    monkeypatch.setattr(
+        search.traders_svc,
+        "list_traders",
+        lambda _db, ensure=False: {
+            "items": [
+                {
+                    "id": "t1",
+                    "slug": "prapor",
+                    "name": "Prapor",
+                    "english": "Prapor",
+                    "search_alias": "俄商",
+                }
+            ],
+            "resource_status": "partial",
+        },
+    )
+    monkeypatch.setattr(search.bosses_svc, "get_maps_raw", lambda _db: object())
+
+    def _boom(_db, ensure=False):
+        raise search.TarkovBossesError("maps corrupted")
+
+    monkeypatch.setattr(search.bosses_svc, "list_bosses", _boom)
+
+    raw_out = search.search_site(object(), "Health Care")  # type: ignore[arg-type]
+    validated = TarkovSiteSearchOut.model_validate(raw_out)
+    assert [hit.id for hit in validated.items] == ["i1"]
+    assert validated.resource_status == {
+        "items": "available",
+        "tasks": "unsynced",
+        "traders": "partial",
+        "bosses": "error",
+    }

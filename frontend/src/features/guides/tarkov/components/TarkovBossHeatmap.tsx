@@ -70,10 +70,9 @@ export function TarkovBossHeatmap({ bosses, portraits }: Props) {
             <tr>
               <th className={styles.thName}>名称</th>
               {model.maps.map((col) => (
-                <th key={col.slug} className={styles.thMap}>
+                <th key={col.slug} className={styles.thMap} scope="col" aria-label={col.name}>
                   <Link className={styles.thMapBtn} to={tarkovMapHref(col.slug)}>
                     <span className={styles.mapShort}>{col.short}</span>
-                    {col.pool ? <span className={styles.poolMark}>五选一</span> : null}
                   </Link>
                 </th>
               ))}
@@ -107,7 +106,7 @@ export function TarkovBossHeatmap({ bosses, portraits }: Props) {
                   return (
                     <td
                       key={col.slug}
-                      className={`${styles.tdCell} ${cell.pool ? styles.poolCell : ""}`}
+                      className={styles.tdCell}
                       style={{ ["--heat" as string]: cell.chancePct }}
                     >
                       <Tooltip

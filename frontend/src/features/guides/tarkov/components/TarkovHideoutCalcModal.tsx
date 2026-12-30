@@ -10,6 +10,7 @@ import {
   formatHideoutUpgradeStation,
   hideoutCatalogMinLevel,
   hideoutItemNeedsFleaBuy,
+  hideoutItemReqCount,
   hideoutLevelChoices,
   hideoutMaxLevel,
   hideoutUpgradeFleaCost,
@@ -127,7 +128,9 @@ export function TarkovHideoutCalcModal({
         if (!hideoutItemNeedsFleaBuy(row)) return "—";
         const price = row.flea_price;
         if (price == null || !Number.isFinite(price) || price <= 0) return "—";
-        return formatMoney(price * Number(row.count || 1));
+        const count = hideoutItemReqCount(row.count);
+        if (count === 0) return formatMoney(0);
+        return formatMoney(price * count);
       },
     },
     {

@@ -68,7 +68,8 @@ BRIDGE_JS = r"""(function () {
   var saveUrl = "/api/moyu/saves/" + encodeURIComponent(gameId);
   var csrfCookieName = boot.csrfCookieName || "zhange_csrf";
   var revision = typeof boot.revision === "number" ? boot.revision : 0;
-  var localExists = Boolean(boot.exists || revision > 0);
+  // A reset has a positive revision but no cloud contents.
+  var localExists = boot.exists === true;
   var lastSavedBytes = typeof boot.saveBytes === "number" ? boot.saveBytes : 0;
   var lastUpdatedAt = boot.updatedAt || null;
 
@@ -253,7 +254,9 @@ BRIDGE_JS = r"""(function () {
         ? "重试同步"
         : status === "error"
           ? "重试上传"
-          : "下载并载入云存档";
+          : cloudMeta && !cloudMeta.exists
+            ? "载入重置后的游戏"
+            : "下载并载入云存档";
     reloadBtn.style.cssText =
       "background:#1677ff;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:12px;";
     reloadBtn.onclick = function () {
@@ -320,13 +323,11 @@ BRIDGE_JS = r"""(function () {
     return out;
   }
 
-  function buildPayload(overrideExpectedRevision) {
-    var expRev =
-      typeof overrideExpectedRevision === "number" ? overrideExpectedRevision : revision;
+  function buildPayload(expectedRevision) {
     return JSON.stringify({
       storage: serializeStorage(),
       indexeddb: idbSnapshot,
-      expected_revision: expRev,
+      expected_revision: expectedRevision,
     });
   }
 
@@ -356,6 +357,12 @@ BRIDGE_JS = r"""(function () {
         }
         return resp.json();
       })
+      .then(function (data) {
+        if (!data || typeof data.exists !== "boolean" || !Number.isSafeInteger(data.revision) || data.revision < 0) {
+          throw new Error("云存档版本无效");
+        }
+        return data;
+      })
       .finally(function () {
         if (timer) clearTimeout(timer);
       });
@@ -374,6 +381,15 @@ BRIDGE_JS = r"""(function () {
     });
   }
 
+  function cloudMetadata(data) {
+    return {
+      exists: data.exists,
+      revision: data.revision,
+      saveBytes: data.save_bytes || 0,
+      updatedAt: data.updated_at || null,
+    };
+  }
+
   function enterConflictState(status, message, remoteData) {
     syncState = status;
     autoSaveEnabled = false;
@@ -383,24 +399,22 @@ BRIDGE_JS = r"""(function () {
     lastErrorMessage = null;
     clearSaveTimer();
     queuedSave = false;
-    if (remoteData) {
-      cloudMeta = {
-        exists: Boolean(remoteData.exists),
-        revision: typeof remoteData.revision === "number" ? remoteData.revision : 0,
-        saveBytes: typeof remoteData.save_bytes === "number" ? remoteData.save_bytes : 0,
-        updatedAt: remoteData.updated_at || null,
-      };
+    // A failed metadata read must not leave the old version available for a forced upload.
+    cloudMeta = remoteData ? cloudMetadata(remoteData) : null;
+    if (cloudMeta && !cloudMeta.exists) {
+      message = "云端存档已重置，自动存档已暂停。可重新载入游戏，或保留当前会话。";
     }
     postStatus(status, { message: message });
   }
 
   function refreshCloudMetaOnConflict(message) {
-    fetchCloudSave()
+    cloudMeta = null;
+    return fetchCloudSave()
       .then(function (data) {
         enterConflictState("conflict", message, data);
       })
       .catch(function () {
-        enterConflictState("conflict", message, null);
+        enterConflictState("conflict", "无法确认最新云存档版本，已暂停自动存档及覆盖操作", null);
       });
   }
 
@@ -419,22 +433,17 @@ BRIDGE_JS = r"""(function () {
     checkInFlight = true;
     lastCheckAt = Date.now();
 
+    var checkedRevision = revision;
     fetchCloudSave()
       .then(function (data) {
-        var remoteExists = Boolean(data && data.exists);
-        var remoteRev = data && typeof data.revision === "number" ? data.revision : 0;
-        cloudMeta = {
-          exists: remoteExists,
-          revision: remoteRev,
-          saveBytes: data && typeof data.save_bytes === "number" ? data.save_bytes : 0,
-          updatedAt: data && data.updated_at ? data.updated_at : null,
-        };
+        if (isRecheck && (saving || conflict || syncState !== "synced" || revision !== checkedRevision)) return;
+        cloudMeta = cloudMetadata(data);
 
         // If the launcher passed an expected revision and our embedded HTML is OLDER,
         // the HTML came from a stale cache. Allow higher revisions after an in-game
         // location.reload() as long as remote matches our embedded snapshot.
         var htmlStale = expectedLaunchRev !== null && revision < expectedLaunchRev;
-        var remoteMismatch = remoteExists !== localExists || remoteRev !== revision;
+        var remoteMismatch = cloudMeta.exists !== localExists || cloudMeta.revision !== revision;
 
         if (htmlStale || remoteMismatch) {
           var nextStatus = isRecheck && (dirty || hasPendingWrites) ? "conflict" : "cloud_newer";
@@ -460,7 +469,7 @@ BRIDGE_JS = r"""(function () {
             scheduleSaveTimer(SAVE_INTERVAL_MS);
             postStatus("dirty");
           } else {
-            postStatus(localExists || revision > 0 ? "saved" : "empty");
+            postStatus(localExists ? "saved" : "empty");
           }
         }
       })
@@ -534,7 +543,9 @@ BRIDGE_JS = r"""(function () {
     var csrf = readCookie(csrfCookieName);
     if (csrf) headers["X-CSRF-Token"] = csrf;
 
-    var body = buildPayload(overrideExpectedRevision);
+    var isOverwrite = typeof overrideExpectedRevision === "number";
+    var baseline = isOverwrite ? overrideExpectedRevision : revision;
+    var body = buildPayload(baseline);
     fetch(saveUrl, {
       method: "PUT",
       credentials: "same-origin",
@@ -548,8 +559,12 @@ BRIDGE_JS = r"""(function () {
           queuedSave = false;
           conflict = true;
           clearSaveTimer();
-          refreshCloudMetaOnConflict("其他标签页或设备已更新存档，自动存档已暂停");
-          return null;
+          autoSaveEnabled = false;
+          return refreshCloudMetaOnConflict("其他标签页或设备已更新存档，自动存档已暂停");
+        }
+        if (!resp.ok && isOverwrite) {
+          // Never automatically retry a destructive confirmation against a different baseline.
+          return refreshCloudMetaOnConflict("覆盖失败 (" + resp.status + ")，请重新核对云端版本");
         }
         if (resp.status === 429) {
           clearPendingSaveTimer();
@@ -596,9 +611,10 @@ BRIDGE_JS = r"""(function () {
             });
         }
         return resp.json().then(function (data) {
-          if (data && typeof data.revision === "number") {
-            revision = data.revision;
+          if (!data || data.exists !== true || data.revision !== baseline + 1) {
+            throw new Error("云存档写入结果无效");
           }
+          revision = data.revision;
           localExists = true;
           if (data && typeof data.save_bytes === "number") {
             lastSavedBytes = data.save_bytes;
@@ -619,11 +635,19 @@ BRIDGE_JS = r"""(function () {
           lastErrorCode = null;
           lastErrorMessage = null;
           clearRetryTimer();
+          if (hasPendingWrites) {
+            dirty = true;
+            hasPendingWrites = false;
+            scheduleSaveTimer();
+          }
           var finishedTrigger = activeTrigger;
           postStatus(dirty || queuedSave ? "dirty" : "saved", { trigger: finishedTrigger });
         });
       })
       .catch(function () {
+        if (isOverwrite) {
+          return refreshCloudMetaOnConflict("未收到覆盖结果，请重新核对云端版本");
+        }
         clearPendingSaveTimer();
         dirty = true;
         saveFailed = true;
@@ -929,12 +953,12 @@ BRIDGE_JS = r"""(function () {
     flushSave(true);
   });
   window.addEventListener("message", function (event) {
-    if (event.origin !== window.location.origin) return;
+    if (event.origin !== window.location.origin || event.source !== window.parent) return;
     var data = event.data;
     if (!data || data.gameId !== gameId) return;
     if (data.type === "zhange-moyu-flush-save") {
       if (!autoSaveEnabled || conflict || syncState !== "synced") {
-        postStatus(syncState === "synced" ? (localExists || revision > 0 ? "saved" : "empty") : syncState, {
+        postStatus(syncState === "synced" ? (localExists ? "saved" : "empty") : syncState, {
           trigger: "manual",
         });
         return;
@@ -948,7 +972,7 @@ BRIDGE_JS = r"""(function () {
       if (dirty || queuedSave || saveFailed) {
         flushSave(false, "manual");
       } else {
-        postStatus(localExists || revision > 0 ? "saved" : "empty", {
+        postStatus(localExists ? "saved" : "empty", {
           trigger: "manual",
           unchanged: true,
         });
@@ -956,7 +980,7 @@ BRIDGE_JS = r"""(function () {
       return;
     }
     if (data.type === "zhange-moyu-retry-sync") {
-      checkCloudSync(false);
+      checkCloudSync(syncState === "synced");
       return;
     }
     if (data.type === "zhange-moyu-pause-sync") {
@@ -964,14 +988,11 @@ BRIDGE_JS = r"""(function () {
       return;
     }
     if (data.type === "zhange-moyu-force-upload") {
-      var expRev =
-        typeof data.expectedRevision === "number"
-          ? data.expectedRevision
-          : cloudMeta
-            ? cloudMeta.revision
-            : revision;
+      // Only the exact remote version reviewed in the conflict dialog may be replaced.
+      if (saving || syncState !== "conflict" || !cloudMeta || !cloudMeta.exists ||
+          cloudMeta.revision <= revision || data.expectedRevision !== cloudMeta.revision) return;
       clearSaveTimer();
-      executePut(false, expRev, "manual");
+      executePut(false, data.expectedRevision, "manual");
       return;
     }
     if (data.type === "zhange-moyu-request-status") {
@@ -981,7 +1002,7 @@ BRIDGE_JS = r"""(function () {
             ? "error"
             : dirty || queuedSave
               ? "dirty"
-              : localExists || revision > 0
+              : localExists
                 ? "saved"
                 : "empty"
           : syncState;

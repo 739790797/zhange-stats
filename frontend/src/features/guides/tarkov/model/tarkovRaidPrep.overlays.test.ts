@@ -32,10 +32,10 @@ describe("buildRaidPrepOverlays", () => {
         id: "o-visit",
         type: "visit",
         description: "go to dorms",
-        zone_names: ["Dorms"],
         zones: [
           {
             id: "z1",
+            name: "Dorms",
             map_slug: "customs",
             x: 1,
             z: 2,

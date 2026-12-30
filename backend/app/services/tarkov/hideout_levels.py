@@ -130,7 +130,7 @@ def _persist(
             row.level = int(level)
             row.updated_at = stamp
     for ident, row in existing.items():
-        if ident not in keep:
+        if ident in by_id and ident not in keep:
             db.delete(row)
     db.flush()
     return [{"station_id": ident, "level": level} for ident, level in sorted(filled.items(), key=lambda item: item[0])]

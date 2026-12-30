@@ -3,6 +3,7 @@ import {
   ANY_TASK_MAP,
   applyTaskDoneToggle,
   setTaskStatus,
+  collectClosedTaskIds,
   collectTaskMapChips,
   describeTaskMap,
   groupTasksByTrader,
@@ -53,6 +54,7 @@ import {
   summarizeTaskProgress,
   taskHitsMap,
   taskIsAvailable,
+  unresolvedPrereqIds,
   taskLoyaltyLevel,
   taskMatchesQuery,
   taskPlayerLevelLabel,
@@ -927,5 +929,94 @@ describe("task level and loyalty marks", () => {
 
     claimTarkovProgressOwner(storage, null, 1);
     expect(loadTabQuestEpoch("pvp")).toBeUndefined();
+  });
+
+  it("rf061: explains unresolved missing prereqs without unlocking them automatically", () => {
+    const blocked = { id: "b", prereq_ids: ["a", "gone"] };
+    expect(taskIsAvailable(blocked, new Set(["a"]), new Set(), new Set())).toBe(false);
+    expect(unresolvedPrereqIds(blocked, new Set(["a", "b"]))).toEqual(["gone"]);
+    expect(unresolvedPrereqIds(blocked, new Set(["a", "b", "gone"]))).toEqual([]);
+  });
+
+  it("rf063: computes closure on full graph before filtering by trader, search, or empty subset", () => {
+    const full: TaskListItem[] = [
+      task("p-fail", "Prapor Fail", { trader_slug: "prapor", trader_name: "Prapor" }),
+      task("t-child", "Therapist Child", {
+        trader_slug: "therapist",
+        trader_name: "Therapist",
+        prereq_ids: ["p-fail"],
+      }),
+      task("t-ok", "Therapist OK", {
+        trader_slug: "therapist",
+        trader_name: "Therapist",
+      }),
+      task("m-win", "Mutex Win", {
+        trader_slug: "prapor",
+        mutex_ids: ["m-lose"],
+      }),
+      task("m-lose", "Mutex Lose", {
+        trader_slug: "therapist",
+        mutex_ids: ["m-win"],
+      }),
+    ];
+    const done = new Set(["m-win"]);
+    const failed = new Set(["p-fail"]);
+    const closed = collectClosedTaskIds(full, done, new Set(), failed);
+
+    // Filtered therapist subset alone would miss cross-trader failed prereq & mutex.
+    const therapistOnly = full.filter((row) => row.trader_slug === "therapist");
+    expect(summarizeTaskProgress(therapistOnly, done, new Set(), failed, closed)).toEqual({
+      total: 3,
+      incomplete: 1,
+      active: 0,
+      completed: 0,
+      failed: 1,
+      unreachable: 1,
+    });
+    expect(summarizeTaskProgress([], done, new Set(), failed, closed)).toEqual({
+      total: 0,
+      incomplete: 0,
+      active: 0,
+      completed: 0,
+      failed: 0,
+      unreachable: 0,
+    });
+
+    const groups = groupTasksByTrader(
+      full,
+      [
+        { slug: "prapor", name: "Prapor" },
+        { slug: "therapist", name: "Therapist" },
+      ],
+      done,
+      { q: "Therapist" },
+      new Set(),
+      failed,
+      closed,
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.traderSlug).toBe("therapist");
+    expect(groups[0]?.total).toBe(3);
+    expect(groups[0]?.items.map((r) => r.id)).toEqual(["t-child", "t-ok"]);
+    expect(resolveTaskStatus("t-child", done, new Set(), therapistOnly[0], failed, closed)).toBe(
+      "unreachable",
+    );
+  });
+
+  it("rf064: collectClosedTaskIds propagates deep chains and terminates on cycles", () => {
+    const deep = Array.from({ length: 100 }, (_, idx) =>
+      task(`d${idx}`, `D${idx}`, { prereq_ids: idx > 0 ? [`d${idx - 1}`] : [] }),
+    );
+    const closed = collectClosedTaskIds(deep, new Set(), new Set(), new Set(["d0"]));
+    expect(closed.size).toBe(100);
+    expect(closed.has("d99")).toBe(true);
+
+    const cyclic = [
+      task("c1", "C1", { prereq_ids: ["c3"] }),
+      task("c2", "C2", { prereq_ids: ["c1"] }),
+      task("c3", "C3", { prereq_ids: ["c2"] }),
+    ];
+    const cycClosed = collectClosedTaskIds(cyclic, new Set(), new Set(), new Set(["c1"]));
+    expect([...cycClosed].sort()).toEqual(["c1", "c2", "c3"]);
   });
 });

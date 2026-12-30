@@ -106,3 +106,52 @@ def test_room_snapshot_lists_seated_owns(monkeypatch: pytest.MonkeyPatch) -> Non
     assert names == {("key-a", "甲"), ("key-a", "乙"), ("key-b", "乙")}
     assert rooms.occupant_public_ids(db, host.id) == [pid]
     assert rooms.occupant_public_ids(db, outsider.id) == []
+
+
+def test_key_packs_multi_map_isolation_and_no_shared_notes() -> None:
+    from app.services.tarkov.key_packs import attach_key_usage, group_key_packs
+
+    map_customs = {
+        "name": "海关",
+        "normalizedName": "customs",
+        "locks": [{"key": {"id": "shared-k", "name": "共用钥匙"}, "lockType": "door", "needsPower": True}],
+        "accessKeys": [],
+    }
+    map_lab = {
+        "name": "实验室",
+        "normalizedName": "the-lab",
+        "locks": [{"key": {"id": "shared-k", "name": "共用钥匙"}, "lockType": "container", "needsPower": False}],
+        "accessKeys": [{"id": "shared-k", "name": "共用钥匙"}],
+    }
+    out_ab = group_key_packs([map_customs, map_lab], [])
+    out_ba = group_key_packs([map_lab, map_customs], [])
+    assert out_ab == out_ba
+
+    by_slug = {row["slug"]: row["keys"][0] for row in out_ab["maps"]}
+    assert by_slug["customs"]["needs_power"] is True
+    assert by_slug["customs"]["access"] is False
+    assert by_slug["customs"]["lock_types"] == ["door"]
+    assert by_slug["the-lab"]["needs_power"] is False
+    assert by_slug["the-lab"]["access"] is True
+    assert by_slug["the-lab"]["lock_types"] == ["container"]
+
+    attach_key_usage(out_ab, {"shared-k": [{"id": "t1", "name": "验收", "notes": ["海关门"]}]})
+    by_slug["customs"]["used_in_tasks"][0]["notes"].append("仅海关污染")
+    assert by_slug["the-lab"]["used_in_tasks"][0]["notes"] == ["海关门"]
+
+
+def test_rapid_toggle_and_idempotent_remove_ordering(monkeypatch: pytest.MonkeyPatch) -> None:
+    _allow(monkeypatch, "k1", "k2")
+    db = _session()
+    user = _user(db, "a", "甲")
+    t1 = now_naive()
+    ids, added = owns.add_own(db, user, "k1", now=t1)
+    assert added is True and ids == ["k1"]
+    ids, added = owns.add_own(db, user, "k2", now=t1)
+    assert added is True and ids == ["k1", "k2"]
+    ids, removed = owns.remove_own(db, user, "k1")
+    assert removed is True and ids == ["k2"]
+    ids, removed_again = owns.remove_own(db, user, "k1")
+    assert removed_again is False and ids == ["k2"]
+    ids, re_added = owns.add_own(db, user, "k1", now=t1)
+    assert re_added is True and ids == ["k1", "k2"]

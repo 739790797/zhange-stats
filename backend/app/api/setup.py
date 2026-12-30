@@ -226,7 +226,7 @@ def _choose_database(body: SetupDatabaseRequest) -> SetupDatabaseResponse:
             sqlite_path=saved["db_path"],
         )
     return SetupDatabaseResponse(
-        message="已连接外部 MySQL/MariaDB",
+        message="已连接外部数据库",
         engine="mysql",
     )
 

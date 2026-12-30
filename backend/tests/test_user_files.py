@@ -170,6 +170,7 @@ def test_replace_bytes_overwrites_same_serial(tmp_path: Path, monkeypatch: pytes
         content_type="image/jpeg",
         owner_user_id=user.id,
         root=tmp_path,
+        commit=True,
     )
     assert first.serial == "UF00000001"
     assert first.url == "/uploads/avatars/7.jpg"
@@ -184,6 +185,7 @@ def test_replace_bytes_overwrites_same_serial(tmp_path: Path, monkeypatch: pytes
         content_type="image/jpeg",
         owner_user_id=user.id,
         root=tmp_path,
+        commit=True,
     )
     assert second.serial == first.serial
     assert db.query(UserFile).count() == 1
@@ -204,8 +206,9 @@ def test_mark_deleted_then_replace_revives_row(tmp_path: Path, monkeypatch: pyte
         rel_path="avatars/3.jpg",
         raw=b"old",
         root=tmp_path,
+        commit=True,
     )
-    row = mark_deleted(db, "avatars/3.jpg", root=tmp_path)
+    row = mark_deleted(db, "avatars/3.jpg", root=tmp_path, commit=True)
     assert row is not None
     assert row.status == STATUS_DELETED
     assert not (tmp_path / "avatars" / "3.jpg").exists()
@@ -215,6 +218,7 @@ def test_mark_deleted_then_replace_revives_row(tmp_path: Path, monkeypatch: pyte
         rel_path="avatars/3.jpg",
         raw=b"new",
         root=tmp_path,
+        commit=True,
     )
     assert stored.serial == row.serial
     revived = get_by_serial(db, stored.serial)
@@ -280,3 +284,52 @@ def test_ensure_registers_and_fills_existing_avatar_owner(tmp_path: Path, monkey
     stats = ensure_user_files_registered(db, root=tmp_path)
     assert stats["avatars"] == {"added": 0, "skipped": 1}
     assert get_by_rel_path(db, rel).owner_user_id == user.id
+
+
+def test_fixed_path_publishes_only_the_final_outer_change(tmp_path: Path) -> None:
+    rel = "avatars/1.jpg"
+    disk = tmp_path / rel
+    with _session() as db:
+
+        def put(raw: bytes):
+            return replace_bytes(db, namespace="avatars", rel_path=rel, raw=raw, root=tmp_path)
+
+        first = put(b"old")
+        assert not disk.exists()
+        db.commit()
+        assert disk.read_bytes() == b"old"
+        put(b"unused")
+        with db.begin_nested():
+            updated = put(b"new-data")
+        assert updated.serial == first.serial
+        savepoint = db.begin_nested()
+        mark_deleted(db, rel, root=tmp_path)
+        savepoint.rollback()
+        assert disk.read_bytes() == b"old"
+        db.commit()
+        assert disk.read_bytes() == b"new-data"
+        row = get_by_serial(db, first.serial)
+        assert (row.status, row.size_bytes) == (STATUS_STORED, len(b"new-data"))
+        put(b"discard-on-close")
+        db.close()
+        assert disk.read_bytes() == b"new-data"
+        put(b"after-close")
+        db.commit()
+        assert disk.read_bytes() == b"after-close"
+    assert not list(tmp_path.rglob("*.bak"))
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_fixed_path_new_file_is_removed_on_commit_error(tmp_path, monkeypatch) -> None:
+    rel = "avatars/7.jpg"
+    with _session() as db:
+
+        def fail(_conn):
+            assert (tmp_path / rel).read_bytes() == b"first"
+            raise RuntimeError("injected commit failure")
+
+        monkeypatch.setattr(db.get_bind().dialect, "do_commit", fail)
+        with pytest.raises(RuntimeError, match="injected commit failure"):
+            replace_bytes(db, namespace="avatars", rel_path=rel, raw=b"first", root=tmp_path, commit=True)
+        assert get_by_rel_path(db, rel) is None
+        assert not (tmp_path / rel).exists()

@@ -11,6 +11,7 @@ import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
+from copy import copy
 from typing import TypeVar
 
 from app.services.tarkov import sync_lock
@@ -97,19 +98,31 @@ def run_for_modes(
 ) -> T:
     """按模式执行单栏目回源。未指定则 PVP、PVE 各跑一遍；全部失败才抛。
 
+    栏目字典保留最后成功模式的计数，另附各模式结果；非字典仍返回原值。
     持回源单飞锁：别处在回源时抛 sync_lock.TarkovSyncBusy；冷启动 ensure_* 已持锁则直接进。
     """
     last: T | None = None
     errors: list[str] = []
+    modes: dict[str, str] = {}
     with sync_lock.exclusive():
         for mode in sync_modes(game_mode):
             with game_mode_scope(mode):
                 try:
                     last = fn()
+                    modes[mode] = "ok"
                 except error_cls as exc:
+                    modes[mode] = "error"
                     errors.append(f"{mode}: {exc}")
                     logger.warning("tarkov %s sync failed for %s: %s", label, mode, exc)
     if last is None:
         detail = "；".join(errors) if errors else "无结果"
         raise error_cls(f"{label}同步失败：{detail}")
+    if isinstance(last, dict):
+        last = copy(last)
+        last["modes"] = modes
+        if errors:
+            details = "，".join(f"{mode} {'成功' if state == 'ok' else '失败'}" for mode, state in modes.items())
+            last["message"] = f"partial：{details}"
+        else:
+            last.setdefault("message", "ok")
     return last

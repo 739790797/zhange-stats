@@ -48,7 +48,6 @@ from app.models.tarkov import (
     TarkovAmmo,
     TarkovBartersRaw,
     TarkovCraftsRaw,
-    TarkovOverlayRaw,
     TarkovGun,
     TarkovHideoutRaw,
     TarkovItemsRaw,
@@ -77,6 +76,7 @@ from app.models.tarkov import (
     TarkovRaidRoomObjectiveDone,
     TarkovRaidRoomMark,
     TarkovMapPlace,
+    TarkovOnlinePlayerSample,
 )
 from app.models.articles import (
     Article,
@@ -152,7 +152,6 @@ __all__ = [
     "TarkovHideoutRaw",
     "TarkovBartersRaw",
     "TarkovCraftsRaw",
-    "TarkovOverlayRaw",
     "TarkovAmmo",
     "TarkovGun",
     "TarkovRaidRoom",
@@ -177,6 +176,7 @@ __all__ = [
     "TarkovRaidRoomObjectiveDone",
     "TarkovRaidRoomMark",
     "TarkovMapPlace",
+    "TarkovOnlinePlayerSample",
     "Article",
     "ArticleAuthor",
     "ArticleCategory",

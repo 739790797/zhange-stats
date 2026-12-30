@@ -112,7 +112,9 @@ export function TarkovHideoutTree({
                 key={node.key}
                 node={node}
                 station={station}
-                current={levels[node.stationId] ?? hideoutDefaultLevel(station, stashFloor)}
+                current={
+                  wiki ? 0 : (levels[node.stationId] ?? hideoutDefaultLevel(station, stashFloor))
+                }
                 levels={levels}
                 byId={byId}
                 stashFloor={stashFloor}

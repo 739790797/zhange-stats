@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from app.core.biz_logging import format_safe_event, safe_url_label
 from app.core.config import get_settings
 from app.core.paths import resolve_install_dir, runtime_root
 from app.services.tarkov.workbench_image import IMAGE_GEN_ORIGIN, ImageGenBusy, sanitize_status_message
@@ -230,7 +231,15 @@ def _kill_profile_chrome() -> None:
             check=False,
         )
     except Exception as exc:
-        logger.warning("kill leftover image-gen chrome: %s", exc)
+        logger.warning(
+            "%s",
+            format_safe_event(
+                "workbench_image_gen_cleanup_failed",
+                stage="kill_chrome",
+                source="local_browser",
+                error=exc,
+            ),
+        )
 
 
 def _kill_profile_chrome_posix() -> None:
@@ -238,7 +247,15 @@ def _kill_profile_chrome_posix() -> None:
     try:
         profile = str(_profile_dir())
     except Exception as exc:
-        logger.warning("resolve image-gen profile: %s", exc)
+        logger.warning(
+            "%s",
+            format_safe_event(
+                "workbench_image_gen_cleanup_failed",
+                stage="resolve_profile",
+                source="local_browser",
+                error=exc,
+            ),
+        )
         return
     # 不以 '-' 开头，免得被 pkill 当成选项
     pattern = "user-data-dir=" + _ere_escape(profile)
@@ -252,7 +269,15 @@ def _kill_profile_chrome_posix() -> None:
     except FileNotFoundError:
         logger.warning("pkill not found, leftover image-gen chrome not killed")
     except Exception as exc:
-        logger.warning("kill leftover image-gen chrome: %s", exc)
+        logger.warning(
+            "%s",
+            format_safe_event(
+                "workbench_image_gen_cleanup_failed",
+                stage="kill_chrome",
+                source="local_browser",
+                error=exc,
+            ),
+        )
 
 
 async def _dismiss_image_gen_overlays(page: Any) -> None:
@@ -371,7 +396,15 @@ class PatchrightImageBackend:
                 try:
                     asyncio.run_coroutine_threadsafe(self._reset_page(), loop).result(timeout=_CLOSE_TIMEOUT * 3 + 2)
                 except Exception as reset_exc:
-                    logger.warning("image-gen reset after failure: %s", reset_exc)
+                    logger.warning(
+                        "%s",
+                        format_safe_event(
+                            "workbench_image_gen_reset_failed",
+                            stage="reset_after_failure",
+                            source="local_browser",
+                            error=reset_exc,
+                        ),
+                    )
                 _kill_profile_chrome()
                 self._last_error = sanitize_status_message(str(exc)) or "改装预览图暂时不可用"
                 raise
@@ -417,7 +450,15 @@ class PatchrightImageBackend:
                 **launch_kwargs,
             )
         except Exception as exc:
-            logger.warning("chrome channel unavailable (%s), fallback chromium", exc)
+            logger.warning(
+                "%s",
+                format_safe_event(
+                    "workbench_image_gen_channel_fallback",
+                    stage="launch_browser",
+                    source="local_browser",
+                    error=exc,
+                ),
+            )
             self._pw_context = await self._pw_instance.chromium.launch_persistent_context(
                 **launch_kwargs,
             )
@@ -438,7 +479,14 @@ class PatchrightImageBackend:
             req_url = str(getattr(route.request, "url", "") or "")
             allowed = await asyncio.to_thread(is_safe_browser_url, req_url)
             if not allowed:
-                logger.warning("workbench image-gen blocked unsafe browser url=%s", req_url)
+                logger.warning(
+                    "%s",
+                    format_safe_event(
+                        "workbench_image_gen_blocked_url",
+                        stage="ssrf_guard",
+                        source=safe_url_label(req_url),
+                    ),
+                )
                 await route.abort("blockedbyclient")
                 return
             await route.fallback()
@@ -463,7 +511,15 @@ class PatchrightImageBackend:
                 hdrs = {k: v for k, v in resp.headers.items() if k.lower() not in strip}
                 await route.fulfill(status=resp.status, headers=hdrs, body=patched)
             except Exception as exc:
-                logger.warning("image-gen html patch failed: %s", exc)
+                logger.warning(
+                    "%s",
+                    format_safe_event(
+                        "workbench_image_gen_html_patch_failed",
+                        stage="patch_html",
+                        source="image_gen",
+                        error=exc,
+                    ),
+                )
                 await route.continue_()
 
         await self._pw_page.route(IMAGE_GEN_BUILD, _patch_html)
@@ -504,7 +560,15 @@ class PatchrightImageBackend:
             try:
                 await asyncio.wait_for(getattr(obj, method)(), timeout=_CLOSE_TIMEOUT)
             except Exception as exc:
-                logger.warning("image-gen %s: %s", label, exc)
+                logger.warning(
+                    "%s",
+                    format_safe_event(
+                        "workbench_image_gen_close_failed",
+                        stage=label.replace(" ", "_"),
+                        source="local_browser",
+                        error=exc,
+                    ),
+                )
 
     async def _do_request(
         self,
@@ -532,7 +596,15 @@ class PatchrightImageBackend:
                             body = await response.text()
                             api_resp.append((response.status, body))
                         except Exception as exc:
-                            logger.warning("image-gen read response: %s", exc)
+                            logger.warning(
+                                "%s",
+                                format_safe_event(
+                                    "workbench_image_gen_response_read_failed",
+                                    stage="read_response",
+                                    source="image_gen",
+                                    error=exc,
+                                ),
+                            )
                         api_done.set()
 
                 page.on("response", _on_response)
@@ -575,7 +647,15 @@ class PatchrightImageBackend:
                 fut = asyncio.run_coroutine_threadsafe(self._reset_page(), loop)
                 fut.result(timeout=_CLOSE_TIMEOUT * 3 + 2)
             except Exception as exc:
-                logger.warning("image-gen shutdown reset: %s", exc)
+                logger.warning(
+                    "%s",
+                    format_safe_event(
+                        "workbench_image_gen_shutdown_reset_failed",
+                        stage="shutdown",
+                        source="local_browser",
+                        error=exc,
+                    ),
+                )
             try:
                 loop.call_soon_threadsafe(loop.stop)
             except Exception:

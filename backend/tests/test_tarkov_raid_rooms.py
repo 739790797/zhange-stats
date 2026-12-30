@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
+from threading import Event as ThreadEvent, Thread
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -762,7 +764,21 @@ def test_stroke_marks_and_draft_parse() -> None:
         "z": 150.68,
         "yaw": -12.45,
         "map_id": "streets",
-        "file_name": "2025-03-30[21-04]_175.30.png",
+    }
+    assert rooms.parse_player_fix(
+        {
+            "x": 175.301,
+            "y": 1.37,
+            "z": 150.68,
+            "yaw": -12.449,
+            "map_id": "streets-of-tarkov",
+        }
+    ) == {
+        "x": 175.3,
+        "y": 1.37,
+        "z": 150.68,
+        "yaw": -12.45,
+        "map_id": "streets",
     }
     assert rooms.parse_player_fix({"x": 1, "y": 2, "z": 3}) is None
     assert rooms.parse_player_fix({"x": 1, "y": 2, "z": "nope"}) is None
@@ -1688,6 +1704,119 @@ def test_room_action_snapshot_carries_seq() -> None:
     assert data["seq"] == hub.current_seq(pid)
 
 
+@pytest.mark.parametrize("rollback", [False, True], ids=["commit", "rollback"])
+def test_room_mark_broadcast_matches_committed_data_across_sessions(tmp_path, monkeypatch, rollback) -> None:
+    from app.api.guides import tarkov_raid_rooms as api
+    from app.api.guides.schemas import TarkovRaidRoomMarkIn
+    from app.services.tarkov.raid_room_hub import RaidRoomHub
+
+    class CommitRejected(Exception):
+        pass
+
+    class Listener:
+        def __init__(self) -> None:
+            self.frames = asyncio.Queue()
+
+        async def send_json(self, payload: dict) -> None:
+            self.frames.put_nowait(payload)
+
+    room_hub = RaidRoomHub()
+    monkeypatch.setattr(api, "hub", room_hub)
+    engine = create_engine(f"sqlite:///{tmp_path / 'room.sqlite'}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with sessions.begin() as db:
+        host = _user(db, "host-synthetic", "Host")
+        guest = _user(db, "guest-synthetic", "Guest")
+        pid = _seat(db, host)["public_id"]
+        rooms.join_room(db, pid, guest)
+    host_id, guest_id = host.id, guest.id
+
+    def database_labels() -> list[str]:
+        with sessions() as reader:
+            return list(reader.scalars(select(TarkovRaidRoomMark.label).order_by(TarkovRaidRoomMark.id)))
+
+    async def drive() -> None:
+        web, desktop = Listener(), Listener()
+        await room_hub.join(pid, web, host_id, "web")
+        await room_hub.join(pid, desktop, guest_id, "desktop")
+        at_commit, release = ThreadEvent(), ThreadEvent()
+        completed = asyncio.get_running_loop().create_future()
+        loop = asyncio.get_running_loop()
+
+        def hold_commit(db: Session) -> None:
+            db.flush()
+            loop.call_soon_threadsafe(at_commit.set)
+            if not release.wait(timeout=5):
+                raise TimeoutError("commit gate was not released")
+            if rollback:
+                raise CommitRejected("synthetic commit failure")
+
+        def write(label: str, *, gated: bool = False):
+            with sessions() as writer:
+                if gated:
+                    event.listen(writer, "before_commit", hold_commit, once=True)
+                return api.add_tarkov_raid_room_mark(
+                    pid,
+                    TarkovRaidRoomMarkIn(kind="text", floor="ground", x=1, z=2, label=label),
+                    db=writer,
+                    user=writer.get(User, host_id),
+                )
+
+        def worker() -> None:
+            try:
+                result = write("first", gated=True)
+            except Exception as exc:
+                loop.call_soon_threadsafe(completed.set_result, exc)
+            else:
+                loop.call_soon_threadsafe(completed.set_result, result)
+
+        thread = Thread(target=worker, daemon=True)
+        thread.start()
+        try:
+            assert await asyncio.to_thread(at_commit.wait, 3), "writer did not reach commit gate"
+            assert database_labels() == []
+            assert room_hub.current_seq(pid) == 0
+            assert web.frames.empty() and desktop.frames.empty()
+            release.set()
+            result = await asyncio.wait_for(asyncio.shield(completed), timeout=5)
+            if rollback:
+                assert isinstance(result, CommitRejected)
+                assert database_labels() == []
+                assert room_hub.current_seq(pid) == 0
+                assert web.frames.empty() and desktop.frames.empty()
+                result = await asyncio.wait_for(asyncio.to_thread(write, "confirmed"), timeout=5)
+            label = "confirmed" if rollback else "first"
+            assert result.public_id == pid
+            assert result.seq == 1
+            assert [row.user_id for row in result.members] == [host_id, guest_id]
+            assert [row.label for row in result.marks] == database_labels() == [label]
+            frames = await asyncio.wait_for(asyncio.gather(web.frames.get(), desktop.frames.get()), timeout=5)
+            assert frames[0] == frames[1]
+            frame = frames[0]
+            assert frame["event"] == "mark_add"
+            assert frame["seq"] == result.seq
+            assert frame["mark"]["label"] == label
+            assert sorted(frame["online_user_ids"]) == [host_id, guest_id]
+            assert frame["online_clients"] == [
+                {"user_id": host_id, "clients": ["web"]},
+                {"user_id": guest_id, "clients": ["desktop"]},
+            ]
+            assert web.frames.empty() and desktop.frames.empty()
+        finally:
+            release.set()
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+            await room_hub.leave(pid, web)
+            await room_hub.leave(pid, desktop)
+            assert room_hub.online_user_ids(pid) == set()
+
+    try:
+        asyncio.run(drive())
+    finally:
+        engine.dispose()
+
+
 def test_broadcast_strips_viewer_flags() -> None:
     """快照按发起人视角生成；广播给全员前必须去掉，避免泄露 / 误用他人视角。"""
     from app.api.guides.tarkov_raid_rooms import _strip_viewer_flags
@@ -2176,3 +2305,392 @@ def test_run_in_room_tx_normalizes_mixed_case_public_id() -> None:
 
     rooms.run_in_room_tx(db, probe, key="  AB12CD34  ")
     assert seen_keys == ["ab12cd34"]
+
+
+# ---- Wave 3 Worker 2 (RF-103..RF-111) red counterexample tests ----
+
+
+def test_rf103_seated_member_rejoin_password_room_via_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RF-103: 已入座私密有密房成员重入 HTTP /join 免密通过；预检后离座则在事务内恢复密码校验。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.guides import tarkov_raid_rooms as api
+    from app.core.database import get_db
+    from app.core.deps import get_current_user
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
+    host = _user(db, "rf103_host", "甲")
+    guest = _user(db, "rf103_guest", "乙")
+    other_pid = _open(db, guest, now=now_naive())
+    created, _joined, _vacated = rooms.create_room(db, host, listed=False, password="secret")
+    pid = created["public_id"]
+    db.commit()
+
+    active_user = {"user": host}
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: active_user["user"]
+    app.dependency_overrides[api._FEATURE.dependency] = lambda: None
+    monkeypatch.setattr(api.platform_limiter, "hit", lambda *args, **kwargs: None)
+    client = TestClient(app)
+
+    # 1. 已入座成员不带密码重入必须 200
+    resp = client.post(f"/raid-rooms/{pid}/join", json={})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["is_member"] is True
+
+    # 2. 未入座成员无密码 / 错误密码必须 403 且保留原房
+    active_user["user"] = guest
+    resp_missing = client.post(f"/raid-rooms/{pid}/join", json={})
+    assert resp_missing.status_code == 403
+    resp_wrong = client.post(f"/raid-rooms/{pid}/join", json={"password": "wrong"})
+    assert resp_wrong.status_code == 403
+    assert rooms.is_room_member(db, other_pid, guest) is True
+
+    # 3. 预检时在座但事务内已离座：必须重新校验密码
+    real_verify = rooms.verify_join_password
+
+    def leave_after_precheck(session, room_pid, password, *, user=None):
+        ok = real_verify(session, room_pid, password, user=user)
+        rooms.leave_room(session, room_pid, guest)
+        session.commit()
+        return ok
+
+    # 先让 guest 正常加入
+    assert client.post(f"/raid-rooms/{pid}/join", json={"password": "secret"}).status_code == 200
+    monkeypatch.setattr(rooms, "verify_join_password", leave_after_precheck)
+    resp_lost = client.post(f"/raid-rooms/{pid}/join", json={})
+    assert resp_lost.status_code == 403
+    assert "密码" in resp_lost.json()["detail"]
+
+
+def test_rf104_remove_and_transfer_refresh_actor_last_seen_only() -> None:
+    """RF-104: 成功移除/转让仅刷新操作者 last_seen_at；失败/回滚不刷新；120/121 秒边界准确。"""
+    db = _session()
+    host = _user(db, "rf104_host", "甲")
+    guest1 = _user(db, "rf104_g1", "乙")
+    guest2 = _user(db, "rf104_g2", "丙")
+    t0 = now_naive()
+    pid = _seat(db, host, now=t0)["public_id"]
+    rooms.join_room(db, pid, guest1, now=t0)
+    rooms.join_room(db, pid, guest2, now=t0)
+    room_id = rooms._get_room(db, pid).id
+    db.commit()
+
+    def seen_of(uid: int):
+        row = db.scalar(
+            select(TarkovRaidRoomMember).where(
+                TarkovRaidRoomMember.room_id == room_id,
+                TarkovRaidRoomMember.user_id == uid,
+            )
+        )
+        return rooms.to_naive(row.last_seen_at) if row else None
+
+    t110 = t0 + timedelta(seconds=110)
+    # 无权操作 & 目标不存在：均不得刷新操作者活跃时间
+    with pytest.raises(rooms.RaidRoomError):
+        rooms.remove_member(db, pid, guest1, guest2.id, now=t110)
+    assert seen_of(guest1.id) == t0
+    with pytest.raises(rooms.RaidRoomError):
+        rooms.transfer_host(db, pid, host, 999999, now=t110)
+    assert seen_of(host.id) == t0
+
+    # 成功移除 guest2：仅刷新 host
+    rooms.remove_member(db, pid, host, guest2.id, now=t110)
+    db.commit()
+    assert seen_of(host.id) == t110
+    assert seen_of(guest1.id) == t0
+
+    # 120s/121s 边界：t0 + 121s 时 host 距 t110 仅 11s，不得被回收；guest1 超过 120s 被回收
+    assert rooms.get_room(db, pid, host, now=t0 + timedelta(seconds=121), online_user_ids=set())["member_count"] == 1
+    assert seen_of(host.id) == t110
+
+    # 重新加入 guest1 并测试转让房主：仅刷新发起者 host，不刷新目标 guest1
+    rooms.join_room(db, pid, guest1, now=t0)
+    db.commit()
+    t115 = t0 + timedelta(seconds=115)
+    rooms.transfer_host(db, pid, host, guest1.id, now=t115)
+    db.commit()
+    assert seen_of(host.id) == t115
+    assert seen_of(guest1.id) == t0
+
+    # 回滚不保留刷新
+    t150 = t0 + timedelta(seconds=150)
+    rooms.transfer_host(db, pid, guest1, host.id, now=t150)
+    db.rollback()
+    assert seen_of(guest1.id) == t0
+
+
+def test_rf105_touch_member_force_bypasses_throttle_and_monotonic() -> None:
+    """RF-105: touch_member(..., force=True) 绕过 45s 节流并保持单调，不复活已离座成员。"""
+    db = _session()
+    host = _user(db, "rf105_host", "甲")
+    t0 = now_naive()
+    pid = _seat(db, host, now=t0)["public_id"]
+    room_id = rooms._get_room(db, pid).id
+    db.commit()
+
+    def seen():
+        return rooms.to_naive(
+            db.scalar(
+                select(TarkovRaidRoomMember.last_seen_at).where(
+                    TarkovRaidRoomMember.room_id == room_id,
+                    TarkovRaidRoomMember.user_id == host.id,
+                )
+            )
+        )
+
+    t30 = t0 + timedelta(seconds=30)
+    assert rooms.touch_member(db, pid, host, now=t30) is False
+    assert seen() == t0
+
+    assert rooms.touch_member(db, pid, host, now=t30, force=True) is True
+    assert seen() == t30
+
+    # 离线保留窗口从 t30 起算：t0+121 不回收，t30+121 回收
+    assert rooms.get_room(db, pid, host, now=t0 + timedelta(seconds=121), online_user_ids=set())["is_member"] is True
+
+    # 回退时间戳不覆盖
+    assert rooms.touch_member(db, pid, host, now=t0 + timedelta(seconds=10), force=True) is False
+    assert seen() == t30
+
+    # 已离座成员不复活
+    rooms.leave_room(db, pid, host, now=t30)
+    db.commit()
+    assert rooms.touch_member(db, pid, host, now=t30 + timedelta(seconds=60), force=True) is False
+
+
+def test_rf106_local_room_prune_does_not_starve_global_prune() -> None:
+    """RF-106: 单房局部检查不得占用全局回收资格。"""
+    rooms._ROOM_PRUNE_LAST = 0.0
+    try:
+        assert rooms.room_prune_due_for("roomaaaa", now=100.0) is True
+        assert rooms.room_prune_due_for("roomaaaa", now=105.0) is False
+        assert rooms.room_prune_due_for("roombbbb", now=105.0) is True
+        assert rooms.room_prune_due(now=105.0) is True
+    finally:
+        rooms._ROOM_PRUNE_LAST = 0.0
+
+
+def test_rf107_idle_prune_leave_strips_viewer_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RF-107: 超时回收广播必须剥离顶层视角字段，但保留成员行房主标记。"""
+    from app.services.tarkov.raid_room_hub import hub
+
+    db = _session()
+    host = _user(db, "rf107_host", "甲")
+    guest = _user(db, "rf107_guest", "乙")
+    t0 = now_naive()
+    pid = _seat(db, host, now=t0)["public_id"]
+    rooms.join_room(db, pid, guest, now=t0)
+    db.commit()
+    published: list[dict] = []
+    monkeypatch.setattr(hub, "publish", lambda _pid, payload: published.append(payload))
+
+    rooms.prune_idle_rooms(
+        db,
+        now=t0 + timedelta(seconds=rooms.MEMBER_IDLE_SECONDS + 10),
+        online_by_public_id={pid: {host.id}},
+    )
+    leaves = [ev for ev in published if ev.get("event") == "member_leave"]
+    assert len(leaves) == 1
+    snap = leaves[0]["snapshot"]
+    for field in ("is_host", "is_member", "can_edit"):
+        assert field not in snap
+    host_row = next(row for row in snap["members"] if row["user_id"] == host.id)
+    assert host_row["is_host"] is True
+
+
+def test_rf111_log_phase_freshness_rejects_late_stale_and_allows_new_raid() -> None:
+    """RF-111: 迟到旧局/旧序号/缺战局上下文不得覆盖当前相位，显式允许合法新局。"""
+    from app.services.tarkov.raid_room_hub import RaidRoomHub
+
+    h = RaidRoomHub()
+    pid = "rf111room"
+    uid = 42
+
+    p1 = rooms.parse_log_phase(
+        {
+            "kind": "raid_started",
+            "map_id": "woods",
+            "raid_id": "OLD001",
+            "at": "2026-12-30T10:00:00Z",
+            "source_id": "devA",
+            "source_epoch": 1,
+            "event_seq": 5,
+        }
+    )
+    assert p1 is not None and p1.get("source_id") == "devA" and p1.get("event_seq") == 5
+    ok, _ = h.try_set_log_phase(pid, uid, p1)
+    assert ok is True
+
+    # 同源低序号迟到 -> 拒绝
+    stale_seq = rooms.parse_log_phase(
+        {
+            "kind": "matching",
+            "map_id": "customs",
+            "raid_id": "OLD001",
+            "at": "2026-12-30T12:00:00Z",  # 故意时钟偏快
+            "source_id": "devA",
+            "source_epoch": 1,
+            "event_seq": 3,
+        }
+    )
+    assert h.try_set_log_phase(pid, uid, stale_seq)[0] is False
+
+    # 同局另一设备更早阶段 -> 拒绝
+    stale_stage = rooms.parse_log_phase(
+        {
+            "kind": "matching",
+            "map_id": "woods",
+            "raid_id": "OLD001",
+            "source_id": "devB",
+        }
+    )
+    assert h.try_set_log_phase(pid, uid, stale_stage)[0] is False
+
+    # 缺 raid_id 的另一设备 -> 拒绝覆盖活跃战局
+    no_raid = rooms.parse_log_phase(
+        {
+            "kind": "matching",
+            "map_id": "factory",
+            "raid_id": "",
+            "source_id": "devB",
+        }
+    )
+    assert h.try_set_log_phase(pid, uid, no_raid)[0] is False
+
+    # 退出 OLD001 -> 接受；随后迟到的 OLD001 raid_started -> 拒绝
+    exit_old = rooms.parse_log_phase(
+        {
+            "kind": "raid_exited",
+            "map_id": "woods",
+            "raid_id": "OLD001",
+            "source_id": "devA",
+            "source_epoch": 1,
+            "event_seq": 6,
+        }
+    )
+    assert h.try_set_log_phase(pid, uid, exit_old)[0] is True
+    late_old = rooms.parse_log_phase(
+        {
+            "kind": "raid_started",
+            "map_id": "woods",
+            "raid_id": "OLD001",
+            "source_id": "devB",
+        }
+    )
+    assert h.try_set_log_phase(pid, uid, late_old)[0] is False
+
+    # 合法新局 NEW002（即便客户端时间更旧）-> 接受
+    new_raid = rooms.parse_log_phase(
+        {
+            "kind": "matching",
+            "map_id": "customs",
+            "raid_id": "NEW002",
+            "at": "2026-12-30T09:00:00Z",
+            "source_id": "devA",
+            "source_epoch": 1,
+            "event_seq": 7,
+        }
+    )
+    assert h.try_set_log_phase(pid, uid, new_raid)[0] is True
+    assert h.log_phase_of(pid, uid)["raid_id"] == "NEW002"
+
+    # 新局已开战时，旧局 OLD001 晚到的 raid_exited -> 拒绝
+    start_new = rooms.parse_log_phase(
+        {
+            "kind": "raid_started",
+            "map_id": "customs",
+            "raid_id": "NEW002",
+            "source_id": "devA",
+            "source_epoch": 1,
+            "event_seq": 8,
+        }
+    )
+    assert h.try_set_log_phase(pid, uid, start_new)[0] is True
+    late_exit_old = rooms.parse_log_phase(
+        {
+            "kind": "raid_exited",
+            "map_id": "woods",
+            "raid_id": "OLD001",
+            "source_id": "devB",
+        }
+    )
+    assert h.try_set_log_phase(pid, uid, late_exit_old)[0] is False
+    assert h.log_phase_of(pid, uid)["raid_id"] == "NEW002"
+
+
+def test_rf134_join_room_keeps_target_room_game_mode_authoritative(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RF-134 (DEC-031 Option A): join 永远以目标房间 game_mode 为权威，兼容并忽略旧 game_mode 参数。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.guides import tarkov_raid_rooms as api
+    from app.core.database import get_db
+    from app.core.deps import get_current_user
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)()
+    host_pve = _user(db, "rf134_host_pve", "甲")
+    guest_same = _user(db, "rf134_same", "乙")
+    guest_cross = _user(db, "rf134_cross", "丙")
+    guest_omitted = _user(db, "rf134_omitted", "丁")
+    guest_legacy = _user(db, "rf134_legacy", "戊")
+
+    pve_pid = _open(db, host_pve, game_mode="pve", now=now_naive())
+    db.commit()
+
+    # Service-layer cross-mode join keeps room mode authoritative
+    snap_svc, joined_svc, _vac = rooms.join_room(db, pve_pid, guest_cross, game_mode="pvp")
+    assert joined_svc is True
+    assert snap_svc["game_mode"] == "pve"
+    rooms.leave_room(db, pve_pid, guest_cross)
+    db.commit()
+
+    active_user = {"user": guest_same}
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: active_user["user"]
+    app.dependency_overrides[api._FEATURE.dependency] = lambda: None
+    monkeypatch.setattr(api.platform_limiter, "hit", lambda *args, **kwargs: None)
+    client = TestClient(app)
+
+    # 1) Same mode
+    resp_same = client.post(f"/raid-rooms/{pve_pid}/join", json={"game_mode": "pve"})
+    assert resp_same.status_code == 200, resp_same.text
+    assert resp_same.json()["game_mode"] == "pve"
+
+    # 2) Cross mode (pvp caller joining pve room -> 200, never 409)
+    active_user["user"] = guest_cross
+    resp_cross = client.post(f"/raid-rooms/{pve_pid}/join", json={"game_mode": "pvp"})
+    assert resp_cross.status_code == 200, resp_cross.text
+    assert resp_cross.json()["game_mode"] == "pve"
+
+    # 3) Omitted game_mode
+    active_user["user"] = guest_omitted
+    resp_omitted = client.post(f"/raid-rooms/{pve_pid}/join", json={})
+    assert resp_omitted.status_code == 200, resp_omitted.text
+    assert resp_omitted.json()["game_mode"] == "pve"
+
+    # 4) Legacy arbitrary game_mode value accepted and ignored
+    active_user["user"] = guest_legacy
+    resp_legacy = client.post(f"/raid-rooms/{pve_pid}/join", json={"game_mode": "regular"})
+    assert resp_legacy.status_code == 200, resp_legacy.text
+    assert resp_legacy.json()["game_mode"] == "pve"
+
+    # Authoritative room row unchanged
+    assert db.scalar(select(TarkovRaidRoom.game_mode).where(TarkovRaidRoom.public_id == pve_pid)) == "pve"

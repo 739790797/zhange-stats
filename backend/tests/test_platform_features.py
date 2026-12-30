@@ -78,7 +78,6 @@ def test_feature_tree_exposes_each_repository_timeout(monkeypatch) -> None:
         "endfield_repo_sync": 40,
         "arknights_repo_sync": 95,
         "arknights_assets_repo_sync": 60,
-        "tarkov_overlay_repo_sync": 35,
         "tarkov_svg_repo_sync": 50,
     }
     scheduler = {job_id: {"timeout_minutes": timeout} for job_id, timeout in timeout_values.items()}

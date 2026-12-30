@@ -1354,7 +1354,7 @@ describe("collectRaidPrepFailChips", () => {
     ]);
   });
 
-  it("prefers short extract text and skips arena/plant fails", () => {
+  it("prefers short extract text and produces visit / plantItem fail chips", () => {
     expect(
       collectRaidPrepFailChips([
         {
@@ -1368,7 +1368,13 @@ describe("collectRaidPrepFailChips", () => {
           description: "任务进行期间不得击杀海关的 Scav",
         },
         { type: "visit", description: "失败条件：在 5 场比赛中落败" },
-        { type: "plantItem", description: "673f5069fd98c4d6d89e7a4c" },
+        {
+          type: "plantItem",
+          description: "673f5069fd98c4d6d89e7a4c",
+          items: [{ id: "i1", name: "MS2000 标记器" }],
+          maps: [{ id: "m1", slug: "customs", name: "海关" }],
+          zones: [{ name: "油罐车" }],
+        },
       ]),
     ).toEqual([
       {
@@ -1379,6 +1385,37 @@ describe("collectRaidPrepFailChips", () => {
         type: "shoot",
         text: "任务进行期间不得击杀海关的 Scav",
       },
+      {
+        type: "plantItem",
+        text: "在海关（油罐车）禁止埋设：MS2000 标记器",
+      },
+      {
+        type: "visit",
+        text: "失败条件：在 5 场比赛中落败",
+      },
+    ]);
+  });
+
+  it("handles visit / plantItem fallback text without raw hex IDs", () => {
+    expect(
+      collectRaidPrepFailChips([
+        {
+          type: "visit",
+          id: "fc-v",
+          description: "fc-v",
+          maps: [{ id: "m1", slug: "customs", name: "海关" }],
+          zones: [{ name: "宿舍楼" }, { name: "宿舍楼" }],
+        },
+        {
+          type: "plantItem",
+          id: "fc-p",
+          description: "fc-p",
+          maps: [{ id: "m1", slug: "woods", name: "森林" }],
+        },
+      ]),
+    ).toEqual([
+      { type: "plantItem", text: "在森林禁止埋设指定物品" },
+      { type: "visit", text: "在海关禁止进入：宿舍楼" },
     ]);
   });
 
@@ -1386,8 +1423,74 @@ describe("collectRaidPrepFailChips", () => {
     expect(tarkovFailConditionTypeLabel("taskStatus")).toBe("任务冲突");
     expect(tarkovFailConditionTypeLabel("extract")).toBe("撤离失败");
     expect(tarkovFailConditionTypeLabel("useItem")).toBe("禁止使用");
+    expect(tarkovFailConditionTypeLabel("plantItem")).toBe("禁止埋设");
+    expect(tarkovFailConditionTypeLabel("visit")).toBe("禁止进入");
     expect(tarkovFailConditionTypeLabel("traderStanding")).toBe("商人声望");
     expect(tarkovFailConditionTypeLabel("shoot")).toBe("禁止击杀");
-    expect(tarkovFailConditionTypeLabel("visit")).toBe("");
+    expect(tarkovFailConditionTypeLabel("unknownType")).toBe("");
+  });
+
+  it("rf065: keys taskStatus fail chips primarily by task_id across same-name tasks and locale switch", () => {
+    const zh = collectRaidPrepFailChips([
+      {
+        type: "taskStatus",
+        status: ["complete"],
+        tasks: [{ id: "price1", name: "独立的代价", trader_slug: "btr-driver" }],
+      },
+      {
+        type: "taskStatus",
+        status: ["complete"],
+        tasks: [{ id: "price2", name: "独立的代价", trader_slug: "btr-driver" }],
+      },
+      {
+        type: "taskStatus",
+        status: ["complete"],
+        tasks: [{ id: "PRICE1", name: "重复同ID", trader_slug: "btr-driver" }],
+      },
+      {
+        type: "taskStatus",
+        status: ["complete"],
+        tasks: [{ id: "", name: "Mystery Task" }],
+      },
+      {
+        type: "taskStatus",
+        status: ["complete"],
+        tasks: [{ id: "", name: "  mystery   task  " }],
+      },
+      {
+        type: "taskStatus",
+        status: ["fail"],
+        tasks: [{ id: "", name: "Mystery Task" }],
+      },
+    ]);
+    const en = collectRaidPrepFailChips([
+      {
+        type: "taskStatus",
+        status: ["complete"],
+        tasks: [{ id: "price1", name: "The Price of Independence", trader_slug: "btr-driver" }],
+      },
+      {
+        type: "taskStatus",
+        status: ["complete"],
+        tasks: [{ id: "price2", name: "The Price of Independence", trader_slug: "btr-driver" }],
+      },
+      {
+        type: "taskStatus",
+        status: ["complete"],
+        tasks: [{ id: "PRICE1", name: "Duplicate Same ID", trader_slug: "btr-driver" }],
+      },
+      {
+        type: "taskStatus",
+        status: ["complete"],
+        tasks: [{ id: "", name: "Mystery Task" }],
+      },
+      {
+        type: "taskStatus",
+        status: ["fail"],
+        tasks: [{ id: "", name: "Mystery Task" }],
+      },
+    ]);
+    expect(zh[0]?.tasks?.map((t) => t.id)).toEqual(["price1", "price2", "", ""]);
+    expect(en[0]?.tasks?.map((t) => t.id)).toEqual(zh[0]?.tasks?.map((t) => t.id));
   });
 });

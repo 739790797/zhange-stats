@@ -26,6 +26,23 @@ export type MoyuSaveStatusState = {
   message?: string;
 };
 
+/** 清空只针对当前同步版本；显式覆盖只针对冲突框里已核实的新版本。 */
+export function moyuActionRevision(
+  state: MoyuSaveStatusState,
+  action: "reset" | "overwrite",
+): number | null {
+  const revision = state.cloudRevision;
+  if (!state.cloudExists || revision == null || !Number.isSafeInteger(revision) || revision <= 0) {
+    return null;
+  }
+  if (action === "overwrite") {
+    return state.status === "conflict" && revision > state.revision ? revision : null;
+  }
+  return state.autoSaveEnabled && canManualSaveMoyu(state.status) && revision === state.revision
+    ? revision
+    : null;
+}
+
 export function formatMoyuCountdownSeconds(
   nextSaveAt: number | null | undefined,
   nowMs: number,

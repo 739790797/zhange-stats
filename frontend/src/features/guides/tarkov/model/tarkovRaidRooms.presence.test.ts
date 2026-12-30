@@ -623,4 +623,75 @@ describe("solo as one-person room", () => {
     ]);
     expect(parseStrokePoints("not-an-array")).toEqual([]);
   });
+
+  it("RF-108: enforces (roomId, serverEpoch, seq) acceptance boundaries", () => {
+    const base: RaidRoomSnapshotLike = {
+      public_id: "room-a",
+      server_epoch: "epoch-1",
+      seq: 11,
+      map_slug: "customs",
+      host_user_id: 1,
+      host_display_name: "甲",
+      marks: [{ id: 1, kind: "pin", x: 1, z: 2, author_user_id: 1 }],
+    };
+
+    // 外层 0 且内层 3：同代旧号仍丢弃
+    const olderInner = applyRoomWsEvent(
+      base,
+      {
+        event: "snapshot",
+        server_epoch: "epoch-1",
+        seq: 0,
+        snapshot: { ...base, seq: 3, map_slug: "woods" },
+      },
+      1,
+    );
+    expect(olderInner?.seq).toBe(11);
+    expect(olderInner?.map_slug).toBe("customs");
+
+    // 跨代但非首帧：丢弃
+    const blockedCrossEpoch = applyRoomWsEvent(
+      base,
+      {
+        event: "snapshot",
+        server_epoch: "epoch-2",
+        seq: 0,
+        snapshot: { ...base, seq: 1, map_slug: "woods" },
+      },
+      1,
+      false,
+    );
+    expect(blockedCrossEpoch?.server_epoch).toBe("epoch-1");
+    expect(blockedCrossEpoch?.seq).toBe(11);
+
+    // 跨代且首帧：允许低序号重置水位
+    const acceptedCrossEpoch = applyRoomWsEvent(
+      base,
+      {
+        event: "snapshot",
+        server_epoch: "epoch-2",
+        seq: 0,
+        snapshot: { ...base, seq: 1, map_slug: "woods" },
+      },
+      1,
+      true,
+    );
+    expect(acceptedCrossEpoch?.server_epoch).toBe("epoch-2");
+    expect(acceptedCrossEpoch?.seq).toBe(1);
+    expect(acceptedCrossEpoch?.map_slug).toBe("woods");
+
+    // 不同房间即使首帧也不得接纳
+    const wrongRoom = applyRoomWsEvent(
+      base,
+      {
+        event: "snapshot",
+        server_epoch: "epoch-2",
+        seq: 5,
+        snapshot: { ...base, public_id: "room-b", seq: 5 },
+      },
+      1,
+      true,
+    );
+    expect(wrongRoom?.public_id).toBe("room-a");
+  });
 });

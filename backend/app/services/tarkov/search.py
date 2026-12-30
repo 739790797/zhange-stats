@@ -100,6 +100,7 @@ def _empty(q: str) -> dict[str, Any]:
         "task_count": 0,
         "trader_count": 0,
         "boss_count": 0,
+        "resource_status": {},
     }
 
 
@@ -169,45 +170,49 @@ def _boss_hit(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _item_rows(db: Session) -> list[dict[str, Any]]:
+def _item_rows(db: Session) -> tuple[list[dict[str, Any]], str]:
     if items_svc.get_items_raw(db) is None:
-        return []
+        return [], "unsynced"
     try:
-        return catalog_svc.peek_catalog_items(db)
+        return catalog_svc.peek_catalog_items(db), "available"
     except TarkovItemsError as exc:
         logger.debug("site search items skipped: %s", exc)
-        return []
+        return [], "error"
 
 
-def _task_rows(db: Session) -> list[dict[str, Any]]:
+def _task_rows(db: Session) -> tuple[list[dict[str, Any]], str]:
     if tasks_svc.get_tasks_raw(db) is None:
-        return []
+        return [], "unsynced"
     try:
         _source, rows, _locale, _synced, _note = tasks_svc.load_parsed_tasks(db, ensure=False)
-        return rows
+        return rows, "available"
     except TarkovTasksError as exc:
         logger.debug("site search tasks skipped: %s", exc)
-        return []
+        return [], "error"
 
 
-def _trader_rows(db: Session) -> list[dict[str, Any]]:
+def _trader_rows(db: Session) -> tuple[list[dict[str, Any]], str]:
     if traders_svc.get_traders_raw(db) is None:
-        return []
+        return [], "unsynced"
     try:
-        return list(traders_svc.list_traders(db, ensure=False).get("items") or [])
+        result = traders_svc.list_traders(db, ensure=False)
+        rows = list(result.get("items") or [])
+        status = str(result.get("resource_status") or "available")
+        return rows, status if status in {"available", "partial", "error", "unsynced"} else "available"
     except TarkovTradersError as exc:
         logger.debug("site search traders skipped: %s", exc)
-        return []
+        return [], "error"
 
 
-def _boss_rows(db: Session) -> list[dict[str, Any]]:
+def _boss_rows(db: Session) -> tuple[list[dict[str, Any]], str]:
     if bosses_svc.get_maps_raw(db) is None:
-        return []
+        return [], "unsynced"
     try:
-        return _boss_search_rows(list(bosses_svc.list_bosses(db, ensure=False).get("items") or []))
+        rows = _boss_search_rows(list(bosses_svc.list_bosses(db, ensure=False).get("items") or []))
+        return rows, "available"
     except TarkovBossesError as exc:
         logger.debug("site search bosses skipped: %s", exc)
-        return []
+        return [], "error"
 
 
 def search_site(db: Session, q: str, *, limit: int = SEARCH_LIMIT, faction: str | None = None) -> dict[str, Any]:
@@ -215,26 +220,31 @@ def search_site(db: Session, q: str, *, limit: int = SEARCH_LIMIT, faction: str 
     if not needle:
         return _empty("")
 
+    item_rows, items_status = _item_rows(db)
+    task_rows, tasks_status = _task_rows(db)
+    trader_rows, traders_status = _trader_rows(db)
+    boss_rows, bosses_status = _boss_rows(db)
+
     items, item_count = pick_hits(
-        _item_rows(db),
+        item_rows,
         needle,
-        ("name", "short_name", "id"),
+        ("name", "short_name", "normalized_name", "id"),
         limit=limit,
     )
     tasks, task_count = pick_hits(
-        tasks_svc.filter_task_rows(_task_rows(db), faction=faction),
+        tasks_svc.filter_task_rows(task_rows, faction=faction),
         needle,
-        ("name", "normalized_name", "name_en", "wiki_link", "id"),
+        ("name", "normalized_name", "wiki_link", "id"),
         limit=limit,
     )
     traders, trader_count = pick_hits(
-        _trader_rows(db),
+        trader_rows,
         needle,
         ("name", "english", "search_alias", "slug", "id"),
         limit=limit,
     )
     bosses, boss_count = pick_hits(
-        _boss_rows(db),
+        boss_rows,
         needle,
         ("name", "search_alias", "slug", "id", "maps_label"),
         limit=limit,
@@ -249,4 +259,10 @@ def search_site(db: Session, q: str, *, limit: int = SEARCH_LIMIT, faction: str 
         "task_count": task_count,
         "trader_count": trader_count,
         "boss_count": boss_count,
+        "resource_status": {
+            "items": items_status,
+            "tasks": tasks_status,
+            "traders": traders_status,
+            "bosses": bosses_status,
+        },
     }

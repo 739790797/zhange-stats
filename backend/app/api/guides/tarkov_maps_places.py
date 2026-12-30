@@ -14,6 +14,9 @@ from app.api.guides.schemas import (
     TarkovMapPlaceIn,
     TarkovMapPlaceOut,
     TarkovMapPlacePatchIn,
+    TarkovMapPlaceSeedIn,
+    TarkovMapPlaceSeedOut,
+    TarkovMapPlaceSeedPreviewOut,
     TarkovMapPlacesOut,
 )
 from app.api.guides.tarkov_shared import (
@@ -21,6 +24,7 @@ from app.api.guides.tarkov_shared import (
     _catalog_fresh,
     _catalog_ok,
     _sync_conflict,
+    build_responses,
 )
 from app.core.database import get_db
 from app.core.deps import require_admin
@@ -68,6 +72,21 @@ def guides_tarkov_map_catalog(
     except bosses_svc.TarkovBossesError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return _catalog_ok(response, etag, TarkovMapCatalogOut.model_validate(result))
+
+
+@router.get(
+    "/maps/places/seed-preview",
+    response_model=TarkovMapPlaceSeedPreviewOut,
+    dependencies=[Depends(require_feature("guides.tarkov"))],
+    responses=build_responses(401, 403),
+)
+def guides_tarkov_map_places_seed_preview(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """管理员只读：预览本地地名快照指纹与各图空表保护状态（不写库）。"""
+    items = places_svc.preview_seed_snapshots(db)
+    return TarkovMapPlaceSeedPreviewOut(items=items)
 
 
 @router.get(
@@ -221,7 +240,7 @@ def guides_tarkov_map_places_import(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ):
-    """管理员：空图批量写入地名（不再从上游 overlays 自动接管）。"""
+    """管理员：空图批量写入地名。"""
     try:
         key = places_svc.place_map_key(map_slug)
         items = places_svc.import_places(
@@ -233,6 +252,33 @@ def guides_tarkov_map_places_import(
         raise _places_error(exc) from exc
     db.commit()
     return TarkovMapPlacesOut(map_key=key, items=items)
+
+
+@router.post(
+    "/maps/{map_key}/places/seed",
+    response_model=TarkovMapPlaceSeedOut,
+    dependencies=[Depends(require_feature("guides.tarkov"))],
+    responses=build_responses(400, 401, 403, 404, 409),
+)
+def guides_tarkov_map_places_seed(
+    map_key: str,
+    body: TarkovMapPlaceSeedIn,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    """管理员：按快照指纹显式确认导入空图地名，拒绝覆盖非空图。"""
+    try:
+        result = places_svc.seed_map_places(
+            db,
+            map_key,
+            snapshot_version=body.snapshot_version,
+            confirm=body.confirm,
+        )
+    except places_svc.TarkovMapPlacesError as exc:
+        db.rollback()
+        raise _places_error(exc) from exc
+    db.commit()
+    return TarkovMapPlaceSeedOut.model_validate(result)
 
 
 @router.patch(
@@ -294,4 +340,4 @@ def guides_tarkov_guides_sync(
 ):
     """管理员：回源同步藏身处 / 以物易物 / 制作。"""
     result = _sync_guides(db)
-    return TarkovGuidesSyncOut.model_validate({**result, "message": "ok"})
+    return TarkovGuidesSyncOut.model_validate(result)

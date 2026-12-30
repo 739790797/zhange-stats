@@ -20,6 +20,8 @@ describe("isTarkovCatalogGet", () => {
     expect(isTarkovCatalogGet("get", "/guides/tarkov/raid-rooms")).toBe(false);
     expect(isTarkovCatalogGet("get", "/guides/tarkov/raid-rooms/mine")).toBe(false);
     expect(isTarkovCatalogGet("get", "/guides/tarkov/search")).toBe(false);
+    expect(isTarkovCatalogGet("get", "/guides/tarkov/online-players")).toBe(false);
+    expect(isTarkovCatalogGet("get", "/guides/tarkov/traders/restock")).toBe(false);
     expect(isTarkovCatalogGet("get", "/guides/tarkov/raid-prep/state")).toBe(false);
     expect(isTarkovCatalogGet("get", "/guides/tarkov/key-owns")).toBe(false);
     expect(isTarkovCatalogGet("get", "/guides/tarkov/collection-owns")).toBe(false);

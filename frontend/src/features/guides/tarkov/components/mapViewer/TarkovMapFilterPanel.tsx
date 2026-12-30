@@ -90,6 +90,7 @@ import {
 } from "@/features/guides/tarkov/model/tarkovMapLootLoose";
 import floatStyles from "../TarkovMapFloat.module.css";
 import styles from "../TarkovMapViewer.module.css";
+import { floorLayerSupportsStyle, floorLayerUnavailableReason } from "./layers/base";
 
 function FilterCheckRow({
   checked,
@@ -183,10 +184,15 @@ export type TarkovMapFilterPanelProps = {
   updatePrefs: (
     patch: Partial<TarkovMapViewerPrefs> | ((prev: TarkovMapViewerPrefs) => TarkovMapViewerPrefs),
   ) => void;
+  onStyleSelect?: (style: "svg" | "tile") => void;
+  onFloorSelect?: (floor: string) => void;
   extractKindOptions: TarkovExtractKind[];
   bosses: TarkovMapBoss[];
   spawns: TarkovMapSpawn[];
   locks: TarkovMapLock[];
+  padlocksCount?: number;
+  showPadlocks?: boolean;
+  onTogglePadlocks?: () => void;
   hazards: TarkovMapHazard[];
   switches: TarkovMapSwitch[];
   stationaryWeapons: TarkovMapStationaryWeapon[];
@@ -217,10 +223,15 @@ export function TarkovMapFilterPanel({
   prefs,
   overlay,
   updatePrefs,
+  onStyleSelect,
+  onFloorSelect,
   extractKindOptions,
   bosses,
   spawns,
   locks,
+  padlocksCount = 0,
+  showPadlocks = false,
+  onTogglePadlocks,
   hazards,
   switches,
   stationaryWeapons,
@@ -443,7 +454,9 @@ export function TarkovMapFilterPanel({
                   type="radio"
                   name={`tarkov-map-style-${interactive?.key || "map"}`}
                   checked={style === "tile"}
-                  onChange={() => updatePrefs({ style: "tile" })}
+                  onChange={() =>
+                    onStyleSelect ? onStyleSelect("tile") : updatePrefs({ style: "tile" })
+                  }
                 />
                 <span>卫星图</span>
               </label>
@@ -455,7 +468,9 @@ export function TarkovMapFilterPanel({
                   type="radio"
                   name={`tarkov-map-style-${interactive?.key || "map"}`}
                   checked={style === "svg"}
-                  onChange={() => updatePrefs({ style: "svg" })}
+                  onChange={() =>
+                    onStyleSelect ? onStyleSelect("svg") : updatePrefs({ style: "svg" })
+                  }
                 />
                 <span>抽象图</span>
               </label>
@@ -488,25 +503,53 @@ export function TarkovMapFilterPanel({
                     name={`tarkov-map-floor-${interactive?.key || "map"}-${overlayMode}`}
                     checked={!floor}
                     onChange={() =>
-                      updatePrefs((prev) => withMapFloor(prev, interactive?.key || "", ""))
+                      onFloorSelect
+                        ? onFloorSelect("")
+                        : updatePrefs((prev) => withMapFloor(prev, interactive?.key || "", ""))
                     }
                   />
                   <span>地面</span>
                 </label>
-                {floors.map((item) => (
-                  <label key={item.name} className={`${styles.filterRow} ${styles.filterRowChild}`}>
-                    <input
-                      className={styles.filterRadio}
-                      type="radio"
-                      name={`tarkov-map-floor-${interactive?.key || "map"}-${overlayMode}`}
-                      checked={floor === item.name}
-                      onChange={() =>
-                        updatePrefs((prev) => withMapFloor(prev, interactive?.key || "", item.name))
-                      }
-                    />
-                    <span>{floorLabel(item.name)}</span>
-                  </label>
-                ))}
+                {floors.map((item) => {
+                  const supported = floorLayerSupportsStyle(item, style, canSvg, canTile);
+                  const reason = supported
+                    ? ""
+                    : floorLayerUnavailableReason(item, style, canSvg, canTile);
+                  const label = floorLabel(item.name);
+                  return (
+                    <label
+                      key={item.name}
+                      className={`${styles.filterRow} ${styles.filterRowChild}`}
+                      title={reason || undefined}
+                      aria-disabled={!supported || undefined}
+                    >
+                      <input
+                        className={styles.filterRadio}
+                        type="radio"
+                        name={`tarkov-map-floor-${interactive?.key || "map"}-${overlayMode}`}
+                        checked={floor === item.name}
+                        disabled={!supported}
+                        aria-label={reason ? `${label}（${reason}）` : undefined}
+                        onChange={() => {
+                          if (!supported) return;
+                          if (onFloorSelect) {
+                            onFloorSelect(item.name);
+                          } else {
+                            updatePrefs((prev) =>
+                              withMapFloor(prev, interactive?.key || "", item.name),
+                            );
+                          }
+                        }}
+                      />
+                      <span>{label}</span>
+                      {reason ? (
+                        <span className={styles.filterHint}>
+                          {style === "svg" ? "仅卫星图" : "仅抽象图"}
+                        </span>
+                      ) : null}
+                    </label>
+                  );
+                })}
               </FilterCollapsibleGroup>
             </div>
           </>
@@ -672,6 +715,15 @@ export function TarkovMapFilterPanel({
                         icon={tarkovLockIconUrl()}
                         label={TARKOV_MAP_FILTER_ITEM_LABELS.locks}
                         onChange={() => updatePrefs({ showLocks: !showLocks })}
+                      />
+                    ) : null}
+                    {padlocksCount > 0 && onTogglePadlocks ? (
+                      <FilterCheckRow
+                        child
+                        checked={showPadlocks}
+                        icon={tarkovLockIconUrl()}
+                        label={`挂锁（${padlocksCount}）`}
+                        onChange={onTogglePadlocks}
                       />
                     ) : null}
                     {stationaryWeapons.length ? (

@@ -121,6 +121,21 @@ describe("previewRaidsFromParsed", () => {
       },
     ]);
   });
+
+  it("RF-119: ignores empty unknown-map shells without startedAt, mapId or location", () => {
+    const raids = previewRaidsFromParsed({
+      raids: [
+        {
+          raidId: "",
+          location: "",
+          mapId: "",
+          mapLabel: "未知地图",
+          raidMode: "unknown",
+        },
+      ],
+    });
+    expect(raids).toEqual([]);
+  });
 });
 
 describe("launchOverlapsArchive", () => {

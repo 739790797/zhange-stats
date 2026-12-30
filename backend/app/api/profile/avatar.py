@@ -20,6 +20,18 @@ from app.api.profile.helpers import _profile_from_member
 router = APIRouter(tags=["profile"])
 
 
+def _commit_avatar(db: Session, member: Member, url: str | None) -> MemberProfileOut:
+    member.avatar_url = url
+    try:
+        db.commit()
+    except Exception:
+        # 文件切换也跟随本事务；在返回错误之前就完成补偿并释放路径锁。
+        db.rollback()
+        raise
+    db.refresh(member)
+    return _profile_from_member(member)
+
+
 @router.post("/profile/me/avatar", response_model=MemberProfileOut)
 def upload_my_avatar(
     file: UploadFile = File(...),
@@ -28,11 +40,7 @@ def upload_my_avatar(
 ) -> MemberProfileOut:
     member = ensure_user_member(db, user)
     url = save_avatar_upload(member.id, file, db=db, owner_user_id=user.id)
-    member.avatar_url = url
-    db.commit()
-    db.refresh(member)
-    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member.id)).unique().first()
-    return _profile_from_member(member)
+    return _commit_avatar(db, member, url)
 
 
 @router.delete("/profile/me/avatar", response_model=MemberProfileOut)
@@ -41,13 +49,10 @@ def delete_my_avatar(
     user: User = Depends(get_current_user),
 ) -> MemberProfileOut:
     member = ensure_user_member(db, user)
+    db.refresh(member, attribute_names=["avatar_url"], with_for_update=True)
     if is_custom_avatar_url(member.avatar_url):
         delete_avatar_file(member.id, db=db)
-    member.avatar_url = None
-    db.commit()
-    db.refresh(member)
-    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member.id)).unique().first()
-    return _profile_from_member(member)
+    return _commit_avatar(db, member, None)
 
 
 @router.post("/members/{member_id}/avatar", response_model=MemberProfileOut)
@@ -61,8 +66,4 @@ def upload_member_avatar(
     if not member:
         raise HTTPException(status_code=404, detail="成员不存在")
     url = save_avatar_upload(member.id, file, db=db, owner_user_id=member.user_id)
-    member.avatar_url = url
-    db.commit()
-    db.refresh(member)
-    member = db.scalars(select(Member).options(joinedload(Member.user)).where(Member.id == member.id)).unique().first()
-    return _profile_from_member(member)
+    return _commit_avatar(db, member, url)

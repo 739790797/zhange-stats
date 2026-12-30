@@ -7,11 +7,11 @@ import json
 import pytest
 
 from app.services import scheduler_config as scheduler_config_svc
-from app.services.tarkov import items as items_svc
-from app.services.tarkov import overlay as overlay_svc
+from app.services.tarkov import guides as guides_svc
 from app.services.tarkov import sync as full_sync
 from app.services.tarkov import tasks as tasks_svc
 from app.services.tarkov import upstream as upstream_svc
+from tests.test_tarkov_items import FakeSession, _json_envelope
 
 
 class _Db:
@@ -28,7 +28,7 @@ def _sample_dump() -> dict:
     return {
         "items": {
             "data": {
-                "items": {"a1": {"id": "a1"}},
+                "items": {**_json_envelope()["items"]["data"]["items"], "a1": {"id": "a1"}},
                 "skills": [{"id": "endurance"}],
                 "playerLevels": [{"level": 1, "exp": 0}],
             }
@@ -68,36 +68,8 @@ def _ok(source: str = "json") -> dict:
     return {"source": source, "synced_at": "t"}
 
 
-def _stub_overlay_sync(monkeypatch, *, fail: bool = False) -> None:
-    """overlay 现在一轮全量只下一次（download_overlay），落库走 persist_overlay。"""
-    if fail:
-        monkeypatch.setattr(
-            overlay_svc,
-            "download_overlay",
-            lambda *_a, **_k: (_ for _ in ()).throw(overlay_svc.TarkovOverlayError("cdn down")),
-        )
-        return
-    monkeypatch.setattr(
-        overlay_svc,
-        "download_overlay",
-        lambda *_a, **_k: ({"tasks": {}}, "2026-01-01T00:00:00+00:00"),
-    )
-    monkeypatch.setattr(
-        overlay_svc,
-        "persist_overlay",
-        lambda *_a, **_k: {
-            "id": "overlay",
-            "ok": True,
-            "source": overlay_svc.SOURCE_OVERLAY,
-            "synced_at": "t",
-            "error": None,
-        },
-    )
-
-
 def test_sync_all_dumps_json_then_applies(monkeypatch) -> None:
     dump = _sample_dump()
-    calls: list[str] = []
 
     monkeypatch.setattr(
         upstream_svc,
@@ -128,23 +100,17 @@ def test_sync_all_dumps_json_then_applies(monkeypatch) -> None:
             "error": None,
         },
     )
-    monkeypatch.setattr(
-        items_svc,
-        "rebuild_from_raw",
-        lambda *_a, **_k: calls.append("items") or _ok(),
-    )
-    _stub_overlay_sync(monkeypatch)
 
     out = full_sync.sync_all_from_upstream(_Db(), game_mode="pvp")
     assert out["failed_count"] == 0
     assert out["message"] == "ok"
-    assert calls == ["items"]
+    assert [row["synced_at"] for row in out["domains"] if row["id"] == "items"] == ["t"]
     ids = [row["id"] for row in out["domains"]]
     assert "dump:items" in ids
     assert "items" in ids
     assert "maps" in ids
     assert "locks" in ids
-    assert "overlay" in ids
+    assert "overlay" not in ids
 
 
 def test_sync_all_keeps_going_when_one_apply_fails(monkeypatch) -> None:
@@ -156,7 +122,7 @@ def test_sync_all_keeps_going_when_one_apply_fails(monkeypatch) -> None:
     monkeypatch.setattr(
         upstream_svc,
         "persist_site_json",
-        lambda *_a, **_k: [],
+        lambda *_a, **_k: [{"id": "dump:items", "ok": True, **_ok()}],
     )
     monkeypatch.setattr(
         upstream_svc,
@@ -169,13 +135,11 @@ def test_sync_all_keeps_going_when_one_apply_fails(monkeypatch) -> None:
             "error": None,
         },
     )
-    monkeypatch.setattr(items_svc, "rebuild_from_raw", lambda *_a, **_k: _ok())
     monkeypatch.setattr(
         tasks_svc,
         "_tasks_map",
         lambda *_a, **_k: (_ for _ in ()).throw(tasks_svc.TarkovTasksError("tasks down")),
     )
-    _stub_overlay_sync(monkeypatch)
 
     out = full_sync.sync_all_from_upstream(_Db(), game_mode="pvp")
     assert out["message"] == "partial"
@@ -183,18 +147,12 @@ def test_sync_all_keeps_going_when_one_apply_fails(monkeypatch) -> None:
     assert by_id["tasks"]["ok"] is False
     assert "tasks down" in (by_id["tasks"]["error"] or "")
     assert by_id["items"]["ok"] is True
-    assert by_id["overlay"]["ok"] is True
 
 
 def test_sync_all_projects_files_that_were_not_modified(monkeypatch) -> None:
     """304 的 items 不在本轮下载里，投影仍用库里上一份，不能报 dump 缺少 items。"""
-    stored = {
-        "data": {
-            "items": {"a1": {"id": "a1"}},
-            "skills": [{"id": "endurance"}],
-            "playerLevels": [{"level": 1, "exp": 0}],
-        }
-    }
+    db = _Db()
+    upstream_svc.persist_raw(db, "items", _sample_dump()["items"], source=upstream_svc.SOURCE_JSON_API, note="old")
     files = {key: value for key, value in _sample_dump().items() if key != "items"}
     monkeypatch.setattr(
         upstream_svc,
@@ -205,55 +163,12 @@ def test_sync_all_projects_files_that_were_not_modified(monkeypatch) -> None:
             unchanged=frozenset({"items"}),
         ),
     )
-    monkeypatch.setattr(upstream_svc, "persist_site_json", lambda *_a, **_k: [])
-    monkeypatch.setattr(upstream_svc, "load_raw", lambda *_a, **_k: stored)
-    monkeypatch.setattr(
-        upstream_svc,
-        "persist_raw",
-        lambda *_a, **_k: {
-            "id": "extras",
-            "ok": True,
-            "source": "json.tarkov.dev",
-            "synced_at": "t",
-            "error": None,
-        },
-    )
-    monkeypatch.setattr(items_svc, "rebuild_from_raw", lambda *_a, **_k: _ok())
-    _stub_overlay_sync(monkeypatch)
-
-    out = full_sync.sync_all_from_upstream(_Db(), game_mode="pvp")
+    out = full_sync.sync_all_from_upstream(db, game_mode="pvp")
     by_id = {row["id"]: row for row in out["domains"]}
     assert by_id["items"]["ok"] is True
     assert "缺少" not in (by_id["items"].get("error") or "")
-
-
-def test_sync_all_keeps_going_when_overlay_fails(monkeypatch) -> None:
-    monkeypatch.setattr(
-        upstream_svc,
-        "download_site_json",
-        lambda **_k: upstream_svc.SiteDump(files=_sample_dump(), upstream_times={}),
-    )
-    monkeypatch.setattr(upstream_svc, "persist_site_json", lambda *_a, **_k: [])
-    monkeypatch.setattr(
-        upstream_svc,
-        "persist_raw",
-        lambda *_a, **_k: {
-            "id": "extras",
-            "ok": True,
-            "source": "json.tarkov.dev",
-            "synced_at": "t",
-            "error": None,
-        },
-    )
-    monkeypatch.setattr(items_svc, "rebuild_from_raw", lambda *_a, **_k: _ok())
-    _stub_overlay_sync(monkeypatch, fail=True)
-
-    out = full_sync.sync_all_from_upstream(_Db(), game_mode="pvp")
-    assert out["message"] == "partial"
-    by_id = {row["id"]: row for row in out["domains"]}
-    assert by_id["overlay"]["ok"] is False
-    assert "cdn down" in (by_id["overlay"]["error"] or "")
-    assert by_id["items"]["ok"] is True
+    assert by_id["dump:items"]["status"] == "unchanged"
+    assert by_id["traders"]["ok"]
 
 
 def test_sync_all_raises_when_dump_fails(monkeypatch) -> None:
@@ -271,60 +186,13 @@ def test_sync_all_raises_when_dump_fails(monkeypatch) -> None:
         raise AssertionError("expected TarkovFullSyncError")
 
 
-class _ScalarResult:
-    def __init__(self, rows: list):  # noqa: ANN001
-        self._rows = rows
+class _RawDb(FakeSession):
+    def __init__(self):
+        super().__init__()
+        self.store.update({model: [] for model in upstream_svc.RAW_MODELS.values()})
 
-    def one_or_none(self):
-        return self._rows[0] if self._rows else None
-
-    def first(self):
-        return self._rows[0] if self._rows else None
-
-    def all(self):
-        return list(self._rows)
-
-    def __iter__(self):
-        return iter(self._rows)
-
-
-class _RawDb:
-    def __init__(self) -> None:
-        self.store = {model: [] for model in upstream_svc.RAW_MODELS.values()}
-
-    def scalars(self, stmt):  # noqa: ANN001
-        desc = stmt.column_descriptions[0]
-        model = desc["entity"]
-        rows = list(self.store.get(model, []))
-        for expr in getattr(stmt, "_where_criteria", ()):
-            left = getattr(expr, "left", None)
-            key = getattr(left, "key", None) or getattr(left, "name", None)
-            right = getattr(expr, "right", None)
-            value = getattr(right, "value", right)
-            if key == "lang":
-                value = value or ""
-                rows = [r for r in rows if (getattr(r, "lang", "") or "") == value]
-            elif key:
-                rows = [r for r in rows if getattr(r, key, None) == value]
-        return _ScalarResult(rows)
-
-    def scalar(self, stmt):  # noqa: ANN001
-        return self.scalars(stmt).one_or_none()
-
-    def add(self, obj):  # noqa: ANN001
-        bucket = self.store.setdefault(type(obj), [])
-        bucket[:] = [
-            row
-            for row in bucket
-            if not (
-                getattr(row, "mode_id", None) == getattr(obj, "mode_id", None)
-                and (getattr(row, "lang", "") or "") == (getattr(obj, "lang", "") or "")
-            )
-        ]
-        bucket.append(obj)
-
-    def commit(self) -> None:
-        return None
+    def rollback(self):
+        self.committed = False
 
 
 def test_load_main_payload_merges_locale() -> None:
@@ -344,20 +212,12 @@ def test_load_main_payload_merges_locale() -> None:
     assert "locale" not in json.loads(main.raw_json)
 
 
-def test_persist_site_json_writes_eight_raw_tables() -> None:
+def test_persist_site_json_writes_seven_raw_tables() -> None:
     from app.services.tarkov.game_mode import game_mode_scope
 
     db = _RawDb()
     with game_mode_scope("pvp"):
         rows = upstream_svc.persist_site_json(db, _sample_dump())
-        overlay = upstream_svc.persist_raw(
-            db,
-            overlay_svc.OVERLAY_RESOURCE,
-            {"tasks": {}},
-            source=overlay_svc.SOURCE_OVERLAY,
-            note="overlay",
-        )
-    assert overlay["ok"] is True
     ok_ids = {row["id"] for row in rows if row["ok"]}
     assert "dump:items" in ok_ids
     assert "dump:maps" in ok_ids
@@ -467,7 +327,7 @@ def test_persist_site_json_keeps_other_files_when_one_raw_exceeds_packet(
     monkeypatch.setattr(upstream_svc, "_pack_raw_json", pack)
     db = _RawDb()
     dump = _sample_dump()
-    dump["items"] = {"data": {"items": {"a1": {"id": "ONLY-ITEMS"}}}}
+    dump["items"]["data"]["items"]["a1"]["id"] = "ONLY-ITEMS"
     with game_mode_scope("pvp"):
         rows = upstream_svc.persist_site_json(db, dump)
     by_id = {row["id"]: row for row in rows}
@@ -733,14 +593,13 @@ def test_download_site_json_emits_file_progress(monkeypatch) -> None:
 def test_format_full_sync_message() -> None:
     assert full_sync.format_full_sync_message("start") == "正在全量更新…"
     assert full_sync.format_full_sync_message("download", file="items", index=2, total=12) == "正在下载 items（2/12）"
-    assert full_sync.format_full_sync_message("overlay") == "正在下载 overlay…"
 
 
 def test_planned_full_sync_domains_include_dump_and_apply() -> None:
     rows = full_sync.planned_full_sync_domains(("pvp",), lang="zh")
     ids = [row["id"] for row in rows]
     assert ids[0] == "dump:items"
-    assert "overlay" in ids
+    assert "overlay" not in ids
     assert "locks" in ids
     assert all(row["status"] == "pending" and row["mode"] == "pvp" for row in rows)
 
@@ -803,8 +662,6 @@ def test_sync_emits_download_progress(monkeypatch) -> None:
             "error": None,
         },
     )
-    monkeypatch.setattr(items_svc, "rebuild_from_raw", lambda *_a, **_k: _ok())
-    _stub_overlay_sync(monkeypatch)
 
     events: list[tuple[str, dict]] = []
 
@@ -828,3 +685,195 @@ def test_sync_emits_download_progress(monkeypatch) -> None:
     assert live["total_bytes"] == 80
     assert events[-1][1]["phase"] == "done"
     assert events[-1][1]["percent"] == 100
+
+
+@pytest.fixture
+def recipe_db(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.services.tarkov.game_mode import game_mode_scope
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'guides.db'}")
+    for model in upstream_svc.RAW_MODELS.values():
+        model.__table__.create(engine)
+    monkeypatch.setattr(guides_svc, "_retry_after", {}, raising=False)
+    monkeypatch.setattr(guides_svc, "download_json_guides", lambda **_: pytest.fail("重复下载完整栏目"))
+    monkeypatch.setattr(guides_svc, "_download_json", lambda url: pytest.fail("意外回源"))
+    monkeypatch.setattr(guides_svc, "_lookup_items", lambda *_: {})
+    guides_svc._parsed_cache.clear()
+    with game_mode_scope("pvp"), Session(engine, autoflush=False) as session:
+        yield session
+    guides_svc._parsed_cache.clear()
+    engine.dispose()
+
+
+def _save_part(db, key, payload):
+    upstream_svc.persist_raw(db, key, payload, source=upstream_svc.SOURCE_JSON_API, note="fixture")
+
+
+@pytest.mark.parametrize("present", [None, "crafts", "barters", "both"])
+def test_recipe_fill_only_missing_and_respect_empty(recipe_db, monkeypatch, present):
+    db = recipe_db
+    dump = _sample_dump()
+    wanted = ["barters", "crafts"]
+    files = {"hideout": dump["hideout"]}
+    for key in list(wanted):
+        if present in (key, "both"):
+            files[key] = dump[key]
+            wanted.remove(key)
+    upstream_svc.persist_site_json(db, files)
+    before = upstream_svc.raw_row_header(guides_svc.get_hideout_raw(db))
+    calls = []
+
+    def download(url):
+        key = url.rsplit("/", 1)[-1]
+        calls.append(key)
+        field = "productItem" if key == "crafts" else "offeredItem"
+        return {"data": [{"id": key, field: {"item": "i"}}]}
+
+    monkeypatch.setattr(guides_svc, "_download_json", download)
+    for _ in range(2):
+        assert [r["id"] for r in guides_svc.list_crafts(db)["items"]] == (["crafts"] if "crafts" in wanted else [])
+        db.commit()
+    assert calls == wanted
+    assert upstream_svc.raw_row_header(guides_svc.get_hideout_raw(db)) == before
+
+
+@pytest.mark.parametrize("raw", ["{", "gz1:!", '{"data": {}}', '{"data": null}'])
+def test_recipe_corrupt_body_is_repaired(recipe_db, monkeypatch, raw):
+    db = recipe_db
+    for key in ("hideout", "barters", "crafts"):
+        _save_part(db, key, _sample_dump()[key])
+    guides_svc.ensure_guides(db)
+    row = upstream_svc.load_raw_row(db, "crafts", with_json=True)
+    row.raw_json = raw
+    db.commit()
+    calls = []
+    monkeypatch.setattr(guides_svc, "_download_json", lambda url: calls.append(url) or {"data": []})
+    guides_svc.ensure_guides(db)
+    assert len(calls) == 1 and calls[0].endswith("/regular/crafts")
+    assert upstream_svc.load_raw(db, "crafts") == {"data": []}
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_recipe_legacy_envelope_keeps_embedded_and_fills_absent(recipe_db, monkeypatch, nested):
+    db = recipe_db
+    legacy = {"hideout": _sample_dump()["hideout"]["data"], "barters": []}
+    if nested:
+        legacy["crafts"] = []
+    _save_part(db, "hideout", {"data": legacy})
+    calls = []
+    craft = {"id": "c", "productItem": {"item": "i"}}
+    monkeypatch.setattr(guides_svc, "_download_json", lambda url: calls.append(url) or {"data": [craft]})
+    assert [r["id"] for r in guides_svc.list_crafts(db)["items"]] == ([] if nested else ["c"])
+    assert len(calls) == (0 if nested else 1)
+    assert upstream_svc.load_raw(db, "hideout") == {"data": legacy}
+
+
+def test_recipe_failure_is_bounded_by_mode_and_recovers(recipe_db, monkeypatch):
+    from app.services.tarkov.game_mode import game_mode_scope
+
+    db = recipe_db
+    calls = []
+    now = [100.0]
+    monkeypatch.setattr(guides_svc, "monotonic", lambda: now[0], raising=False)
+
+    def download(url):
+        calls.append(url)
+        if len(calls) == 1:
+            return {"data": {}}
+        return {"data": []}
+
+    monkeypatch.setattr(guides_svc, "_download_json", download)
+    for mode in ("pve", "pvp"):
+        with game_mode_scope(mode):
+            for key in ("hideout", "barters"):
+                _save_part(db, key, _sample_dump()[key])
+    for _ in range(2):
+        with pytest.raises(guides_svc.TarkovGuidesError, match="尚未就绪"):
+            guides_svc.list_crafts(db)
+        db.rollback()
+    assert len(calls) == 1 and upstream_svc.load_raw(db, "crafts") is None
+    with game_mode_scope("pve"):
+        guides_svc.ensure_guides(db)
+        assert upstream_svc.load_raw(db, "crafts") == {"data": []}
+    now[0] += 31
+    guides_svc.ensure_guides(db)
+    assert upstream_svc.load_raw(db, "crafts") == {"data": []}
+    assert [url.split("/")[-2] for url in calls] == ["regular", "pve", "regular"]
+
+
+@pytest.mark.parametrize("key", ["crafts", "barters"])
+def test_recipe_full_sync_rejects_invalid_list(monkeypatch, key):
+    dump = _sample_dump()
+    dump[key] = {"data": {}}
+    monkeypatch.setattr(
+        upstream_svc, "download_site_json", lambda **_: upstream_svc.SiteDump(files=dump, upstream_times={})
+    )
+    out = full_sync.sync_all_from_upstream(_Db(), game_mode="pvp")
+    rows = {row["id"]: row for row in out["domains"]}
+    assert not rows[f"dump:{key}"]["ok"]
+    assert not rows["guides"]["ok"] and key in rows["guides"]["error"]
+
+
+def test_recipe_unreadable_main_uses_existing_column_sync(recipe_db, monkeypatch):
+    db = recipe_db
+    _save_part(db, "hideout", {"data": {}})
+    calls = []
+
+    def recover(**kwargs):
+        calls.append(kwargs)
+        return guides_svc.GuidesUpstreamBundle(
+            upstream_svc.SOURCE_JSON_API,
+            {"hideout": _sample_dump()["hideout"]["data"], "crafts": [], "barters": []},
+            "restored",
+        )
+
+    monkeypatch.setattr(guides_svc, "download_json_guides", recover)
+    guides_svc.ensure_guides(db)
+    db.commit()
+    guides_svc.ensure_guides(db)
+    assert len(calls) == 1
+    assert upstream_svc.load_raw(db, "hideout") == _sample_dump()["hideout"]
+    assert upstream_svc.load_raw(db, "crafts") == {"data": []}
+
+
+def test_recipe_recheck_after_lock_observes_another_writer(recipe_db, monkeypatch):
+    from contextlib import contextmanager
+
+    from sqlalchemy.orm import Session
+
+    db = recipe_db
+    _save_part(db, "hideout", _sample_dump()["hideout"])
+    _save_part(db, "barters", {"data": []})
+
+    @contextmanager
+    def filled_while_waiting():
+        with Session(db.get_bind()) as writer:
+            _save_part(writer, "crafts", {"data": []})
+        yield
+
+    monkeypatch.setattr(guides_svc.sync_lock, "cold_start", filled_while_waiting)
+    guides_svc.ensure_guides(db)
+    assert upstream_svc.load_raw(db, "crafts") == {"data": []}
+
+
+def test_recipe_rejected_write_is_not_reported_as_ready(monkeypatch):
+    dump = _sample_dump()
+    dump["crafts"] = {"data": [{"id": "oversized-craft"}]}
+    pack = upstream_svc._pack_raw_json
+
+    def limited(text):
+        if "oversized-craft" in text:
+            raise upstream_svc.TarkovUpstreamError("单包上限")
+        return pack(text)
+
+    monkeypatch.setattr(upstream_svc, "_pack_raw_json", limited)
+    monkeypatch.setattr(
+        upstream_svc, "download_site_json", lambda **_: upstream_svc.SiteDump(files=dump, upstream_times={})
+    )
+    out = full_sync.sync_all_from_upstream(_Db(), game_mode="pvp")
+    rows = {row["id"]: row for row in out["domains"]}
+    assert not rows["dump:crafts"]["ok"] and "单包上限" in rows["dump:crafts"]["error"]
+    assert not rows["guides"]["ok"] and "crafts" in rows["guides"]["error"]

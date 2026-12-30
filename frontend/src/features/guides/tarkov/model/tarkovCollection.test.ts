@@ -495,6 +495,177 @@ describe("collection layout storage", () => {
     ]);
     expect(collectionLayoutFromStorage(undefined, "{", "pvp")).toBeNull();
   });
+
+  it("preserves v3 and returns false when v2 write throws QuotaExceededError", () => {
+    const v3Raw = JSON.stringify({
+      v: 3,
+      pvp: { v: 3, placements: [{ itemId: "a", col: 0, row: 1 }] },
+    });
+    mem.set("zhange.guides.tarkov.collectionLayout.v3", v3Raw);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => mem.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key === TARKOV_COLLECTION_LAYOUT_STORAGE_KEY) {
+          throw new DOMException("quota", "QuotaExceededError");
+        }
+        mem.set(key, value);
+      },
+      removeItem: (key: string) => {
+        mem.delete(key);
+      },
+    });
+    expect(loadCollectionLayout("pvp")?.placements).toEqual([{ itemId: "a", col: 0, row: 1 }]);
+    expect(mem.get("zhange.guides.tarkov.collectionLayout.v3")).toBe(v3Raw);
+    expect(saveCollectionLayout("pvp", layoutOf({ itemId: "b", col: 1, row: 1 }))).toBe(false);
+    expect(mem.get("zhange.guides.tarkov.collectionLayout.v3")).toBe(v3Raw);
+  });
+
+  it("preserves v3 and returns false when v2 readback mismatches", () => {
+    const v3Raw = JSON.stringify({
+      v: 3,
+      pvp: { v: 3, placements: [{ itemId: "a", col: 0, row: 1 }] },
+    });
+    mem.set("zhange.guides.tarkov.collectionLayout.v3", v3Raw);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) =>
+        key === TARKOV_COLLECTION_LAYOUT_STORAGE_KEY
+          ? JSON.stringify({ v: 2 })
+          : (mem.get(key) ?? null),
+      setItem: (key: string, value: string) => {
+        mem.set(key, value);
+      },
+      removeItem: (key: string) => {
+        mem.delete(key);
+      },
+    });
+    expect(saveCollectionLayout("pvp", layoutOf({ itemId: "a", col: 0, row: 1 }))).toBe(false);
+    expect(mem.get("zhange.guides.tarkov.collectionLayout.v3")).toBe(v3Raw);
+  });
+
+  it("returns false and preserves v3 when reading v2 is rejected", () => {
+    const v3Raw = JSON.stringify({
+      v: 3,
+      pvp: { v: 3, placements: [{ itemId: "a", col: 0, row: 1 }] },
+    });
+    mem.set("zhange.guides.tarkov.collectionLayout.v3", v3Raw);
+    const setItem = vi.fn((key: string, value: string) => {
+      mem.set(key, value);
+    });
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => {
+        if (key === TARKOV_COLLECTION_LAYOUT_STORAGE_KEY) {
+          throw new DOMException("denied", "SecurityError");
+        }
+        return mem.get(key) ?? null;
+      },
+      setItem,
+      removeItem: (key: string) => {
+        mem.delete(key);
+      },
+    });
+    expect(saveCollectionLayout("pvp", layoutOf({ itemId: "a", col: 0, row: 1 }))).toBe(false);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(mem.get("zhange.guides.tarkov.collectionLayout.v3")).toBe(v3Raw);
+  });
+
+  it("keeps verified v2 and returns true even if clearing v3 fails", () => {
+    const v3Raw = JSON.stringify({
+      v: 3,
+      pvp: { v: 3, placements: [{ itemId: "a", col: 0, row: 1 }] },
+    });
+    mem.set("zhange.guides.tarkov.collectionLayout.v3", v3Raw);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => mem.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        mem.set(key, value);
+      },
+      removeItem: (key: string) => {
+        if (key === "zhange.guides.tarkov.collectionLayout.v3") {
+          throw new DOMException("denied", "SecurityError");
+        }
+        mem.delete(key);
+      },
+    });
+    expect(saveCollectionLayout("pvp", layoutOf({ itemId: "new", col: 2, row: 2 }))).toBe(true);
+    expect(loadCollectionLayout("pvp")?.placements).toEqual([{ itemId: "new", col: 2, row: 2 }]);
+    expect(mem.get("zhange.guides.tarkov.collectionLayout.v3")).toBe(v3Raw);
+  });
+
+  it("migrates only the requested mode from a dual-mode v3 store on save and is idempotent", () => {
+    mem.set(
+      "zhange.guides.tarkov.collectionLayout.v3",
+      JSON.stringify({
+        v: 3,
+        pvp: { v: 3, placements: [{ itemId: "pvp-item", col: 0, row: 0 }] },
+        pve: { v: 3, placements: [{ itemId: "pve-item", col: 1, row: 1 }] },
+      }),
+    );
+    const pvpLoaded = loadCollectionLayout("pvp");
+    expect(pvpLoaded?.placements).toEqual([{ itemId: "pvp-item", col: 0, row: 0 }]);
+    // 读取本身不提前清理 v3，直到确认保存 v2 成功后才清理对应模式。
+    expect(JSON.parse(mem.get("zhange.guides.tarkov.collectionLayout.v3")!)).toHaveProperty("pvp");
+    expect(saveCollectionLayout("pvp", pvpLoaded!)).toBe(true);
+    expect(JSON.parse(mem.get("zhange.guides.tarkov.collectionLayout.v3")!)).toEqual({
+      v: 3,
+      pve: { v: 3, placements: [{ itemId: "pve-item", col: 1, row: 1 }] },
+    });
+    expect(loadCollectionLayout("pvp")?.placements).toEqual([
+      { itemId: "pvp-item", col: 0, row: 0 },
+    ]);
+    const pveLoaded = loadCollectionLayout("pve");
+    expect(pveLoaded?.placements).toEqual([{ itemId: "pve-item", col: 1, row: 1 }]);
+    expect(saveCollectionLayout("pve", pveLoaded!)).toBe(true);
+    expect(mem.get("zhange.guides.tarkov.collectionLayout.v3")).toBeUndefined();
+    expect(JSON.parse(mem.get(TARKOV_COLLECTION_LAYOUT_STORAGE_KEY)!)).toEqual({
+      v: 2,
+      pvp: layoutOf({ itemId: "pvp-item", col: 0, row: 0 }),
+      pve: layoutOf({ itemId: "pve-item", col: 1, row: 1 }),
+    });
+  });
+
+  it("keeps empty v2 priority over leftover v3 during load", () => {
+    mem.set(
+      TARKOV_COLLECTION_LAYOUT_STORAGE_KEY,
+      JSON.stringify({ v: 2, pvp: clearCollectionLayout() }),
+    );
+    const v3Raw = JSON.stringify({
+      v: 3,
+      pvp: { v: 3, placements: [{ itemId: "old", col: 0, row: 0 }] },
+    });
+    mem.set("zhange.guides.tarkov.collectionLayout.v3", v3Raw);
+    expect(loadCollectionLayout("pvp")?.placements).toEqual([]);
+    expect(mem.get("zhange.guides.tarkov.collectionLayout.v3")).toBe(v3Raw);
+  });
+
+  it("handles corrupted v2 and corrupted v3 safely", () => {
+    mem.set(TARKOV_COLLECTION_LAYOUT_STORAGE_KEY, "{broken");
+    mem.set(
+      "zhange.guides.tarkov.collectionLayout.v3",
+      JSON.stringify({
+        v: 3,
+        pvp: { v: 3, placements: [{ itemId: "a", col: 0, row: 0 }] },
+      }),
+    );
+    const loaded = loadCollectionLayout("pvp");
+    expect(loaded?.placements).toEqual([{ itemId: "a", col: 0, row: 0 }]);
+    expect(saveCollectionLayout("pvp", loaded!)).toBe(true);
+    expect(mem.get("zhange.guides.tarkov.collectionLayout.v3")).toBeUndefined();
+    expect(JSON.parse(mem.get(TARKOV_COLLECTION_LAYOUT_STORAGE_KEY)!)).toEqual({
+      v: 2,
+      pvp: layoutOf({ itemId: "a", col: 0, row: 0 }),
+    });
+
+    mem.clear();
+    const removeItem = vi.fn((key: string) => mem.delete(key));
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => mem.get(key) ?? null,
+      setItem: (key: string, value: string) => mem.set(key, value),
+      removeItem,
+    });
+    mem.set("zhange.guides.tarkov.collectionLayout.v3", "{broken");
+    expect(loadCollectionLayout("pvp")).toBeNull();
+    expect(removeItem).not.toHaveBeenCalled();
+  });
 });
 
 describe("pickCollectionLayoutSource", () => {

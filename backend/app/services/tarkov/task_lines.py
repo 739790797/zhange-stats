@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 EMPTY_LINE = {
@@ -11,6 +12,7 @@ EMPTY_LINE = {
     "prereq_ids": [],
     "fail_prereq_ids": [],
     "fail_or_complete_ids": [],
+    "missing_prereq_ids": [],
     "prestige_cycle": 0,
 }
 
@@ -33,7 +35,7 @@ def _as_int(value: Any) -> int:
 
 
 def _quest_stem(value: Any) -> str:
-    """new-beginning-5 与 new-beginning 同线，用 dump/overlay 自己的 slug，不改名称。"""
+    """new-beginning-5 与 new-beginning 同线，用 dump 自己的 slug，不改名称。"""
     text = str(value or "").strip().lower()
     if not text:
         return ""
@@ -57,7 +59,10 @@ def _task_name(task_id: str, raw: dict[str, Any], locale: dict[str, Any]) -> str
     return str(raw.get("normalizedName") or task_id).strip() or task_id
 
 
-def _prestige_level(raw: dict[str, Any]) -> int:
+def _prestige_level(
+    raw: dict[str, Any],
+    prestige_by_id: dict[str, dict[str, Any]] | None = None,
+) -> int:
     blob = raw.get("requiredPrestige")
     if blob is None:
         blob = raw.get("required_prestige")
@@ -65,7 +70,22 @@ def _prestige_level(raw: dict[str, Any]) -> int:
         for key in ("prestigeLevel", "prestige_level", "level"):
             if blob.get(key) is not None:
                 return _as_int(blob.get(key))
+        pid = _id_of(blob)
+        if pid and prestige_by_id and isinstance(prestige_by_id.get(pid), dict):
+            return _as_int(
+                prestige_by_id[pid].get("prestige_level")
+                if prestige_by_id[pid].get("prestige_level") is not None
+                else prestige_by_id[pid].get("prestigeLevel")
+            )
         return 0
+    if isinstance(blob, str):
+        text = blob.strip()
+        if text and prestige_by_id and isinstance(prestige_by_id.get(text), dict):
+            entry = prestige_by_id[text]
+            for key in ("prestige_level", "prestigeLevel", "level"):
+                if entry.get(key) is not None:
+                    return _as_int(entry.get(key))
+        return _as_int(text)
     return _as_int(blob)
 
 
@@ -91,17 +111,40 @@ def prestige_cycle_hint(required_level: int) -> str:
     return f"{cycle}转"
 
 
-def _requirement_statuses(row: dict[str, Any]) -> set[str]:
-    return {str(item).strip().lower() for item in (row.get("status") or []) if str(item).strip()}
-
-
-def _requirement_kind(row: dict[str, Any]) -> str:
-    """complete = 流程图边；fail / flex 只给列表可用性，不进图。"""
-    statuses = _requirement_statuses(row)
-    if not statuses:
+def normalize_requirement_status(value: Any) -> str:
+    """规范化已知任务前置状态别名；未知状态保留原大小写去空白。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    lower = text.lower()
+    if lower in {"complete", "completed"}:
         return "complete"
-    has_complete = "complete" in statuses
-    has_failed = "failed" in statuses or "fail" in statuses
+    if lower in {"fail", "failed"}:
+        return "failed"
+    if lower in {"active", "started"}:
+        return "active"
+    return text
+
+
+def _iter_status_values(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        items: list[Any] = [raw]
+    elif isinstance(raw, (list, tuple, set)):
+        items = list(raw)
+    else:
+        return []
+    out: list[str] = []
+    for item in items:
+        text = str(item or "").strip()
+        if text:
+            out.append(text)
+    return out
+
+
+def _classify_requirement_statuses(statuses: set[str], has_empty_status: bool) -> str:
+    lowered = {s.lower() for s in statuses}
+    has_complete = has_empty_status or "complete" in lowered or "completed" in lowered
+    has_failed = "failed" in lowered or "fail" in lowered
     if has_complete and has_failed:
         return "flex"
     if has_complete:
@@ -111,6 +154,17 @@ def _requirement_kind(row: dict[str, Any]) -> str:
     return "skip"
 
 
+def _requirement_statuses(row: dict[str, Any]) -> set[str]:
+    return {normalize_requirement_status(item).lower() for item in _iter_status_values(row.get("status"))}
+
+
+def _requirement_kind(row: dict[str, Any]) -> str:
+    """complete = 流程图边；fail / flex 只给列表可用性，不进图。"""
+    raw_statuses = _iter_status_values(row.get("status"))
+    statuses = {normalize_requirement_status(item) for item in raw_statuses}
+    return _classify_requirement_statuses(statuses, not raw_statuses)
+
+
 def _requirement_task_id(row: dict[str, Any]) -> str:
     ident = _id_of(row.get("task"))
     if ident:
@@ -118,20 +172,54 @@ def _requirement_task_id(row: dict[str, Any]) -> str:
     return _id_of(row.get("taskId"))
 
 
-def _requirement_ids(raw: dict[str, Any], kind: str) -> list[str]:
-    out: list[str] = []
-    seen: set[str] = set()
-    for row in raw.get("taskRequirements") or []:
+def parse_task_requirements(raw: Any) -> list[dict[str, Any]]:
+    """统一纯解析器：兼容 task/taskId、别名状态、空状态与同 ID 多条合并。"""
+    if not isinstance(raw, list):
+        return []
+    by_id: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for row in raw:
         if not isinstance(row, dict):
             continue
-        if _requirement_kind(row) != kind:
-            continue
         ident = _requirement_task_id(row)
-        if not ident or ident in seen:
+        if not ident:
             continue
-        seen.add(ident)
-        out.append(ident)
+        task_ref = row.get("task") if row.get("task") is not None else row.get("taskId")
+        raw_statuses = _iter_status_values(row.get("status"))
+        entry = by_id.get(ident)
+        if entry is None:
+            entry = {
+                "id": ident,
+                "task_ref": task_ref,
+                "raw_statuses": [],
+                "statuses": [],
+                "has_empty_status": False,
+            }
+            by_id[ident] = entry
+            order.append(ident)
+        elif not isinstance(entry["task_ref"], dict) and isinstance(task_ref, dict):
+            entry["task_ref"] = task_ref
+        if not raw_statuses:
+            entry["has_empty_status"] = True
+            if "complete" not in entry["statuses"]:
+                entry["statuses"].append("complete")
+            continue
+        for item in raw_statuses:
+            if item not in entry["raw_statuses"]:
+                entry["raw_statuses"].append(item)
+            canon = normalize_requirement_status(item)
+            if canon and canon not in entry["statuses"]:
+                entry["statuses"].append(canon)
+    out: list[dict[str, Any]] = []
+    for ident in order:
+        entry = by_id[ident]
+        entry["kind"] = _classify_requirement_statuses(set(entry["statuses"]), bool(entry["has_empty_status"]))
+        out.append(entry)
     return out
+
+
+def _requirement_ids(raw: dict[str, Any], kind: str) -> list[str]:
+    return [row["id"] for row in parse_task_requirements(raw.get("taskRequirements")) if row["kind"] == kind]
 
 
 def _prereq_ids(raw: dict[str, Any]) -> list[str]:
@@ -154,10 +242,10 @@ def _fail_complete_ids(raw: dict[str, Any]) -> list[str]:
             continue
         if str(row.get("type") or "").strip() != "taskStatus":
             continue
-        statuses = [str(item).strip().lower() for item in (row.get("status") or []) if str(item).strip()]
+        statuses = {normalize_requirement_status(item).lower() for item in _iter_status_values(row.get("status"))}
         if "complete" not in statuses:
             continue
-        ident = _id_of(row.get("task"))
+        ident = _requirement_task_id(row)
         if not ident or ident in seen:
             continue
         seen.add(ident)
@@ -177,8 +265,12 @@ def _trader_slug(raw: dict[str, Any]) -> str:
 def collect_task_line_specs(
     tasks_map: dict[str, dict[str, Any]],
     locale: dict[str, Any] | None = None,
+    *,
+    exclusive_task_cycles: dict[str, int] | None = None,
+    prestige_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     loc = locale if isinstance(locale, dict) else {}
+    cycles_map = exclusive_task_cycles or {}
     specs: dict[str, dict[str, Any]] = {}
     for key, raw in tasks_map.items():
         if not isinstance(raw, dict):
@@ -186,14 +278,22 @@ def collect_task_line_specs(
         ident = str(raw.get("id") or key or "").strip()
         if not ident:
             continue
+        has_explicit = _has_required_prestige(raw)
+        inferred_cycle = _as_int(cycles_map.get(ident)) if not has_explicit else 0
+        prestige_level = (
+            _prestige_level(raw, prestige_by_id)
+            if has_explicit
+            else (max(0, inferred_cycle - 1) if inferred_cycle > 0 else 0)
+        )
         specs[ident] = {
             "id": ident,
             "name": _task_name(ident, raw, loc),
             "normalized_stem": _quest_stem(raw.get("normalizedName")),
             "trader_slug": _trader_slug(raw),
             "faction_name": str(raw.get("factionName") or raw.get("faction_name") or "Any"),
-            "prestige_level": _prestige_level(raw),
-            "has_prestige_req": _has_required_prestige(raw),
+            "prestige_level": prestige_level,
+            "has_prestige_req": has_explicit or inferred_cycle > 0,
+            "inferred_prestige_cycle": inferred_cycle,
             "prereq_ids": _prereq_ids(raw),
             "fail_prereq_ids": _fail_prereq_ids(raw),
             "fail_or_complete_ids": _fail_or_complete_ids(raw),
@@ -212,6 +312,42 @@ def _mutex_neighbors(specs: dict[str, dict[str, Any]]) -> dict[str, set[str]]:
             neigh[ident].add(other)
             neigh[other].add(ident)
     return neigh
+
+
+def find_direct_mutex_conflicts(
+    done_ids: Iterable[str],
+    mutex_by_id: dict[str, set[str] | list[str] | tuple[str, ...]],
+) -> list[dict[str, str]]:
+    """按直接 mutex_ids 边检测同时处于已完成的互斥任务对（不做连通分量）。"""
+    norm_done = sorted({str(tid).strip().lower() for tid in done_ids if str(tid).strip()})
+    if not norm_done or not mutex_by_id:
+        return []
+    done_set = set(norm_done)
+    adj: dict[str, set[str]] = {}
+    for raw_id, peers in mutex_by_id.items():
+        ident = str(raw_id).strip().lower()
+        if not ident:
+            continue
+        bucket = adj.setdefault(ident, set())
+        for raw_peer in peers or ():
+            peer = str(raw_peer).strip().lower()
+            if not peer or peer == ident:
+                continue
+            bucket.add(peer)
+            adj.setdefault(peer, set()).add(ident)
+    pairs: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for ident in norm_done:
+        for peer in sorted(adj.get(ident) or ()):
+            if peer not in done_set:
+                continue
+            pair = (ident, peer) if ident < peer else (peer, ident)
+            if pair in seen:
+                continue
+            seen.add(pair)
+            pairs.append(pair)
+    pairs.sort()
+    return [{"task_id": a, "conflicting_task_id": b} for a, b in pairs]
 
 
 def _ancestors(task_id: str, specs: dict[str, dict[str, Any]]) -> set[str]:
@@ -285,17 +421,26 @@ def _prestige_hints(cluster: list[str], specs: dict[str, dict[str, Any]]) -> dic
 
 
 def _prestige_cycles(specs: dict[str, dict[str, Any]]) -> dict[str, int]:
-    """有 requiredPrestige，或与其同名同商人的转生线，标第几转（1 起）。"""
+    """有 requiredPrestige（或被单一声望档独占引用），或与其同名同商人的转生线，标第几转（1 起）。"""
     gated = {
         ident
         for ident, spec in specs.items()
-        if _as_int(spec.get("prestige_level")) > 0 or spec.get("has_prestige_req")
+        if _as_int(spec.get("prestige_level")) > 0
+        or spec.get("has_prestige_req")
+        or _as_int(spec.get("inferred_prestige_cycle")) > 0
     }
     family = set(gated)
     for cluster in (*_name_clusters(specs), *_stem_clusters(specs)):
         if any(ident in gated for ident in cluster):
             family.update(cluster)
-    return {ident: (_as_int(specs[ident].get("prestige_level")) + 1) if ident in family else 0 for ident in specs}
+    out: dict[str, int] = {}
+    for ident, spec in specs.items():
+        if ident not in family:
+            out[ident] = 0
+            continue
+        inferred = _as_int(spec.get("inferred_prestige_cycle"))
+        out[ident] = inferred if inferred > 0 else (_as_int(spec.get("prestige_level")) + 1)
+    return out
 
 
 def _prereq_hints(cluster: list[str], specs: dict[str, dict[str, Any]]) -> dict[str, str]:
@@ -362,6 +507,14 @@ def build_task_line_index(specs: dict[str, dict[str, Any]]) -> dict[str, dict[st
             for peer in neigh.get(anc) or ():
                 if peer not in ancs:
                     blocked.add(peer)
+        missing = sorted(
+            {
+                req_id
+                for field in ("prereq_ids", "fail_prereq_ids", "fail_or_complete_ids")
+                for req_id in (specs[ident].get(field) or [])
+                if req_id and req_id not in specs
+            }
+        )
         out[ident] = {
             "line_hint": hints.get(ident) or "",
             "mutex_ids": mutex_ids,
@@ -369,6 +522,7 @@ def build_task_line_index(specs: dict[str, dict[str, Any]]) -> dict[str, dict[st
             "prereq_ids": list(specs[ident].get("prereq_ids") or []),
             "fail_prereq_ids": list(specs[ident].get("fail_prereq_ids") or []),
             "fail_or_complete_ids": list(specs[ident].get("fail_or_complete_ids") or []),
+            "missing_prereq_ids": missing,
             "prestige_cycle": int(cycles.get(ident) or 0),
         }
     return out
@@ -377,8 +531,18 @@ def build_task_line_index(specs: dict[str, dict[str, Any]]) -> dict[str, dict[st
 def index_task_lines(
     tasks_map: dict[str, dict[str, Any]],
     locale: dict[str, Any] | None = None,
+    *,
+    exclusive_task_cycles: dict[str, int] | None = None,
+    prestige_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    return build_task_line_index(collect_task_line_specs(tasks_map, locale))
+    return build_task_line_index(
+        collect_task_line_specs(
+            tasks_map,
+            locale,
+            exclusive_task_cycles=exclusive_task_cycles,
+            prestige_by_id=prestige_by_id,
+        )
+    )
 
 
 def stamp_task_line_fields(

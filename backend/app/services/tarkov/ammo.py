@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -15,11 +16,41 @@ from sqlalchemy.orm import Session
 
 from app.models.tarkov import TarkovAmmo
 from app.services.tarkov.game_mode import json_api_prefix, raw_row_id
+from app.services.tarkov.parse_cache import ModeCache
 
 logger = logging.getLogger(__name__)
 
-SOURCE_GRAPHQL = "tarkov.dev"
 SOURCE_JSON_API = "json.tarkov.dev"
+
+_CONTROLLED_JSON_RESOURCES = frozenset({"items", "traders", "tasks", "hideout", "maps"})
+_CONTROLLED_MODE_PREFIXES: dict[str, str] = {
+    "pvp": "regular",
+    "regular": "regular",
+    "pve": "pve",
+}
+
+
+def source_url_for_mode(
+    source: str | None,
+    *,
+    game_mode: str | None = None,
+    resource: str = "items",
+) -> str | None:
+    """受控来源地址映射：仅允许已知来源/模式/资源，未知来源绝不拼接链接。"""
+    src = (source or "").strip()
+    res = (resource or "").strip().lower()
+    if src != SOURCE_JSON_API or res not in _CONTROLLED_JSON_RESOURCES:
+        return None
+    if game_mode is None:
+        prefix = json_api_prefix()
+    else:
+        prefix = _CONTROLLED_MODE_PREFIXES.get(str(game_mode).strip().lower(), "")
+    if prefix not in {"regular", "pve"}:
+        return None
+    return f"https://{SOURCE_JSON_API}/{prefix}/{res}"
+
+
+_unknown_fields_cache: ModeCache[dict[str, list[str]]] = ModeCache()
 
 DOWNLOAD_TIMEOUT = 120
 
@@ -108,23 +139,66 @@ class AmmoUpstreamBundle:
     note: str
 
 
+def _parse_int_opt(value: Any) -> tuple[int, bool]:
+    """解析整数并保留已知/未知状态；拒绝 bool、空串、NaN/Inf 与非法字符串。"""
+    if value is None or isinstance(value, bool):
+        return 0, False
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return 0, False
+        try:
+            num = float(text)
+        except ValueError:
+            return 0, False
+        if not math.isfinite(num):
+            return 0, False
+        if not num.is_integer():
+            return 0, False
+        return int(num), True
+    if isinstance(value, int):
+        return value, True
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return 0, False
+        if not value.is_integer():
+            return 0, False
+        return int(value), True
+    return 0, False
+
+
+def _parse_float_opt(value: Any) -> tuple[float, bool]:
+    """解析有限浮点数并保留已知/未知状态；保留真实 0 与合法负数。"""
+    if value is None or isinstance(value, bool):
+        return 0.0, False
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return 0.0, False
+        try:
+            num = float(text)
+        except ValueError:
+            return 0.0, False
+        if not math.isfinite(num):
+            return 0.0, False
+        return num, True
+    if isinstance(value, (int, float)):
+        num = float(value)
+        if not math.isfinite(num):
+            return 0.0, False
+        return num, True
+    return 0.0, False
+
+
 def _as_int(value: Any) -> int:
     """上游缺失时保持 0（列非空）；不把其它哨兵值写进去。"""
-    if value is None or value == "":
-        return 0
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
+    parsed, _ok = _parse_int_opt(value)
+    return parsed
 
 
 def _as_float(value: Any) -> float:
-    if value is None or value == "":
-        return 0.0
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
+    parsed, _ok = _parse_float_opt(value)
+    return parsed
 
 
 def _as_bool(value: Any) -> bool:
@@ -161,6 +235,7 @@ def _ammo_row(
     caliber_raw: Any,
     ammo_type_raw: Any,
     damage: Any,
+    projectile_count: Any = 1,
     penetration: Any,
     armor_damage: Any,
     icon_link: Any = "",
@@ -179,69 +254,65 @@ def _ammo_row(
     ammo_type = str(ammo_type_raw or "").strip()[:32]
     icon = str(icon_link or "").strip()[:512]
     color = str(tracer_color or "").strip()[:32]
+    unknown_fields: list[str] = []
+
+    damage_v, damage_ok = _parse_int_opt(damage)
+    if not damage_ok:
+        unknown_fields.append("damage")
+    proj_v, proj_ok = _parse_int_opt(projectile_count)
+    if not proj_ok or proj_v < 1:
+        unknown_fields.append("projectile_count")
+        proj_v = 1
+    pen_v, pen_ok = _parse_int_opt(penetration)
+    if not pen_ok:
+        unknown_fields.append("penetration")
+    armor_dmg_v, armor_dmg_ok = _parse_int_opt(armor_damage)
+    if not armor_dmg_ok:
+        unknown_fields.append("armor_damage")
+    speed_v, speed_ok = _parse_float_opt(initial_speed)
+    if not speed_ok:
+        unknown_fields.append("initial_speed")
+    acc_v, acc_ok = _parse_float_opt(accuracy_modifier)
+    if not acc_ok:
+        unknown_fields.append("accuracy_modifier")
+    rec_v, rec_ok = _parse_float_opt(recoil_modifier)
+    if not rec_ok:
+        unknown_fields.append("recoil_modifier")
+    lbleed_v, lbleed_ok = _parse_float_opt(light_bleed_modifier)
+    if not lbleed_ok:
+        unknown_fields.append("light_bleed_modifier")
+    hbleed_v, hbleed_ok = _parse_float_opt(heavy_bleed_modifier)
+    if not hbleed_ok:
+        unknown_fields.append("heavy_bleed_modifier")
+    frag_v, frag_ok = _parse_float_opt(fragmentation_chance)
+    if not frag_ok:
+        unknown_fields.append("fragmentation_chance")
+    rico_v, rico_ok = _parse_float_opt(ricochet_chance)
+    if not rico_ok:
+        unknown_fields.append("ricochet_chance")
+
     return {
         "item_id": item_id[:64],
         "name": name,
         "short_name": short_name,
         "caliber": normalize_caliber(caliber_src)[:64],
         "ammo_type": ammo_type,
-        "damage": _as_int(damage),
-        "penetration": _as_int(penetration),
-        "armor_damage": _as_int(armor_damage),
-        "initial_speed": _as_float(initial_speed),
-        "accuracy_modifier": _as_float(accuracy_modifier),
-        "recoil_modifier": _as_float(recoil_modifier),
-        "light_bleed_modifier": _as_float(light_bleed_modifier),
-        "heavy_bleed_modifier": _as_float(heavy_bleed_modifier),
+        "damage": damage_v,
+        "projectile_count": proj_v,
+        "penetration": pen_v,
+        "armor_damage": armor_dmg_v,
+        "initial_speed": speed_v,
+        "accuracy_modifier": acc_v,
+        "recoil_modifier": rec_v,
+        "light_bleed_modifier": lbleed_v,
+        "heavy_bleed_modifier": hbleed_v,
         "tracer": _as_bool(tracer),
         "tracer_color": color,
-        "fragmentation_chance": _as_float(fragmentation_chance),
-        "ricochet_chance": _as_float(ricochet_chance),
+        "fragmentation_chance": frag_v,
+        "ricochet_chance": rico_v,
         "icon_link": icon,
+        "unknown_fields": unknown_fields,
     }
-
-
-def parse_graphql_ammo(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    errors = payload.get("errors")
-    if errors:
-        raise TarkovAmmoError(f"历史 GraphQL ammo 错误: {errors}")
-    data = payload.get("data") or {}
-    rows_raw = data.get("ammo")
-    if not isinstance(rows_raw, list):
-        raise TarkovAmmoError("tarkov.dev ammo 响应无效")
-    rows: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    for raw in rows_raw:
-        if not isinstance(raw, dict):
-            continue
-        item = raw.get("item") if isinstance(raw.get("item"), dict) else {}
-        item_id = str(item.get("id") or "").strip()
-        if not item_id or item_id in seen_ids:
-            continue
-        seen_ids.add(item_id)
-        rows.append(
-            _ammo_row(
-                item_id=item_id,
-                name=str(item.get("name") or ""),
-                short_name=str(item.get("shortName") or ""),
-                caliber_raw=raw.get("caliber"),
-                ammo_type_raw=raw.get("ammoType"),
-                damage=raw.get("damage"),
-                penetration=raw.get("penetrationPower"),
-                armor_damage=raw.get("armorDamage"),
-                icon_link=item.get("baseImageLink") or item.get("iconLink") or "",
-                initial_speed=raw.get("initialSpeed"),
-                accuracy_modifier=raw.get("accuracyModifier"),
-                recoil_modifier=raw.get("recoilModifier"),
-                light_bleed_modifier=raw.get("lightBleedModifier"),
-                heavy_bleed_modifier=raw.get("heavyBleedModifier"),
-                tracer=raw.get("tracer"),
-                tracer_color=raw.get("tracerColor"),
-                fragmentation_chance=raw.get("fragmentationChance"),
-                ricochet_chance=raw.get("ricochetChance"),
-            )
-        )
-    return rows
 
 
 def parse_json_api_ammo(
@@ -290,6 +361,7 @@ def parse_json_api_ammo(
                 caliber_raw=props.get("caliber"),
                 ammo_type_raw=props.get("ammoType") or raw.get("ammoType"),
                 damage=props.get("damage"),
+                projectile_count=props.get("projectileCount"),
                 penetration=props.get("penetrationPower"),
                 armor_damage=props.get("armorDamage"),
                 icon_link=raw.get("baseImageLink") or raw.get("iconLink") or "",
@@ -310,8 +382,6 @@ def parse_json_api_ammo(
 def parse_ammo_raw(source: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
     """按来源从 raw payload 解析派生行（纯函数，可单测 / 可重放）。"""
     src = (source or "").strip()
-    if src == SOURCE_GRAPHQL:
-        return parse_graphql_ammo(payload)
     if src == SOURCE_JSON_API:
         items_payload = payload.get("items")
         if not isinstance(items_payload, dict):
@@ -359,11 +429,51 @@ def list_ammo(db: Session) -> list[TarkovAmmo]:
     )
 
 
+def ammo_unknown_fields_index(source: str, payload: dict[str, Any]) -> dict[str, list[str]]:
+    """从 raw 解析每颗弹药的缺失/无效数值字段；不猜历史 0。"""
+    index: dict[str, list[str]] = {}
+    for row in parse_ammo_raw(source, payload):
+        unknown = row.get("unknown_fields") or []
+        if unknown:
+            index[str(row["item_id"])] = list(unknown)
+    return index
+
+
+def list_ammo_unknown_fields(db: Session) -> dict[str, list[str]]:
+    """读已缓存 raw 得到 unknown_fields；缺 raw 或解析失败时返回空 dict（不臆测 0 为缺失）。"""
+    from app.services.tarkov import items as items_svc
+    from app.services.tarkov import upstream as upstream_svc
+    from app.services.tarkov.parse_cache import parsed_cache_key
+
+    source, synced, _note = items_svc.items_raw_header(db)
+    if source is None:
+        return {}
+    key = parsed_cache_key(db, synced, resource="items")
+    hit = _unknown_fields_cache.get(key)
+    if hit is not None:
+        return hit
+    try:
+        raw_source, payload, synced_at, _note = upstream_svc.load_main_payload(
+            db,
+            "items",
+            error_cls=TarkovAmmoError,
+            missing="无物品 raw",
+            invalid="物品 raw_json 无效",
+        )
+        index = ammo_unknown_fields_index(raw_source, payload)
+    except TarkovAmmoError as exc:
+        logger.debug("ammo unknown_fields skipped: %s", exc)
+        return {}
+    _unknown_fields_cache.put(parsed_cache_key(db, synced_at, resource="items"), index)
+    return index
+
+
 def ammo_catalog_rows(db: Session) -> list[dict[str, Any]]:
-    """弹药总表出参行：派生行 + items raw 里的弹药盒图标。"""
+    """弹药总表出参行：派生行 + items raw 里的弹药盒图标 + raw-backed unknown_fields。"""
     from app.services.tarkov import catalog as catalog_svc
 
     packs = catalog_svc.list_ammo_pack_index(db)
+    unknown_by_id = list_ammo_unknown_fields(db)
     rows: list[dict[str, Any]] = []
     for row in list_ammo(db):
         pack = packs.get(row.item_id) or {}
@@ -375,6 +485,7 @@ def ammo_catalog_rows(db: Session) -> list[dict[str, Any]]:
                 "caliber": row.caliber,
                 "ammo_type": row.ammo_type,
                 "damage": row.damage,
+                "projectile_count": max(1, int(row.projectile_count or 1)),
                 "penetration": row.penetration,
                 "armor_damage": row.armor_damage,
                 "initial_speed": row.initial_speed,
@@ -388,7 +499,7 @@ def ammo_catalog_rows(db: Session) -> list[dict[str, Any]]:
                 "ricochet_chance": row.ricochet_chance,
                 "icon_link": row.icon_link,
                 "pack_icon_link": str(pack.get("pack_icon_link") or ""),
-                "pack_item_id": str(pack.get("pack_item_id") or ""),
+                "unknown_fields": list(unknown_by_id.get(row.item_id) or []),
             }
         )
     return rows
@@ -417,6 +528,7 @@ def replace_derived_ammo_rows(
                 caliber=row["caliber"],
                 ammo_type=row.get("ammo_type") or "",
                 damage=row["damage"],
+                projectile_count=max(1, int(row.get("projectile_count") or 1)),
                 penetration=row["penetration"],
                 armor_damage=row["armor_damage"],
                 initial_speed=float(row.get("initial_speed") or 0),
@@ -432,6 +544,21 @@ def replace_derived_ammo_rows(
                 updated_at=synced_at,
             )
         )
+
+
+def ammo_projectile_count_unpopulated(db: Session) -> bool:
+    """已有派生行但弹丸数尚未投影（新列默认 1）。json dump 里总会有多弹丸鹿弹。"""
+    if ammo_count(db) == 0:
+        return False
+    multi = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TarkovAmmo)
+            .where(TarkovAmmo.mode_id == raw_row_id(), TarkovAmmo.projectile_count > 1)
+        )
+        or 0
+    )
+    return multi == 0
 
 
 def ammo_tracer_unpopulated(db: Session) -> bool:

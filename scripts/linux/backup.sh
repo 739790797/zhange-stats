@@ -31,10 +31,16 @@ umask 077
 WORKDIR="$(as_service_user mktemp -d "${TMP_DIR}/zhange-backup.XXXXXX")"
 trap 'rm -rf "${WORKDIR}"' EXIT
 
-STAGE_ARCHIVE="${WORKDIR}/zhange-${STAMP}.tar.gz"
-ARCHIVE="${BACKUP_ROOT}/zhange-${STAMP}.tar.gz"
+PREFIX=zhange
+OPTIONS=()
+if [[ "${ZHANGE_BACKUP_FILES_ONLY:-0}" == "1" ]]; then
+  PREFIX=files-zhange
+  OPTIONS+=(--files-only)
+fi
+STAGE_ARCHIVE="${WORKDIR}/${PREFIX}-${STAMP}.tar.gz"
+ARCHIVE="${BACKUP_ROOT}/${PREFIX}-${STAMP}.tar.gz"
 as_service_user python3 "${REPO_ROOT}/scripts/common/backup_util.py" backup \
-  --root "${REPO_ROOT}" --out "${STAGE_ARCHIVE}" --work "${WORKDIR}/work"
+  --root "${REPO_ROOT}" --out "${STAGE_ARCHIVE}" --work "${WORKDIR}/work" "${OPTIONS[@]}"
 
 mv "${STAGE_ARCHIVE}" "${ARCHIVE}"
 chmod 600 "${ARCHIVE}"
@@ -44,7 +50,7 @@ fi
 
 if (( KEEP_DAYS > 0 )); then
   log "保留 ${KEEP_DAYS} 天"
-  find "${BACKUP_ROOT}" -maxdepth 1 -name 'zhange-*.tar.gz' -mtime "+${KEEP_DAYS}" -delete || true
+  find "${BACKUP_ROOT}" -maxdepth 1 -name "${PREFIX}-*.tar.gz" -mtime "+${KEEP_DAYS}" -delete || true
 else
   log "ZHANGE_BACKUP_KEEP_DAYS=0，不自动清理旧备份"
 fi

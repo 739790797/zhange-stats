@@ -24,6 +24,7 @@ from app.services.job_run_progress import (
     start_manual_job_run,
     write_job_run,
 )
+from app.services.job_shutdown import stop_requested
 
 logger = logging.getLogger("zhange.job_runner")
 
@@ -109,12 +110,19 @@ def execute_sync_job(
     with capture_job_run_logs(job_id, run_id) if capture_logs else nullcontext():
         try:
             with job_execution_lock(job_id), job_run_context(job_id, run_id):
+                if stop_requested():
+                    _set_run_error(run_id, job_id, "服务关闭，任务已中断")
+                    return run_id, "error"
                 start_manual_job_run(run_id, job_id)
                 try:
                     wrap_scheduled_job(job_id, handler)()
                 except Exception as exc:  # noqa: BLE001
-                    _set_run_error(run_id, job_id, str(exc) or "任务执行失败")
+                    message = "服务关闭，任务已中断" if stop_requested() else str(exc) or "任务执行失败"
+                    _set_run_error(run_id, job_id, message)
                     raise
+                if stop_requested() and _run_status(run_id)[0] in {"queued", "running"}:
+                    _set_run_error(run_id, job_id, "服务关闭，任务已中断")
+                    return run_id, "error"
                 finish_manual_job_run(run_id, job_id)
                 status, message = _run_status(run_id)
                 if status == "error":

@@ -300,3 +300,33 @@ def test_accept_eftforge_public_url():
     assert svc.accept_eftforge_public_url("https://www.eftforge.com/builds/public?gun_id=x")
     assert not svc.accept_eftforge_public_url("https://evil.example/builds/public?gun_id=x")
     assert not svc.accept_eftforge_public_url("http://eftforge.com/builds/public?gun_id=x")
+
+
+def test_rf159_import_diff_reports_truncation_dupes_reasons_and_ammo_sub(index: wb.WorkbenchIndex):
+    gun = index.items["gun1"]
+    pairs = [["slot-stock", "stock1"] for _ in range(205)]
+    pairs[0] = ["slot-stock", "stock1"]
+    pairs[1] = ["slot-missing", "grip1"]
+    pairs[2] = ["slot-rail", "rail1"]
+    pairs[3] = ["slot-grip", "stock1"]  # incompatible
+    pairs[4] = ["slot-stock", "stock1"]  # duplicate slot
+    row = {
+        "id": "diff-1",
+        "gun_id": "gun1",
+        "build_name": "超长方案",
+        "ammo_id": "ammo-foreign",
+        "pairs": pairs,
+    }
+    out = svc.project_public_build(index, gun, row)
+    assert out is not None
+    diff = out["import_diff"]
+    assert diff["raw_pair_count"] == 205
+    assert diff["truncated_pair_count"] == 5
+    assert "slot-stock" in diff["duplicate_slots"]
+    assert "slot-missing" in diff["unknown_slot_ids"]
+    assert "slot-rail" in diff["unreachable_slot_ids"]
+    assert "slot-grip" in diff["incompatible_slot_ids"]
+    assert "slot-grip" in diff["missing_required_slots"]
+    assert diff["ammo_substituted"] is True
+    assert diff["requested_ammo_id"] == "ammo-foreign"
+    assert diff["ammo_id"] is None

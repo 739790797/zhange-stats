@@ -2,221 +2,8 @@
 
 from __future__ import annotations
 
-import pytest
-
 from app.services.tarkov import guns as svc
 from app.services.tarkov.ammo import SOURCE_JSON_API
-
-
-def test_parse_graphql_guns():
-    payload = {
-        "data": {
-            "items": [
-                {
-                    "id": "5644bd2b4bdc2d3b4c8b4572",
-                    "name": "AK-74N",
-                    "shortName": "AK-74N",
-                    "iconLink": "https://example/icon.webp",
-                    "types": ["gun"],
-                    "categories": [{"id": "5447b5f14bdc2d61278b4567", "normalizedName": "assault-rifle"}],
-                    "properties": {
-                        "__typename": "ItemPropertiesWeapon",
-                        "caliber": "Caliber545x39",
-                        "fireRate": 650,
-                        "ergonomics": 31,
-                        "recoilVertical": 96,
-                        "recoilHorizontal": 244,
-                        "effectiveDistance": 650,
-                        "fireModes": ["single", "fullauto"],
-                        "defaultAmmo": {"id": "ammo1"},
-                        "allowedAmmo": [{"id": "ammo1"}, {"id": "ammo2"}],
-                    },
-                },
-                {
-                    "id": "preset1",
-                    "types": ["gun", "preset"],
-                    "properties": {"__typename": "ItemPropertiesWeapon", "caliber": "Caliber545x39"},
-                },
-                {
-                    "id": "rsp30",
-                    "name": "RSP-30",
-                    "shortName": "RSP-30",
-                    "wikiLink": "https://escapefromtarkov.fandom.com/wiki/RSP-30_reactive_signal_cartridge_(Red)",
-                    "types": ["gun", "specialSlot"],
-                    "categories": [
-                        {
-                            "id": "5447bedf4bdc2d87278b4568",
-                            "normalizedName": "grenade-launcher",
-                        }
-                    ],
-                    "properties": {
-                        "__typename": "ItemPropertiesWeapon",
-                        "caliber": "Caliber26x75",
-                        "fireRate": 30,
-                        "slots": [],
-                    },
-                },
-                {
-                    "id": "fn40",
-                    "name": "FN40GL",
-                    "shortName": "FN40GL",
-                    "types": ["gun", "wearable"],
-                    "categories": [
-                        {
-                            "id": "5447bedf4bdc2d87278b4568",
-                            "normalizedName": "grenade-launcher",
-                        }
-                    ],
-                    "properties": {
-                        "__typename": "ItemPropertiesWeapon",
-                        "caliber": "Caliber40x46",
-                        "fireRate": 30,
-                        "ergonomics": 10,
-                        "recoilVertical": 200,
-                        "recoilHorizontal": 200,
-                        "effectiveDistance": 100,
-                        "fireModes": ["single"],
-                    },
-                },
-            ]
-        }
-    }
-    rows = svc.parse_graphql_guns(payload)
-    assert len(rows) == 2
-    assert rows[0]["item_id"] == "5644bd2b4bdc2d3b4c8b4572"
-    assert rows[0]["caliber"] == "5.45x39mm"
-    assert rows[0]["weapon_class"] == "assault-rifle"
-    assert rows[0]["allowed_ammo_ids"] == ["ammo1", "ammo2"]
-    assert rows[0]["fire_rate"] == 650
-    assert rows[1]["item_id"] == "fn40"
-    assert rows[1]["weapon_class"] == "grenade-launcher"
-    assert rows[1]["caliber"] == "40x46mm"
-
-
-def test_parse_graphql_guns_uses_default_preset():
-    payload = {
-        "data": {
-            "items": [
-                {
-                    "id": "ak74n",
-                    "name": "AK-74N",
-                    "shortName": "AK-74N",
-                    "iconLink": "https://example/receiver.webp",
-                    "types": ["gun"],
-                    "categories": [
-                        {
-                            "id": "5447b5f14bdc2d61278b4567",
-                            "normalizedName": "assault-rifle",
-                        }
-                    ],
-                    "properties": {
-                        "__typename": "ItemPropertiesWeapon",
-                        "caliber": "Caliber545x39",
-                        "fireRate": 650,
-                        "ergonomics": 31,
-                        "recoilVertical": 96,
-                        "recoilHorizontal": 244,
-                        "effectiveDistance": 650,
-                        "fireModes": ["single", "fullauto"],
-                        "defaultAmmo": {"id": "ammo1"},
-                        "allowedAmmo": [{"id": "ammo1"}],
-                        "defaultPreset": {
-                            "id": "ak74n-default",
-                            "name": "AK-74N 默认",
-                            "shortName": "AK-74N 默认",
-                            "baseImageLink": "https://example/default.webp",
-                            "types": ["preset"],
-                            "properties": {
-                                "__typename": "ItemPropertiesPreset",
-                                "ergonomics": 48,
-                                "recoilVertical": 80,
-                                "recoilHorizontal": 210,
-                            },
-                        },
-                    },
-                },
-                {
-                    "id": "other-preset",
-                    "name": "AK-74N Zenit",
-                    "types": ["gun", "preset"],
-                    "properties": {
-                        "__typename": "ItemPropertiesPreset",
-                        "ergonomics": 99,
-                    },
-                },
-                {
-                    "id": "fn40",
-                    "name": "FN40GL",
-                    "shortName": "FN40GL",
-                    "types": ["gun", "wearable"],
-                    "categories": [
-                        {
-                            "id": "5447bedf4bdc2d87278b4568",
-                            "normalizedName": "grenade-launcher",
-                        }
-                    ],
-                    "properties": {
-                        "__typename": "ItemPropertiesWeapon",
-                        "caliber": "Caliber40x46",
-                        "fireRate": 30,
-                        "ergonomics": 10,
-                        "recoilVertical": 200,
-                        "recoilHorizontal": 200,
-                        "effectiveDistance": 100,
-                        "fireModes": ["single"],
-                    },
-                },
-            ]
-        }
-    }
-    rows = {r["item_id"]: r for r in svc.parse_graphql_guns(payload)}
-    assert set(rows) == {"ak74n-default", "fn40"}
-    default = rows["ak74n-default"]
-    assert default["name"] == "AK-74N 默认"
-    assert default["icon_link"] == "https://example/default.webp"
-    assert default["caliber"] == "5.45x39mm"
-    assert default["fire_rate"] == 650
-    assert default["ergonomics"] == 48
-    assert default["recoil_vertical"] == 80
-    assert default["recoil_horizontal"] == 210
-    assert default["weapon_class"] == "assault-rifle"
-    assert default["allowed_ammo_ids"] == ["ammo1"]
-
-
-def test_parse_graphql_guns_missing_preset_falls_back_to_receiver():
-    payload = {
-        "data": {
-            "items": [
-                {
-                    "id": "ak74n",
-                    "name": "AK-74N",
-                    "shortName": "AK-74N",
-                    "types": ["gun"],
-                    "categories": [
-                        {
-                            "id": "5447b5f14bdc2d61278b4567",
-                            "normalizedName": "assault-rifle",
-                        }
-                    ],
-                    "properties": {
-                        "__typename": "ItemPropertiesWeapon",
-                        "caliber": "Caliber545x39",
-                        "fireRate": 650,
-                        "ergonomics": 31,
-                        "recoilVertical": 96,
-                        "recoilHorizontal": 244,
-                        "effectiveDistance": 650,
-                        "fireModes": ["single"],
-                        "defaultPreset": "missing-preset",
-                    },
-                }
-            ]
-        }
-    }
-    rows = svc.parse_graphql_guns(payload)
-    assert len(rows) == 1
-    assert rows[0]["item_id"] == "ak74n"
-    assert rows[0]["ergonomics"] == 31
 
 
 def test_parse_json_api_guns():
@@ -403,6 +190,53 @@ def test_parse_gun_raw_json_envelope():
     assert rows[0]["weapon_class"] == "handgun"
 
 
-def test_parse_graphql_guns_errors():
-    with pytest.raises(svc.TarkovGunError):
-        svc.parse_graphql_guns({"errors": ["down"]})
+def test_parse_json_api_guns_tracks_unknown_fields_and_keeps_default_ammo_distinct():
+    from app.api.guides.schemas import TarkovGunItemOut
+
+    payload = {
+        "data": {
+            "items": {
+                "g1": {
+                    "id": "g1",
+                    "name": "Test Gun",
+                    "types": ["gun"],
+                    "categories": ["5447b5cf4bdc2d65278b4567"],
+                    "properties": {
+                        "propertiesType": "ItemPropertiesWeapon",
+                        "caliber": "Caliber9x19PARA",
+                        "fireRate": None,
+                        "ergonomics": "",
+                        "recoilVertical": 0,
+                        "recoilHorizontal": float("nan"),
+                        # effectiveDistance omitted
+                        "defaultAmmo": "ammo-default",
+                        "allowedAmmo": ["ammo-other"],
+                        "defaultPreset": "g1-preset",
+                    },
+                },
+                "g1-preset": {
+                    "id": "g1-preset",
+                    "types": ["preset"],
+                    "properties": {
+                        "propertiesType": "ItemPropertiesPreset",
+                        "baseItem": "g1",
+                        "ergonomics": 55,
+                    },
+                },
+            }
+        }
+    }
+    rows = svc.parse_json_api_guns(payload)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["ergonomics"] == 55
+    assert row["recoil_vertical"] == 0
+    assert row["default_ammo_id"] == "ammo-default"
+    assert row["allowed_ammo_ids"] == ["ammo-other"]
+    assert set(row["unknown_fields"]) == {
+        "fire_rate",
+        "recoil_horizontal",
+        "effective_distance",
+    }
+    validated = TarkovGunItemOut.model_validate({**row, "id": row["item_id"]})
+    assert set(validated.unknown_fields) == {"fire_rate", "recoil_horizontal", "effective_distance"}

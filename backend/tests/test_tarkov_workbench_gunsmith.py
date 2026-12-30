@@ -261,3 +261,142 @@ def _gunsmith_payload() -> dict:
         },
         "locale": {"gun1 Name": "测试步枪", "grip1 Name": "握把甲"},
     }
+
+
+def test_rf080_preserves_strict_comparators_duplicate_bounds_and_sources():
+    # 重复下限/上限应取更严格交集，而非后者覆盖前者。
+    merged = gs.constraints_from_attributes(
+        [
+            {"name": "ergonomics", "compare_method": ">=", "value": 50},
+            {"name": "ergonomics", "compare_method": ">=", "value": 40},
+            {"name": "weight", "compare_method": "<=", "value": 3.2},
+            {"name": "weight", "compare_method": "<=", "value": 4.5},
+            {"name": "magazineCapacity", "compare_method": "==", "value": 30},
+            {"name": "sightingRange", "compare_method": ">", "value": 0},
+        ]
+    )
+    assert merged["min_ergonomics"] == 50
+    assert merged["max_weight"] == 3.2
+    assert merged["min_mag_capacity"] == 30
+    assert merged["max_mag_capacity"] == 30
+    assert merged["min_sighting_range"] == 0
+
+    details = gs.constraint_details_from_attributes(
+        [
+            {"name": "ergonomics", "compare_method": ">", "value": 45, "source": "attributes"},
+            {"name": "ergonomics", "compare_method": "<=", "value": 45, "source": "buildAttributes"},
+        ]
+    )
+    assert details["constraint_conflicts"]
+    assert any(rule["compare_method"] == ">" for rule in details["constraint_rules"])
+
+
+def test_rf080_mixed_sources_in_collect_gunsmith_tasks():
+    payload = {
+        "tasks": {
+            "gs": {
+                "id": "gs",
+                "name": "Gunsmith Mixed",
+                "trader": PRAPOR,
+                "objectives": [
+                    {
+                        "id": "o-mix",
+                        "type": "buildWeapon",
+                        "item": "gun1",
+                        "attributes": [
+                            {"name": "ergonomics", "requirement": {"compareMethod": ">=", "value": 45}},
+                        ],
+                        "buildAttributes": {
+                            "ergonomics": {"compareMethod": ">=", "value": 35},
+                            "weight": {"compareMethod": "<=", "value": 4.0},
+                        },
+                    }
+                ],
+            }
+        },
+        "locale": {"gun1 Name": "测试步枪"},
+    }
+    rows = gs.collect_gunsmith_tasks(payload)
+    row = rows[0]
+    assert row["constraints"]["min_ergonomics"] == 45
+    assert row["constraints"]["max_weight"] == 4.0
+    assert any(c for c in row["constraint_conflicts"] if "ergonomics" in c)
+
+
+def test_rf081_unverified_constraints_do_not_report_verified_pass():
+    index = wb.build_index("json.tarkov.dev", _payload())
+    gun = index.items["gun1"]
+    factory = wb._pairs_map(wb.map_factory_pairs(index, "gun1"))
+    only_unverified = gs.evaluate_build(
+        index,
+        gun,
+        factory,
+        {
+            "required_items": [],
+            "required_category_groups": [],
+            "constraints": {"min_durability": 60, "max_width": 4},
+        },
+    )
+    assert only_unverified["verification_status"] == "partial"
+    assert set(only_unverified["unverified_constraints"]) == {"min_durability", "max_width"}
+    assert only_unverified["satisfied_constraints"] == []
+
+    mixed = gs.evaluate_build(
+        index,
+        gun,
+        factory,
+        {
+            "required_items": [],
+            "required_category_groups": [],
+            "constraints": {"min_ergonomics": 40, "min_durability": 60},
+        },
+    )
+    assert mixed["verification_status"] == "partial"
+    assert mixed["satisfied_constraints"] == ["min_ergonomics"]
+    assert mixed["unverified_constraints"] == ["min_durability"]
+
+
+def test_rf085_solve_ammo_matches_computed_ammo_even_when_incompatible_and_no_default():
+    index = wb.build_index("json.tarkov.dev", _payload())
+    gun = index.items["gun1"]
+    gun.default_ammo_id = ""
+    spec = {
+        "task_id": "gs",
+        "objective_id": "o1",
+        "weapon_id": "gun1",
+        "loadable": True,
+        "required_items": [{"id": "missing-item", "name": "缺件"}],
+        "required_category_groups": [],
+        "constraints": {},
+    }
+    res = gs.solve_spec(index, gun, spec, ammo_id="ammo-invalid")
+    assert res["ammo_id"] is None
+    assert res["checklist"]["stats"]["ammo_id"] is None
+    assert res["ammo_substituted"] is True
+    assert res["requested_ammo_id"] == "ammo-invalid"
+    wb.validate_build(index, gun, res["pairs"], res["ammo_id"])
+    recalc = wb.calculate_stats(index, gun.id, res["pairs"], res["ammo_id"])
+    assert recalc == res["checklist"]["stats"]
+
+
+def test_rf085_solve_gunsmith_task_does_not_echo_invalid_ammo(monkeypatch):
+    index = wb.build_index("json.tarkov.dev", _payload())
+    gun = index.items["gun1"]
+    gun.default_ammo_id = ""
+    spec = {
+        "id": "gs:o1",
+        "task_id": "gs",
+        "objective_id": "o1",
+        "weapon_id": "gun1",
+        "loadable": True,
+        "required_items": [],
+        "required_category_groups": [[{"id": "missing-cat", "name": "缺类"}]],
+        "constraints": {},
+    }
+    monkeypatch.setattr(gs, "get_gunsmith_task", lambda _db, _t, _o=None: spec)
+    monkeypatch.setattr(wb, "load_index", lambda _db: index)
+    out = gs.solve_gunsmith_task(object(), "gs", "o1", ammo_id="ammo-invalid")
+    assert out["ammo_id"] is None
+    assert out["stats"]["ammo_id"] is None
+    assert out["ammo_substituted"] is True
+    wb.validate_build(index, gun, [(p["slot_id"], p["item_id"]) for p in out["pairs"]], out["ammo_id"])

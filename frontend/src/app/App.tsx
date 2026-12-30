@@ -34,6 +34,7 @@ import {
 import { AUTOCHESS_FEATURE_ID, AUTOCHESS_PATH } from "@/features/autochess/model/autochessNav";
 import { MOYU_FEATURE_ID, MOYU_PATH } from "@/features/moyu/model/moyuNav";
 import { antdThemeWithMotion } from "@/app/theme/antdApp";
+import { TARKOV_DEV_DEMO_ENABLED } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import {
   isUpstreamRepoNotSyncedError,
@@ -441,7 +442,7 @@ export default function App() {
                   <Route path="tasks" element={<TarkovTasksPage />} />
                   <Route path="tasks/:taskId" element={<TarkovTaskDetailPage />} />
                   <Route path="raid-prep" element={<TarkovRaidPrepPage />} />
-                  {import.meta.env.DEV ? (
+                  {TARKOV_DEV_DEMO_ENABLED ? (
                     <Route
                       path="raid-prep/pulse-demo"
                       element={

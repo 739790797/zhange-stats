@@ -34,6 +34,7 @@ from app.services.checkin.common import (
     loads_awards_json,
     status_label,
 )
+from app.services.checkin.registry import current_log_scope
 from app.services.platform_features import CHECKIN_PLATFORM_FEATURES, PLATFORM_SHORT_NAMES, is_feature_enabled
 from app.services.skland.awards import decorate_arknights_awards
 
@@ -186,8 +187,9 @@ def query_user_checkin_tasks(
     for p in {t.platform for t in page_tasks}:
         log_model = _checkin_log_model(p)
         page_member_ids = sorted({t.member_id for t in page_tasks if t.platform == p})
-        last_meta[p] = _role_log_meta(db, log_model, member_ids=page_member_ids)
-        today_meta[p] = _role_today_status_meta(db, log_model, member_ids=page_member_ids)
+        scope = current_log_scope(db, p, log_model, page_member_ids)
+        last_meta[p] = _role_log_meta(db, log_model, scope=scope)
+        today_meta[p] = _role_today_status_meta(db, log_model, scope=scope)
 
     items: list[UserCheckinTaskOut] = []
     for t in page_tasks:
@@ -359,23 +361,21 @@ def _action_only_filter(log_model: Any):
 
 def _role_log_meta(
     db: Session,
-    log_model: Any | None,
+    log_model: Any,
     *,
-    member_ids: list[int],
+    scope: Any,
 ) -> dict[int, dict[tuple[str, str], dict[str, Any]]]:
     """member_id → 每个角色最近一条「真正执行」签到日志的展示元数据。"""
-    if log_model is None or not member_ids:
-        return {}
-    latest_stmt = select(
-        log_model.member_id,
-        log_model.game_code,
-        log_model.role_uid,
-        func.max(log_model.checkin_date).label("day"),
-    ).where(log_model.member_id.in_(member_ids))
-    if hasattr(log_model, "source"):
-        latest_stmt = latest_stmt.where(_action_only_filter(log_model))
-    # logs 按角色+日唯一：最近一天那行就是该角色最近一次执行
-    latest = latest_stmt.group_by(log_model.member_id, log_model.game_code, log_model.role_uid).subquery()
+    # 同日同角色可有多个账号，按当前身份聚合后也要用完整身份键回表。
+    keys = [log_model.member_id, log_model.game_code, log_model.role_uid]
+    if hasattr(log_model, "account_key"):
+        keys.append(log_model.account_key)
+    latest = (
+        select(*keys, func.max(log_model.checkin_date).label("day"))
+        .where(scope, _action_only_filter(log_model))
+        .group_by(*keys)
+        .subquery()
+    )
     rows = db.execute(
         select(
             log_model.member_id,
@@ -389,9 +389,7 @@ def _role_log_meta(
         ).join(
             latest,
             and_(
-                log_model.member_id == latest.c.member_id,
-                log_model.game_code == latest.c.game_code,
-                log_model.role_uid == latest.c.role_uid,
+                *(key == latest.c[key.key] for key in keys),
                 log_model.checkin_date == latest.c.day,
             ),
         )
@@ -413,18 +411,16 @@ def _role_log_meta(
 
 def _role_today_status_meta(
     db: Session,
-    log_model: Any | None,
+    log_model: Any,
     *,
-    member_ids: list[int],
+    scope: Any,
 ) -> dict[int, dict[tuple[str, str], dict[str, Any]]]:
     """member_id → 今日签到状态（查询或执行写入的今日 logs，与是否执行无关）。"""
     from app.core.timeutil import today
 
-    if log_model is None or not member_ids:
-        return {}
     rows = db.scalars(
         select(log_model).where(
-            log_model.member_id.in_(member_ids),
+            scope,
             log_model.checkin_date == today(),
         )
     ).all()
@@ -461,7 +457,11 @@ def attach_last_checkin_to_result_dicts(
     """把任务页同源的上次执行字段挂到 status today_results。"""
     if not results:
         return results
-    meta = _role_log_meta(db, _checkin_log_model(platform), member_ids=[int(member_id)]).get(int(member_id), {})
+    model = _checkin_log_model(platform)
+    if model is None:
+        return results
+    scope = current_log_scope(db, platform, model, [member_id])
+    meta = _role_log_meta(db, model, scope=scope).get(member_id, {})
     out: list[dict[str, Any]] = []
     for r in results:
         item = dict(r)

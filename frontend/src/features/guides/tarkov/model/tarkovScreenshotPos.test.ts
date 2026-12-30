@@ -4,6 +4,7 @@ import {
   gameYawToCssDeg,
   normalizeHeadingDeg,
   parseTarkovScreenshotName,
+  parseTarkovScreenshotTime,
   quaternionToYawDeg,
   screenDeltaToCssDeg,
   screenshotYawToMapDeg,
@@ -40,6 +41,14 @@ describe("parseTarkovScreenshotName", () => {
   it("returns null for unrelated names", () => {
     expect(parseTarkovScreenshotName("old.png")).toBeNull();
     expect(parseTarkovScreenshotName("")).toBeNull();
+  });
+
+  it("RF-115: rejects invalid calendar dates and clock times", () => {
+    expect(parseTarkovScreenshotTime("2026-02-30[21-35]_19.91 (0).png")).toBeNull();
+    expect(parseTarkovScreenshotTime("2026-13-01[21-35]_19.91 (0).png")).toBeNull();
+    expect(parseTarkovScreenshotTime("2026-08-30[25-00]_19.91 (0).png")).toBeNull();
+    expect(parseTarkovScreenshotTime("2026-08-30[21-60]_19.91 (0).png")).toBeNull();
+    expect(parseTarkovScreenshotTime("2024-02-29[9-05]_19.91 (0).png")).toBe("2024-02-29 09:05");
   });
 });
 

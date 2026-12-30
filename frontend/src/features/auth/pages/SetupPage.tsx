@@ -197,22 +197,22 @@ export default function SetupPage() {
         >
           <Form.Item name="engine" label="存储引擎">
             <Radio.Group>
-              <Radio value="sqlite">SQLite（本机文件库）</Radio>
-              <Radio value="mysql">外部 MySQL / MariaDB</Radio>
+              <Radio value="sqlite">SQLite（开发和轻量部署）</Radio>
+              <Radio value="mysql">外部 MariaDB 11.4+（生产）</Radio>
             </Radio.Group>
           </Form.Item>
           <Form.Item noStyle shouldUpdate>
             {({ getFieldValue }) =>
               getFieldValue("engine") === "sqlite" ? (
                 <Typography.Paragraph type="secondary">
-                  数据文件：{sqlitePath}。适合本机试用；生产多人建议外部库。
+                  数据文件：{sqlitePath}。生产请使用 MariaDB 11.4+。
                 </Typography.Paragraph>
               ) : (
                 <Form.Item
                   name="url"
                   label="连接串"
                   rules={[{ required: true, message: "请填写连接串" }]}
-                  extra="例如 mysql+pymysql://user:pass@127.0.0.1:3306/zhange_stats"
+                  extra="CI 验证 MariaDB 11.8，不支持 MySQL 8.0。连接串示例：mysql+pymysql://user:pass@127.0.0.1:3306/zhange_stats"
                 >
                   <Input size="large" placeholder="mysql+pymysql://..." />
                 </Form.Item>

@@ -44,9 +44,10 @@ export async function fetchArticle(slug: string) {
   return data;
 }
 
-export async function fetchArticleComments(slug: string) {
-  const { data } = await client.get<ArticleComment[]>(
-    `/articles/${encodeURIComponent(slug)}/comments`,
+export async function fetchArticleComments(slug: string, cursor?: string) {
+  const { data } = await client.get<components["schemas"]["ArticleCommentPageOut"]>(
+    `/articles/${encodeURIComponent(slug)}/comments/page`,
+    { params: { cursor } },
   );
   return data;
 }

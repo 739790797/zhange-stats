@@ -1,7 +1,7 @@
 import { Button, DatePicker, Radio, Space } from "antd";
 import { type Dayjs } from "dayjs";
 
-import type { Granularity } from "@/features/platforms/steam/components/constants";
+import type { TimelineGranularity } from "@/features/platforms/steam/components/constants";
 import { datePickerLocale } from "@/shared/locales/zhCN";
 import { parseBeijing } from "@/shared/lib/time";
 
@@ -9,17 +9,15 @@ export function TimelineControls({
   granularity,
   dayStartHour,
   anchor,
-  isPendingGranularity,
   onGranularityChange,
   onShift,
   onAnchorChange,
   onDayStartHourReset,
 }: {
-  granularity: Granularity;
+  granularity: TimelineGranularity;
   dayStartHour: 0 | 12;
   anchor: Dayjs;
-  isPendingGranularity: boolean;
-  onGranularityChange: (value: Granularity) => void;
+  onGranularityChange: (value: TimelineGranularity) => void;
   onShift: (dir: -1 | 1) => void;
   onAnchorChange: (anchor: Dayjs) => void;
   onDayStartHourReset: () => void;
@@ -36,52 +34,48 @@ export function TimelineControls({
           { label: "周", value: "week" },
         ]}
       />
-      {!isPendingGranularity && (
-        <>
-          <Button size="small" onClick={() => onShift(-1)}>
-            {granularity === "day" ? "向前12小时" : "上一段"}
-          </Button>
-          {granularity === "week" ? (
-            <DatePicker
-              picker="week"
-              locale={datePickerLocale}
-              size="small"
-              value={anchor}
-              allowClear={false}
-              onChange={(d) =>
-                d && onAnchorChange(parseBeijing(d.format("YYYY-MM-DD")).startOf("isoWeek"))
-              }
-              style={{ width: 180 }}
-            />
-          ) : (
-            <DatePicker
-              className="day-window-picker"
-              locale={datePickerLocale}
-              size="small"
-              value={anchor}
-              allowClear={false}
-              format={(value) => {
-                const start = value.startOf("day");
-                if (dayStartHour === 12) {
-                  const a = start.hour(12);
-                  const b = start.add(1, "day").hour(12);
-                  return `${a.format("YYYY-MM-DD HH:mm")} ~ ${b.format("YYYY-MM-DD HH:mm")}`;
-                }
-                return `${start.format("YYYY-MM-DD")} 00:00 ~ ${start.format("YYYY-MM-DD")} 24:00`;
-              }}
-              onChange={(d) => {
-                if (!d) return;
-                onDayStartHourReset();
-                onAnchorChange(parseBeijing(d.format("YYYY-MM-DD")).startOf("day"));
-              }}
-              style={{ width: 220, maxWidth: "100%" }}
-            />
-          )}
-          <Button size="small" onClick={() => onShift(1)}>
-            {granularity === "day" ? "向后12小时" : "下一段"}
-          </Button>
-        </>
+      <Button size="small" onClick={() => onShift(-1)}>
+        {granularity === "day" ? "向前12小时" : "上一段"}
+      </Button>
+      {granularity === "week" ? (
+        <DatePicker
+          picker="week"
+          locale={datePickerLocale}
+          size="small"
+          value={anchor}
+          allowClear={false}
+          onChange={(d) =>
+            d && onAnchorChange(parseBeijing(d.format("YYYY-MM-DD")).startOf("isoWeek"))
+          }
+          style={{ width: 180 }}
+        />
+      ) : (
+        <DatePicker
+          className="day-window-picker"
+          locale={datePickerLocale}
+          size="small"
+          value={anchor}
+          allowClear={false}
+          format={(value) => {
+            const start = value.startOf("day");
+            if (dayStartHour === 12) {
+              const a = start.hour(12);
+              const b = start.add(1, "day").hour(12);
+              return `${a.format("YYYY-MM-DD HH:mm")} ~ ${b.format("YYYY-MM-DD HH:mm")}`;
+            }
+            return `${start.format("YYYY-MM-DD")} 00:00 ~ ${start.format("YYYY-MM-DD")} 24:00`;
+          }}
+          onChange={(d) => {
+            if (!d) return;
+            onDayStartHourReset();
+            onAnchorChange(parseBeijing(d.format("YYYY-MM-DD")).startOf("day"));
+          }}
+          style={{ width: 220, maxWidth: "100%" }}
+        />
       )}
+      <Button size="small" onClick={() => onShift(1)}>
+        {granularity === "day" ? "向后12小时" : "下一段"}
+      </Button>
     </Space>
   );
 }

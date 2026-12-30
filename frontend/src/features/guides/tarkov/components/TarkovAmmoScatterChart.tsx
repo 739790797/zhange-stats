@@ -2,11 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TarkovAmmoItem } from "@/features/guides/tarkov/api/guidesApi";
 import {
   ARMOR_EFFECT_COLORS,
+  ARMOR_EFFECT_ESTIMATED_TITLE,
   ARMOR_EFFECT_LABELS,
   armorEffectsForAmmo,
   type ArmorEffectLevel,
 } from "@/features/guides/tarkov/model/tarkovAmmoArmorEffect";
-import { distinctCaliberColor } from "@/features/guides/tarkov/model/tarkovAmmoScatter";
+import {
+  ammoProjectileCount,
+  ammoTotalDamage,
+  distinctCaliberColor,
+} from "@/features/guides/tarkov/model/tarkovAmmoScatter";
 
 const DEFAULT_HEIGHT = 520;
 const DEFAULT_WIDTH = 720;
@@ -50,6 +55,20 @@ type Props = {
   onHoverAmmo?: (ammo: TarkovAmmoItem | null) => void;
 };
 
+type AmmoWithMeta = TarkovAmmoItem & {
+  unknown_fields?: string[];
+  projectile_count?: number | null;
+};
+
+function isCoordUnknown(
+  ammo: AmmoWithMeta,
+  field: "penetration" | "damage" | "armor_damage",
+): boolean {
+  if (ammo.unknown_fields?.includes(field)) return true;
+  const val = ammo[field];
+  return val == null || !Number.isFinite(Number(val));
+}
+
 type PlottedPoint = {
   ammo: TarkovAmmoItem;
   cx: number;
@@ -57,7 +76,9 @@ type PlottedPoint = {
   color: string;
   penetration: number;
   damage: number;
-  armorDamage: number;
+  unitDamage: number;
+  projectileCount: number;
+  armorDamage: number | null;
 };
 
 export function TarkovAmmoScatterChart({
@@ -110,15 +131,33 @@ export function TarkovAmmoScatterChart({
 
   const points = useMemo<PlottedPoint[]>(() => {
     const activeId = (highlightedId || "").trim();
-    const mapped = data.map((ammo) => {
-      const penetration = Number.isFinite(ammo.penetration) ? ammo.penetration : 0;
-      const damage = Number.isFinite(ammo.damage) ? ammo.damage : 0;
-      const armorDamage = Number.isFinite(ammo.armor_damage) ? ammo.armor_damage : 0;
+    const mapped: PlottedPoint[] = [];
+    for (const ammo of data) {
+      const meta = ammo as AmmoWithMeta;
+      // RF-091: 穿透或伤害未知时排除该散点，不将缺失值绘制到 (0,0)。
+      if (isCoordUnknown(meta, "penetration") || isCoordUnknown(meta, "damage")) {
+        continue;
+      }
+      const penetration = Number(ammo.penetration);
+      const unitDamage = Number(ammo.damage);
+      const projectileCount = ammoProjectileCount(meta);
+      const damage = ammoTotalDamage({ damage: unitDamage, projectile_count: projectileCount });
+      const armorDamage = isCoordUnknown(meta, "armor_damage") ? null : Number(ammo.armor_damage);
       const cx = PAD.left + (Math.max(0, Math.min(maxX, penetration)) / maxX) * plotW;
       const cy = PAD.top + (1 - Math.max(0, Math.min(maxY, damage)) / maxY) * plotH;
       const color = colorMap.get(colorKeyOf(ammo, colorField)) ?? distinctCaliberColor(0);
-      return { ammo, cx, cy, color, penetration, damage, armorDamage };
-    });
+      mapped.push({
+        ammo,
+        cx,
+        cy,
+        color,
+        penetration,
+        damage,
+        unitDamage,
+        projectileCount,
+        armorDamage,
+      });
+    }
     if (!activeId) return mapped;
     const rest: PlottedPoint[] = [];
     const hi: PlottedPoint[] = [];
@@ -238,7 +277,10 @@ export function TarkovAmmoScatterChart({
   }, [hovered, width]);
 
   const tooltipEffects = useMemo(
-    () => (hovered ? armorEffectsForAmmo(hovered.penetration, hovered.armorDamage) : null),
+    () =>
+      hovered && hovered.armorDamage != null
+        ? armorEffectsForAmmo(hovered.penetration, hovered.armorDamage)
+        : null,
     [hovered],
   );
 
@@ -388,7 +430,7 @@ export function TarkovAmmoScatterChart({
         })}
       </svg>
 
-      {hovered && tooltipPos && tooltipEffects ? (
+      {hovered && tooltipPos ? (
         <div
           role="tooltip"
           style={{
@@ -428,39 +470,46 @@ export function TarkovAmmoScatterChart({
               }}
             >
               <div>穿透　{hovered.penetration}</div>
-              <div>伤害　{hovered.damage}</div>
-              <div>对甲　{hovered.armorDamage}</div>
-            </div>
-            <div style={{ flex: "0 0 auto" }}>
-              <div style={{ fontSize: 11, color: "#8a8a8a", marginBottom: 4 }}>
-                对护甲效果（估）
+              <div>
+                伤害　
+                {hovered.projectileCount > 1
+                  ? `${hovered.projectileCount}×${hovered.unitDamage}=${hovered.damage}`
+                  : hovered.damage}
               </div>
-              <div style={{ display: "flex", gap: 2, width: 226 }}>
-                {tooltipEffects.map((level: ArmorEffectLevel, idx) => {
-                  const { bg, fg } = ARMOR_EFFECT_COLORS[level];
-                  const label = ARMOR_EFFECT_LABELS[level];
-                  return (
-                    <div
-                      key={idx}
-                      style={{
-                        width: 36,
-                        flex: "0 0 36px",
-                        boxSizing: "border-box",
-                        background: bg,
-                        color: fg,
-                        borderRadius: 3,
-                        padding: "4px 0",
-                        textAlign: "center",
-                        lineHeight: 1.15,
-                      }}
-                    >
-                      <div style={{ fontSize: 10, opacity: 0.9 }}>{idx + 1}级</div>
-                      <div style={{ fontSize: 11, fontWeight: 600, marginTop: 2 }}>{label}</div>
-                    </div>
-                  );
-                })}
-              </div>
+              <div>对甲　{hovered.armorDamage ?? "—"}</div>
             </div>
+            {tooltipEffects ? (
+              <div style={{ flex: "0 0 auto" }} aria-label={ARMOR_EFFECT_ESTIMATED_TITLE}>
+                <div style={{ fontSize: 11, color: "#8a8a8a", marginBottom: 4 }}>
+                  {ARMOR_EFFECT_ESTIMATED_TITLE}
+                </div>
+                <div style={{ display: "flex", gap: 2, width: 226 }}>
+                  {tooltipEffects.map((level: ArmorEffectLevel, idx) => {
+                    const { bg, fg } = ARMOR_EFFECT_COLORS[level];
+                    const label = ARMOR_EFFECT_LABELS[level];
+                    return (
+                      <div
+                        key={idx}
+                        style={{
+                          width: 36,
+                          flex: "0 0 36px",
+                          boxSizing: "border-box",
+                          background: bg,
+                          color: fg,
+                          borderRadius: 3,
+                          padding: "4px 0",
+                          textAlign: "center",
+                          lineHeight: 1.15,
+                        }}
+                      >
+                        <div style={{ fontSize: 10, opacity: 0.9 }}>{idx + 1}级</div>
+                        <div style={{ fontSize: 11, fontWeight: 600, marginTop: 2 }}>{label}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}

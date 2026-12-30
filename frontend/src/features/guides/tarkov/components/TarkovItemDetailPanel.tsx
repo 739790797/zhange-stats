@@ -1,6 +1,6 @@
 import { Image, Spin, Table } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { Suspense, lazy } from "react";
+import { Fragment, Suspense, lazy } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { fetchTarkovItemDetail } from "@/features/guides/tarkov/api/guidesApi";
@@ -18,9 +18,9 @@ import {
   numProp,
   parseItemBuyOffers,
   parseItemSellOffers,
+  selectBestTraderOffer,
   splitVendorOffers,
   type FormattedPropLink,
-  type VendorOffer,
 } from "@/features/guides/tarkov/model/tarkovItemFormat";
 import {
   formatArmorSlotLabel,
@@ -221,15 +221,6 @@ function softArmorRows(props: Record<string, unknown>): ArmorSlotRow[] {
     .filter((row): row is ArmorSlotRow => Boolean(row));
 }
 
-function bestTraderOffer(offers: VendorOffer[]): VendorOffer | null {
-  return offers.reduce<VendorOffer | null>((best, offer) => {
-    const price = offer.priceRub ?? offer.price ?? 0;
-    const current = best?.priceRub ?? best?.price ?? 0;
-    if (!best || price > current) return offer;
-    return best;
-  }, null);
-}
-
 /** 常规排版：基础信息 → 属性 → 交易 → 任务 → 制作 → 藏身处 → 掉落；机匣放最后。 */
 export function TarkovItemDetailPanel({ itemId, variant = "full" }: Props) {
   const gameMode = useTarkovGameMode();
@@ -276,7 +267,7 @@ export function TarkovItemDetailPanel({ itemId, variant = "full" }: Props) {
   const sellSplit = splitVendorOffers(sellOffers);
   const traderBuys = namedTraderOffers(buyOffers);
   const traderSells = namedTraderOffers(sellOffers);
-  const bestSell = bestTraderOffer(traderSells);
+  const bestSell = selectBestTraderOffer(traderSells);
   const flea = buildItemFleaQuote(item, {
     withChange: true,
     fallbackOffers: [...buySplit.flea, ...sellSplit.flea],
@@ -299,15 +290,14 @@ export function TarkovItemDetailPanel({ itemId, variant = "full" }: Props) {
     delete restProperties.defaultPreset;
     delete restProperties.presets;
   }
+  const sizeText = item.width != null && item.height != null ? `${item.width}×${item.height}` : "";
   const mergedProps: Record<string, unknown> = {
     weight: item.weight,
-    size: item.width != null && item.height != null ? `${item.width}×${item.height}` : undefined,
     categories: categoryList,
     conflictingItems: item.conflictingItems,
     conflictingCategories: item.conflictingCategories,
     ...restProperties,
     ...(showReceiverWiki ? {} : { baseItem: baseItemProp ?? item.baseItem }),
-    usedOnMaps: lockMaps.length ? undefined : (restProperties.usedOnMaps ?? item.usedOnMaps),
   };
   const propRows = formatPropertyList(mergedProps);
   const contained = containedRows(item);
@@ -324,7 +314,7 @@ export function TarkovItemDetailPanel({ itemId, variant = "full" }: Props) {
     { title: "等级", dataIndex: "class", key: "class", width: 72 },
     { title: "耐久", dataIndex: "durability", key: "durability", width: 80 },
   ];
-  const hasAttrCards = propRows.length > 0 || hasGrid;
+  const hasAttrCards = propRows.length > 0 || Boolean(sizeText) || hasGrid;
   const hasAttrExtras = Boolean(
     lockMaps.length ||
       armorRows.length ||
@@ -340,10 +330,18 @@ export function TarkovItemDetailPanel({ itemId, variant = "full" }: Props) {
     </div>
   ) : null;
   const otherPropRows = hasGrid ? propRows.filter((row) => row.key !== "grids") : propRows;
+  const sizeCard = sizeText ? (
+    <div key="item-size" className={styles.prop}>
+      <span className={styles.propKey}>尺寸</span>
+      <span className={styles.propValue}>{sizeText}</span>
+    </div>
+  ) : null;
+  const hasWeightRow = otherPropRows.some((row) => row.key === "weight");
 
   const attrCards = hasAttrCards ? (
     <div className={styles.props}>
       {gridVisual}
+      {!hasWeightRow ? sizeCard : null}
       {otherPropRows.map((row) => {
         const chips = row.links ? itemRefLinks(row.links) : [];
         const isAllowedAmmo = row.key === "allowedAmmo";
@@ -352,43 +350,46 @@ export function TarkovItemDetailPanel({ itemId, variant = "full" }: Props) {
           ? chips.find((chip) => chip.badge === "默认")?.id
           : undefined;
         return (
-          <div key={row.key} className={`${styles.prop} ${row.large ? styles.propLarge : ""}`}>
-            <span className={styles.propKey}>{row.label}</span>
-            {isAllowedAmmo && ammoIds.length ? (
-              <Suspense
-                fallback={
-                  <div className={styles.ammoScatterFallback}>
-                    <Spin size="small" />
-                  </div>
-                }
-              >
-                <TarkovAllowedAmmoScatter
-                  ammoIds={ammoIds}
-                  defaultAmmoId={defaultAmmoId}
-                  fallbackItems={chips}
-                  note={row.note}
-                />
-              </Suspense>
-            ) : (
-              <span className={styles.propValue}>
-                {chips.length ? (
-                  <TarkovItemRefGrid items={chips} />
-                ) : row.links?.length ? (
-                  row.links.map((link, index) => (
-                    <span key={`${link.href}-${index}`}>
-                      {index ? " · " : null}
-                      <Link className={styles.propLink} to={link.href}>
-                        {link.label}
-                      </Link>
-                    </span>
-                  ))
-                ) : (
-                  row.value
-                )}
-                {row.note ? <span className={styles.propNote}>{row.note}</span> : null}
-              </span>
-            )}
-          </div>
+          <Fragment key={row.key}>
+            <div className={`${styles.prop} ${row.large ? styles.propLarge : ""}`}>
+              <span className={styles.propKey}>{row.label}</span>
+              {isAllowedAmmo && ammoIds.length ? (
+                <Suspense
+                  fallback={
+                    <div className={styles.ammoScatterFallback}>
+                      <Spin size="small" />
+                    </div>
+                  }
+                >
+                  <TarkovAllowedAmmoScatter
+                    ammoIds={ammoIds}
+                    defaultAmmoId={defaultAmmoId}
+                    fallbackItems={chips}
+                    note={row.note}
+                  />
+                </Suspense>
+              ) : (
+                <span className={styles.propValue}>
+                  {chips.length ? (
+                    <TarkovItemRefGrid items={chips} />
+                  ) : row.links?.length ? (
+                    row.links.map((link, index) => (
+                      <span key={`${link.href}-${index}`}>
+                        {index ? " · " : null}
+                        <Link className={styles.propLink} to={link.href}>
+                          {link.label}
+                        </Link>
+                      </span>
+                    ))
+                  ) : (
+                    row.value
+                  )}
+                  {row.note ? <span className={styles.propNote}>{row.note}</span> : null}
+                </span>
+              )}
+            </div>
+            {row.key === "weight" ? sizeCard : null}
+          </Fragment>
         );
       })}
     </div>

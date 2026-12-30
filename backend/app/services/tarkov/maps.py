@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -52,6 +54,8 @@ VARIANT_PARENT: dict[str, str] = {
 }
 
 HUB_SKIP = {"ground-zero-tutorial", "openworld", "transits"}
+# assets.tarkov.dev 尚无 SVG 或瓦片的新地图，避免拼接 404 缩略图。
+NO_THUMB_SLUGS: frozenset[str] = frozenset({"end-of-the-line"})
 
 # 工厂紧急出口钥匙：dump 把门 transform 落在医疗帐篷南侧空地，
 # 实际开的是南墙「医疗帐篷大门」（Gate m）。只吸附这一扇，不动地窖/办公室。
@@ -69,10 +73,46 @@ _FACTORY_MED_GATE_SNAP_MAX_M = 40.0
 SPAWN_KINDS = ("pmc", "scav", "sniper")
 
 # maps raw 单份 ~8.6MB：按表头（synced_at）缓存解析结果，避免重复解码与重解析。
-# MapsBundle 会保留已解码 payload、目录投影行、标点，并按地图惰性缓存 loot 行。
-_MAPS_CACHE_VER = "maps-bundle-v1"
+# MapsBundle 会保留已解码 payload、目录投影行，并按地图惰性缓存 loot 行。
+_MAPS_CACHE_VER = "maps-bundle-v3"
 _bundle_cache: ModeCache["MapsBundle"] = ModeCache()
 _bundle_build_lock = threading.Lock()
+
+_SHA1_HEX_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
+_HEX24_RE = re.compile(r"^[0-9a-f]{24}$", re.IGNORECASE)
+_INTERNAL_KEY_RE = re.compile(
+    r"^(?:autoid_|tr_|switch_)|_cond$|^[A-Za-z0-9]+(?:_[A-Za-z0-9]+)+$",
+    re.IGNORECASE,
+)
+_SPAWN_TRIGGER_LABELS: dict[str, str] = {
+    "switch": "拉闸触发",
+}
+
+
+def _is_sha1_hex(text: str) -> bool:
+    return bool(_SHA1_HEX_RE.match(text.strip()))
+
+
+def _is_internal_key(text: str) -> bool:
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+    return bool(_SHA1_HEX_RE.match(cleaned) or _HEX24_RE.match(cleaned) or _INTERNAL_KEY_RE.match(cleaned))
+
+
+def _localize_spawn_trigger(raw_trigger: str, locale: dict[str, Any]) -> str:
+    text = (raw_trigger or "").strip()
+    if not text:
+        return ""
+    loc = _locale_lookup(locale, text)
+    if loc and not _is_internal_key(loc):
+        return loc
+    mapped = _SPAWN_TRIGGER_LABELS.get(text.lower())
+    if mapped:
+        return mapped
+    if _is_internal_key(text):
+        return ""
+    return text
 
 
 @dataclass
@@ -87,7 +127,6 @@ class MapsBundle:
     synced_at: str | None
     note: str | None
     payload: dict[str, Any] = field(default_factory=dict)
-    markers: dict[str, dict[str, Any]] = field(default_factory=dict)
     hub_rows: list[dict[str, Any]] = field(default_factory=list)
     _loot_rows: dict[tuple[str, bool, bool], dict[str, Any]] = field(default_factory=dict)
 
@@ -127,7 +166,7 @@ def clear_maps_caches() -> None:
 
 
 def _load_bundle(db: Session) -> MapsBundle:
-    """解码整份 dump（0.4s / 43MB）后只留 payload、目录行与标点，按表头缓存。"""
+    """解码整份 dump（0.4s / 43MB）后只留 payload 与目录行，按表头缓存。"""
     from app.services.tarkov import upstream as upstream_svc
 
     source, payload, synced_at, note = load_maps_payload(db)
@@ -137,7 +176,6 @@ def _load_bundle(db: Session) -> MapsBundle:
         synced_at=synced_at,
         note=note,
         payload=payload,
-        markers=_markers_from_maps_payload(payload),
         hub_rows=parse_map_rows(payload, loot_loose=False, loot_containers=False),
     )
     _bundle_cache.put(cache_key(synced_at or "", locale_at, _MAPS_CACHE_VER), bundle)
@@ -248,7 +286,11 @@ def _append_transits(
     rows: list[Any],
     locale: dict[str, Any],
     seen: set[str],
+    map_lookup: dict[str, tuple[str, str]] | None = None,
 ) -> None:
+    from app.services.tarkov.tasks_localize import MAP_BY_ID
+
+    lookup = map_lookup or {}
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -264,6 +306,21 @@ def _append_transits(
             seen=seen,
         )
         if item:
+            target_id = str(row.get("map") or "").strip()
+            if isinstance(row.get("map"), dict):
+                target_id = str(row["map"].get("id") or "").strip()
+            if target_id:
+                slug, name = lookup.get(target_id) or MAP_BY_ID.get(target_id) or ("", "")
+                item["target_map_id"] = target_id
+                item["target_map_slug"] = slug
+                item["target_map_name"] = name or slug or target_id
+            cond_raw = str(row.get("conditions") or "").strip()
+            if cond_raw:
+                cond_loc = _locale_lookup(locale, cond_raw, cond_raw.upper(), cond_raw.lower())
+                if cond_loc and not _is_internal_key(cond_loc):
+                    item["conditions"] = cond_loc
+                elif not _is_internal_key(cond_raw):
+                    item["conditions"] = cond_raw
             out.append(item)
 
 
@@ -272,6 +329,8 @@ def _thumb_url(normalized: str) -> str:
     if not slug:
         return ""
     slug = VARIANT_PARENT.get(slug, slug)
+    if slug in NO_THUMB_SLUGS:
+        return ""
     if slug in MAP_THUMB_ASSETS:
         return MAP_THUMB_ASSETS[slug]
     pascal = "".join(part.capitalize() for part in slug.split("-") if part)
@@ -280,14 +339,11 @@ def _thumb_url(normalized: str) -> str:
     return f"https://assets.tarkov.dev/maps/svg/{pascal}.svg"
 
 
-def _interactive_url(normalized: str) -> str:
-    slug = (normalized or "").strip()
-    if not slug:
-        return ""
-    return f"https://tarkov.dev/map/{slug}"
-
-
-def _extracts(raw: dict[str, Any], locale: dict[str, Any]) -> list[dict[str, Any]]:
+def _extracts(
+    raw: dict[str, Any],
+    locale: dict[str, Any],
+    map_lookup: dict[str, tuple[str, str]] | None = None,
+) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for row in raw.get("extracts") or []:
@@ -306,9 +362,25 @@ def _extracts(raw: dict[str, Any], locale: dict[str, Any]) -> list[dict[str, Any
         if item:
             out.append(item)
     transits = raw.get("transits") if isinstance(raw.get("transits"), list) else []
-    _append_transits(out, transits, locale, seen)
+    _append_transits(out, transits, locale, seen, map_lookup=map_lookup)
     out.sort(key=lambda r: (r.get("faction") or "", r.get("name") or ""))
     return out
+
+
+def _collect_boss_switch_refs(spawn: dict[str, Any]) -> list[dict[str, str]]:
+    switch_ids = _collect_switch_ids(spawn)
+    switch_key = str(spawn.get("switch_id") or spawn.get("switchId") or "").strip()
+    if switch_ids:
+        out: list[dict[str, str]] = []
+        for sid in switch_ids:
+            ref: dict[str, str] = {"id": sid, "name": ""}
+            if switch_key:
+                ref["_switch_id"] = switch_key
+            out.append(ref)
+        return out
+    if switch_key:
+        return [{"id": "", "name": "", "_switch_id": switch_key}]
+    return []
 
 
 def _map_bosses(
@@ -318,14 +390,26 @@ def _map_bosses(
     slugs: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    by_mob: dict[str, dict[str, Any]] = {}
     for spawn in raw.get("bosses") or []:
         if not isinstance(spawn, dict):
             continue
         mob_id = str(spawn.get("mob") or spawn.get("id") or "").strip()
-        if not mob_id or mob_id in seen:
+        if not mob_id:
             continue
-        seen.add(mob_id)
+        switch_refs = _collect_boss_switch_refs(spawn)
+        trigger = _localize_spawn_trigger(str(spawn.get("spawnTrigger") or spawn.get("spawn_trigger") or ""), locale)
+        existing = by_mob.get(mob_id)
+        if existing is not None:
+            known_sw = {(sw.get("id", ""), sw.get("_switch_id", "")) for sw in existing["switches"]}
+            for ref in switch_refs:
+                key = (ref.get("id", ""), ref.get("_switch_id", ""))
+                if key not in known_sw:
+                    known_sw.add(key)
+                    existing["switches"].append(ref)
+            if trigger and trigger not in existing["spawn_triggers"]:
+                existing["spawn_triggers"].append(trigger)
+            continue
         mob = mobs.get(mob_id) if isinstance(mobs.get(mob_id), dict) else {}
         slug = ""
         if slugs:
@@ -333,17 +417,32 @@ def _map_bosses(
         if not slug:
             slug = str((mob or {}).get("normalizedName") or "").strip()
         chance = float(spawn.get("spawnChance") or 0)
-        out.append(
-            {
-                "id": mob_id,
-                "slug": slug,
-                "name": _mob_name(mob_id, mob or {}, locale),
-                "kind": classify_boss_kind(mob_id, slug),
-                "spawn_chance": round(chance * 100) if chance <= 1 else int(chance),
-                "locations": _boss_locations(spawn, locale),
-            }
-        )
+        entry = {
+            "id": mob_id,
+            "slug": slug,
+            "name": _mob_name(mob_id, mob or {}, locale),
+            "kind": classify_boss_kind(mob_id, slug),
+            "spawn_chance": round(chance * 100) if chance <= 1 else int(chance),
+            "locations": _boss_locations(spawn, locale),
+            "switches": switch_refs,
+            "spawn_triggers": [trigger] if trigger else [],
+        }
+        by_mob[mob_id] = entry
+        out.append(entry)
     out.sort(key=lambda r: (-int(r.get("spawn_chance") or 0), str(r.get("name") or "")))
+    return out
+
+
+def _parse_map_padlocks(rows: list[Any] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for index, row in enumerate(rows or []):
+        if not isinstance(row, dict):
+            continue
+        point = map_xyz(row)
+        if not point:
+            continue
+        ident = str(row.get("id") or "").strip() or _marker_id("padlock", index)
+        out.append({"id": ident, "x": point["x"], "y": point["y"], "z": point["z"]})
     return out
 
 
@@ -411,12 +510,13 @@ def _parse_map_spawns(rows: list[Any] | None) -> list[dict[str, Any]]:
 
 
 def _opt_float(raw: Any) -> float | None:
-    if raw is None or raw == "":
+    if raw is None or raw == "" or isinstance(raw, bool):
         return None
     try:
-        return float(raw)
+        value = float(raw)
     except (TypeError, ValueError):
         return None
+    return value if math.isfinite(value) else None
 
 
 def _opt_bottom(raw: dict[str, Any]) -> float | None:
@@ -469,7 +569,7 @@ def _filter_factory_exit_key_locks(map_slug: str, locks: list[Any]) -> list[Any]
 
 
 def _finalize_map_lock_corrections(row: dict[str, Any]) -> None:
-    """过滤默认车辆锁、吸附工厂医疗帐篷门。overlay 合并后也必须再跑一遍。"""
+    """过滤默认车辆锁、吸附工厂医疗帐篷门。"""
     slug = str(row.get("slug") or "")
     row["locks"] = _filter_factory_exit_key_locks(
         slug,
@@ -502,8 +602,6 @@ def collect_key_lock_maps(
     return _collect_key_locks(
         parse_map_rows(payload, loot_loose=False, loot_containers=False),
         key_id,
-        _markers_from_maps_payload(payload),
-        payload.get("locale") if isinstance(payload.get("locale"), dict) else {},
     )
 
 
@@ -513,16 +611,12 @@ def key_lock_maps(db: Session, key_id: str) -> list[dict[str, Any]]:
     return _collect_key_locks(
         [copy.deepcopy(row) for row in bundle.hub_rows],
         key_id,
-        bundle.markers,
-        bundle.locale,
     )
 
 
 def _collect_key_locks(
     rows: list[dict[str, Any]],
     key_id: str,
-    overlay: dict[str, dict[str, Any]],
-    locale: dict[str, Any],
 ) -> list[dict[str, Any]]:
     ident = (key_id or "").strip()
     if not ident:
@@ -532,13 +626,7 @@ def _collect_key_locks(
         slug = str(row.get("slug") or "").strip()
         if not slug or slug in HUB_SKIP or row.get("parent_slug"):
             continue
-        _apply_map_markers(
-            row,
-            locale,
-            overlay=overlay,
-            loot_loose=False,
-            loot_containers=False,
-        )
+        _finalize_map_lock_corrections(row)
         hits: list[dict[str, Any]] = []
         for lock in row.get("locks") or []:
             if not isinstance(lock, dict):
@@ -658,36 +746,6 @@ def _resolved_item_name(locale: dict[str, Any], *candidates: str) -> str:
     return ""
 
 
-def _layer_needs_fill(rows: list[Any] | None) -> bool:
-    if not isinstance(rows, list) or not rows:
-        return True
-    return any(isinstance(row, dict) and not _has_xz(row) for row in rows)
-
-
-def _containers_need_names(rows: list[Any] | None) -> bool:
-    if not isinstance(rows, list) or not rows:
-        return False
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        kind = str(row.get("normalized_name") or "").strip()
-        name = str(row.get("name") or "").strip()
-        if not kind or _is_blank_item_label(kind) or _needs_display_name(name):
-            return True
-    return False
-
-
-def _locks_need_key_names(rows: list[Any] | None) -> bool:
-    if not isinstance(rows, list) or not rows:
-        return False
-    return any(
-        isinstance(row, dict)
-        and str(row.get("key_id") or "").strip()
-        and _is_blank_item_label(str(row.get("key_name") or ""))
-        for row in rows
-    )
-
-
 def enrich_lock_keys(
     locks: list[Any],
     items_by_id: dict[str, dict[str, Any]],
@@ -729,13 +787,45 @@ def _enrich_map_lock_keys(db: Session, locks: list[Any]) -> None:
     enrich_lock_keys(locks, by_id)
 
 
+def _fill_point_from_src(extract: dict[str, Any], src: dict[str, Any] | None) -> bool:
+    if not src:
+        return False
+    point = map_xyz(src)
+    if not point:
+        return False
+    extract["x"] = point["x"]
+    extract["y"] = point["y"]
+    extract["z"] = point["z"]
+    if extract.get("top") is None:
+        top = _opt_float(src.get("top"))
+        if top is not None:
+            extract["top"] = top
+    if extract.get("bottom") is None:
+        bottom = _opt_bottom(src)
+        if bottom is not None:
+            extract["bottom"] = bottom
+    if not extract.get("outline"):
+        outline = _parse_outline(src.get("outline"))
+        if outline:
+            extract["outline"] = outline
+    if not extract.get("switches"):
+        ids = _collect_switch_ids(src)
+        if ids:
+            extract["switches"] = [{"id": sid, "name": ""} for sid in ids]
+    if not extract.get("transfer_item"):
+        transfer = _parse_transfer_item(src.get("transferItem") or src.get("transfer_item"))
+        if transfer:
+            extract["transfer_item"] = transfer
+    return True
+
+
 def _copy_point(dst: dict[str, Any], src: dict[str, Any] | None) -> bool:
     if not isinstance(src, dict):
         return False
     changed = False
     if _has_xz(src):
         dst["x"] = src["x"]
-        dst["y"] = src.get("y") if src.get("y") is not None else 0
+        dst["y"] = _opt_float(src.get("y"))
         dst["z"] = src["z"]
         changed = True
     elif _fill_point_from_src(dst, src):
@@ -1262,26 +1352,62 @@ def _parse_map_loot_loose(
     return out
 
 
+def _build_raw_switch_entries(
+    raw_switches: list[Any] | None,
+    switch_name: dict[str, str],
+) -> list[tuple[str, str, str]]:
+    out: list[tuple[str, str, str]] = []
+    for raw_sw in raw_switches or []:
+        if not isinstance(raw_sw, dict):
+            continue
+        sid = str(raw_sw.get("id") or "").strip()
+        raw_name = str(raw_sw.get("name") or "").strip()
+        if sid and raw_name and sid in switch_name:
+            out.append((raw_name, sid, switch_name[sid]))
+    return out
+
+
+def _match_raw_switch_by_key(
+    switch_key: str,
+    raw_entries: list[tuple[str, str, str]],
+) -> tuple[str, str] | None:
+    key_l = switch_key.strip().lower()
+    if not key_l:
+        return None
+    pat = re.compile(rf"^(?:switch_)?{re.escape(key_l)}(?:$|_|\s|\()")
+    for raw_name, sid, localized_name in raw_entries:
+        if pat.match(raw_name.strip().lower()):
+            return sid, localized_name
+    return None
+
+
 def _link_extracts_and_switches(
     extracts: list[Any],
     switches: list[Any],
+    bosses: list[Any] | None = None,
+    *,
+    raw_switches: list[Any] | None = None,
 ) -> None:
     switch_name = {
-        str(row.get("id") or ""): str(row.get("name") or "")
+        str(row.get("id") or "").strip(): str(row.get("name") or "").strip()
         for row in switches
-        if isinstance(row, dict) and row.get("id")
+        if isinstance(row, dict) and str(row.get("id") or "").strip()
     }
     extract_name = {
-        str(row.get("id") or ""): str(row.get("name") or "")
+        str(row.get("id") or "").strip(): str(row.get("name") or "").strip()
         for row in extracts
-        if isinstance(row, dict) and row.get("id")
+        if isinstance(row, dict) and str(row.get("id") or "").strip()
     }
+    raw_switch_entries = _build_raw_switch_entries(raw_switches, switch_name)
     for sw in switches:
         if not isinstance(sw, dict):
             continue
         ab = str(sw.get("activated_by") or "").strip()
         if ab and ab in switch_name:
             sw["activated_by"] = switch_name[ab] or ab
+        elif _is_sha1_hex(ab):
+            sw["activated_by"] = ""
+        cleaned_acts: list[dict[str, Any]] = []
         for act in sw.get("activates") or []:
             if not isinstance(act, dict):
                 continue
@@ -1295,24 +1421,48 @@ def _link_extracts_and_switches(
             elif not str(act.get("name") or "").strip():
                 act["name"] = tid
             act.pop("target_id", None)
-    for ex in extracts:
-        if not isinstance(ex, dict):
+            act_name = str(act.get("name") or "").strip()
+            if not act_name or _is_sha1_hex(act_name):
+                continue
+            cleaned_acts.append(act)
+        if "activates" in sw:
+            sw["activates"] = cleaned_acts
+    for target in (*extracts, *(bosses or [])):
+        if not isinstance(target, dict):
+            continue
+        raw_list = target.get("switches")
+        if not isinstance(raw_list, list):
             continue
         linked: list[dict[str, str]] = []
-        for item in ex.get("switches") or []:
+        seen_ids: set[str] = set()
+        for item in raw_list:
             if not isinstance(item, dict):
                 continue
             sid = str(item.get("id") or "").strip()
-            if not sid:
+            sw_key = str(item.get("_switch_id") or "").strip()
+            existing_name = str(item.get("name") or "").strip()
+            resolved_id = ""
+            resolved_name = ""
+            if sid and sid in switch_name:
+                resolved_id = sid
+                resolved_name = switch_name[sid]
+            elif sw_key and raw_switch_entries:
+                hit = _match_raw_switch_by_key(sw_key, raw_switch_entries)
+                if hit is not None:
+                    resolved_id, resolved_name = hit
+            elif sid and existing_name and not _is_sha1_hex(existing_name):
+                resolved_id = sid
+                resolved_name = existing_name
+            elif sid and not _is_sha1_hex(sid):
+                resolved_id = sid
+                resolved_name = sid
+            if not resolved_id or not resolved_name or _is_sha1_hex(resolved_name):
                 continue
-            linked.append(
-                {
-                    "id": sid,
-                    "name": switch_name.get(sid) or str(item.get("name") or "") or sid,
-                }
-            )
-        if linked:
-            ex["switches"] = linked
+            if resolved_id in seen_ids:
+                continue
+            seen_ids.add(resolved_id)
+            linked.append({"id": resolved_id, "name": resolved_name})
+        target["switches"] = linked
 
 
 def _fill_item_refs(
@@ -1377,361 +1527,6 @@ def _enrich_map_item_refs(db: Session, row: dict[str, Any]) -> None:
     _fill_item_refs(refs, by_id)
 
 
-def _row_needs_marker_meta(row: dict[str, Any]) -> bool:
-    if "key_id" in row or "key_name" in row:
-        return _is_blank_item_label(str(row.get("key_name") or "")) or not str(row.get("key_icon") or "").strip()
-    kind = str(row.get("normalized_name") or "").strip()
-    name = str(row.get("name") or "").strip()
-    return (not kind or _is_blank_item_label(kind)) or _needs_display_name(name)
-
-
-def _copy_marker_meta(dst: dict[str, Any], src: dict[str, Any]) -> None:
-    for key in (
-        "name",
-        "key_name",
-        "key_short_name",
-        "key_icon",
-        "activated_by",
-        "normalized_name",
-        "container_id",
-    ):
-        current = str(dst.get(key) or "")
-        incoming = src.get(key)
-        if incoming and _needs_display_name(current):
-            dst[key] = incoming
-
-
-def _merge_marker_layer(
-    existing: list[Any],
-    incoming: list[dict[str, Any]],
-    id_keys: tuple[str, ...],
-    *,
-    fill_meta: bool = False,
-) -> list[dict[str, Any]]:
-    current = [row for row in existing if isinstance(row, dict)]
-    if not incoming:
-        return current
-    if not current:
-        return incoming
-    used: set[int] = set()
-
-    def match_key(row: dict[str, Any]) -> tuple[str, ...]:
-        return tuple(str(row.get(key) or "") for key in id_keys)
-
-    for row in current:
-        needs_point = not _has_xz(row)
-        needs_meta = fill_meta and _row_needs_marker_meta(row)
-        if not needs_point and not needs_meta:
-            continue
-        want = match_key(row)
-        src = None
-        if any(want):
-            for index, item in enumerate(incoming):
-                if index in used:
-                    continue
-                if match_key(item) == want:
-                    src = item
-                    used.add(index)
-                    break
-        if src is None:
-            for index, item in enumerate(incoming):
-                if index in used or not _has_xz(item):
-                    continue
-                src = item
-                used.add(index)
-                break
-        if src:
-            _copy_point(row, src)
-            _copy_marker_meta(row, src)
-    if not any(_has_xz(row) for row in current) and any(_has_xz(row) for row in incoming):
-        return incoming
-    return current
-
-
-def _extracts_have_coords(extracts: list[dict[str, Any]]) -> bool:
-    return any(
-        row.get("x") is not None and row.get("z") is not None
-        for row in extracts
-        if isinstance(row, dict) and not _is_transit_extract(row)
-    )
-
-
-def _transit_raw_id(ident: str) -> str:
-    key = str(ident or "").strip()
-    if key.startswith("transit:"):
-        return key[len("transit:") :].strip()
-    return key
-
-
-def _transits_missing(extracts: list[dict[str, Any]]) -> bool:
-    return not any(_is_transit_extract(row) for row in extracts if isinstance(row, dict))
-
-
-def _transit_coords_missing(extracts: list[dict[str, Any]]) -> bool:
-    return any(
-        _is_transit_extract(row) and (row.get("x") is None or row.get("z") is None)
-        for row in extracts
-        if isinstance(row, dict)
-    )
-
-
-def _bosses_need_coords(bosses: list[Any]) -> bool:
-    if not bosses:
-        return False
-    for boss in bosses:
-        if not isinstance(boss, dict):
-            continue
-        locs = boss.get("locations") if isinstance(boss.get("locations"), list) else []
-        if not locs:
-            return True
-        if not any(isinstance(loc, dict) and loc.get("positions") for loc in locs):
-            return True
-    return False
-
-
-def _markers_from_maps_payload(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    maps = _maps_blob(payload)
-    if isinstance(maps, dict):
-        rows = maps.values()
-    elif isinstance(maps, list):
-        rows = maps
-    else:
-        return {}
-    by_slug: dict[str, dict[str, Any]] = {}
-    for raw in rows:
-        if not isinstance(raw, dict):
-            continue
-        slug = resolve_map_slug(str(raw.get("normalizedName") or raw.get("nameId") or ""))
-        if slug:
-            by_slug[slug] = raw
-    return by_slug
-
-
-def _fill_point_from_src(extract: dict[str, Any], src: dict[str, Any] | None) -> bool:
-    if not src:
-        return False
-    point = map_xyz(src)
-    if not point:
-        return False
-    extract["x"] = point["x"]
-    extract["y"] = point["y"]
-    extract["z"] = point["z"]
-    if extract.get("top") is None:
-        top = _opt_float(src.get("top"))
-        if top is not None:
-            extract["top"] = top
-    if extract.get("bottom") is None:
-        bottom = _opt_bottom(src)
-        if bottom is not None:
-            extract["bottom"] = bottom
-    if not extract.get("outline"):
-        outline = _parse_outline(src.get("outline"))
-        if outline:
-            extract["outline"] = outline
-    if not extract.get("switches"):
-        ids = _collect_switch_ids(src)
-        if ids:
-            extract["switches"] = [{"id": sid, "name": ""} for sid in ids]
-    if not extract.get("transfer_item"):
-        transfer = _parse_transfer_item(src.get("transferItem") or src.get("transfer_item"))
-        if transfer:
-            extract["transfer_item"] = transfer
-    return True
-
-
-def _apply_map_markers(
-    row: dict[str, Any],
-    locale: dict[str, Any] | None = None,
-    *,
-    overlay: dict[str, dict[str, Any]] | None = None,
-    loot_loose: bool = True,
-    loot_containers: bool = True,
-) -> None:
-    extracts = row.get("extracts") if isinstance(row.get("extracts"), list) else []
-    bosses = row.get("bosses") if isinstance(row.get("bosses"), list) else []
-    need_coords = not _extracts_have_coords(extracts)
-    need_transits = _transits_missing(extracts)
-    need_transit_coords = _transit_coords_missing(extracts)
-    need_boss_coords = _bosses_need_coords(bosses)
-    need_spawns = not (isinstance(row.get("spawns"), list) and len(row.get("spawns") or []) > 0)
-    need_locks = _layer_needs_fill(
-        row.get("locks") if isinstance(row.get("locks"), list) else []
-    ) or _locks_need_key_names(row.get("locks") if isinstance(row.get("locks"), list) else [])
-    need_hazards = _layer_needs_fill(row.get("hazards") if isinstance(row.get("hazards"), list) else [])
-    need_switches = _layer_needs_fill(row.get("switches") if isinstance(row.get("switches"), list) else [])
-    need_stationary = _layer_needs_fill(
-        row.get("stationary_weapons") if isinstance(row.get("stationary_weapons"), list) else []
-    )
-    need_btr = _layer_needs_fill(row.get("btr_stops") if isinstance(row.get("btr_stops"), list) else [])
-    need_containers = loot_containers and (
-        _layer_needs_fill(row.get("loot_containers") if isinstance(row.get("loot_containers"), list) else [])
-        or _containers_need_names(row.get("loot_containers") if isinstance(row.get("loot_containers"), list) else [])
-    )
-    need_loot_loose = loot_loose and _layer_needs_fill(
-        row.get("loot_loose") if isinstance(row.get("loot_loose"), list) else []
-    )
-    if (
-        not need_coords
-        and not need_transits
-        and not need_transit_coords
-        and not need_boss_coords
-        and not need_spawns
-        and not need_locks
-        and not need_hazards
-        and not need_switches
-        and not need_stationary
-        and not need_btr
-        and not need_containers
-        and not need_loot_loose
-    ):
-        _finalize_map_lock_corrections(row)
-        return
-    by_slug = overlay or {}
-    extra = by_slug.get(str(row.get("slug") or "")) or by_slug.get(str(row.get("id") or ""))
-    if not extra:
-        _finalize_map_lock_corrections(row)
-        return
-    gql_extracts = extra.get("extracts") if isinstance(extra.get("extracts"), list) else []
-    gql_transits = extra.get("transits") if isinstance(extra.get("transits"), list) else []
-    extract_by_id = {
-        str(item.get("id") or ""): item for item in gql_extracts if isinstance(item, dict) and item.get("id")
-    }
-    extract_by_name = {
-        str(item.get("name") or ""): item for item in gql_extracts if isinstance(item, dict) and item.get("name")
-    }
-    transit_by_id = {
-        str(item.get("id") or ""): item
-        for item in gql_transits
-        if isinstance(item, dict) and item.get("id") is not None
-    }
-    transit_by_desc = {
-        str(item.get("description") or item.get("name") or ""): item
-        for item in gql_transits
-        if isinstance(item, dict) and (item.get("description") or item.get("name"))
-    }
-    for extract in extracts:
-        if not isinstance(extract, dict):
-            continue
-        if extract.get("x") is not None and extract.get("z") is not None:
-            continue
-        if _is_transit_extract(extract):
-            raw_id = _transit_raw_id(str(extract.get("id") or ""))
-            src = transit_by_id.get(raw_id) or transit_by_desc.get(str(extract.get("name") or ""))
-            # 兼容 locale 前原始 description 仍写在 id 后缀里的情况
-            if not src and raw_id and raw_id not in transit_by_id:
-                src = transit_by_desc.get(raw_id)
-            _fill_point_from_src(extract, src if isinstance(src, dict) else None)
-            continue
-        src = extract_by_id.get(str(extract.get("id") or "")) or extract_by_name.get(str(extract.get("name") or ""))
-        _fill_point_from_src(extract, src if isinstance(src, dict) else None)
-    if need_transits:
-        seen = {str(item.get("name") or "") for item in extracts if isinstance(item, dict)}
-        _append_transits(extracts, gql_transits, locale or {}, seen)
-        extracts.sort(key=lambda r: (str(r.get("faction") or ""), str(r.get("name") or "")))
-    if need_boss_coords:
-        gql_bosses = extra.get("bosses") if isinstance(extra.get("bosses"), list) else []
-        gql_by_slug = {
-            str(item.get("normalizedName") or ""): item
-            for item in gql_bosses
-            if isinstance(item, dict) and item.get("normalizedName")
-        }
-        for boss in bosses:
-            if not isinstance(boss, dict):
-                continue
-            locs = boss.get("locations") if isinstance(boss.get("locations"), list) else []
-            if any(loc.get("positions") for loc in locs if isinstance(loc, dict)):
-                continue
-            src = gql_by_slug.get(str(boss.get("slug") or ""))
-            if not src:
-                continue
-            boss["locations"] = _boss_locations(src, locale or {})
-    if need_spawns:
-        gql_spawns = extra.get("spawns") if isinstance(extra.get("spawns"), list) else []
-        row["spawns"] = _parse_map_spawns(gql_spawns)
-    if need_locks:
-        gql_locks = extra.get("locks") if isinstance(extra.get("locks"), list) else []
-        row["locks"] = _merge_marker_layer(
-            row.get("locks") if isinstance(row.get("locks"), list) else [],
-            _parse_map_locks(gql_locks, locale or {}),
-            ("key_id", "lock_type"),
-            fill_meta=True,
-        )
-    if need_hazards:
-        gql_hazards = extra.get("hazards") if isinstance(extra.get("hazards"), list) else []
-        incoming = _parse_map_hazards(gql_hazards, locale or {})
-        incoming.extend(_parse_artillery_zones(extra.get("artillery"), locale or {}))
-        row["hazards"] = _merge_marker_layer(
-            row.get("hazards") if isinstance(row.get("hazards"), list) else [],
-            incoming,
-            ("hazard_type", "name"),
-        )
-    if need_switches:
-        gql_switches = extra.get("switches") if isinstance(extra.get("switches"), list) else []
-        row["switches"] = _merge_marker_layer(
-            row.get("switches") if isinstance(row.get("switches"), list) else [],
-            _parse_map_switches(gql_switches, locale or {}),
-            ("id", "name"),
-        )
-    if need_stationary:
-        gql_stationary = (
-            extra.get("stationaryWeapons")
-            if isinstance(extra.get("stationaryWeapons"), list)
-            else extra.get("stationary_weapons")
-            if isinstance(extra.get("stationary_weapons"), list)
-            else []
-        )
-        row["stationary_weapons"] = _merge_marker_layer(
-            row.get("stationary_weapons") if isinstance(row.get("stationary_weapons"), list) else [],
-            _parse_map_stationary_weapons(gql_stationary, locale or {}),
-            ("id", "name"),
-        )
-    if need_btr:
-        gql_btr = (
-            extra.get("btrStops")
-            if isinstance(extra.get("btrStops"), list)
-            else extra.get("btr_stops")
-            if isinstance(extra.get("btr_stops"), list)
-            else []
-        )
-        row["btr_stops"] = _merge_marker_layer(
-            row.get("btr_stops") if isinstance(row.get("btr_stops"), list) else [],
-            _parse_map_btr_stops(gql_btr, locale or {}),
-            ("name",),
-        )
-    if need_containers:
-        gql_boxes = (
-            extra.get("lootContainers")
-            if isinstance(extra.get("lootContainers"), list)
-            else extra.get("loot_containers")
-            if isinstance(extra.get("loot_containers"), list)
-            else []
-        )
-        row["loot_containers"] = _merge_marker_layer(
-            row.get("loot_containers") if isinstance(row.get("loot_containers"), list) else [],
-            _parse_map_loot_containers(gql_boxes, locale or {}),
-            ("container_id", "normalized_name"),
-            fill_meta=True,
-        )
-    if need_loot_loose:
-        gql_loose = (
-            extra.get("lootLoose")
-            if isinstance(extra.get("lootLoose"), list)
-            else extra.get("loot_loose")
-            if isinstance(extra.get("loot_loose"), list)
-            else []
-        )
-        row["loot_loose"] = _merge_marker_layer(
-            row.get("loot_loose") if isinstance(row.get("loot_loose"), list) else [],
-            _parse_map_loot_loose(gql_loose, locale or {}),
-            ("id",),
-        )
-    _link_extracts_and_switches(
-        row.get("extracts") if isinstance(row.get("extracts"), list) else [],
-        row.get("switches") if isinstance(row.get("switches"), list) else [],
-    )
-    _finalize_map_lock_corrections(row)
-
-
 def slim_loot_loose_item(item: dict[str, Any]) -> dict[str, Any]:
     """散落物条目：id + 名称 + handbook（图层筛选）；图标走 CDN，不回 icon_link。"""
     handbook = item.get("handbook_ids") if isinstance(item.get("handbook_ids"), list) else []
@@ -1770,6 +1565,14 @@ def parse_map_rows(
     container_catalog = _loot_containers_blob(payload) if loot_containers else {}
     weapon_catalog = _stationary_weapons_blob(payload)
     slugs = assign_boss_slugs(_spawn_mobs(maps, mobs))
+    map_lookup: dict[str, tuple[str, str]] = {}
+    for mk, mr in maps.items():
+        if not isinstance(mr, dict):
+            continue
+        mid = str(mr.get("id") or mk).strip()
+        mslug = str(mr.get("normalizedName") or mk).strip()
+        if mid:
+            map_lookup[mid] = (mslug, _map_zh(mr, locale))
     rows: list[dict[str, Any]] = []
     for key, raw in maps.items():
         if not isinstance(raw, dict):
@@ -1800,12 +1603,12 @@ def parse_map_rows(
                 "min_player_level": _as_int(raw.get("minPlayerLevel"), 0) or 0,
                 "max_player_level": _as_int(raw.get("maxPlayerLevel"), 0) or 0,
                 "thumb_link": _thumb_url(slug),
-                "interactive_url": _interactive_url(slug),
                 "parent_slug": VARIANT_PARENT.get(slug, ""),
-                "extracts": _extracts(raw, locale),
+                "extracts": _extracts(raw, locale, map_lookup=map_lookup),
                 "bosses": _map_bosses(raw, mobs, locale, slugs),
                 "spawns": _parse_map_spawns(raw.get("spawns")),
                 "locks": _parse_map_locks(raw.get("locks"), locale),
+                "padlocks": _parse_map_padlocks(raw.get("padlocks")),
                 "hazards": _parse_map_hazards_with_artillery(raw, locale),
                 "switches": _parse_map_switches(raw.get("switches"), locale),
                 "stationary_weapons": _parse_map_stationary_weapons(
@@ -1836,7 +1639,12 @@ def parse_map_rows(
                 ),
             }
         )
-        _link_extracts_and_switches(rows[-1]["extracts"], rows[-1]["switches"])
+        _link_extracts_and_switches(
+            rows[-1]["extracts"],
+            rows[-1]["switches"],
+            rows[-1]["bosses"],
+            raw_switches=raw.get("switches"),
+        )
         _finalize_map_lock_corrections(rows[-1])
     rows.sort(key=lambda r: (str(r.get("name") or ""), str(r.get("slug") or "")))
     return rows
@@ -1859,13 +1667,14 @@ def _find_map(rows: list[dict[str, Any]], slug: str) -> dict[str, Any] | None:
 
 
 def maps_cache_token(db: Session) -> str:
-    """maps raw 与 locale 的 synced_at，给图鉴 ETag 用；不解析 dump。"""
+    """maps raw、locale synced_at 与投影版本，给图鉴 ETag 用；不解析 dump。"""
     from app.services.tarkov import upstream as upstream_svc
 
     row = get_maps_raw(db)
     synced = row.synced_at.isoformat() if row is not None and row.synced_at is not None else ""
     locale_at = upstream_svc.locale_synced(db, "maps")
-    return f"{synced}|{locale_at}" if locale_at else synced
+    base = f"{synced}|{locale_at}" if locale_at else synced
+    return f"{base}|{_MAPS_CACHE_VER}" if base else _MAPS_CACHE_VER
 
 
 _HUB_FIELDS = (
@@ -1876,7 +1685,6 @@ _HUB_FIELDS = (
     "raid_duration",
     "players",
     "thumb_link",
-    "interactive_url",
     "parent_slug",
     "min_player_level",
     "max_player_level",
@@ -1915,17 +1723,16 @@ def _attach_map_loot_layers(
                 row["loot_loose"] = loot_row.get("loot_loose") or []
             if loot_containers:
                 row["loot_containers"] = loot_row.get("loot_containers") or []
-    _apply_map_markers(
-        row,
-        bundle.locale,
-        overlay=bundle.markers,
-        loot_loose=loot_loose,
-        loot_containers=loot_containers,
-    )
     if not loot_loose:
         row["loot_loose"] = []
     if not loot_containers:
         row["loot_containers"] = []
+    _link_extracts_and_switches(
+        row.get("extracts") if isinstance(row.get("extracts"), list) else [],
+        row.get("switches") if isinstance(row.get("switches"), list) else [],
+        row.get("bosses") if isinstance(row.get("bosses"), list) else [],
+    )
+    _finalize_map_lock_corrections(row)
     _enrich_map_item_refs(db, row)
     if loot_loose:
         row["loot_loose"] = slim_loot_loose_layer(
@@ -1999,13 +1806,6 @@ def get_map_loot_layers(
     row = bundle.loot_row(key, loot_loose=loot_loose, loot_containers=loot_containers)
     if row is None:
         raise TarkovBossesError(f"未找到地图: {slug}")
-    _apply_map_markers(
-        row,
-        bundle.locale,
-        overlay=bundle.markers,
-        loot_loose=loot_loose,
-        loot_containers=loot_containers,
-    )
     if not loot_loose:
         row["loot_loose"] = []
     if not loot_containers:

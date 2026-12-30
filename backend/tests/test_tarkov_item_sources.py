@@ -530,12 +530,12 @@ def test_attach_item_sources_fills_detail(monkeypatch) -> None:
     crafts = parse_crafts(payload)
 
     monkeypatch.setattr(
-        "app.services.tarkov.item_sources._load_guide_rows",
-        lambda db: (barters, crafts, parse_hideout_stations(payload)),
+        "app.services.tarkov.item_sources._load_guide_rows_with_status",
+        lambda db: (barters, crafts, parse_hideout_stations(payload), "available"),
     )
     monkeypatch.setattr(
-        "app.services.tarkov.item_sources._load_task_rows",
-        lambda db: (_task_rows(), {"t-finish Name": "首秀"}),
+        "app.services.tarkov.item_sources._load_task_rows_with_status",
+        lambda db: (_task_rows(), {"t-finish Name": "首秀"}, "available"),
     )
     monkeypatch.setattr(
         "app.services.tarkov.guides._lookup_items",
@@ -561,20 +561,23 @@ def test_attach_item_sources_fills_detail(monkeypatch) -> None:
         },
     )
     monkeypatch.setattr(
-        "app.services.tarkov.item_sources._load_boss_rows",
-        lambda db: [
-            {
-                "id": "bossKilla",
-                "slug": "killa",
-                "name": "Killa",
-                "kind": "boss",
-                "maps_label": "立交桥",
-                "portrait_link": "killa.png",
-                "parent_ids": [],
-                "item_ids": ["target"],
-                "equipment": [],
-            }
-        ],
+        "app.services.tarkov.item_sources._load_boss_rows_with_status",
+        lambda db: (
+            [
+                {
+                    "id": "bossKilla",
+                    "slug": "killa",
+                    "name": "Killa",
+                    "kind": "boss",
+                    "maps_label": "立交桥",
+                    "portrait_link": "killa.png",
+                    "parent_ids": [],
+                    "item_ids": ["target"],
+                    "equipment": [],
+                }
+            ],
+            "available",
+        ),
     )
     detail = {"id": "target"}
     attach_item_sources(object(), detail)
@@ -582,6 +585,12 @@ def test_attach_item_sources_fills_detail(monkeypatch) -> None:
     assert detail["sources"]["crafts"][0]["product_item"]["name"] == "目标物"
     assert detail["sources"]["quest_rewards"][0]["kind"] == QUEST_KIND_FINISH
     assert detail["sources"]["drops"][0]["slug"] == "killa"
+    assert detail["sources"]["resource_status"] == {
+        "barters": "available",
+        "crafts": "available",
+        "quest_rewards": "available",
+        "drops": "available",
+    }
     assert [row["id"] for row in detail["uses"]["barters"]] == ["b-other"]
     assert [row["id"] for row in detail["uses"]["crafts"]] == ["c-other"]
 
@@ -591,37 +600,57 @@ def test_attach_item_sources_swallows_errors(monkeypatch) -> None:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(
-        "app.services.tarkov.item_sources._load_guide_rows",
+        "app.services.tarkov.item_sources._load_guide_rows_with_status",
         boom,
     )
     detail = {"id": "target"}
     attach_item_sources(object(), detail)
-    assert detail["sources"] == empty_item_sources()
-    assert detail["uses"] == empty_item_uses()
+    for key in ("barters", "crafts", "quest_rewards", "drops"):
+        assert detail["sources"][key] == []
+        assert detail["sources"]["resource_status"][key] == "error"
+    for key in ("barters", "crafts", "hideout", "tasks"):
+        assert detail["uses"][key] == []
+        assert detail["uses"]["resource_status"][key] == "error"
 
 
 def test_attach_item_sources_keeps_trades_if_drops_fail(monkeypatch) -> None:
+    from app.api.guides.schemas import TarkovItemSourcesOut, TarkovItemUsesOut
+
     payload = _guides_payload()
     barters = parse_barters(payload)
     crafts = parse_crafts(payload)
 
     monkeypatch.setattr(
-        "app.services.tarkov.item_sources._load_guide_rows",
-        lambda db: (barters, crafts, parse_hideout_stations(payload)),
+        "app.services.tarkov.item_sources._load_guide_rows_with_status",
+        lambda db: (barters, crafts, parse_hideout_stations(payload), "available"),
     )
     monkeypatch.setattr(
-        "app.services.tarkov.item_sources._load_task_rows",
-        lambda db: (_task_rows(), {}),
+        "app.services.tarkov.item_sources._load_task_rows_with_status",
+        lambda db: ([], {}, "unsynced"),
     )
     monkeypatch.setattr(
         "app.services.tarkov.guides._lookup_items",
         lambda db, ids: {},
     )
     monkeypatch.setattr(
-        "app.services.tarkov.item_sources._load_boss_rows",
+        "app.services.tarkov.item_sources._load_boss_rows_with_status",
         lambda db: (_ for _ in ()).throw(RuntimeError("no maps")),
     )
     detail = {"id": "target"}
     attach_item_sources(object(), detail)
     assert detail["sources"]["barters"]
     assert detail["sources"]["drops"] == []
+    sources_out = TarkovItemSourcesOut.model_validate(detail["sources"])
+    uses_out = TarkovItemUsesOut.model_validate(detail["uses"])
+    assert sources_out.resource_status == {
+        "barters": "available",
+        "crafts": "available",
+        "quest_rewards": "unsynced",
+        "drops": "error",
+    }
+    assert uses_out.resource_status == {
+        "barters": "available",
+        "crafts": "available",
+        "hideout": "available",
+        "tasks": "unsynced",
+    }

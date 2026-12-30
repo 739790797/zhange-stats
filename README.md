@@ -4,12 +4,12 @@
 
 本仓库与任何游戏厂商、发行商或官方社区无关，是自用圈子的非官方第三方工具。图鉴与攻略数据来自社区开源项目，可能滞后或不完整。逃离塔科夫相关能力只做查阅与队友协作勾任务 / 标点，不提供作弊。
 
-可自托管。本地开发见 [`docs/develop.md`](docs/develop.md)，生产部署见 [`docs/deploy.md`](docs/deploy.md)；文档总目录在 [`docs/`](docs/README.md)。
+可自托管。生产支持 **MariaDB 11.4+**（CI 验证 11.8），SQLite 适合开发和轻量部署，不支持 MySQL 8.0。本地开发见 [`docs/develop.md`](docs/develop.md)，生产部署见 [`docs/deploy.md`](docs/deploy.md)；文档总目录在 [`docs/`](docs/README.md)。
 
 ## 能做什么
 
 - **账号**：邮箱注册 / 登录，或 QQ 互联；站内头像、昵称与 Steam 资料分开。
-- **Steam**：绑定后记录游戏中会话；按日看时间轴，按周 / 月 / 年看热力日历。时间轴上的昵称链到 Steam 社区资料。圈子成员可互看。
+- **Steam**：绑定后记录游戏中会话；页面提供日、周时间轴；日历 API 还支持月、年汇总，页面不提供热力日历。时间轴上的昵称链到 Steam 社区资料。圈子成员可互看。
 - **我的日常**：已加入本站的各平台签到任务与今日奖励。
 - **战鸽酒馆**：公开文章站。未登录可读；登录后可评论。
 - **签到平台**：森空岛、塔吉多、库街区、米游社、追放。绑定后可手动签到或按角色定时自动签到；部分平台支持兑换与养成盒。
@@ -25,7 +25,6 @@
 
 - [tarkov.dev](https://tarkov.dev)（[the-hideout/tarkov-dev](https://github.com/the-hideout/tarkov-dev)）— json dump 图鉴数据
 - [the-hideout/tarkov-dev-svg-maps](https://github.com/the-hideout/tarkov-dev-svg-maps) — 互动地图底图
-- [MiwiDots/tarkov-data-overlay](https://github.com/MiwiDots/tarkov-data-overlay) — 社区 overlay（原 tarkovtracker-org 仓 2026-10 起匿名 404）
 
 **明日方舟 / 终末地**
 

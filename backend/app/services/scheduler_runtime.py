@@ -28,6 +28,7 @@ from app.services.integrations_config import get_steam_api_key
 from app.services.job_runs_prune import prune_job_wrapper
 from app.services.job_run_progress import category_for_job
 from app.services.job_runner import scheduled_sync_job
+from app.services.job_shutdown import ScheduledExecutor
 from app.services.platform_features import JOB_FEATURE_IDS, is_feature_enabled
 from app.services.scheduler_config import (
     GACHA_SYNC_JOB_ID,
@@ -91,6 +92,20 @@ CRON_JOB_HANDLERS = {
     **CHECKIN_DUE_HANDLERS,
     **SYSTEM_CRON_HANDLERS,
 }
+
+
+class ApplicationScheduler(BackgroundScheduler):
+    def __init__(self, *, workers: int = 10):
+        self.jobs_executor = ScheduledExecutor(workers)
+        super().__init__(executors={"default": self.jobs_executor})
+
+    def stop_before(self, deadline: float) -> None:
+        # Block registration/start races before stopping the scheduler's submission loop.
+        self.jobs_executor.stopping.set()
+        with _SCHEDULER_LOCK:
+            if self.running:
+                self.shutdown(wait=False)
+        self.jobs_executor.drain(deadline)
 
 
 def _job_feature_allowed(db: Session, job_id: str) -> bool:
@@ -184,6 +199,8 @@ def register_scheduler_jobs(
     started = False
 
     with _SCHEDULER_LOCK:
+        if isinstance(scheduler, ApplicationScheduler) and scheduler.jobs_executor.stopping.is_set():
+            return False
         for job_id in (*JOB_IDS, RETIRED_ARKNIGHTS_CATALOG_JOB_ID):
             _remove_job(scheduler, job_id)
 
@@ -278,8 +295,11 @@ def register_scheduler_jobs(
         if started and not scheduler.running:
 
             def _start_scheduler() -> None:
-                if not scheduler.running:
-                    scheduler.start()
+                with _SCHEDULER_LOCK:
+                    if isinstance(scheduler, ApplicationScheduler) and scheduler.jobs_executor.stopping.is_set():
+                        return
+                    if not scheduler.running:
+                        scheduler.start()
 
             threading.Thread(
                 target=_start_scheduler,

@@ -86,7 +86,9 @@ jobs:
 
       - name: Script syntax check
         run: |
-          bash -n scripts/linux/*.sh
+          for script in scripts/linux/*.sh; do
+            bash -n "$script" || exit 1
+          done
           pwsh -NoProfile -Command '
             $errors = @()
             Get-ChildItem scripts/win/*.ps1 | ForEach-Object {

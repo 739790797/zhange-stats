@@ -29,6 +29,8 @@ import {
 import {
   browserLocalStorage,
   claimTarkovProgressOwner,
+  refreshTarkovProgressSession,
+  TARKOV_PROGRESS_SESSION_KEY,
 } from "@/features/guides/tarkov/model/tarkovProgressOwner";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import { installClientInterceptors } from "@/app/http/installClientInterceptors";
@@ -88,7 +90,6 @@ function sessionStorageOrNull(): Storage | null {
 }
 
 const persistStorage = sessionStorageOrNull();
-const progressStorage = browserLocalStorage();
 const queryPersister = persistStorage
   ? createSyncStoragePersister({
       storage: persistStorage,
@@ -101,20 +102,30 @@ let cachedUserId = useAuthStore.getState().user?.id ?? null;
 if (persistStorage && claimQueryPersistOwner(persistStorage, cachedUserId)) {
   void queryPersister?.removeClient();
 }
-if (progressStorage) claimTarkovProgressOwner(progressStorage, cachedUserId);
+claimTarkovProgressOwner(browserLocalStorage(), cachedUserId);
 useAuthStore.subscribe((state) => {
   const nextUserId = state.user?.id ?? null;
   if (nextUserId === cachedUserId) return;
   const prevUserId = cachedUserId;
   cachedUserId = nextUserId;
-  if (progressStorage) {
-    claimTarkovProgressOwner(progressStorage, nextUserId, prevUserId);
-  }
+  // 共享进度可能已由另一页认领，本页的旧会话和查询缓存仍须失效。
+  claimTarkovProgressOwner(browserLocalStorage(), nextUserId, prevUserId);
   queryClient.clear();
   if (persistStorage) claimQueryPersistOwner(persistStorage, nextUserId);
   void queryPersister?.removeClient();
 });
-installCrossTabAuthSync();
+function refreshProgressSession() {
+  if (!refreshTarkovProgressSession(browserLocalStorage(), useAuthStore.getState().user?.id))
+    return;
+  queryClient.clear();
+  void queryPersister?.removeClient();
+}
+installCrossTabAuthSync(refreshProgressSession);
+window.addEventListener("storage", (event) => {
+  if (event.key !== TARKOV_PROGRESS_SESSION_KEY) return;
+  if (event.storageArea && event.storageArea !== browserLocalStorage()) return;
+  refreshProgressSession();
+});
 
 const appTree = queryPersister ? (
   <PersistQueryClientProvider

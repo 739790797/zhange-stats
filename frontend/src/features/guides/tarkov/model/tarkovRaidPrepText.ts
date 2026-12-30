@@ -67,6 +67,8 @@ const RAID_PREP_FAIL_CHIP_LABELS: Record<string, string> = {
   taskStatus: "任务冲突",
   extract: "撤离失败",
   useItem: "禁止使用",
+  plantItem: "禁止埋设",
+  visit: "禁止进入",
   traderStanding: "商人声望",
   shoot: "禁止击杀",
 };
@@ -76,6 +78,8 @@ const RAID_PREP_FAIL_CHIP_ORDER: readonly string[] = [
   "extract",
   "shoot",
   "useItem",
+  "plantItem",
+  "visit",
   "traderStanding",
 ];
 
@@ -101,22 +105,49 @@ function failChipRelatedTask(
     tarkovReadableName(ref?.trader_name, ref?.trader_id) || String(ref?.trader_name || "").trim(),
   );
   return {
-    id: String(ref?.id || name).trim() || name,
+    id: String(ref?.id || "").trim(),
     name,
     traderSlug: String(ref?.trader_slug || "").trim(),
     traderName,
   };
 }
 
+function normalizeFailKeyText(value: string | null | undefined): string {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+/** 失败条件去重键：优先 task_id，缺 ID 时才退化为规范化名称 + 条件。 */
+function failTaskDedupeKey(
+  cond: RaidPrepFailConditionLike,
+  taskId: string,
+  taskName: string,
+): string {
+  const normalizedId = taskId.trim().toLowerCase();
+  if (normalizedId) return `id:${normalizedId}`;
+  const condType = (cond.type || "").trim().toLowerCase();
+  const statuses = (cond.status || [])
+    .map((s) => String(s).trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join(",");
+  const desc = normalizeFailKeyText(cond.description);
+  return `name:${normalizeFailKeyText(taskName)}|type:${condType}|status:${statuses}|desc:${desc}`;
+}
+
 function failChipFallbackText(obj: RaidPrepFailConditionLike): string {
   const type = (obj.type || "").trim();
+  const mapNames = (obj.maps || []).map((m) => failChipRelatedTaskName(m)).filter(Boolean);
+  const mapPrefix = mapNames.length ? `在${mapNames.join("、")}` : "";
   if (type === "extract") {
     const statuses: string[] = [];
     for (const raw of obj.exit_status || []) {
       const label = tarkovExitStatusLabel(String(raw));
       if (label && !statuses.includes(label)) statuses.push(label);
     }
-    if (statuses.length) return `不得以${statuses.join("、")}状态离开战局`;
+    if (statuses.length) return `${mapPrefix}不得以${statuses.join("、")}状态离开战局`;
   }
   if (type === "traderStanding") {
     const trader = traderDisplayName(
@@ -125,7 +156,56 @@ function failChipFallbackText(obj: RaidPrepFailConditionLike): string {
     );
     if (trader) return `${trader}声望过低则失败`;
   }
-  if (type === "shoot") return "任务进行期间禁止击杀指定目标";
+  if (type === "shoot") {
+    const targets = (obj.target_names || []).map((t) => String(t).trim()).filter(Boolean);
+    const hoursOpen = obj.time_from_hour === 0 && obj.time_until_hour === 0;
+    const hours =
+      !hoursOpen && (obj.time_from_hour != null || obj.time_until_hour != null)
+        ? `（${String(obj.time_from_hour ?? 0).padStart(2, "0")}:00–${String(obj.time_until_hour ?? 24).padStart(2, "0")}:00）`
+        : "";
+    if (targets.length) {
+      return `${mapPrefix}禁止击杀/命中：${targets.join("、")}${hours}`;
+    }
+    return `${mapPrefix}任务进行期间禁止击杀指定目标${hours}`;
+  }
+  if (type === "useItem") {
+    const items = [...(obj.use_any || []), ...(obj.items || [])]
+      .map((item) => failChipRelatedTaskName(item))
+      .filter(Boolean);
+    if (items.length) {
+      const shown =
+        items.length > 4
+          ? `${items.slice(0, 4).join("、")}等 ${items.length} 种物品`
+          : items.join("、");
+      return `${mapPrefix}禁止使用：${shown}`;
+    }
+    return `${mapPrefix}禁止使用指定物品`;
+  }
+  if (type === "plantItem") {
+    const items = [...(obj.items || []), ...(obj.use_any || [])]
+      .map((item) => failChipRelatedTaskName(item))
+      .filter(Boolean);
+    const uniqueItems = [...new Set(items)];
+    const zones = [
+      ...new Set((obj.zones || []).map((z) => String(z?.name || "").trim()).filter(Boolean)),
+    ];
+    const zonePart = zones.length ? `（${zones.join("、")}）` : "";
+    if (uniqueItems.length) {
+      const shown =
+        uniqueItems.length > 4
+          ? `${uniqueItems.slice(0, 4).join("、")}等 ${uniqueItems.length} 种物品`
+          : uniqueItems.join("、");
+      return `${mapPrefix}${zonePart}禁止埋设：${shown}`;
+    }
+    return zones.length ? `${mapPrefix}${zonePart}禁止埋设物品` : `${mapPrefix}禁止埋设指定物品`;
+  }
+  if (type === "visit") {
+    const zones = [
+      ...new Set((obj.zones || []).map((z) => String(z?.name || "").trim()).filter(Boolean)),
+    ];
+    if (zones.length) return `${mapPrefix}禁止进入：${zones.join("、")}`;
+    return `${mapPrefix}禁止前往指定区域`;
+  }
   return "";
 }
 
@@ -141,6 +221,7 @@ export function collectRaidPrepFailChips(
   conditions: readonly RaidPrepFailConditionLike[] | null | undefined,
 ): RaidPrepFailChip[] {
   const conflictTasks: RaidPrepFailChipTask[] = [];
+  const seenConflictKeys = new Set<string>();
   const rest: RaidPrepFailChip[] = [];
   for (const obj of conditions || []) {
     const type = (obj.type || "").trim();
@@ -149,9 +230,9 @@ export function collectRaidPrepFailChips(
       for (const task of obj.tasks || []) {
         const row = failChipRelatedTask(task);
         if (!row) continue;
-        if (conflictTasks.some((item) => item.id === row.id || item.name === row.name)) {
-          continue;
-        }
+        const key = failTaskDedupeKey(obj, row.id, row.name);
+        if (seenConflictKeys.has(key)) continue;
+        seenConflictKeys.add(key);
         conflictTasks.push(row);
       }
       continue;

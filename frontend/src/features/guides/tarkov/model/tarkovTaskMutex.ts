@@ -40,36 +40,59 @@ export function mutexIndexFromTasks(
       add(other, id);
     }
   }
-  return mutexById;
+  const sorted = new Map<string, string[]>();
+  for (const key of [...mutexById.keys()].sort()) {
+    sorted.set(key, [...(mutexById.get(key) || [])].sort());
+  }
+  return sorted;
 }
 
-function pickMutexWinner(
-  clique: readonly string[],
-  doneList: readonly string[],
-  prefer: readonly string[],
-): string {
-  let winner = "";
-  let bestPrefer = -1;
-  for (const id of clique) {
-    const idx = prefer.lastIndexOf(id);
-    if (idx > bestPrefer) {
-      winner = id;
-      bestPrefer = idx;
+function symmetrizeMutexAdjacency(
+  mutexById: ReadonlyMap<string, readonly string[]>,
+): Map<string, Set<string>> {
+  const adj = new Map<string, Set<string>>();
+  const link = (a: string, b: string) => {
+    if (!a || !b || a === b) return;
+    let row = adj.get(a);
+    if (!row) {
+      row = new Set<string>();
+      adj.set(a, row);
+    }
+    row.add(b);
+  };
+  for (const [rawId, peers] of mutexById) {
+    const id = asId(rawId);
+    if (!id) continue;
+    for (const rawPeer of peers || []) {
+      const peer = asId(String(rawPeer || ""));
+      link(id, peer);
+      link(peer, id);
     }
   }
-  if (winner) return winner;
-  let bestDone = -1;
-  for (const id of clique) {
-    const idx = doneList.lastIndexOf(id);
-    if (idx >= bestDone) {
-      winner = id;
-      bestDone = idx;
-    }
-  }
-  return winner || clique[0];
+  return adj;
 }
 
-/** 同一互斥组里若多个已完成，只留 prefer 里最晚的，否则留完成列表里最晚的。 */
+function compareMutexPriority(
+  a: string,
+  b: string,
+  preferRank: ReadonlyMap<string, number>,
+  doneRank: ReadonlyMap<string, number>,
+): number {
+  const pa = preferRank.get(a) ?? -1;
+  const pb = preferRank.get(b) ?? -1;
+  if (pa !== pb) return pb - pa;
+  const da = doneRank.get(a) ?? -1;
+  const db = doneRank.get(b) ?? -1;
+  if (da !== db) return db - da;
+  if (a === b) return 0;
+  return a < b ? 1 : -1;
+}
+
+/**
+ * 仅沿直接 mutex_ids 边收口（DEC-023，不做连通分量 / 不误杀无直接冲突的兄弟任务）：
+ * 按 prefer（最晚优先）→ doneList（最晚优先）→ id 的确定性优先级逐个选胜者，
+ * 仅淘汰胜者的直接互斥邻居。
+ */
 export function applyMutexLedger(
   doneIds: Iterable<string>,
   startedIds: Iterable<string>,
@@ -80,7 +103,6 @@ export function applyMutexLedger(
   const doneList = asIdList(doneIds);
   const doneSet = new Set(doneList);
   const preferList = asIdList(prefer || []);
-  const drop = new Set<string>();
   if (!mutexById.size) {
     return {
       done: doneList,
@@ -88,31 +110,31 @@ export function applyMutexLedger(
       failed: asIdList(failedIds),
     };
   }
-  for (const id of doneList) {
-    if (drop.has(id)) continue;
-    const clique: string[] = [];
-    const seen = new Set<string>();
-    for (const raw of [id, ...(mutexById.get(id) || [])]) {
-      const ident = asId(String(raw || ""));
-      if (!ident || seen.has(ident) || !doneSet.has(ident) || drop.has(ident)) {
-        continue;
+  const adj = symmetrizeMutexAdjacency(mutexById);
+  const preferRank = new Map<string, number>();
+  preferList.forEach((id, idx) => preferRank.set(id, idx));
+  const doneRank = new Map<string, number>();
+  doneList.forEach((id, idx) => doneRank.set(id, idx));
+
+  const ordered = [...doneSet].sort((a, b) => compareMutexPriority(a, b, preferRank, doneRank));
+  const keep = new Set<string>();
+  const drop = new Set<string>();
+  for (const winner of ordered) {
+    if (drop.has(winner)) continue;
+    keep.add(winner);
+    for (const neighbor of adj.get(winner) || []) {
+      if (doneSet.has(neighbor)) {
+        drop.add(neighbor);
       }
-      seen.add(ident);
-      clique.push(ident);
-    }
-    if (clique.length <= 1) continue;
-    const winner = pickMutexWinner(clique, doneList, preferList);
-    for (const other of clique) {
-      if (other !== winner) drop.add(other);
     }
   }
-  const done = doneList.filter((id) => !drop.has(id));
+
+  const done = doneList.filter((id) => keep.has(id));
   const doneKeep = new Set(done);
   const startedSet = new Set(asIdList(startedIds));
-  const extraFail = new Set(drop);
+  const extraFail = new Set<string>(doneList.filter((id) => drop.has(id)));
   for (const id of done) {
-    for (const raw of mutexById.get(id) || []) {
-      const other = asId(String(raw || ""));
+    for (const other of adj.get(id) || []) {
       if (!other || doneKeep.has(other)) continue;
       if (startedSet.has(other)) extraFail.add(other);
     }

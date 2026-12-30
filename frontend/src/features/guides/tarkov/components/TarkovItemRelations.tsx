@@ -135,6 +135,7 @@ function ExpandableBlock<T>({
 function TraderCell({ row }: { row: TarkovBarter }) {
   const slug = row.trader_slug || "";
   const label = traderDisplayName(slug, row.trader_name || slug);
+  const buyLimit = (row as TarkovBarter & { buy_limit?: number | null }).buy_limit;
   const inner = (
     <>
       {slug ? <img className={styles.traderIcon} src={traderIconUrl(slug)} alt="" /> : null}
@@ -142,6 +143,9 @@ function TraderCell({ row }: { row: TarkovBarter }) {
         {label}
         {row.min_trader_level ? (
           <span className={styles.level}> LL{row.min_trader_level}</span>
+        ) : null}
+        {buyLimit != null && buyLimit > 0 ? (
+          <span className={styles.level}> · 限购 {buyLimit}</span>
         ) : null}
       </span>
     </>
@@ -257,9 +261,41 @@ function craftColumns(itemId: string): ColumnsType<TarkovCraft> {
       title: "材料",
       key: "required",
       width: CRAFT_COL_WIDTH.required,
-      render: (_: unknown, row) => (
-        <TarkovGuideItemStack items={row.required_items} highlightId={itemId} alwaysCount />
-      ),
+      render: (_: unknown, row) => {
+        const extra = row as TarkovCraft & {
+          required_quest_items?: Array<{
+            id: string;
+            name?: string;
+            short_name?: string;
+            count?: number;
+            consumed?: boolean;
+          }>;
+          game_editions?: string[];
+        };
+        const questItems = extra.required_quest_items || [];
+        const editions = extra.game_editions || [];
+        return (
+          <div>
+            <TarkovGuideItemStack items={row.required_items} highlightId={itemId} alwaysCount />
+            {questItems.length ? (
+              <div className={styles.muted} style={{ fontSize: 12, marginTop: 4 }}>
+                任务道具：
+                {questItems
+                  .map(
+                    (qi) =>
+                      `${qi.count && qi.count > 1 ? `${qi.count}× ` : ""}${qi.name || qi.short_name || qi.id}${qi.consumed === false ? "（不消耗）" : "（消耗）"}`,
+                  )
+                  .join("、")}
+              </div>
+            ) : null}
+            {editions.length ? (
+              <div className={styles.muted} style={{ fontSize: 12, marginTop: 2 }}>
+                限定版本：{editions.join(" / ")}
+              </div>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       title: "产品",
@@ -597,6 +633,32 @@ function DropSection({ detail }: { detail: TarkovItemDetail }) {
   );
 }
 
+function relationStatusNotices(detail: TarkovItemDetail): string[] {
+  const srcStatus = (detail.sources as { resource_status?: Record<string, string> } | undefined)
+    ?.resource_status;
+  const useStatus = (detail.uses as { resource_status?: Record<string, string> } | undefined)
+    ?.resource_status;
+  const entries: Array<[string, string | undefined]> = [
+    ["交换/制作", srcStatus?.barters || useStatus?.barters],
+    ["任务", srcStatus?.quest_rewards || useStatus?.tasks],
+    ["藏身处", useStatus?.hideout],
+    ["掉落", srcStatus?.drops],
+  ];
+  const failed: string[] = [];
+  const unsynced: string[] = [];
+  const partial: string[] = [];
+  for (const [label, status] of entries) {
+    if (status === "error") failed.push(label);
+    else if (status === "unsynced") unsynced.push(label);
+    else if (status === "partial") partial.push(label);
+  }
+  const notices: string[] = [];
+  if (failed.length) notices.push(`${failed.join("、")}数据读取失败`);
+  if (unsynced.length) notices.push(`${unsynced.join("、")}尚未同步`);
+  if (partial.length) notices.push(`${partial.join("、")}数据不完整`);
+  return notices;
+}
+
 export function TarkovItemRelations({
   detail,
   flea,
@@ -604,8 +666,14 @@ export function TarkovItemRelations({
   traderSells = [],
   bestSell = null,
 }: Props) {
+  const notices = relationStatusNotices(detail);
   return (
     <>
+      {notices.length ? (
+        <section className={styles.wrap} role="status">
+          <div className={styles.more}>关联数据提示：{notices.join("；")}</div>
+        </section>
+      ) : null}
       <TradeSection
         detail={detail}
         flea={flea}

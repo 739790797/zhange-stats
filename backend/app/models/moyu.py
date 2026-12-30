@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -29,6 +29,7 @@ class MoyuGameSave(Base):
     storage_json: Mapped[dict[str, str]] = mapped_column(PortableJSON, default=dict, nullable=False)
     indexeddb_json: Mapped[dict[str, Any] | None] = mapped_column(PortableJSON, nullable=True)
     save_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     revision: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_naive, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

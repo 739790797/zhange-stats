@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -46,7 +46,7 @@ class SteamVisibilityMeta(BaseModel):
 
 
 class SteamCalendarResponse(BaseModel):
-    granularity: str
+    granularity: Literal["day", "week", "month", "year"]
     range_start: str
     range_end: str
     cells: list[SteamCalendarCell]

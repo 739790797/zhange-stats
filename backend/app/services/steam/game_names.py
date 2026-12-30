@@ -293,6 +293,35 @@ def _persist_store_row(
         db.close()
 
 
+def read_app_name_cache(db: Session, app_ids: Iterable[str | None]) -> tuple[dict[str, str], list[str]]:
+    """一次读出展示名和可回源的缺项，不向网络阶段传递 ORM 对象。"""
+    ids = sorted({str(a).strip() for a in app_ids if a and str(a).strip()})
+    if not ids:
+        return {}, []
+    rows = db.scalars(select(SteamApp).where(SteamApp.app_id.in_(ids))).all()
+    by_id = {r.app_id: r for r in rows}
+    now = now_naive()
+    names: dict[str, str] = {}
+    missing = []
+    for app_id in ids:
+        row = by_id.get(app_id)
+        if row and row.name:
+            names[app_id] = row.name
+        elif is_valid_app_id(app_id) and (not row or not _name_cache_fresh(row, now)):
+            missing.append(app_id)
+    return names, missing
+
+
+def fetch_missing_app_names(missing: Iterable[str]) -> dict[str, str]:
+    names = {}
+    for app_id in missing:
+        details = fetch_store_details(app_id)
+        _persist_store_row(app_id, details)
+        if details.name:
+            names[app_id] = details.name
+    return names
+
+
 def resolve_app_names(
     db: Session,
     app_ids: Iterable[str | None],
@@ -300,31 +329,10 @@ def resolve_app_names(
     fetch_missing: bool = True,
 ) -> dict[str, str]:
     """批量解析 AppID → 显示名（优先已缓存的商店简体名）。"""
-    ids = sorted({str(a).strip() for a in app_ids if a and str(a).strip()})
-    if not ids:
-        return {}
-
-    rows = db.scalars(select(SteamApp).where(SteamApp.app_id.in_(ids))).all()
-    by_id = {r.app_id: r for r in rows}
-    now = now_naive()
-    result: dict[str, str] = {}
-
-    for app_id in ids:
-        row = by_id.get(app_id)
-        if row and row.name:
-            result[app_id] = row.name
-            continue
-        if row and _name_cache_fresh(row, now):
-            continue
-        if not fetch_missing or not is_valid_app_id(app_id):
-            continue
-
-        details = fetch_store_details(app_id)
-        _persist_store_row(app_id, details, fetched_at=now)
-        if details.name:
-            result[app_id] = details.name
-
-    return result
+    names, missing = read_app_name_cache(db, app_ids)
+    if fetch_missing:
+        names.update(fetch_missing_app_names(missing))
+    return names
 
 
 def display_name_for(

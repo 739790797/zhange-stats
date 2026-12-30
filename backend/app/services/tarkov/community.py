@@ -77,9 +77,12 @@ def _clip(value: Any, limit: int) -> str:
     return text[:limit]
 
 
-def parse_raw_pairs(raw: Any) -> list[tuple[str, str]]:
+def parse_raw_pairs_detailed(raw: Any) -> tuple[list[tuple[str, str]], dict[str, int]]:
     if not isinstance(raw, list):
-        return []
+        return [], {"raw_pair_count": 0, "truncated_pair_count": 0, "malformed_pair_count": 0}
+    raw_count = len(raw)
+    truncated = max(0, raw_count - MAX_PAIRS)
+    malformed = 0
     out: list[tuple[str, str]] = []
     for row in raw[:MAX_PAIRS]:
         slot_id = ""
@@ -92,7 +95,18 @@ def parse_raw_pairs(raw: Any) -> list[tuple[str, str]]:
             item_id = str(row.get("item_id") or "").strip()
         if slot_id and item_id:
             out.append((slot_id, item_id))
-    return out
+        else:
+            malformed += 1
+    return out, {
+        "raw_pair_count": raw_count,
+        "truncated_pair_count": truncated,
+        "malformed_pair_count": malformed,
+    }
+
+
+def parse_raw_pairs(raw: Any) -> list[tuple[str, str]]:
+    pairs, _meta = parse_raw_pairs_detailed(raw)
+    return pairs
 
 
 def parse_tags(raw: Any) -> list[str]:
@@ -163,9 +177,38 @@ def project_public_build(
     row_gun = str(row.get("gun_id") or "").strip()
     if row_gun and row_gun != gun.id:
         return None
-    raw_pairs = parse_raw_pairs(row.get("pairs"))
-    pairs = workbench_svc.compatible_pairs(index, gun, raw_pairs)
+    raw_pairs, pair_meta = parse_raw_pairs_detailed(row.get("pairs"))
+    requested_ammo = str(row.get("ammo_id") or "").strip() or None
+    diag = workbench_svc.inspect_build(index, gun, raw_pairs, requested_ammo, max_pairs=MAX_PAIRS)
+    pairs = diag["accepted_pairs"]
     dropped = max(0, len(workbench_svc._pairs_map(raw_pairs)) - len(pairs))
+    rejected = diag["rejected_pairs"]
+    unknown_slot_ids = sorted({r["slot_id"] for r in rejected if r["reason"] == "unknown_slot"})
+    unknown_item_ids = sorted({r["item_id"] for r in rejected if r["reason"] == "unknown_item"})
+    incompatible_slot_ids = sorted({r["slot_id"] for r in rejected if r["reason"] == "not_allowed"})
+    unreachable_slot_ids = sorted({r["slot_id"] for r in rejected if r["reason"] == "unreachable"})
+    cycle_slot_ids = sorted({r["slot_id"] for r in rejected if r["reason"] == "cycle"})
+    truncated_extra = sum(1 for r in rejected if r["reason"] == "truncated")
+    ammo_id = diag["ammo_id"]
+    ammo_substituted = bool(requested_ammo and requested_ammo != (ammo_id or ""))
+    import_diff = {
+        "raw_pair_count": pair_meta["raw_pair_count"],
+        "kept_pair_count": len(pairs),
+        "truncated_pair_count": pair_meta["truncated_pair_count"] + truncated_extra,
+        "malformed_pair_count": pair_meta["malformed_pair_count"],
+        "dropped_pair_count": dropped,
+        "duplicate_slots": list(diag["duplicate_slots"]),
+        "unknown_slot_ids": unknown_slot_ids,
+        "unknown_item_ids": unknown_item_ids,
+        "incompatible_slot_ids": incompatible_slot_ids,
+        "unreachable_slot_ids": unreachable_slot_ids,
+        "cycle_slot_ids": cycle_slot_ids,
+        "conflict_ids": list(diag["conflicts"]),
+        "missing_required_slots": list(diag["missing_required_slots"]),
+        "requested_ammo_id": requested_ammo,
+        "ammo_id": ammo_id,
+        "ammo_substituted": ammo_substituted,
+    }
     name = _clip(row.get("build_name"), 60) or "未命名方案"
     loadable = bool(pairs)
     return {
@@ -176,10 +219,11 @@ def project_public_build(
         "tags": parse_tags(row.get("tags")),
         "published_at": _clip(row.get("published_at"), 40) or None,
         "load_count": max(0, _as_int(row.get("load_count"), 0) or 0),
-        "ammo_id": workbench_svc.compatible_ammo_id(gun, str(row.get("ammo_id") or "")),
+        "ammo_id": ammo_id,
         "pairs": [{"slot_id": slot, "item_id": item} for slot, item in pairs],
         "loadable": loadable,
         "dropped_pair_count": dropped,
+        "import_diff": import_diff,
         "preview": preview_from_row(row),
     }
 

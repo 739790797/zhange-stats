@@ -9,6 +9,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from alembic import command
 from alembic.config import Config
@@ -228,6 +229,242 @@ def ensure_schema_current(engine: Engine | None = None) -> tuple[str | None, str
             "请先执行 python -m app.cli migrate。"
         )
     return current, head
+
+
+_LEGACY_PRE_0080_TABLES = (
+    "tarkov_items_meta",
+    "tarkov_ammo_meta",
+    "tarkov_gun_meta",
+    "tarkov_tasks_meta",
+    "tarkov_traders_meta",
+    "tarkov_bosses_meta",
+    "tarkov_guides_meta",
+    "tarkov_upstream_raws",
+    "tarkov_bosses_raws",
+    "tarkov_guides_raws",
+)
+_PRE_0080_RAW_TABLES = ("tarkov_items_raws", "tarkov_tasks_raws", "tarkov_traders_raws")
+_PRE_0080_DERIVED_TABLES = ("tarkov_ammo", "tarkov_guns")
+
+
+def _table_index_names(inspector, table: str) -> set[str]:
+    return {idx["name"] for idx in inspector.get_indexes(table) if idx.get("name")}
+
+
+def inspect_tarkov_schema_preflight(engine: Engine | None = None) -> dict[str, Any]:
+    """Read-only preflight check for historical Tarkov migration hazards (RF-039/RF-040).
+
+    Detects interrupted/missing-index states (0069/0077/0088), unsupported legacy
+    SQLite raw/member shapes (0080/0083), and missing tarkov_map_places columns
+    (0099/0150) without mutating the database.
+    """
+    target_engine = engine if engine is not None else get_engine()
+    dialect = target_engine.dialect.name
+    head = _head_revision(_alembic_config())
+    inspector = inspect(target_engine)
+    tables = set(inspector.get_table_names())
+    current = current_revision(target_engine) if "alembic_version" in tables else None
+    findings: list[dict[str, str]] = []
+
+    def add(
+        *,
+        code: str,
+        severity: str,
+        migration: str,
+        table: str,
+        obj: str,
+        message: str,
+        guidance: str,
+    ) -> None:
+        findings.append(
+            {
+                "code": code,
+                "severity": severity,
+                "migration": migration,
+                "table": table,
+                "object": obj,
+                "message": message,
+                "guidance": guidance,
+            }
+        )
+
+    # 0069: tarkov_raid_rooms / tarkov_raid_room_marks missing indexes after partial DDL.
+    if "tarkov_raid_rooms" in tables:
+        room_cols = {c["name"] for c in inspector.get_columns("tarkov_raid_rooms")}
+        room_indexes = _table_index_names(inspector, "tarkov_raid_rooms")
+        expected_room_indexes = (
+            ("ix_tarkov_raid_rooms_host_user_id", "ix_tarkov_raid_rooms_status", "ix_tarkov_raid_rooms_status_created")
+            if "status" in room_cols
+            else ("ix_tarkov_raid_rooms_host_user_id", "ix_tarkov_raid_rooms_lobby")
+        )
+        for idx_name in expected_room_indexes:
+            if idx_name not in room_indexes:
+                add(
+                    code="missing_index_0069",
+                    severity="warning",
+                    migration="20260827_0069",
+                    table="tarkov_raid_rooms",
+                    obj=idx_name,
+                    message=f"tarkov_raid_rooms 缺少索引 {idx_name}（可能是 0069 非事务 DDL 中断重跑所致）。",
+                    guidance="先备份数据库；在维护窗口核对表结构后手动补建缺失索引，再继续校验。",
+                )
+    if "tarkov_raid_room_marks" in tables:
+        mark_indexes = _table_index_names(inspector, "tarkov_raid_room_marks")
+        if "ix_tarkov_raid_room_marks_room" not in mark_indexes:
+            add(
+                code="missing_index_0069",
+                severity="warning",
+                migration="20260827_0069",
+                table="tarkov_raid_room_marks",
+                obj="ix_tarkov_raid_room_marks_room",
+                message="tarkov_raid_room_marks 缺少索引 ix_tarkov_raid_room_marks_room。",
+                guidance="先备份数据库；在维护窗口补建 (room_id, created_at) 索引后继续。",
+            )
+
+    # 0077: tarkov_user_raid_logs missing index after partial DDL retry.
+    if "tarkov_user_raid_logs" in tables:
+        raid_log_indexes = _table_index_names(inspector, "tarkov_user_raid_logs")
+        if "ix_tarkov_user_raid_logs_user_started" not in raid_log_indexes:
+            add(
+                code="missing_index_0077",
+                severity="warning",
+                migration="20260830_0077",
+                table="tarkov_user_raid_logs",
+                obj="ix_tarkov_user_raid_logs_user_started",
+                message="tarkov_user_raid_logs 缺少索引 ix_tarkov_user_raid_logs_user_started（0077 遇表已存在会直接跳过）。",
+                guidance="先备份数据库；手动补建 ix_tarkov_user_raid_logs_user_started(user_id, started_at) 索引。",
+            )
+
+    # 0080: legacy pre-0080 raw/derived schema shapes (unsupported in-place on SQLite).
+    legacy_tables = sorted(t for t in _LEGACY_PRE_0080_TABLES if t in tables)
+    raw_missing_cols: list[str] = []
+    for table in _PRE_0080_RAW_TABLES:
+        if table in tables:
+            cols = {c["name"] for c in inspector.get_columns(table)}
+            missing = [c for c in ("mode_id", "lang") if c not in cols]
+            if missing:
+                raw_missing_cols.append(f"{table}({','.join(missing)})")
+    derived_legacy: list[str] = []
+    for table in _PRE_0080_DERIVED_TABLES:
+        if table in tables:
+            cols = {c["name"] for c in inspector.get_columns(table)}
+            pk_cols = list((inspector.get_pk_constraint(table) or {}).get("constrained_columns") or [])
+            if "mode_id" not in cols or pk_cols == ["item_id"]:
+                derived_legacy.append(table)
+    if legacy_tables or raw_missing_cols or derived_legacy:
+        detail_parts = []
+        if legacy_tables:
+            detail_parts.append(f"遗留表: {', '.join(legacy_tables)}")
+        if raw_missing_cols:
+            detail_parts.append(f"raw 缺列: {', '.join(raw_missing_cols)}")
+        if derived_legacy:
+            detail_parts.append(f"派生表旧主键/缺 mode_id: {', '.join(derived_legacy)}")
+        if dialect == "sqlite":
+            add(
+                code="unsupported_legacy_sqlite_0080",
+                severity="error",
+                migration="20260830_0080",
+                table="tarkov_*_raws",
+                obj="legacy_pre_0080_schema",
+                message=f"检测到 SQLite 上不受原地升级支持的 pre-0080 塔科夫图鉴结构（{'; '.join(detail_parts)}）。",
+                guidance="禁止在旧 SQLite 库上直接跨越 20260830_0080 执行 alembic upgrade；请先备份并导出用户进度表，重建最新 head 库后再导入用户数据（raw 图鉴可重新回源）。",
+            )
+        else:
+            add(
+                code="partial_migration_0080",
+                severity="error",
+                migration="20260830_0080",
+                table="tarkov_*_raws",
+                obj="legacy_pre_0080_schema",
+                message=f"检测到未完成的 0080 图鉴结构（{'; '.join(detail_parts)}）。",
+                guidance="先备份数据库并核对 alembic_version；生产环境仅支持在 MariaDB 11.4+ / 11.8 上修复半完成迁移，或从备份恢复。",
+            )
+
+    # 0083: tarkov_raid_room_members uses MySQL-only MODIFY COLUMN.
+    if "tarkov_raid_room_members" in tables:
+        member_cols = {c["name"]: c for c in inspector.get_columns("tarkov_raid_room_members")}
+        started = member_cols.get("started_task_ids_json")
+        missing_task_at = "task_progress_at" not in member_cols
+        started_bad = started is None or bool(started.get("nullable", True))
+        if started_bad or missing_task_at:
+            detail = []
+            if started is None:
+                detail.append("缺 started_task_ids_json")
+            elif started.get("nullable", True):
+                detail.append("started_task_ids_json 仍可空")
+            if missing_task_at:
+                detail.append("缺 task_progress_at")
+            if dialect == "sqlite":
+                add(
+                    code="unsupported_legacy_sqlite_0083",
+                    severity="error",
+                    migration="20260831_0083",
+                    table="tarkov_raid_room_members",
+                    obj=",".join(detail),
+                    message=f"检测到 SQLite 上不受原地升级支持的 pre-0083 联机成员表结构（{', '.join(detail)}）；0083 含 MySQL 专有 MODIFY COLUMN。",
+                    guidance="禁止在旧 SQLite 库上直接跨越 20260831_0083；请备份并导出用户进度表，重建最新 head 库后再导入。",
+                )
+            else:
+                add(
+                    code="missing_column_0083",
+                    severity="warning",
+                    migration="20260831_0083",
+                    table="tarkov_raid_room_members",
+                    obj=",".join(detail),
+                    message=f"tarkov_raid_room_members 存在未完成的 0083 列变更（{', '.join(detail)}）。",
+                    guidance="先备份数据库，在 MariaDB 上补齐 started_task_ids_json(NOT NULL 默认 '[]') 与 task_progress_at 后继续。",
+                )
+
+    # 0088 / 0099 / 0150: tarkov_map_places index and provenance column.
+    if "tarkov_map_places" in tables:
+        place_indexes = _table_index_names(inspector, "tarkov_map_places")
+        if "ix_tarkov_map_places_map_key" not in place_indexes:
+            add(
+                code="missing_index_0088",
+                severity="warning",
+                migration="20260901_0088",
+                table="tarkov_map_places",
+                obj="ix_tarkov_map_places_map_key",
+                message="tarkov_map_places 缺少索引 ix_tarkov_map_places_map_key（0088 中断重跑不会补建）。",
+                guidance="先备份数据库；补建 ix_tarkov_map_places_map_key(map_key, sort_order) 索引。",
+            )
+        place_cols = {c["name"] for c in inspector.get_columns("tarkov_map_places")}
+        for col_name in ("top", "bottom"):
+            if col_name not in place_cols:
+                add(
+                    code="missing_column_0099",
+                    severity="warning",
+                    migration="20260907_0099",
+                    table="tarkov_map_places",
+                    obj=col_name,
+                    message=f"tarkov_map_places 缺少高度带列 {col_name}。",
+                    guidance="先备份数据库；确认历史版本（注意 0090/0099/0100 降级为有损操作，不可回滚恢复自定义地名）。",
+                )
+        if "source" not in place_cols:
+            add(
+                code="missing_column_0150",
+                severity="warning",
+                migration="20261230_0150",
+                table="tarkov_map_places",
+                obj="source",
+                message="tarkov_map_places 缺少来源列 source（DEC-020）。",
+                guidance="先备份数据库，执行 `alembic upgrade 20261230_0150`；旧行默认保留为 'unknown'。",
+            )
+
+    recovery_guidance: list[str] = []
+    for item in findings:
+        if item["guidance"] not in recovery_guidance:
+            recovery_guidance.append(item["guidance"])
+
+    return {
+        "dialect": dialect,
+        "current_revision": current,
+        "head_revision": head,
+        "ok": not any(item["severity"] == "error" for item in findings),
+        "finding_count": len(findings),
+        "findings": findings,
+        "recovery_guidance": recovery_guidance,
+    }
 
 
 def _run_sqlite_schema(engine: Engine) -> None:

@@ -63,6 +63,7 @@ from app.services.tarkov.raid_rooms_parsing import (
     ROOM_GET_RATE_LIMIT as ROOM_GET_RATE_LIMIT,
     ROOM_GET_RATE_WINDOW_SEC as ROOM_GET_RATE_WINDOW_SEC,
     SLOT_PUBLIC_IDS as SLOT_PUBLIC_IDS,
+    VIEWER_SNAPSHOT_FIELDS as VIEWER_SNAPSHOT_FIELDS,
     VIEW_MAP_PHASE_KINDS,
     RaidRoomError,
     _assert_join_password,
@@ -99,6 +100,8 @@ from app.services.tarkov.raid_rooms_parsing import (
     slot_index as slot_index,
     slot_public_id as slot_public_id,
     slot_title as slot_title,
+    should_accept_log_phase as should_accept_log_phase,
+    strip_viewer_flags as strip_viewer_flags,
 )
 
 logger = logging.getLogger(__name__)
@@ -168,7 +171,15 @@ class _RoomLock:
 
 def room_lock(public_id: str) -> _RoomLock:
     """房间级写锁。可重入：同一线程嵌套调用（路由 -> 服务）不会自锁。"""
-    key = normalize_public_id(public_id) or "create"
+    return _named_lock(normalize_public_id(public_id) or "create")
+
+
+def seat_lock(user_id: int) -> _RoomLock:
+    """仅建房和加入需要，先锁账号再按序锁房间。与合法房间号、建房桶分属不同键。"""
+    return _named_lock(f"seat:{user_id}")
+
+
+def _named_lock(key: str) -> _RoomLock:
     with _ROOM_LOCKS_LOCK:
         entry = _ROOM_LOCKS.get(key)
         if entry is None:
@@ -1057,6 +1068,7 @@ def touch_member(
     user: User,
     *,
     now: datetime | None = None,
+    force: bool = False,
 ) -> bool:
     """WS 心跳刷新 last_seen，让「连着 WS 但不发写操作」的人不被回收座位。
 
@@ -1064,7 +1076,7 @@ def touch_member(
     `last_seen_at`，两个来源并发更新同一行时 MariaDB 会回 1020
     （Record has changed since last read），整笔写事务就变成 500。
     心跳很密（前端 25s、这里最快 15s 一次），所以按 `last_seen_at` 的落库间隔节流，
-    没必要每跳一次都写库。
+    没必要每跳一次都写库；仅当最后一条有效连接正常断开时允许 `force=True` 绕过节流。
 
     走 `run_in_room_tx` 是为了**提交**：以前只 flush 不 commit，心跳与断线的那一下
     全被 session 关掉时丢掉，座位照样 2 分钟被回收，房间还会被拆散。
@@ -1082,7 +1094,9 @@ def touch_member(
         if row is None:
             return
         seen = to_naive(row.last_seen_at) if row.last_seen_at else None
-        if seen is not None and stamp - seen < timedelta(seconds=MEMBER_TOUCH_MIN_INTERVAL_SEC):
+        if seen is not None and stamp <= seen:
+            return
+        if not force and seen is not None and stamp - seen < timedelta(seconds=MEMBER_TOUCH_MIN_INTERVAL_SEC):
             return
         row.last_seen_at = stamp
         db.flush()
@@ -1129,30 +1143,59 @@ def get_my_live_room(
     now: datetime | None = None,
     online_by_public_id: dict[str, set[int]] | None = None,
 ) -> dict[str, Any] | None:
-    """只读：返回自己仍在座的房间。过期座位交给节流的 prune_idle_rooms 回收，这里不写库。"""
     del now
-    room_ids = _live_member_room_ids(db, viewer.id)
-    if not room_ids:
-        return None
+    items = get_my_live_rooms(db, viewer, online_by_public_id=online_by_public_id)
+    return items[0] if items else None
+
+
+def get_my_live_rooms(
+    db: Session,
+    viewer: User,
+    *,
+    online_by_public_id: dict[str, set[int]] | None = None,
+) -> list[dict[str, Any]]:
+    """本人跨模式的全部座位，包含私密房。只读，原个人入口仍取第一间。"""
     rows = db.scalars(
-        select(TarkovRaidRoom).where(TarkovRaidRoom.id.in_(room_ids)).order_by(TarkovRaidRoom.id.asc())
+        select(TarkovRaidRoom)
+        .join(TarkovRaidRoomMember, TarkovRaidRoomMember.room_id == TarkovRaidRoom.id)
+        .where(TarkovRaidRoomMember.user_id == viewer.id)
+        .order_by(TarkovRaidRoom.id.asc())
     ).all()
-    # 一次 IN 查询数完所有房，再按顺序挑第一个还有人的（以前每行查一次 count）。
-    counts = _active_member_counts(db, [int(row.id) for row in rows])
-    live = [row for row in rows if counts.get(int(row.id), 0) > 0]
-    if not live:
-        return None
-    grouped = _seated_members_by_room(db, [int(row.id) for row in live])
+    if not rows:
+        return []
+    grouped = _seated_members_by_room(db, [int(row.id) for row in rows])
     online_map = online_by_public_id or {}
-    row = live[0]
-    return serialize_lobby_item(
-        db,
-        row,
-        is_member=True,
-        member_count=counts.get(int(row.id), 0),
-        online_user_ids=online_map.get(row.public_id),
-        occupants=grouped.get(int(row.id), []),
-    )
+    return [
+        serialize_lobby_item(
+            db,
+            row,
+            is_member=True,
+            online_user_ids=online_map.get(row.public_id),
+            occupants=grouped[row.id],
+        )
+        for row in rows
+        if any(member.user_id == viewer.id for member in grouped.get(row.id, []))
+    ]
+
+
+def keep_seat(
+    db: Session, public_id: str, user: User, *, expected_public_ids: list[str]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """只允许保留确认时本人已在座的房间，不借此进入新房或自动处置变化后的座位。"""
+    keep = normalize_public_id(public_id)
+    occupied = set(occupant_public_ids(db, user.id))
+    _require_room_locks(*occupied)
+    if (
+        keep not in occupied
+        or len(occupied) < 2
+        or len(occupied) != len(expected_public_ids)
+        or occupied != set(expected_public_ids)
+    ):
+        raise RaidRoomError("座位已变化，请刷新后重新选择", 409)
+    room = _get_room(db, keep, for_update=True)
+    _require_active_member(db, room, user)
+    vacated = _vacate_other_slots(db, user, room.id, now=now_naive())
+    return serialize_room(db, room, viewer=user), vacated
 
 
 def prune_idle_rooms(
@@ -1332,8 +1375,10 @@ def publish_room_key_owns(db: Session, public_id: str) -> None:
 
 
 ROOM_PRUNE_MIN_INTERVAL_SEC = 20.0
+_ROOM_LOCAL_PRUNE_MAX = 512
 _ROOM_PRUNE_LOCK = threading.Lock()
 _ROOM_PRUNE_LAST = 0.0
+_ROOM_LOCAL_PRUNE_LAST: dict[str, float] = {}
 
 
 def room_prune_due(*, now: float | None = None) -> bool:
@@ -1350,6 +1395,32 @@ def room_prune_due(*, now: float | None = None) -> bool:
         return True
 
 
+def room_prune_due_for(public_id: str, *, now: float | None = None) -> bool:
+    """单房局部节流：独立于全局 `room_prune_due`，避免热点单房挤占其他房间的回收资格。"""
+    pid = normalize_public_id(public_id) or str(public_id or "").strip().lower()
+    if not pid:
+        return False
+    stamp = float(now if now is not None else time.monotonic())
+    with _ROOM_PRUNE_LOCK:
+        last = _ROOM_LOCAL_PRUNE_LAST.get(pid)
+        if last and stamp - last < ROOM_PRUNE_MIN_INTERVAL_SEC:
+            return False
+        _ROOM_LOCAL_PRUNE_LAST[pid] = stamp
+        if len(_ROOM_LOCAL_PRUNE_LAST) > _ROOM_LOCAL_PRUNE_MAX:
+            stale = [k for k, v in _ROOM_LOCAL_PRUNE_LAST.items() if stamp - v >= ROOM_PRUNE_MIN_INTERVAL_SEC]
+            for k in stale:
+                if len(_ROOM_LOCAL_PRUNE_LAST) <= _ROOM_LOCAL_PRUNE_MAX:
+                    break
+                _ROOM_LOCAL_PRUNE_LAST.pop(k, None)
+            if len(_ROOM_LOCAL_PRUNE_LAST) > _ROOM_LOCAL_PRUNE_MAX:
+                for k in sorted(_ROOM_LOCAL_PRUNE_LAST, key=lambda key: _ROOM_LOCAL_PRUNE_LAST[key]):
+                    if len(_ROOM_LOCAL_PRUNE_LAST) <= _ROOM_LOCAL_PRUNE_MAX:
+                        break
+                    if k != pid:
+                        _ROOM_LOCAL_PRUNE_LAST.pop(k, None)
+        return True
+
+
 def _publish_idle_prune_leave(
     public_id: str,
     removed: list[int],
@@ -1362,7 +1433,7 @@ def _publish_idle_prune_leave(
         pid,
         {
             "event": "member_leave",
-            "snapshot": snapshot,
+            "snapshot": strip_viewer_flags(snapshot),
             "user_id": int(removed[-1]),
             "user_ids": [int(uid) for uid in removed],
             "reason": "idle",
@@ -1520,13 +1591,22 @@ def create_room(
     )
 
 
-def verify_join_password(db: Session, public_id: str, password: str | None) -> bool:
+def verify_join_password(
+    db: Session,
+    public_id: str,
+    password: str | None,
+    *,
+    user: User | None = None,
+) -> bool:
     """事务外先校验房间口令（bcrypt 很慢，不能占着房间锁跑）。
 
-    返回是否真的比对过口令（房间未设密码时为 False）。密码在建房时确定、之后不可改，
+    已在座成员重入免密时返回 False，若锁内发现座位已丢失，`join_room` 会重新校验口令。
+    返回是否真的比对过口令（房间未设密码或已入座时为 False）。密码在建房时确定、之后不可改，
     所以锁外校验过之后，锁内只需要求房间行还在。
     """
     room = _get_room(db, public_id)
+    if user is not None and _member(db, room.id, user.id) is not None:
+        return False
     if not (room.password_hash or "").strip():
         return False
     _assert_join_password(room, password)
@@ -1543,7 +1623,10 @@ def join_room(
     password: str | None = None,
     password_checked: bool = False,
 ) -> tuple[dict[str, Any], bool, list[dict[str, Any]]]:
-    """入座。`password_checked=True` 表示调用方已在事务外校验过口令（见 verify_join_password）。"""
+    """入座。目标房间的 `game_mode` 权威，忽略调用方传入的 `game_mode`（DEC-031）。
+
+    `password_checked=True` 表示调用方已在事务外校验过口令（见 verify_join_password）。
+    """
     del game_mode
     stamp = to_naive(now or now_naive())
     room = _get_room(db, public_id, for_update=True)
@@ -1551,6 +1634,8 @@ def join_room(
     already_in = row is not None
     if not already_in and not password_checked:
         _assert_join_password(room, password)
+    if len(occupant_public_ids(db, user.id)) > 1:
+        raise RaidRoomError("你已在多个房间入座，请先选择要保留的房间", 409)
     vacated_rooms = _vacate_other_slots(db, user, room.id, now=stamp)
     row = _member(db, room.id, user.id)
     joined_now = False
@@ -1639,7 +1724,6 @@ def remove_member(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    del now
     room = _get_room(db, public_id)
     if room.host_user_id != host.id:
         raise RaidRoomError("只有房主可以移除成员", 403)
@@ -1649,6 +1733,7 @@ def remove_member(
     row = _member(db, room.id, uid)
     if row is None:
         raise RaidRoomError("该成员不在房间内", 404)
+    _require_active_member(db, room, host, now=now)
     _remove_member(db, room, row)
     return serialize_room(db, room, viewer=host)
 
@@ -1661,7 +1746,6 @@ def transfer_host(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    del now
     room = _get_room(db, public_id)
     if room.host_user_id != host.id:
         raise RaidRoomError("只有房主可以转让房主", 403)
@@ -1671,6 +1755,7 @@ def transfer_host(
     row = _member(db, room.id, uid)
     if row is None:
         raise RaidRoomError("该成员不在房间内", 404)
+    _require_active_member(db, room, host, now=now)
     room.host_user_id = row.user_id
     room.host_display_name = row.display_name
     db.flush()

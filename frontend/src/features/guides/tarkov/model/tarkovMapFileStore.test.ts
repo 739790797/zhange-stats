@@ -99,6 +99,14 @@ function makeFakeIndexedDB() {
 describe("tarkovMapFileStore", () => {
   const originalIndexedDB = globalThis.indexedDB;
 
+  function useFakeIndexedDB() {
+    Object.defineProperty(globalThis, "indexedDB", {
+      value: makeFakeIndexedDB(),
+      configurable: true,
+      writable: true,
+    });
+  }
+
   afterEach(() => {
     Object.defineProperty(globalThis, "indexedDB", {
       value: originalIndexedDB,
@@ -116,12 +124,8 @@ describe("tarkovMapFileStore", () => {
     await expect(loadAllMapFileEtags()).rejects.toThrow("indexedDB unavailable");
   });
 
-  it("saves, loads, lists etags, and evicts oldest entries past cache max", async () => {
-    Object.defineProperty(globalThis, "indexedDB", {
-      value: makeFakeIndexedDB(),
-      configurable: true,
-      writable: true,
-    });
+  it("saves, loads and lists etags", async () => {
+    useFakeIndexedDB();
 
     await saveMapFile("customs.svg", {
       etag: "e1",
@@ -141,5 +145,35 @@ describe("tarkovMapFileStore", () => {
     const etags = await loadAllMapFileEtags();
     expect(etags.get("customs.svg")).toBe("e1");
     expect(etags.get("woods.svg")).toBe("e2");
+  });
+
+  it("不使用旧记录中的空白验证器，保留其他有效记录", async () => {
+    useFakeIndexedDB();
+    await saveMapFile("old", { etag: "  ", savedAt: 1, body: "old" });
+    await saveMapFile("good", { etag: 'W/"2"', savedAt: 2, body: "good" });
+    expect(await loadAllMapFileEtags()).toEqual(new Map([["good", 'W/"2"']]));
+    expect(await loadMapFile("old")).toBeUndefined();
+    expect((await loadMapFile("good"))?.body).toBe("good");
+  });
+
+  it("第 65 份地图只淘汰最早的正文和对应验证器", async () => {
+    useFakeIndexedDB();
+    await Promise.all(
+      Array.from({ length: 64 }, (_, index) => {
+        const i = index + 1;
+        return saveMapFile(String(i), { etag: String(i), savedAt: i, body: i });
+      }),
+    );
+    expect((await loadAllMapFileEtags()).size).toBe(64);
+    expect((await loadMapFile("1"))?.body).toBe(1);
+    expect(await saveMapFile("65", { etag: "65", savedAt: 65, body: 65 })).toEqual(["1"]);
+    const tags = await loadAllMapFileEtags();
+    expect(tags.size).toBe(64);
+    expect(tags.has("1")).toBe(false);
+    expect(await loadMapFile("1")).toBeUndefined();
+    for (const key of ["2", "65"]) {
+      expect(tags.get(key)).toBe(key);
+      expect((await loadMapFile(key))?.body).toBe(Number(key));
+    }
   });
 });

@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { message } from "antd";
 import {
   fetchTarkovTaskDonesFor,
@@ -7,12 +15,20 @@ import {
   importTarkovRaidLogs,
   recordTarkovTaskProfile,
   releaseTarkovTaskReset,
+  reportTarkovPeerPrestiges,
   resetTarkovTaskProgress,
+  updateTarkovProfile,
   writeTaskProgressLedger,
+  type TarkovProfile,
   type TarkovTaskDones,
   type TarkovTaskListItem,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
+import {
+  getTarkovProgressSession,
+  subscribeTarkovProgressSession,
+  type TarkovProgressSession,
+} from "../model/tarkovProgressOwner";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import {
   createTarkovLogReadCache,
@@ -28,6 +44,7 @@ import {
   queryScreenshotsDirPermission,
   removeScreenshotFiles,
   readLogsIndex,
+  readPreviousLogSession,
   readSessionApplicationLogs,
   readSessionLogs,
   readStattedSessionLogs,
@@ -45,12 +62,14 @@ import {
 import {
   TARKOV_SCREENSHOT_POLL_MS,
   TARKOV_SCREENSHOT_PRUNE_EVENT,
+  collectPeerPrestigeObservationsByMode,
   isNewerScreenshot,
   latestLogMapId,
   latestScreenshotName,
   loadScreenshotPrunePref,
   logPhaseFromParsed,
   parseTarkovLogBundle,
+  raidLogEndedKey,
   screenshotNamesToPrune,
   takeSessionStubs,
   toRaidLogImportRows,
@@ -85,15 +104,22 @@ import {
   TARKOV_OFFLINE_MAP_EVENT,
 } from "@/features/guides/tarkov/model/tarkovOfflineMap";
 import {
+  RAID_LOG_RETRY_MAX_ATTEMPTS,
   TARKOV_LIVE_DIRS_EVENT,
   addedIdList,
   formatLiveLogBackfillHint,
+  formatRaidLogPruneHint,
+  formatRaidLogUploadHint,
   logStampFromParsed,
   nextLiveQuestProgress,
+  nextRaidLogRetryDelayMs,
   notifyTarkovTaskProgress,
   planLogSessionReads,
-  planRaidLogImport,
   planRaidLogImportRows,
+  createRaidLogUploader,
+  type LiveLogSyncResult,
+  type RaidLogUploadResult,
+  type RaidLogWindow,
   sameIdLists,
   type LogPollCursor,
 } from "@/features/guides/tarkov/model/tarkovLiveWatch";
@@ -199,6 +225,43 @@ function sessionHasProfile(
 
 /** 实时轮询里完整同步失败后的重试间隔。 */
 const FULL_SYNC_RETRY_MS = 60_000;
+/** 定期用有界首尾探针复核日志文件未被同名覆盖（相同大小与修改时间）。 */
+const LOG_REVALIDATE_MS = 30_000;
+
+function isPermissionDeniedError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("name" in error)) return false;
+  const name = String((error as { name?: unknown }).name || "");
+  return name === "NotAllowedError" || name === "SecurityError";
+}
+
+const NONE_RAID_UPLOAD: RaidLogUploadResult = {
+  status: "none",
+  confirmedCount: 0,
+  failedCount: 0,
+  totalCount: 0,
+  retryable: false,
+};
+
+type PendingRaidRetry = {
+  ownerId: number;
+  generation: number;
+  dirHandle: ReadableDir;
+  mode: TarkovGameMode;
+  folder: string;
+  fingerprint: string;
+  rows: TarkovRaidLogImportRow[];
+  attempts: number;
+  retryAt: number;
+};
+
+type FullSyncRetryEntry = {
+  ownerId: number | null;
+  generation: number;
+  retryAt: number;
+};
+
+// 同一个 QueryClient 下，即使切换页面、换目录或重新登录，也共享该账号的时间窗口。
+const raidQuotas = new WeakMap<QueryClient, Map<number, RaidLogWindow>>();
 
 export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
   useTarkovTaskAccountSync();
@@ -213,11 +276,171 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
   const logCursorRef = useRef<LogPollCursor | null>(null);
   const lastParsedRef = useRef<Array<{ parsed: ReturnType<typeof parseTarkovLogBundle> }>>([]);
   const endedRaidKeysRef = useRef<Set<string>>(new Set());
-  const logTickBusyRef = useRef(false);
+  const raidBaselineEstablishedRef = useRef(false);
+  const raidUploader = useRef<ReturnType<typeof createRaidLogUploader> | null>(null);
+  const mountedRef = useRef(true);
+  const dirVersionRef = useRef(0);
+  const syncRunIdRef = useRef(0);
   const syncAbortRef = useRef<AbortController | null>(null);
+  const selfLogsBindDepthRef = useRef(0);
+  const pendingRaidRetryRef = useRef<PendingRaidRetry | null>(null);
+  const fullSyncRetryAtRef = useRef<Map<string, FullSyncRetryEntry>>(new Map());
+  const pendingProfileRef = useRef<
+    Map<
+      TarkovGameMode,
+      { profileId: string; ownerId: number | null; generation: number; retryAt: number }
+    >
+  >(new Map());
+  const boundAccountIdRef = useRef<Map<TarkovGameMode, string>>(new Map());
+  const boundAccountRetryAtRef = useRef<Map<TarkovGameMode, number>>(new Map());
+  const sentPeerPrestigeSigRef = useRef<Map<string, string>>(new Map());
+  const resetUploads = useCallback(() => {
+    syncAbortRef.current?.abort();
+    dirVersionRef.current += 1;
+    raidUploader.current?.cancel();
+    raidUploader.current = createRaidLogUploader();
+    logCursorRef.current = null;
+    endedRaidKeysRef.current = new Set();
+    raidBaselineEstablishedRef.current = false;
+    pendingProfileRef.current.clear();
+    fullSyncRetryAtRef.current.clear();
+    pendingRaidRetryRef.current = null;
+    boundAccountIdRef.current.clear();
+    boundAccountRetryAtRef.current.clear();
+    sentPeerPrestigeSigRef.current.clear();
+  }, []);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    resetUploads();
+    const stop = subscribeTarkovProgressSession(resetUploads);
+    return () => {
+      mountedRef.current = false;
+      stop();
+      syncAbortRef.current?.abort();
+      syncAbortRef.current = null;
+      raidUploader.current?.cancel();
+    };
+  }, [resetUploads]);
+
+  const submitRaids = useCallback(
+    async (
+      rows: TarkovRaidLogImportRow[],
+      session: TarkovProgressSession,
+      live?: { folder: string; submissions: Map<string, number> },
+      signal?: AbortSignal,
+      meta?: {
+        source: "live" | "manual";
+        dirHandle: ReadableDir;
+        mode: TarkovGameMode;
+        fingerprint: string;
+      },
+    ): Promise<RaidLogUploadResult> => {
+      const owner = session.userId;
+      const current = () =>
+        mountedRef.current && session.isCurrent() && useAuthStore.getState().user?.id === owner;
+      if (owner == null || !current()) return NONE_RAID_UPLOAD;
+      const quotas = raidQuotas.get(queryClient) ?? new Map<number, RaidLogWindow>();
+      raidQuotas.set(queryClient, quotas);
+      const quota = quotas.get(owner) ?? { sent: [], retryAt: 0 };
+      quotas.set(owner, quota);
+      // 目录可能在 HTTP 返回前轮转。保留原 Map，只撤销这次未确认的占用。
+      const pending = new Set<string>();
+      if (live)
+        for (const row of rows) {
+          if (row.folder !== live.folder || !row.ended_at) continue;
+          const key = raidLogEndedKey(row);
+          pending.add(key);
+          live.submissions.set(key, (live.submissions.get(key) ?? 0) + 1);
+        }
+      try {
+        const result =
+          (await raidUploader.current?.upload(rows, {
+            quota,
+            current,
+            signal,
+            send: importTarkovRaidLogs,
+            acknowledge(batch) {
+              for (const row of batch) {
+                if (!row.ended_at) continue;
+                const key = raidLogEndedKey(row);
+                pending.delete(key);
+                endedRaidKeysRef.current.add(key);
+              }
+              void queryClient.invalidateQueries({ queryKey: ["guides-tarkov-raid-logs"] });
+            },
+          })) ?? NONE_RAID_UPLOAD;
+        const stillValid =
+          current() &&
+          (!meta || (logRef.current === meta.dirHandle && gameModeRef.current === meta.mode));
+        if (stillValid && result.status === "ok") {
+          const prev = pendingRaidRetryRef.current;
+          if (
+            prev &&
+            prev.ownerId === owner &&
+            prev.generation === session.generation &&
+            (!meta || (prev.dirHandle === meta.dirHandle && prev.mode === meta.mode))
+          ) {
+            pendingRaidRetryRef.current = null;
+          }
+          if (meta?.source === "live" && (result.prunedCount ?? 0) > 0) {
+            const pruneHint = formatRaidLogPruneHint(result);
+            if (pruneHint && typeof message.info === "function") {
+              message.info(pruneHint);
+            }
+          }
+        } else if (
+          stillValid &&
+          meta?.source === "live" &&
+          (result.status === "failed" ||
+            result.status === "partial" ||
+            result.status === "rate_limited")
+        ) {
+          const folder = live?.folder || rows[0]?.folder || "";
+          const prev = pendingRaidRetryRef.current;
+          const sameSnapshot =
+            prev &&
+            prev.ownerId === owner &&
+            prev.generation === session.generation &&
+            prev.dirHandle === meta.dirHandle &&
+            prev.mode === meta.mode &&
+            prev.folder === folder &&
+            prev.fingerprint === meta.fingerprint;
+          const attempts = sameSnapshot ? prev.attempts + 1 : 1;
+          if (attempts <= RAID_LOG_RETRY_MAX_ATTEMPTS) {
+            const delay =
+              result.status === "rate_limited"
+                ? Math.max(quota.retryAt - Date.now(), 60_000)
+                : nextRaidLogRetryDelayMs(attempts);
+            pendingRaidRetryRef.current = {
+              ownerId: owner,
+              generation: session.generation,
+              dirHandle: meta.dirHandle,
+              mode: meta.mode,
+              folder,
+              fingerprint: meta.fingerprint,
+              rows,
+              attempts,
+              retryAt: Date.now() + Math.max(1000, delay),
+            };
+          } else if (sameSnapshot) {
+            pendingRaidRetryRef.current = null;
+          }
+        }
+        return result;
+      } finally {
+        if (live)
+          for (const key of pending) {
+            const count = live.submissions.get(key) ?? 0;
+            if (count > 1) live.submissions.set(key, count - 1);
+            else live.submissions.delete(key);
+          }
+      }
+    },
+    [queryClient],
+  );
+  const logTickBusyRef = useRef(false);
   /** 实时轮询触发的完整同步失败后，到这个时刻（ms）之前不再自动重试；按 模式|ProfileId 记。 */
-  const fullSyncRetryAtRef = useRef<Map<string, number>>(new Map());
-  const syncLogsRef = useRef<(opts?: TarkovLogSyncOpts) => Promise<{ ok: boolean; hint: string }>>(
+  const syncLogsRef = useRef<(opts?: TarkovLogSyncOpts) => Promise<LiveLogSyncResult>>(
     async () => ({ ok: false, hint: "" }),
   );
   const gameModeRef = useRef(gameMode);
@@ -310,10 +533,19 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
     async (mode: TarkovGameMode): Promise<QuestBoundary | null> => {
       const local = loadLocalQuestBoundary(mode);
       if (!loggedInRef.current) return combineQuestBoundary(null, local);
+      const session = getTarkovProgressSession();
+      const ownerId = session.userId;
       let data: TarkovTaskDones;
       try {
         data = await fetchTarkovTaskDonesFor(mode);
       } catch {
+        return null;
+      }
+      if (
+        !mountedRef.current ||
+        !session.isCurrent() ||
+        (ownerId !== null && useAuthStore.getState().user?.id !== ownerId)
+      ) {
         return null;
       }
       const server = questBoundaryFromServer(data);
@@ -349,6 +581,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
         started: string[];
         failed: string[];
         base: { done: string[]; started: string[]; failed: string[] };
+        isCurrent?: () => boolean;
       },
     ): Promise<{ ok: true } | { ok: false; hint: string }> => {
       const syncedAt = nowBeijingStamp();
@@ -376,6 +609,9 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
             hint: apiError(error, "写入账号失败，任务进度没有改动。请稍后再同步。"),
           };
         }
+        if (input.isCurrent && !input.isCurrent()) {
+          return { ok: false, hint: "" };
+        }
         adoptServerTaskLedger(mode, {
           done: data.task_ids || [],
           started: data.started_ids || [],
@@ -387,6 +623,9 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
         objectives = data.objective_dones || [];
         queryClient.setQueryData([TASK_DONES_QUERY_KEY, mode], data);
       } else {
+        if (input.isCurrent && !input.isCurrent()) {
+          return { ok: false, hint: "" };
+        }
         applyQuestReplayReset(mode, input);
       }
       saveTaskSyncMark(mode, syncedAt);
@@ -407,6 +646,68 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
+  const persistProfileId = useCallback(
+    async (
+      mode: TarkovGameMode,
+      profileId: string,
+      expectEpoch: number,
+      session: TarkovProgressSession,
+    ): Promise<{ ok: boolean; current: boolean; hint: string }> => {
+      const ownerId = session.userId;
+      const current = () =>
+        ownerId != null &&
+        session.isCurrent() &&
+        useAuthStore.getState().user?.id === ownerId &&
+        gameModeRef.current === mode;
+      if (!current()) return { ok: false, current: false, hint: "" };
+      try {
+        const data = await recordTarkovTaskProfile(profileId, mode, expectEpoch);
+        if (!current()) return { ok: false, current: false, hint: "" };
+        const serverEpoch = Number(data?.reset_epoch);
+        if (Number.isSafeInteger(serverEpoch) && serverEpoch !== expectEpoch) {
+          pendingProfileRef.current.set(mode, {
+            profileId,
+            ownerId,
+            generation: session.generation,
+            retryAt: Date.now() + FULL_SYNC_RETRY_MS,
+          });
+          return {
+            ok: false,
+            current: true,
+            hint: "任务边界已变化，角色信息未写入，将在稍后重试。",
+          };
+        }
+        saveQuestProfileId(mode, profileId);
+        pendingProfileRef.current.delete(mode);
+        queryClient.setQueryData([TASK_DONES_QUERY_KEY, mode], (prev) =>
+          prev && typeof prev === "object"
+            ? {
+                ...(prev as Record<string, unknown>),
+                reset_profile_id: data.reset_profile_id,
+                reset_epoch: data.reset_epoch,
+                ...(data.ledger_revision ? { ledger_revision: data.ledger_revision } : {}),
+              }
+            : data,
+        );
+        return { ok: true, current: true, hint: "" };
+      } catch (error) {
+        if (!current()) return { ok: false, current: false, hint: "" };
+        pendingProfileRef.current.set(mode, {
+          profileId,
+          ownerId,
+          generation: session.generation,
+          retryAt: Date.now() + FULL_SYNC_RETRY_MS,
+        });
+        return {
+          ok: false,
+          current: true,
+          hint: apiError(error, "保存角色信息失败，将在稍后重试。"),
+        };
+      }
+    },
+    [queryClient],
+  );
+
   const commitQuestProgress = useCallback(
     (
       base: { done: string[]; started: string[]; failed: string[] },
@@ -420,6 +721,8 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
     ) => {
       const mode = gameModeRef.current;
       const epoch = questLedgerEpochNow();
+      const session = getTarkovProgressSession();
+      const ownerId = useAuthStore.getState().user?.id ?? null;
       const syncedAt = nowBeijingStamp();
       const write = next.changed || Boolean(opts?.force);
       saveTaskSyncMark(mode, syncedAt);
@@ -456,6 +759,15 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
         prev && typeof prev === "object" ? overlayTaskProgressCache(prev, progressPatch) : prev,
       );
       if (opts?.put === false || !loggedInRef.current) return;
+      const recoverLedger = (m: TarkovGameMode, fresh: TarkovTaskDones) => {
+        if (
+          mountedRef.current &&
+          session.isCurrent() &&
+          (ownerId === null || useAuthStore.getState().user?.id === ownerId)
+        ) {
+          adoptAccountTaskLedger(m, fresh);
+        }
+      };
       void writeTaskProgressLedger(
         {
           done: next.done,
@@ -466,10 +778,18 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
             : {}),
         },
         base,
-        { replace: Boolean(opts?.replace), gameMode: mode },
+        { replace: Boolean(opts?.replace), gameMode: mode, queryClient, onRecovery: recoverLedger },
       )
         .then((data) => {
-          if (questLedgerEpochNow() !== epoch) return;
+          if (
+            !mountedRef.current ||
+            questLedgerEpochNow() !== epoch ||
+            !session.isCurrent() ||
+            (ownerId !== null && useAuthStore.getState().user?.id !== ownerId) ||
+            gameModeRef.current !== mode
+          ) {
+            return;
+          }
           if (opts?.replace) clearQuestProfileResetPending(mode);
           const objectives = data.objective_dones || loadTaskObjectivePairs(mode);
           const catalog = catalogRef.current;
@@ -529,12 +849,75 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
               started: data.started_ids,
               failed: data.failed_ids,
             },
-            { gameMode: mode },
+            { gameMode: mode, queryClient, onRecovery: recoverLedger },
           );
         })
         .catch(() => {
           /* 未登录或网络失败时本机进度仍已写上 */
         });
+    },
+    [queryClient],
+  );
+
+  const syncPrestigeSignals = useCallback(
+    async (
+      sessions: Array<{ parsed: ReturnType<typeof parseTarkovLogBundle> }>,
+      session: TarkovProgressSession,
+    ) => {
+      if (!loggedInRef.current || !mountedRef.current || !session.isCurrent()) return;
+      const allIdentities = sessions.flatMap((row) => identitiesFromParsed(row.parsed));
+      const selfAccountIds: Partial<Record<"pvp" | "pve", string>> = {};
+      for (const mode of ["pvp", "pve"] as const) {
+        const accountId = (latestIdentityForMode(allIdentities, mode)?.accountId || "").trim();
+        if (!accountId || !/^\d{1,32}$/.test(accountId)) continue;
+        selfAccountIds[mode] = accountId;
+        const cached = queryClient.getQueryData<TarkovProfile>(["guides-tarkov-profile", mode]);
+        if (cached?.account_id === accountId) {
+          boundAccountIdRef.current.set(mode, accountId);
+          boundAccountRetryAtRef.current.delete(mode);
+          continue;
+        }
+        if (boundAccountIdRef.current.get(mode) === accountId) continue;
+        const retryAt = boundAccountRetryAtRef.current.get(mode) ?? 0;
+        if (Date.now() < retryAt) continue;
+        boundAccountIdRef.current.set(mode, accountId);
+        try {
+          const updated = await updateTarkovProfile({ account_id: accountId }, mode);
+          if (!mountedRef.current || !session.isCurrent()) return;
+          boundAccountRetryAtRef.current.delete(mode);
+          queryClient.setQueryData(["guides-tarkov-profile", mode], updated);
+        } catch {
+          if (!mountedRef.current || !session.isCurrent()) return;
+          boundAccountIdRef.current.delete(mode);
+          boundAccountRetryAtRef.current.set(mode, Date.now() + FULL_SYNC_RETRY_MS);
+        }
+      }
+
+      if (!mountedRef.current || !session.isCurrent()) return;
+      const grouped = collectPeerPrestigeObservationsByMode(sessions, selfAccountIds);
+      for (const mode of ["pvp", "pve"] as const) {
+        const pending = grouped[mode].filter((row) => {
+          const key = `${mode}:${row.aid}`;
+          const sig = `${row.prestige_level}|${row.observed_at}`;
+          return sentPeerPrestigeSigRef.current.get(key) !== sig;
+        });
+        for (let i = 0; i < pending.length; i += 100) {
+          if (!mountedRef.current || !session.isCurrent()) return;
+          const batch = pending.slice(i, i + 100);
+          try {
+            await reportTarkovPeerPrestiges(batch, mode);
+            if (!mountedRef.current || !session.isCurrent()) return;
+            for (const row of batch) {
+              sentPeerPrestigeSigRef.current.set(
+                `${mode}:${row.aid}`,
+                `${row.prestige_level}|${row.observed_at}`,
+              );
+            }
+          } catch {
+            /* 静默失败：不干扰主日志同步，下次扫描会重试 */
+          }
+        }
+      }
     },
     [queryClient],
   );
@@ -560,8 +943,9 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
         { profileId, fromAt: loadQuestProgressFloor(mode) },
       );
       commitQuestProgress(base, next);
+      void syncPrestigeSignals(sessions, getTarkovProgressSession());
     },
-    [commitQuestProgress, loadQuestBase],
+    [commitQuestProgress, loadQuestBase, syncPrestigeSignals],
   );
 
   const applyParsedMap = useCallback((parsed: ReturnType<typeof parseTarkovLogBundle> | null) => {
@@ -607,8 +991,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
         setShotLabel(label);
       } else {
         logRef.current = handle;
-        logCursorRef.current = null;
-        endedRaidKeysRef.current = new Set();
+        resetUploads();
         setLogPerm(perm);
         setLogLabel(label);
         if (!handle) setLastLogPhase(null);
@@ -618,6 +1001,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
     void hydrate("logs");
     const onDirs = (event: Event) => {
       const kind = (event as CustomEvent<TarkovDirectoryKind>).detail;
+      if (kind === "logs" && selfLogsBindDepthRef.current > 0) return;
       if (kind === "screenshots" || kind === "logs") void hydrate(kind);
     };
     const onPrune = () => {
@@ -633,7 +1017,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
       window.removeEventListener(TARKOV_SCREENSHOT_PRUNE_EVENT, onPrune);
       window.removeEventListener(TARKOV_OFFLINE_MAP_EVENT, onOfflineMap);
     };
-  }, [supported]);
+  }, [supported, resetUploads]);
 
   useEffect(() => {
     if (logSyncBusy) return;
@@ -657,7 +1041,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
     let canWrite = false;
     let cancelled = false;
     void screenshotsDirCanWrite(shotHandle).then((granted) => {
-      canWrite = granted;
+      if (!cancelled) canWrite = granted;
     });
     const tick = async () => {
       if (cancelled || document.hidden || busy) return;
@@ -687,7 +1071,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
             void removeScreenshotFiles(
               result.dir,
               pending,
-              () => !cancelled && shotPrunePrefRef.current.enabled,
+              () => !cancelled && shotPrunePrefRef.current.enabled && canWrite,
             ).finally(() => {
               pruning = false;
             });
@@ -696,7 +1080,8 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         // 重新解析可能已搬动的子目录，为下一次读取保留已发布的定位。
         dir = null;
-        if (!cancelled && error instanceof DOMException && error.name === "NotAllowedError") {
+        if (!cancelled && isPermissionDeniedError(error)) {
+          canWrite = false;
           setShotAccess((current) =>
             current.handle === shotHandle ? { handle: shotHandle, perm: "prompt" } : current,
           );
@@ -727,12 +1112,14 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
     logCursorRef.current = null;
     let cancelled = false;
     let readCache = createTarkovLogReadCache();
+    let lastRevalidateAt = Date.now();
     const parseMemo: TarkovLogBundleMemo = new WeakMap();
     const tick = async () => {
       if (cancelled || document.hidden || logTickBusyRef.current) return;
       const handle = logRef.current;
       if (!handle) return;
-      const isCurrent = () => !cancelled && logRef.current === handle;
+      const session = getTarkovProgressSession();
+      const isCurrent = () => !cancelled && logRef.current === handle && session.isCurrent();
       logTickBusyRef.current = true;
       try {
         const { sessions } = await withTarkovDirectoryTimeout(() =>
@@ -746,26 +1133,115 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
         );
         if (!isCurrent()) return;
         const { fingerprint } = newestStat;
-        const plan = planLogSessionReads(newest.folder, fingerprint, logCursorRef.current);
-        if (plan.skip) return;
-        const parsedSessions = [];
-        for (const folder of plan.folders) {
-          const stat =
-            folder === newest.folder
-              ? newestStat
-              : await withTarkovDirectoryTimeout(() => statSessionLogs(handle, folder, readCache));
-          const read = await withTarkovDirectoryTimeout(() =>
-            readStattedSessionLogs(stat, readCache),
-          );
-          if (!isCurrent()) return;
-          const parsed = parseTarkovLogBundle(read.files, parseMemo);
-          parsedSessions.push({ parsed, read });
+        const cursor = logCursorRef.current;
+        const mode = gameModeRef.current;
+        const now = Date.now();
+        const pendingProfile = pendingProfileRef.current.get(mode);
+        const pendingProfileDue =
+          Boolean(loggedInRef.current) &&
+          Boolean(pendingProfile) &&
+          pendingProfile!.ownerId === session.userId &&
+          pendingProfile!.generation === session.generation &&
+          now >= pendingProfile!.retryAt;
+        const pendingRaid = pendingRaidRetryRef.current;
+        const pendingRaidDue =
+          Boolean(loggedInRef.current) &&
+          Boolean(pendingRaid) &&
+          pendingRaid!.ownerId === session.userId &&
+          pendingRaid!.generation === session.generation &&
+          pendingRaid!.dirHandle === handle &&
+          pendingRaid!.mode === mode &&
+          now >= pendingRaid!.retryAt;
+        const fullSyncRetryDue = Array.from(fullSyncRetryAtRef.current.entries()).some(
+          ([key, entry]) =>
+            key.startsWith(`${mode}|`) &&
+            entry.ownerId === session.userId &&
+            entry.generation === session.generation &&
+            now >= entry.retryAt,
+        );
+        const revalidate = now - lastRevalidateAt >= LOG_REVALIDATE_MS;
+        const plan = planLogSessionReads(newest.folder, fingerprint, cursor);
+        if (
+          plan.skip &&
+          !pendingProfileDue &&
+          !pendingRaidDue &&
+          !fullSyncRetryDue &&
+          !revalidate
+        ) {
+          return;
         }
-        logCursorRef.current = { folder: newest.folder, fingerprint };
-        retainTarkovLogFolders(readCache, plan.folders);
-        const newestRead =
-          parsedSessions.find((row) => row.read.folder === newest.folder) ||
-          parsedSessions[parsedSessions.length - 1];
+        if (plan.skip && pendingRaidDue && !pendingProfileDue && !fullSyncRetryDue && !revalidate) {
+          const retry = pendingRaid!;
+          const submissions =
+            cursor?.folder === retry.folder
+              ? (cursor.submissions ?? new Map<string, number>())
+              : new Map<string, number>();
+          pendingRaidRetryRef.current = null;
+          void submitRaids(retry.rows, session, { folder: retry.folder, submissions }, undefined, {
+            source: "live",
+            dirHandle: handle,
+            mode,
+            fingerprint: retry.fingerprint,
+          });
+          return;
+        }
+        const latest = await withTarkovDirectoryTimeout(() =>
+          readStattedSessionLogs(
+            newestStat,
+            readCache,
+            revalidate ? { revalidate: true } : undefined,
+          ),
+        );
+        if (revalidate) lastRevalidateAt = Date.now();
+        if (!isCurrent()) return;
+        const previous = plan.folders.find((folder) => folder !== newest.folder);
+        const retryOnly = cursor?.folder === newest.folder && cursor.fingerprint === fingerprint;
+        const rotated = cursor && cursor.folder !== newest.folder;
+        const submissions = (!rotated && cursor?.submissions) || new Map<string, number>();
+        const previousSubmissions = rotated
+          ? (cursor.submissions ?? new Map<string, number>())
+          : cursor?.previousSubmissions;
+        const nextCursor: LogPollCursor = {
+          folder: newest.folder,
+          fingerprint,
+          submissions,
+          previousSubmissions,
+        };
+        const prior =
+          previous && sessions.some((session) => session.folder === previous)
+            ? await readPreviousLogSession(handle, previous, readCache, isCurrent)
+            : "missing";
+        if (!isCurrent()) return;
+        if (previous && typeof prior === "string") {
+          if (prior === "denied") {
+            const permission = await queryLogsDirPermission(handle).catch(() => "prompt");
+            if (!isCurrent()) return;
+            if (permission !== "granted") {
+              setLogPerm("prompt");
+              return;
+            }
+          }
+          // 只给暂时不可读的上一夹两次重试，已消失的目录不再补读。
+          const recovery = cursor?.folder === newest.folder ? cursor.recovery : undefined;
+          nextCursor.recovery = {
+            folder: previous,
+            remaining: prior === "unavailable" ? (recovery ? recovery.remaining - 1 : 2) : 0,
+          };
+        }
+        logCursorRef.current = nextCursor;
+        retainTarkovLogFolders(readCache, [newest.folder]);
+        if (retryOnly && !pendingProfileDue && !fullSyncRetryDue && typeof prior === "string") {
+          return;
+        }
+        const reads = typeof prior === "string" ? [latest] : [prior, latest];
+        const parsedSessions = reads
+          .filter((read) => read.files.length)
+          .map((read) => ({
+            read,
+            parsed: parseTarkovLogBundle(read.files, parseMemo),
+          }));
+        if (!parsedSessions.length) return;
+        const newestRead = parsedSessions[parsedSessions.length - 1];
         if (newestRead) {
           const stamp = logStampFromParsed(
             newestRead.parsed,
@@ -778,7 +1254,6 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
           folder: row.read.folder,
           parsed: row.parsed,
         }));
-        const mode = gameModeRef.current;
         // 清空还没被玩家选的启动定下来。轮询不写任务，避免把点击时刻当成回放下限。
         if (loadQuestSyncFromLatest(mode)) return;
         const polledProfile = (
@@ -788,45 +1263,84 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
           )?.profileId || ""
         ).trim();
         const knownProfile = loadQuestProfileId(mode);
-        // 日志里换了角色 / 头一次见到角色：交给完整同步，记下 ProfileId。转生不在这里猜。
-        const needsFullSync = Boolean(polledProfile) && polledProfile !== knownProfile;
+        const pendingRetry =
+          Boolean(loggedInRef.current) &&
+          Boolean(pendingProfile) &&
+          pendingProfile!.ownerId === session.userId &&
+          pendingProfile!.generation === session.generation &&
+          pendingProfile!.profileId === polledProfile;
+        // 日志里换了角色 / 头一次见到角色 / 上次 profile 写入失败待重试：交给完整同步，用最新 epoch 重试。
+        const needsFullSync =
+          Boolean(polledProfile) && (polledProfile !== knownProfile || pendingRetry);
         if (needsFullSync) {
           const key = `${mode}|${polledProfile}`;
-          const retryAt = fullSyncRetryAtRef.current.get(key) || 0;
+          const retryAt = Math.max(
+            fullSyncRetryAtRef.current.get(key)?.retryAt || 0,
+            pendingRetry ? pendingProfile!.retryAt : 0,
+          );
           if (Date.now() < retryAt) return;
           const result = await syncLogsRef.current({
             ...defaultLogSyncRange(),
             duringTick: true,
             quiet: true,
           });
+          if (!isCurrent()) return;
           if (result.ok) fullSyncRetryAtRef.current.delete(key);
-          else fullSyncRetryAtRef.current.set(key, Date.now() + FULL_SYNC_RETRY_MS);
+          else
+            fullSyncRetryAtRef.current.set(key, {
+              ownerId: session.userId,
+              generation: session.generation,
+              retryAt: Date.now() + FULL_SYNC_RETRY_MS,
+            });
           return;
         }
+        if (retryOnly && typeof prior === "string") return;
         applySessions(sessionRows);
-        const importPlan = planRaidLogImport(endedRaidKeysRef.current, sessionRows);
+        // 静止的新目录只参与任务回放，不能因为补读成功再次提交同一批战局。
+        const importSessions = retryOnly
+          ? sessionRows.filter((row) => row.folder === previous)
+          : sessionRows;
+        // 首次轮转前保留原来的整批提交规则。轮转后补读可能跨多个心跳，
+        // 按目录查原提交记录，避免新战局带上已确认或在途的旧摘要。
+        const rows = toRaidLogImportRows(importSessions).filter((row) => {
+          if (!previousSubmissions) return true;
+          const sent = row.folder === newest.folder ? submissions : previousSubmissions;
+          return !sent.has(raidLogEndedKey(row));
+        });
+        // 失败的尾批可能全在首次扫描基线里，不能只靠「新增结束键」决定是否补交。
+        const importPlan = planRaidLogImportRows(endedRaidKeysRef.current, rows, {
+          force: raidUploader.current?.needsRetry(rows),
+          baselineEstablished: raidBaselineEstablishedRef.current,
+        });
         if (importPlan.rows.length) {
-          if (loggedInRef.current) {
-            void importTarkovRaidLogs(importPlan.rows)
-              .then(() => {
-                endedRaidKeysRef.current = new Set([
-                  ...endedRaidKeysRef.current,
-                  ...importPlan.nextKeys,
-                ]);
-                void queryClient.invalidateQueries({
-                  queryKey: ["guides-tarkov-raid-logs"],
-                });
-              })
-              .catch(() => {
-                /* 网络失败时保持 endedRaidKeysRef 不前进，待下一轮重试 */
-              });
-          }
-        } else {
+          raidBaselineEstablishedRef.current = true;
+          pendingRaidRetryRef.current = null;
+          void submitRaids(
+            importPlan.rows,
+            session,
+            { folder: newest.folder, submissions },
+            undefined,
+            {
+              source: "live",
+              dirHandle: handle,
+              mode,
+              fingerprint,
+            },
+          );
+        } else if (!previousSubmissions) {
           endedRaidKeysRef.current = importPlan.nextKeys;
+          raidBaselineEstablishedRef.current = true;
+        } else if (!raidBaselineEstablishedRef.current) {
+          // 首次建立基线后再看到的新结束战局才会触发上传；补读失败或只读到空夹不能清掉已有基线。
+          endedRaidKeysRef.current = importPlan.nextKeys;
+          raidBaselineEstablishedRef.current = true;
         }
-      } catch {
-        // 保留上一次任务进度；目录句柄可能已失效，下一轮重新解析。
+      } catch (error) {
+        // 保留上一次任务进度；明确撤权立刻切换状态，暂时 I/O 错误只重置读缓存以便恢复。
         readCache = createTarkovLogReadCache();
+        if (isCurrent() && isPermissionDeniedError(error)) {
+          setLogPerm("prompt");
+        }
       } finally {
         logTickBusyRef.current = false;
       }
@@ -842,7 +1356,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [applyParsedMap, applySessions, logPerm, queryClient, supported]);
+  }, [applyParsedMap, applySessions, logPerm, submitRaids, supported]);
 
   const resumeShots = useCallback(async (handle: ReadableDir) => {
     if (shotPromptBusy.current) return;
@@ -933,7 +1447,13 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
       setLogPerm("prompt");
       return { ok: false, hint: "浏览器没有批准读取日志目录。" };
     }
-    await saveTarkovDirectoryBinding("logs", picked, picked.name);
+    selfLogsBindDepthRef.current += 1;
+    try {
+      await saveTarkovDirectoryBinding("logs", picked, picked.name);
+    } finally {
+      selfLogsBindDepthRef.current -= 1;
+    }
+    dirVersionRef.current += 1;
     logRef.current = picked;
     setLogLabel(picked.name);
     setLogPerm("granted");
@@ -1005,7 +1525,16 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
       clearQuestProgressFloor(mode);
       return;
     }
+    const session = getTarkovProgressSession();
+    const ownerId = session.userId;
     const data = await releaseTarkovTaskReset(mode);
+    if (
+      !mountedRef.current ||
+      !session.isCurrent() ||
+      (ownerId !== null && useAuthStore.getState().user?.id !== ownerId)
+    ) {
+      return;
+    }
     adoptServerTaskLedger(mode, {
       done: data.task_ids || [],
       started: data.started_ids || [],
@@ -1024,58 +1553,85 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const syncLogs = useCallback(
-    async (
-      opts?: TarkovLogSyncOpts,
-    ): Promise<{
-      ok: boolean;
-      hint: string;
-      review?: QuestLogSyncReview;
-    }> => {
+    async (opts?: TarkovLogSyncOpts): Promise<LiveLogSyncResult> => {
       if (logTickBusyRef.current && !opts?.duringTick) {
         return { ok: false, hint: "正在读取日志，请稍后再试。" };
       }
+      const session = getTarkovProgressSession();
+      const ownerId = session.userId;
+      const syncMode = gameModeRef.current;
       const syncEpoch = questLedgerEpochNow();
+      const syncRunId = ++syncRunIdRef.current;
+      let syncHandle: ReadableDir | null = null;
+      let syncDirVersion = dirVersionRef.current;
+      let ownsTickLock = false;
       const abort = new AbortController();
+      const relayExternalAbort = () => abort.abort();
       if (opts?.signal) {
         if (opts.signal.aborted) abort.abort();
-        else {
-          opts.signal.addEventListener("abort", () => abort.abort(), {
-            once: true,
-          });
-        }
+        else opts.signal.addEventListener("abort", relayExternalAbort, { once: true });
       }
+      const isSyncActive = () =>
+        mountedRef.current &&
+        !abort.signal.aborted &&
+        syncAbortRef.current === abort &&
+        syncRunIdRef.current === syncRunId &&
+        session.isCurrent() &&
+        (ownerId === null || useAuthStore.getState().user?.id === ownerId) &&
+        gameModeRef.current === syncMode &&
+        dirVersionRef.current === syncDirVersion &&
+        (!syncHandle || logRef.current === syncHandle);
       syncAbortRef.current = abort;
       setLogSyncBusy(true);
-      if (!opts?.duringTick) logTickBusyRef.current = true;
+      if (!opts?.duringTick) {
+        logTickBusyRef.current = true;
+        ownsTickLock = true;
+      }
       if (!opts?.quiet) setLogSyncReview(null);
       const emptyDelta = { done: 0, started: 0, failed: 0, unfinished: 0 };
+      let taskCommitted = false;
       try {
         const ready = await ensureLogsHandle();
         if (!ready.ok) return { ok: false, hint: ready.hint };
-        if (abort.signal.aborted) return { ok: false, hint: "已取消同步。" };
+        syncHandle = ready.handle;
+        syncDirVersion = dirVersionRef.current;
+        if (!isSyncActive()) {
+          return { ok: false, hint: abort.signal.aborted ? "已取消同步。" : "" };
+        }
         const handle = ready.handle;
         if (
           !catalogItemsRef.current.length ||
           (!catalogRef.current.knownIds?.size && !catalogRef.current.mutexById.size)
         ) {
           try {
-            const data = await fetchTarkovTasks({ layout: "all" });
+            const data = await fetchTarkovTasks({ layout: "all", signal: abort.signal });
+            if (!isSyncActive()) {
+              return { ok: false, hint: abort.signal.aborted ? "已取消同步。" : "" };
+            }
             catalogRef.current = buildQuestLogCatalog(data.items || []);
             if (data.items?.length) catalogItemsRef.current = data.items;
           } catch {
             /* 无图鉴时仍回放，失败一律记 failed */
           }
         }
-        const mode = gameModeRef.current;
+        if (!isSyncActive()) {
+          return { ok: false, hint: abort.signal.aborted ? "已取消同步。" : "" };
+        }
+        const mode = syncMode;
         // 边界以账号为准：重新登录或换浏览器仍读取同一份
         const boundary = await loadQuestBoundary(mode);
+        if (!isSyncActive()) {
+          return { ok: false, hint: abort.signal.aborted ? "已取消同步。" : "" };
+        }
         if (!boundary) {
           return { ok: false, hint: "读不到账号上的任务进度，这次没有同步。请检查网络后再试。" };
         }
         const boundaryEpoch = boundary.epoch;
-        if (abort.signal.aborted) return { ok: false, hint: "已取消同步。" };
         const historyCache = createTarkovLogReadCache();
         const { sessions } = await readLogsIndex(handle, historyCache);
+        if (!isSyncActive()) {
+          return { ok: false, hint: abort.signal.aborted ? "已取消同步。" : "" };
+        }
         // 身份与任务事件读全部启动记录。日期和断点只决定这次回放从哪次启动起算。
         const pickedRange = opts?.from && opts?.to ? opts : defaultLogSyncRange();
         const breakpoint = pickedRange.breakpoint;
@@ -1098,8 +1654,9 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
           identities: TarkovLogIdentity[];
         }> = [];
         for (const stub of ranged) {
-          if (abort.signal.aborted) break;
+          if (!isSyncActive()) break;
           const app = await readSessionApplicationLogs(handle, stub.folder, historyCache);
+          if (!isSyncActive()) break;
           const appParsed = parseTarkovLogBundle(app.files);
           considered.push({
             // 文件夹名是游戏本机墙钟；读过日志就按它的偏移换成北京时间，再按所选日期筛
@@ -1108,8 +1665,8 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
           });
           if (considered.length % 8 === 0) await yieldLogSyncQueue();
         }
-        if (abort.signal.aborted) {
-          return { ok: false, hint: "已取消同步。" };
+        if (!isSyncActive()) {
+          return { ok: false, hint: abort.signal.aborted ? "已取消同步。" : "" };
         }
         const pickedFolders = new Set(
           filterSessionStubsByRange(
@@ -1167,12 +1724,12 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
           fileTimes: number[];
         }> = [];
         const newestFolder = sessions[0]?.folder || "";
-        setLogSyncScan({ done: 0, total: targets.length });
+        if (isSyncActive()) setLogSyncScan({ done: 0, total: targets.length });
         let processed = 0;
         for (const stub of targets) {
-          if (abort.signal.aborted) break;
+          if (!isSyncActive()) break;
           const read = await readSessionLogs(handle, stub.folder, { cache: historyCache });
-          if (abort.signal.aborted) break;
+          if (!isSyncActive()) break;
           const parsed = parseTarkovLogBundle(read.files);
           parsedTargets.push({
             folder: stub.folder,
@@ -1180,11 +1737,18 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
             fileTimes: read.files.map((file) => file.lastModified),
           });
           processed += 1;
-          setLogSyncScan({ done: processed, total: targets.length });
+          if (isSyncActive()) setLogSyncScan({ done: processed, total: targets.length });
           await yieldLogSyncQueue();
         }
-        if (abort.signal.aborted) {
-          return { ok: false, hint: processed ? "已取消同步（未写入）。" : "已取消同步。" };
+        if (!isSyncActive()) {
+          return {
+            ok: false,
+            hint: abort.signal.aborted
+              ? processed
+                ? "已取消同步（未写入）。"
+                : "已取消同步。"
+              : "",
+          };
         }
         if (questLedgerEpochNow() !== syncEpoch) {
           return { ok: false, hint: "任务进度已清空，这次同步没有写回。" };
@@ -1208,7 +1772,12 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
                 taskCount: 0,
               })
             : false;
-          if (abort.signal.aborted) return { ok: false, hint: "已取消同步。" };
+          if (!isSyncActive()) {
+            return { ok: false, hint: abort.signal.aborted ? "已取消同步。" : "" };
+          }
+          if (questLedgerEpochNow() !== syncEpoch) {
+            return { ok: false, hint: "任务进度已清空，这次同步没有写回。" };
+          }
           if (!yes) {
             plan = {
               ...plan,
@@ -1257,15 +1826,26 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
             newestFileTimes = row.fileTimes;
           }
         }
+        // RF-123: 读取指纹先暂存，等到业务写（重置 / 角色 / 任务 / 手动战局上传）确认后再推进 logCursorRef。
+        let pendingCursor: LogPollCursor | null = null;
         if (newestFolder) {
           const fingerprint = await peekSessionFingerprint(handle, newestFolder, historyCache);
-          logCursorRef.current = { folder: newestFolder, fingerprint };
+          if (!isSyncActive()) {
+            return { ok: false, hint: abort.signal.aborted ? "已取消同步。" : "" };
+          }
+          if (questLedgerEpochNow() !== syncEpoch) {
+            return { ok: false, hint: "任务进度已清空，这次同步没有写回。" };
+          }
+          pendingCursor = { folder: newestFolder, fingerprint };
           if (newestParsed) {
             const stamp = logStampFromParsed(newestParsed, newestFileTimes);
             if (stamp != null) setLastLogAt(stamp);
             applyParsedMap(newestParsed);
             lastParsedRef.current = [{ parsed: newestParsed }];
           }
+        }
+        if (parsedTargets.length && isSyncActive()) {
+          void syncPrestigeSignals(parsedTargets, session);
         }
         const prevDone = loadTaskDoneIds(mode);
         const prevStarted = loadTaskStartedIds(mode);
@@ -1309,13 +1889,31 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
             started: merged.started,
             failed: merged.failed,
             base: { done: prevDone, started: prevStarted, failed: prevFailed },
+            isCurrent: () => isSyncActive() && questLedgerEpochNow() === syncEpoch,
           });
           if (!committed.ok) return { ok: false, hint: committed.hint };
+          taskCommitted = true;
         } else {
-          saveQuestProfileId(mode, plan.profileId);
-          // 让账号记住当前角色：之后新浏览器 / 登出后同步，日志里残留的旧角色就不会被当成「换了角色」
+          // 让账号记住当前角色：携带观察到的 epoch，失败时保留待重试状态并在后续同步按最新 epoch 重试。
           if (loggedInRef.current && boundary.profileId !== plan.profileId) {
-            void recordTarkovTaskProfile(plan.profileId, mode).catch(() => {});
+            const savedProfile = await persistProfileId(
+              mode,
+              plan.profileId,
+              boundaryEpoch,
+              session,
+            );
+            if (!savedProfile.ok) {
+              return { ok: false, hint: savedProfile.hint };
+            }
+          } else {
+            saveQuestProfileId(mode, plan.profileId);
+            pendingProfileRef.current.delete(mode);
+          }
+          if (!isSyncActive()) {
+            return { ok: false, hint: abort.signal.aborted ? "已取消同步。" : "" };
+          }
+          if (questLedgerEpochNow() !== syncEpoch) {
+            return { ok: false, hint: "任务进度已清空，这次同步没有写回。" };
           }
           commitQuestProgress(base, {
             done: merged.done,
@@ -1326,26 +1924,7 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
               !sameIdLists(base.started, merged.started) ||
               !sameIdLists(base.failed, merged.failed),
           });
-        }
-        const importPlan = planRaidLogImportRows(endedRaidKeysRef.current, raidRows, {
-          force: true,
-        });
-        if (importPlan.rows.length) {
-          if (loggedInRef.current) {
-            void importTarkovRaidLogs(importPlan.rows)
-              .then(() => {
-                endedRaidKeysRef.current = new Set([
-                  ...endedRaidKeysRef.current,
-                  ...importPlan.nextKeys,
-                ]);
-                void queryClient.invalidateQueries({
-                  queryKey: ["guides-tarkov-raid-logs"],
-                });
-              })
-              .catch(() => {});
-          }
-        } else {
-          endedRaidKeysRef.current = importPlan.nextKeys;
+          taskCommitted = true;
         }
         const nextDone = loadTaskDoneIds(mode);
         const nextStarted = loadTaskStartedIds(mode);
@@ -1369,17 +1948,76 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
         const dropHint = formatQuestLogDropHint(reviewDrops);
         const review: QuestLogSyncReview | undefined =
           rows.length || dropHint ? { hint, rows, dropHint, drops: reviewDrops } : undefined;
-        if (review && !opts?.quiet) setLogSyncReview(review);
-        return { ok: true, hint, review };
+        const importPlan = planRaidLogImportRows(endedRaidKeysRef.current, raidRows, {
+          force: true,
+        });
+        let raidUpload: RaidLogUploadResult = NONE_RAID_UPLOAD;
+        if (importPlan.rows.length) {
+          raidBaselineEstablishedRef.current = true;
+          if (isSyncActive()) {
+            const meta = {
+              source: opts?.duringTick ? ("live" as const) : ("manual" as const),
+              dirHandle: handle,
+              mode,
+              fingerprint: pendingCursor?.fingerprint || "",
+            };
+            if (opts?.duringTick) {
+              void submitRaids(importPlan.rows, session, undefined, undefined, meta);
+            } else if (loggedInRef.current) {
+              raidUpload = await submitRaids(
+                importPlan.rows,
+                session,
+                undefined,
+                abort.signal,
+                meta,
+              );
+            }
+          }
+        } else if (isSyncActive()) {
+          endedRaidKeysRef.current = importPlan.nextKeys;
+          raidBaselineEstablishedRef.current = true;
+        }
+        const uploadConfirmed = raidUpload.status === "ok" || raidUpload.status === "none";
+        if (pendingCursor && isSyncActive() && uploadConfirmed) {
+          logCursorRef.current = pendingCursor;
+        }
+        if (!mountedRef.current || !session.isCurrent() || gameModeRef.current !== mode) {
+          return { ok: false, hint: "", taskCommitted, raidUpload };
+        }
+        if (!uploadConfirmed) {
+          const uploadHint = formatRaidLogUploadHint(raidUpload);
+          const combinedHint = uploadHint ? `${hint}；${uploadHint}` : hint;
+          const failureReview = review ? { ...review, hint: combinedHint } : undefined;
+          if (failureReview && !opts?.quiet && mountedRef.current) setLogSyncReview(failureReview);
+          return {
+            ok: false,
+            hint: combinedHint,
+            review: failureReview,
+            raidUpload,
+            taskCommitted,
+          };
+        }
+        const pruneHint = formatRaidLogPruneHint(raidUpload);
+        const finalHint = pruneHint ? (hint ? `${hint}；${pruneHint}` : pruneHint) : hint;
+        const finalReview = review && pruneHint ? { ...review, hint: finalHint } : review;
+        if (finalReview && !opts?.quiet && isSyncActive()) setLogSyncReview(finalReview);
+        return { ok: true, hint: finalHint, review: finalReview, raidUpload, taskCommitted };
       } catch (error) {
-        if (isPickerAbort(error)) return { ok: false, hint: "" };
+        if (isPickerAbort(error)) return { ok: false, hint: "", taskCommitted };
         const text = error instanceof Error && error.message ? error.message : "同步日志失败";
-        return { ok: false, hint: text };
+        return { ok: false, hint: text, taskCommitted };
       } finally {
-        if (syncAbortRef.current === abort) syncAbortRef.current = null;
-        if (!opts?.duringTick) logTickBusyRef.current = false;
-        setLogSyncBusy(false);
-        setLogSyncScan(null);
+        opts?.signal?.removeEventListener("abort", relayExternalAbort);
+        if (syncAbortRef.current === abort) {
+          syncAbortRef.current = null;
+          if (mountedRef.current) {
+            setLogSyncBusy(false);
+            setLogSyncScan(null);
+          }
+        }
+        if (ownsTickLock && syncRunIdRef.current === syncRunId) {
+          logTickBusyRef.current = false;
+        }
       }
     },
     [
@@ -1389,7 +2027,10 @@ export function TarkovLiveWatchProvider({ children }: { children: ReactNode }) {
       ensureLogsHandle,
       loadQuestBase,
       loadQuestBoundary,
+      persistProfileId,
       queryClient,
+      submitRaids,
+      syncPrestigeSignals,
     ],
   );
   syncLogsRef.current = syncLogs;

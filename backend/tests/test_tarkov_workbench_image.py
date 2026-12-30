@@ -44,6 +44,21 @@ def test_source_name_skips_locale_keys(index: wb.WorkbenchIndex):
     assert img.search_name(gun) == "Kalashnikov AKS-74U 5.45x39 assault rifle"
 
 
+def test_search_name_falls_back_to_normalized_name_instead_of_hex_id(index: wb.WorkbenchIndex) -> None:
+    from dataclasses import replace
+
+    gun = replace(
+        index.items["gun1"],
+        id="5447a9cd4bdc2dbd208b4567",
+        name="M4A1",
+        short_name="M4A1",
+        name_en="",
+        short_name_en="",
+        normalized_name="colt-m4a1-556x45-assault-rifle",
+    )
+    assert img.search_name(gun) == "colt m4a1 556x45 assault rifle"
+
+
 def test_cookie_button_pattern_matches_image_gen_banner():
     from app.services.tarkov.workbench_image_pw import _COOKIE_RE
 
@@ -155,11 +170,15 @@ def test_render_custom_falls_back_when_backend_fails(index: wb.WorkbenchIndex, m
 
 
 def test_render_respects_env_disable(index: wb.WorkbenchIndex, monkeypatch: pytest.MonkeyPatch):
+    calls = 0
+
     class Boom:
         busy = False
         last_error = None
 
         def generate(self, **_kwargs: object) -> str:
+            nonlocal calls
+            calls += 1
             raise AssertionError("disabled must not call image-gen")
 
     monkeypatch.setattr(wb, "load_index", lambda _db: index)
@@ -169,11 +188,65 @@ def test_render_respects_env_disable(index: wb.WorkbenchIndex, monkeypatch: pyte
         lambda: type("S", (), {"TARKOV_WORKBENCH_IMAGE_GEN": False})(),
     )
     img.set_image_gen_backend(Boom())
+
+    status = img.image_status()
+    assert status["enabled"] is False
+    assert status["proxy_enabled"] is False
+    assert status["static_available"] is True
+    assert status["busy"] is False
+
+    bare = img.render_build_image(None, "gun1", [])  # type: ignore[arg-type]
+    assert bare["kind"] == "bare"
+    assert bare["enabled"] is True
+    assert bare["proxy_enabled"] is False
+    assert bare["image_available"] is True
+    assert bare["source"] == "static"
+    assert bare["image_url"] == "https://x/gun-512.png"
+
+    factory = wb.map_factory_pairs(index, "gun1")
+    fac = img.render_build_image(None, "gun1", factory)  # type: ignore[arg-type]
+    assert fac["kind"] == "factory"
+    assert fac["enabled"] is True
+    assert fac["proxy_enabled"] is False
+    assert fac["image_available"] is True
+    assert fac["source"] == "static"
+    assert fac["image_url"] == "https://x/preset-512.png"
+
     out = img.render_build_image(  # type: ignore[arg-type]
         None, "gun1", [("slot-grip", "grip2")]
     )
     assert out["kind"] == "unavailable"
     assert out["enabled"] is False
+    assert out["proxy_enabled"] is False
+    assert out["image_available"] is True
+    assert out["source"] == "static"
+    assert out["image_url"] == "https://x/preset-512.png"
+    assert calls == 0
+
+
+def test_render_proxy_enabled_reports_source_and_status(index: wb.WorkbenchIndex, monkeypatch: pytest.MonkeyPatch):
+    class Fake:
+        busy = False
+        last_error = None
+
+        def generate(self, **_kwargs: object) -> str:
+            return "https://image-gen.tarkov-changes.com/stub.png"
+
+    monkeypatch.setattr(wb, "load_index", lambda _db: index)
+    _enable_image_gen(monkeypatch)
+    img.set_image_gen_backend(Fake())
+
+    status = img.image_status()
+    assert status["enabled"] is True
+    assert status["proxy_enabled"] is True
+    assert status["static_available"] is True
+
+    out = img.render_build_image(None, "preset1", [("slot-grip", "grip2")])  # type: ignore[arg-type]
+    assert out["kind"] == "generated"
+    assert out["enabled"] is True
+    assert out["proxy_enabled"] is True
+    assert out["image_available"] is True
+    assert out["source"] == "proxy"
 
 
 def test_render_busy_returns_without_waiting(index: wb.WorkbenchIndex, monkeypatch: pytest.MonkeyPatch):
@@ -320,3 +393,145 @@ def test_pw_posix_kill_targets_only_profile(monkeypatch: pytest.MonkeyPatch, tmp
     assert r"a\.b \(x\)" in pattern
     assert re.search(pattern, f"chrome --user-data-dir={profile} --headless=new")
     assert not re.search(pattern, "chrome --user-data-dir=/home/u/.config/google-chrome")
+
+
+def test_biz_logging_sanitizes_urls_and_errors() -> None:
+    from app.core.biz_logging import format_safe_event, safe_error_type, safe_url_label
+
+    allowed = frozenset({img._IMAGE_GEN_HOST})
+    assert (
+        safe_url_label(
+            "https://user:secret@evil.example/private/path?token=synth_tok#frag",
+            allowed_hosts=allowed,
+        )
+        == "https:external"
+    )
+    assert safe_url_label("http://user:pass@127.0.0.1:9000/admin?api_key=k1#x") == "http:loopback"
+    assert safe_url_label("file:///etc/passwd") == "file"
+    assert (
+        safe_url_label(
+            "https://image-gen.tarkov-changes.com/gen.png?sig=synth_sig",
+            allowed_hosts=allowed,
+        )
+        == "https:allowed"
+    )
+    assert safe_error_type(RuntimeError("boom https://secret.example?token=1")) == "RuntimeError"
+    line = format_safe_event(
+        "workbench_image_gen_failed",
+        stage="generate",
+        source="image_gen",
+        error=RuntimeError("https://user:pass@secret.example/x?token=synth"),
+    )
+    assert "event=workbench_image_gen_failed" in line
+    assert "stage=generate" in line
+    assert "source=image_gen" in line
+    assert "error_type=RuntimeError" in line
+    for leaked in ("secret.example", "user:pass", "token=synth"):
+        assert leaked not in line
+
+
+def test_render_failure_and_reject_logs_minimize_fields_across_buffer_and_json(
+    index: wb.WorkbenchIndex,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    import logging
+
+    from app.core.runtime_log_buffer import RuntimeLogBuffer
+
+    raw_secret_url = "https://user:pass@evil.example/phish.png?token=synth_url_tok#frag"
+    raw_exc_msg = "failed fetching http://127.0.0.1:9000/internal?api_key=synth_exc_key"
+
+    buf = RuntimeLogBuffer(capacity=100, level=logging.WARNING)
+    target_logger = logging.getLogger("app.services.tarkov.workbench_image")
+    target_logger.addHandler(buf)
+    prev_level = target_logger.level
+    target_logger.setLevel(logging.WARNING)
+
+    class FailBackend:
+        busy = False
+        last_error = raw_exc_msg
+
+        def generate(self, **_kwargs: object) -> str:
+            raise RuntimeError(raw_exc_msg)
+
+    class RejectBackend:
+        busy = False
+        last_error = None
+
+        def generate(self, **_kwargs: object) -> str:
+            return raw_secret_url
+
+    try:
+        monkeypatch.setattr(wb, "load_index", lambda _db: index)
+        _enable_image_gen(monkeypatch)
+        img.set_image_gen_backend(FailBackend())
+        out_fail = img.render_build_image(None, "gun1", [("slot-grip", "grip2")])  # type: ignore[arg-type]
+        assert out_fail["kind"] == "unavailable"
+        assert out_fail["message"] == "改装预览图暂时不可用"
+
+        img.set_image_gen_backend(RejectBackend())
+        out_rej = img.render_build_image(None, "preset1", [("slot-grip", "grip2")])  # type: ignore[arg-type]
+        assert out_rej["kind"] == "unavailable"
+
+        _total, lines = buf.snapshot(limit=20, min_level="WARNING")
+        assert len(lines) >= 2
+        serialized = json.dumps(
+            [{"level": row.level, "biz": row.biz, "message": row.message} for row in lines],
+            ensure_ascii=False,
+        )
+        for leaked in (
+            "evil.example",
+            "user:pass",
+            "synth_url_tok",
+            "phish.png",
+            "#frag",
+            "127.0.0.1",
+            "9000",
+            "synth_exc_key",
+            "/internal",
+        ):
+            assert leaked not in serialized
+        assert "workbench_image_gen_failed" in serialized
+        assert "error_type=RuntimeError" in serialized
+        assert "workbench_image_gen_rejected" in serialized
+        assert "source=https:external" in serialized
+    finally:
+        target_logger.removeHandler(buf)
+        target_logger.setLevel(prev_level)
+
+
+def test_pw_blocked_url_and_cleanup_logs_do_not_leak_raw_url_or_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import logging
+
+    from app.core.runtime_log_buffer import RuntimeLogBuffer
+
+    buf = RuntimeLogBuffer(capacity=100, level=logging.WARNING)
+    target_logger = logging.getLogger("app.services.tarkov.workbench_image_pw")
+    target_logger.addHandler(buf)
+    prev_level = target_logger.level
+    target_logger.setLevel(logging.WARNING)
+
+    monkeypatch.setattr(pw, "_CLOSE_TIMEOUT", 0.05)
+
+    class BoomCloser:
+        async def close(self) -> None:
+            raise RuntimeError("close failed C:\\Users\\secret\\token=synth_close")
+
+    try:
+        backend = pw.PatchrightImageBackend()
+        backend._pw_context = BoomCloser()
+        asyncio.run(backend._reset_page())
+
+        _total, lines = buf.snapshot(limit=20, min_level="WARNING")
+        assert len(lines) >= 1
+        joined = "\n".join(row.message for row in lines)
+        assert "synth_close" not in joined
+        assert "secret" not in joined
+        assert "workbench_image_gen_close_failed" in joined
+        assert "error_type=RuntimeError" in joined
+    finally:
+        target_logger.removeHandler(buf)
+        target_logger.setLevel(prev_level)

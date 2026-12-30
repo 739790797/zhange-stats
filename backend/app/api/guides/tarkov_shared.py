@@ -26,6 +26,68 @@ from app.services.tarkov.upstream import raw_row_header
 
 SYNC_BUSY_RETRY_AFTER_SEC = 30
 
+RESPONSE_200_ETAG_HEADERS: dict[str, Any] = {
+    "ETag": {
+        "description": "当前资源版本标签（If-None-Match 命中时返回 304）",
+        "schema": {"type": "string"},
+    },
+    "Cache-Control": {
+        "description": "缓存控制策略",
+        "schema": {"type": "string"},
+    },
+}
+
+RESPONSE_304_NOT_MODIFIED: dict[str, Any] = {
+    "description": "资源未修改（If-None-Match 命中 ETag）",
+    "headers": RESPONSE_200_ETAG_HEADERS,
+}
+
+RESPONSE_400_BAD_REQUEST: dict[str, Any] = {"description": "请求参数不满足业务约束"}
+RESPONSE_401_UNAUTHORIZED: dict[str, Any] = {"description": "未登录或登录状态失效"}
+RESPONSE_403_FORBIDDEN: dict[str, Any] = {"description": "无权限或功能未启用"}
+RESPONSE_404_NOT_FOUND: dict[str, Any] = {"description": "资源不存在"}
+RESPONSE_409_SYNC_BUSY: dict[str, Any] = {"description": "已有回源同步任务正在执行"}
+RESPONSE_409_CONFLICT: dict[str, Any] = {"description": "状态或版本冲突，请刷新后重试"}
+RESPONSE_429_RATE_LIMITED: dict[str, Any] = {"description": "请求过于频繁，已触发限流"}
+RESPONSE_502_UPSTREAM: dict[str, Any] = {"description": "上游或本地攻略数据暂不可用"}
+RESPONSE_503_SYNC_BUSY: dict[str, Any] = {
+    "description": "冷启动回源同步锁忙，请稍后重试",
+    "headers": {
+        "Retry-After": {
+            "description": "建议重试等待秒数",
+            "schema": {"type": "integer"},
+        }
+    },
+}
+
+
+def build_responses(
+    *codes: int,
+    conditional: bool = False,
+    overrides: dict[int | str, dict[str, Any]] | None = None,
+) -> dict[int | str, dict[str, Any]]:
+    """按路由实际可能返回的状态码组合 OpenAPI responses 声明，避免机械堆叠无关错误码。"""
+    table: dict[int, dict[str, Any]] = {
+        400: RESPONSE_400_BAD_REQUEST,
+        401: RESPONSE_401_UNAUTHORIZED,
+        403: RESPONSE_403_FORBIDDEN,
+        404: RESPONSE_404_NOT_FOUND,
+        409: RESPONSE_409_CONFLICT,
+        429: RESPONSE_429_RATE_LIMITED,
+        502: RESPONSE_502_UPSTREAM,
+        503: RESPONSE_503_SYNC_BUSY,
+    }
+    out: dict[int | str, dict[str, Any]] = {}
+    if conditional:
+        out[200] = {"headers": RESPONSE_200_ETAG_HEADERS}
+        out[304] = RESPONSE_304_NOT_MODIFIED
+    for code in codes:
+        if code in table:
+            out[code] = table[code]
+    if overrides:
+        out.update(overrides)
+    return out
+
 
 class _TarkovRoute(APIRoute):
     """冷启动 ensure_* 等不到回源单飞锁时统一 503，各路由不必逐个 except。

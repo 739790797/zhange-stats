@@ -2,6 +2,8 @@ import { CalculatorOutlined } from "@ant-design/icons";
 import { Alert, Button, Spin, Table, message } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useMemo, useState, type ReactNode } from "react";
+import { getTarkovProgressSession } from "../model/tarkovProgressOwner";
+import { progressQueryFn } from "../model/tarkovProgressQuery";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -16,6 +18,7 @@ import {
 } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
 import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
+import { TarkovSaveConsumer, type TarkovSaveScope } from "../providers/tarkovGameModeProvider";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import {
   TARKOV_HIDEOUT_PATH,
@@ -222,7 +225,7 @@ function HideoutReqList({
           <>
             {req.icon_link ? <img src={req.icon_link} alt="" /> : null}
             <span>
-              {req.count && req.count !== 1
+              {req.count != null && req.count !== 1
                 ? `${isHideoutMoneyItem(req) ? Number(req.count).toLocaleString("zh-CN") : req.count}× `
                 : ""}
               {label}
@@ -337,7 +340,7 @@ function HideoutMaterialList({ items }: { items: HideoutItemReq[] }) {
           .filter(Boolean)
           .join(" · ");
         const countText =
-          req.count && req.count !== 1
+          req.count != null && req.count !== 1
             ? `${isHideoutMoneyItem(req) ? Number(req.count).toLocaleString("zh-CN") : req.count}× `
             : "";
         const flea = isHideoutMoneyItem(req)
@@ -430,7 +433,42 @@ function StationDetail({
     {
       title: "材料",
       key: "need",
-      render: (_: unknown, row) => <TarkovGuideItemStack items={row.required_items} />,
+      render: (_: unknown, row) => {
+        const extra = row as Craft & {
+          required_quest_items?: Array<{
+            id: string;
+            name?: string;
+            short_name?: string;
+            icon_link?: string;
+            count?: number;
+            consumed?: boolean;
+          }>;
+          game_editions?: string[];
+        };
+        const questItems = extra.required_quest_items || [];
+        const editions = extra.game_editions || [];
+        return (
+          <div>
+            <TarkovGuideItemStack items={row.required_items} />
+            {questItems.length ? (
+              <div style={{ fontSize: 12, color: "#c9b37e", marginTop: 4 }}>
+                任务道具：
+                {questItems
+                  .map(
+                    (qi) =>
+                      `${qi.count && qi.count > 1 ? `${qi.count}× ` : ""}${qi.name || qi.short_name || qi.id}${qi.consumed === false ? "（不消耗）" : "（消耗）"}`,
+                  )
+                  .join("、")}
+              </div>
+            ) : null}
+            {editions.length ? (
+              <div style={{ fontSize: 12, color: "#8a8a8a", marginTop: 2 }}>
+                限定版本：{editions.join(" / ")}
+              </div>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       title: "模块",
@@ -558,17 +596,28 @@ function StationDetail({
   );
 }
 
-export function TarkovHideoutPanel({
-  stationSlug,
-  wiki = false,
-}: {
+type HideoutPanelProps = {
   stationSlug?: string;
   wiki?: boolean;
-}) {
+};
+
+export function TarkovHideoutPanel(props: HideoutPanelProps) {
+  return (
+    <TarkovSaveConsumer>{(scope) => <HideoutEditor {...props} scope={scope} />}</TarkovSaveConsumer>
+  );
+}
+
+function HideoutEditor({
+  stationSlug,
+  wiki = false,
+  scope,
+}: HideoutPanelProps & { scope: TarkovSaveScope }) {
   const gameMode = useTarkovGameMode();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const loggedIn = Boolean(useAuthStore((s) => s.user));
+  const userId = useAuthStore((s) => s.user?.id);
+  const [session] = useState(getTarkovProgressSession);
+  const loggedIn = userId != null;
   const [searchParams, setSearchParams] = useSearchParams();
   const [calcOpen, setCalcOpen] = useState(false);
   const selectedKey = (stationSlug || searchParams.get("station") || "").trim();
@@ -581,17 +630,17 @@ export function TarkovHideoutPanel({
   });
   const levelsQuery = useQuery({
     queryKey: ["guides-tarkov-hideout-levels", gameMode],
-    queryFn: fetchTarkovHideoutLevels,
+    queryFn: progressQueryFn(session, () => fetchTarkovHideoutLevels(gameMode)),
     staleTime: 30_000,
     retry: 1,
-    enabled: !wiki && loggedIn,
+    enabled: !wiki && loggedIn && session.userId === userId,
   });
   const profileQuery = useQuery({
     queryKey: ["guides-tarkov-profile", gameMode],
-    queryFn: fetchTarkovProfile,
+    queryFn: progressQueryFn(session, fetchTarkovProfile),
     staleTime: 30_000,
     retry: 1,
-    enabled: !wiki && loggedIn,
+    enabled: !wiki && loggedIn && session.userId === userId,
   });
 
   const stashFloor = wiki
@@ -602,8 +651,14 @@ export function TarkovHideoutPanel({
   const byId = useMemo(() => indexHideoutStations(stations), [stations]);
   const levels = useMemo(
     () =>
-      filledHideoutLevels(stations, hideoutLevelsFromRows(levelsQuery.data?.levels), stashFloor),
-    [stations, levelsQuery.data, stashFloor],
+      wiki
+        ? {}
+        : filledHideoutLevels(
+            stations,
+            hideoutLevelsFromRows(levelsQuery.data?.levels),
+            stashFloor,
+          ),
+    [wiki, stations, levelsQuery.data, stashFloor],
   );
   const selected =
     stations.find((row) => row.slug === selectedKey || row.id === selectedKey) || null;
@@ -615,17 +670,30 @@ export function TarkovHideoutPanel({
       const value = Math.trunc(raw);
       return high ? Math.min(value, high) : value;
     }
+    if (wiki) return 1;
     const current = levels[selected.id] ?? hideoutDefaultLevel(selected, stashFloor);
     return Math.max(current, 1);
   })();
 
   const mutation = useMutation({
-    mutationFn: ({ stationId, level }: { stationId: string; level: number }) =>
-      setTarkovHideoutLevel(stationId, level),
-    onSuccess: (data) => {
-      queryClient.setQueryData(["guides-tarkov-hideout-levels", gameMode], data);
+    mutationFn: ({
+      stationId,
+      level,
+      owner,
+    }: {
+      stationId: string;
+      level: number;
+      owner: ReturnType<typeof scope.begin>;
+    }) => {
+      if (!owner.isCurrent()) throw new Error("藏身处保存已过期");
+      return setTarkovHideoutLevel(stationId, level, owner.gameMode);
     },
-    onError: (error) => {
+    onSuccess: (data, { owner }) => {
+      if (!owner.isCurrent()) return;
+      queryClient.setQueryData(["guides-tarkov-hideout-levels", owner.gameMode], data);
+    },
+    onError: (error, { owner }) => {
+      if (!owner.isCurrent() || !owner.isVisible()) return;
       message.error(apiError(error, "藏身处等级保存失败"));
     },
   });
@@ -667,7 +735,12 @@ export function TarkovHideoutPanel({
     } catch {
       return;
     }
-    mutation.mutate({ stationId: ident, level: target });
+    if (userId == null || useAuthStore.getState().user?.id !== userId) return;
+    mutation.mutate({
+      stationId: ident,
+      level: target,
+      owner: scope.begin("hideout", gameMode, userId),
+    });
   };
 
   if (catalogQuery.isLoading || (!wiki && (levelsQuery.isLoading || profileQuery.isLoading))) {
@@ -730,7 +803,7 @@ export function TarkovHideoutPanel({
       {selected ? (
         <StationDetail
           station={selected}
-          current={levels[selected.id] ?? hideoutDefaultLevel(selected, stashFloor)}
+          current={wiki ? 0 : (levels[selected.id] ?? hideoutDefaultLevel(selected, stashFloor))}
           focusLevel={selectedLevel}
           levels={levels}
           byId={byId}

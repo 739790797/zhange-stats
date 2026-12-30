@@ -7,8 +7,8 @@ the MySQL password reaches the client only through ``MYSQL_PWD``.
 
   backup  --root R --out A --work W   write A (manifest.json + zhange.sql | consistent SQLite copy + files)
   unpack  --archive A --dest D        safe extraction (no absolute / ``..`` / outside links)
-  inspect --root R --dir D            compare the backup's VERSION / Alembic revision with the code
-  load-db --root R --dir D            import zhange.sql; put a SQLite file kept outside data/ back
+  inspect --root R --dir D            validate payload/target before stopping; compare versions
+  load-db --root R --dir D [--install-files]   revalidate and restore; optionally swap the trees too
 """
 
 from __future__ import annotations
@@ -24,7 +24,9 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -35,12 +37,13 @@ MANIFEST_NAME = "manifest.json"
 MANIFEST_FORMAT = 1
 SQL_DUMP_NAME = "zhange.sql"
 DATA_TREES = ("data/runtime", "data/uploads", "data/models")
+FILE_TREES = ("data/uploads", "data/models")
 LEGACY_TREES = {"data/runtime": "var/data", "data/uploads": "var/uploads"}
 # Transient or regenerated entries directly under data/runtime.
 RUNTIME_SKIP = frozenset({"update-tmp", "update.lock", "setup-token", "tmp", "cache", "tarkov_pw_profile"})
 SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
-DUMP_TOOLS = ("mysqldump", "mariadb-dump")
-CLIENT_TOOLS = ("mysql", "mariadb")
+DUMP_TOOLS = ("mariadb-dump", "mysqldump")
+CLIENT_TOOLS = ("mariadb", "mysql")
 DEFAULT_SQLITE_REL = "data/runtime/zhange.sqlite"
 _ALEMBIC_INSERT = b"INSERT INTO `alembic_version`"
 
@@ -253,6 +256,28 @@ def dump_revisions(dump: Path) -> list[str]:
 # ---------------------------------------------------------------- backup
 
 
+def _check_sqlite(path: Path) -> None:
+    """Check a standalone snapshot without creating an empty DB or applying an unrelated WAL."""
+    if not path.is_file() or not path.stat().st_size:
+        raise BackupError(f"SQLite 库缺失或为空：{path}")
+    if any(Path(str(path) + suffix).exists() for suffix in SQLITE_SIDECARS):
+        raise BackupError(f"SQLite 副本不是独立快照：{path}")
+    try:
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)) as db:
+            if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+                raise BackupError(f"SQLite 库检查失败：{path}")
+    except sqlite3.Error as exc:
+        raise BackupError(f"SQLite 库不可读：{path}（{exc}）") from exc
+
+
+def _check_dump(path: Path) -> None:
+    if not path.is_file() or not path.stat().st_size:
+        raise BackupError("MySQL/MariaDB 备份缺少非空 zhange.sql")
+    with path.open("rb") as fh:
+        if not fh.read(4096).strip():
+            raise BackupError("zhange.sql 为空")
+
+
 def sqlite_backup(src: Path, dest: Path) -> None:
     """Consistent copy of a live (WAL) database through the SQLite online backup API."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -265,7 +290,7 @@ def sqlite_backup(src: Path, dest: Path) -> None:
             if read_only:
                 source = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=30)
             else:
-                source = sqlite3.connect(str(src), timeout=30)
+                source = sqlite3.connect(f"{src.resolve().as_uri()}?mode=rw", uri=True, timeout=30)
         except sqlite3.Error as exc:
             last = exc
             continue
@@ -308,11 +333,33 @@ def _member_filter(top: str, skip: frozenset[str]) -> Callable[[tarfile.TarInfo]
         if top == "data/runtime" and name.startswith(top + "/"):
             if name[len(top) + 1 :].split("/", 1)[0] in RUNTIME_SKIP:
                 return None
+        if top == "data/uploads" and name.startswith(top + "/"):
+            if name[len(top) + 1 :].split("/", 1)[0] == ".transactions":
+                return None
         if top == "data/models" and base.endswith(".part"):
             return None
         return info
 
     return keep
+
+
+def _sqlite_arcname_for_backup(db: Path, root: Path) -> str:
+    """Match write_archive's remapped/resolved DATA_TREES paths so skip always excludes live sidecars."""
+    db_res = db.resolve()
+    for top in DATA_TREES:
+        src = root / top
+        if not src.is_dir() and top in LEGACY_TREES:
+            src = root / LEGACY_TREES[top]
+        if not src.is_dir():
+            continue
+        try:
+            rel = db_res.relative_to(src.resolve())
+        except ValueError:
+            continue
+        rel_posix = rel.as_posix()
+        if rel_posix not in ("", "."):
+            return f"{top}/{rel_posix}"
+    return _arcname_in_root(db, root) or f"sqlite/{db.name}"
 
 
 def write_archive(
@@ -336,11 +383,13 @@ def write_archive(
             tf.addfile(info, io.BytesIO(blob))
             if dump is not None:
                 tf.add(str(dump), arcname=SQL_DUMP_NAME)
-            for name in ("config", ".env"):
+            files_only = manifest["engine"] == "files"
+            config_files = () if files_only else ("config", ".env")
+            for name in config_files:
                 src = root / name
                 if src.exists():
                     tf.add(str(src.resolve()), arcname=name, filter=_member_filter(name, skip))
-            for top in DATA_TREES:
+            for top in FILE_TREES if files_only else DATA_TREES:
                 src = root / top
                 if not src.is_dir() and top in LEGACY_TREES:
                     src = root / LEGACY_TREES[top]
@@ -384,7 +433,12 @@ def cmd_backup(args: argparse.Namespace) -> int:
     sqlite_copy: Optional[tuple[Path, str]] = None
     skip: set[str] = set()
 
-    if target.engine == "mysql":
+    if args.files_only:
+        manifest["engine"] = "files"
+        _check_files_only(root, target, (*FILE_TREES, "var/uploads"))
+        if not any((root / name).is_dir() for name in (*FILE_TREES, "var/uploads")):
+            raise BackupError("没有可备份的上传或模型目录")
+    elif target.engine == "mysql":
         conn = parse_mysql_url(target.url)
         tool = find_tool(root, DUMP_TOOLS)
         dump = work / SQL_DUMP_NAME
@@ -405,24 +459,27 @@ def cmd_backup(args: argparse.Namespace) -> int:
         )
         if proc.returncode != 0:
             raise BackupError(f"mysqldump 失败（exit={proc.returncode}），未写入备份")
+        _check_dump(dump)
         manifest["alembic_revisions"] = dump_revisions(dump)
     elif target.engine == "sqlite":
         db = target.sqlite_path
-        if db is not None and db.is_file():
-            arc = _arcname_in_root(db, root) or f"sqlite/{db.name}"
-            copy = work / "sqlite" / db.name
-            log(f"SQLite 在线备份 {db}")
-            sqlite_backup(db, copy)
-            skip.update(arc + suffix for suffix in ("", *SQLITE_SIDECARS))
-            sqlite_copy = (copy, arc)
-            manifest["sqlite"] = {"arcname": arc}
-            manifest["alembic_revisions"] = sqlite_revisions(copy)
-        else:
-            warn(f"SQLite 库文件不存在（{db}），只打包 config/ 与 data/")
-    elif target.url:
-        warn("不支持备份该数据库引擎，只打包 config/ 与 data/")
+        if db is None or not db.is_file() or not db.stat().st_size:
+            raise BackupError(f"SQLite 库文件不存在或为空（{db}），未写入备份")
+        arc = _sqlite_arcname_for_backup(db, root)
+        if arc in (MANIFEST_NAME, SQL_DUMP_NAME, ".env", "config/database.json"):
+            raise BackupError(f"SQLite 路径与保留文件冲突：{arc}")
+        copy = work / "sqlite" / db.name
+        if db.resolve() in (copy.resolve(), out):
+            raise BackupError("SQLite 源库不能作为暂存或归档输出路径")
+        log(f"SQLite 在线备份 {db}")
+        sqlite_backup(db, copy)
+        _check_sqlite(copy)
+        skip.update(arc + suffix for suffix in ("", *SQLITE_SIDECARS))
+        sqlite_copy = (copy, arc)
+        manifest["sqlite"] = {"arcname": arc}
+        manifest["alembic_revisions"] = sqlite_revisions(copy)
     else:
-        log("尚未选库，只打包 config/ 与 data/")
+        raise BackupError("数据库未配置或引擎不受支持；仅备份上传和模型请显式指定 --files-only")
 
     write_archive(root, out, manifest=manifest, dump=dump, sqlite_copy=sqlite_copy, skip=frozenset(skip))
     revs = ", ".join(manifest["alembic_revisions"]) or "-"
@@ -441,7 +498,7 @@ def safe_extract(archive: Path, dest: Path) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, "r:*") as tf:
         if hasattr(tarfile, "data_filter"):
-            tf.extractall(dest, filter="data")
+            tf.extractall(dest, members=(m for m in tf if not m.issym()), filter="data")
             return
         base = dest.resolve()
         members = []
@@ -466,9 +523,9 @@ def cmd_unpack(args: argparse.Namespace) -> int:
         safe_extract(archive, dest)
     except (tarfile.TarError, OSError, EOFError) as exc:
         raise BackupError(f"无法解开归档：{exc}") from exc
-    if not any((dest / name).exists() for name in ("config", "data", "var", SQL_DUMP_NAME)):
+    if not any((dest / name).exists() for name in ("config", "data", "var", SQL_DUMP_NAME, MANIFEST_NAME)):
         print(
-            f"[{_tag}] ERROR: 归档里没有 config/、data/ 或 zhange.sql，不像 backup 产出的备份",
+            f"[{_tag}] ERROR: 归档里没有配置、数据、清单或 zhange.sql，不像 backup 产出的备份",
             file=sys.stderr,
         )
         return 3
@@ -477,8 +534,8 @@ def cmd_unpack(args: argparse.Namespace) -> int:
 
 def cmd_inspect(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
-    work = Path(args.dir)
-    manifest = _read_json(work / MANIFEST_NAME)
+    plan = _preflight(args)
+    manifest = plan.manifest
     if not manifest:
         log("旧格式备份（没有 manifest.json），跳过版本核对")
         return 0
@@ -509,18 +566,6 @@ def _match_parent_owner(path: Path) -> None:
     os.chown(path, st.st_uid, st.st_gid)
 
 
-def _place_sqlite(src: Path, dest: Path) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.name + ".restore")
-    shutil.copy2(src, tmp)
-    for suffix in SQLITE_SIDECARS:
-        stale = dest.with_name(dest.name + suffix)
-        if stale.exists():
-            stale.unlink()
-    os.replace(tmp, dest)
-    _match_parent_owner(dest)
-
-
 _LOCAL_DB_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -538,11 +583,15 @@ def _drop_mysql_objects(tool: str, conn: MysqlConn) -> None:
         [tool, *conn.client_args(), "-N", "-B", "-e", query, conn.database],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=conn.env(),
         check=False,
     )
     if proc.returncode != 0:
-        raise BackupError(f"读取目标库表清单失败（exit={proc.returncode}）")
+        detail = (proc.stderr or "").strip()
+        suffix = f": {detail}" if detail else ""
+        raise BackupError(f"读取目标库表清单失败（exit={proc.returncode}）{suffix}")
     stmts = ["SET FOREIGN_KEY_CHECKS = 0;"]
     for line in proc.stdout.splitlines():
         parts = line.split("\t")
@@ -561,12 +610,18 @@ def _drop_mysql_objects(tool: str, conn: MysqlConn) -> None:
         return
     drop_proc = subprocess.run(
         [tool, *conn.client_args(), conn.database],
-        input=("\n".join(stmts) + "\n").encode("utf-8"),
+        input="\n".join(stmts) + "\n",
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
         env=conn.env(),
         check=False,
     )
     if drop_proc.returncode != 0:
-        raise BackupError(f"清理目标库旧表失败（exit={drop_proc.returncode}）")
+        detail = (drop_proc.stderr or "").strip()
+        suffix = f": {detail}" if detail else ""
+        raise BackupError(f"清理目标库旧表失败（exit={drop_proc.returncode}）{suffix}")
 
 
 def _resolve_restore_db(
@@ -587,69 +642,222 @@ def _resolve_restore_db(
     return resolve_db(host_config, root), "host"
 
 
-def cmd_load_db(args: argparse.Namespace) -> int:
-    root = Path(args.root).resolve()
-    work = Path(args.dir).resolve()
-    use_archive_db_config = bool(getattr(args, "use_archive_db_config", False)) or (
-        os.environ.get("ZHANGE_RESTORE_USE_ARCHIVE_DB_CONFIG") == "1"
-    )
-    allow_remote_archive_db = bool(getattr(args, "allow_remote_archive_db", False)) or (
-        os.environ.get("ZHANGE_RESTORE_ALLOW_REMOTE_ARCHIVE_DB") == "YES"
-    )
-    clean_db = bool(getattr(args, "clean_db", False)) or os.environ.get("ZHANGE_RESTORE_CLEAN_DB") == "1"
-    target, source = _resolve_restore_db(root, work, use_archive_db_config=use_archive_db_config)
+@dataclass
+class RestorePlan:
+    manifest: dict
+    target: DbTarget
+    source: str
+    paths: dict[Path, Path]
+    sqlite: Optional[Path] = None
+    mysql: Optional[MysqlConn] = None
 
-    dump = work / SQL_DUMP_NAME
-    if dump.is_file():
-        if target.engine != "mysql":
-            raise BackupError(
-                "归档含 zhange.sql，但配置里不是 MySQL/MariaDB 连接（config/database.json 或 DATABASE_URL）"
-            )
+
+def _check_files_only(root: Path, target: DbTarget, trees: Sequence[str]) -> None:
+    if not target.engine and ((root / "config/database.json").is_file() or target.url):
+        raise BackupError("目标库配置无法识别，不能确定仅文件操作的安全范围")
+    if target.engine == "sqlite":
+        if not target.sqlite_path or any(
+            _inside(target.sqlite_path.resolve(), (root / tree).resolve()) for tree in trees
+        ):
+            raise BackupError("仅文件模式不能包含或替换目标 SQLite 所在目录")
+
+
+def _restore_paths(root: Path, work: Path) -> dict[Path, Path]:
+    paths = {}
+    for name in ("config", ".env", *DATA_TREES):
+        src = work / name
+        if not src.exists() and name in LEGACY_TREES:
+            src = work / LEGACY_TREES[name]
+        if src.exists():
+            valid_type = src.is_file() if name == ".env" else src.is_dir()
+            if src.is_symlink() or not valid_type:
+                raise BackupError(f"归档路径无效：{src}")
+            paths[root / name] = src
+    return paths
+
+
+def _legacy_sqlite(work: Path, root: Path, target: DbTarget) -> Optional[Path]:
+    # No manifest: only known legacy locations or the configured relative path are evidence.
+    candidates = {work / DEFAULT_SQLITE_REL, work / "var/data/zhange.sqlite"}
+    if target.sqlite_path and (arc := _arcname_in_root(target.sqlite_path, root)):
+        candidates.add(work / arc)
+    found = [path for path in candidates if path.exists()]
+    if len(found) > 1:
+        raise BackupError("旧格式归档含多个候选 SQLite 库，无法确定来源")
+    return found[0] if found else None
+
+
+def _preflight(args: argparse.Namespace) -> RestorePlan:
+    """Shared read-only validation. Never treat a broken manifest as a legacy archive."""
+    root, work = Path(args.root).resolve(), Path(args.dir).resolve()
+    use_archive = args.use_archive_db_config or os.environ.get("ZHANGE_RESTORE_USE_ARCHIVE_DB_CONFIG") == "1"
+    target, source = _resolve_restore_db(root, work, use_archive_db_config=use_archive)
+    manifest_path, dump = work / MANIFEST_NAME, work / SQL_DUMP_NAME
+    plan = RestorePlan({}, target, source, _restore_paths(root, work))
+    if manifest_path.exists():
+        manifest = _read_json(manifest_path)
+        if type(manifest.get("format")) is not int or manifest["format"] != MANIFEST_FORMAT:
+            raise BackupError("manifest.json 损坏或格式不支持")
+        if not isinstance(manifest.get("alembic_revisions", []), list):
+            raise BackupError("manifest.json 迁移版本格式无效")
+        plan.manifest = manifest
+        engine = manifest.get("engine")
+        if engine == "files":
+            if (
+                not plan.paths
+                or any(dest not in {root / name for name in FILE_TREES} for dest in plan.paths)
+                or dump.exists()
+                or "sqlite" in manifest
+            ):
+                raise BackupError("仅文件归档只允许上传和模型目录")
+            _check_files_only(root, target, [dest.relative_to(root).as_posix() for dest in plan.paths])
+            return plan
+        if engine == "sqlite":
+            meta = manifest.get("sqlite")
+            arc = meta.get("arcname") if isinstance(meta, dict) else None
+            if (
+                not isinstance(arc, str)
+                or not arc
+                or Path(arc).anchor
+                or ".." in Path(arc).parts
+                or "\\" in arc
+                or "\0" in arc
+            ):
+                raise BackupError("清单缺少有效的 sqlite.arcname")
+            plan.sqlite = work / arc
+        elif engine != "mysql" or "sqlite" in manifest:
+            raise BackupError("清单引擎或数据库载荷声明无效")
+    else:
+        plan.sqlite = _legacy_sqlite(work, root, target)
+        engine = "sqlite" if plan.sqlite else "mysql"
+
+    if engine != target.engine:
+        raise BackupError("归档数据库类型与目标配置不符，请核对 config/database.json 或 DATABASE_URL")
+    if plan.sqlite:
+        if dump.exists() or not target.sqlite_path or not _inside(plan.sqlite.resolve(), work):
+            raise BackupError("SQLite 载荷或目标路径无效，不能混入 zhange.sql")
+        dest = target.sqlite_path.resolve()
+        if (source == "archive" and not _inside(dest, root)) or dest in (root / "config/database.json", root / ".env"):
+            raise BackupError("SQLite 目标路径无效；外置路径请通过本机配置明确指定")
+        if (
+            dest.is_dir()
+            or _inside(dest, work)
+            or dest in plan.paths
+            or any(path.exists() and not path.is_dir() for path in dest.parents)
+            or any(Path(str(dest) + suffix).is_dir() for suffix in SQLITE_SIDECARS)
+        ):
+            raise BackupError("SQLite 目标不是可替换的数据库文件路径")
+        _check_sqlite(plan.sqlite)
+    else:
+        _check_dump(dump)
         conn = parse_mysql_url(target.url)
-        if source == "archive" and not _mysql_is_local(conn) and not allow_remote_archive_db:
+        if (
+            source == "archive"
+            and not _mysql_is_local(conn)
+            and not args.allow_remote_archive_db
+            and os.environ.get("ZHANGE_RESTORE_ALLOW_REMOTE_ARCHIVE_DB") != "YES"
+        ):
             raise BackupError(
                 f"归档内的 config/database.json 指向远端数据库 {conn.database} @ {conn.where}，"
                 "默认拒绝静默导入以防在测试/演练机覆写原生产库。"
                 "请先设置 DATABASE_URL 或本机 config/database.json 指定目标库；"
                 "若确认要写回该远端库，请显式设置 ZHANGE_RESTORE_ALLOW_REMOTE_ARCHIVE_DB=YES"
             )
+        plan.mysql = conn
+    return plan
+
+
+def _install(paths: dict[Path, Optional[Path]], sqlite: Optional[Path]) -> None:
+    """Stage beside each destination. Keep old trees and SQLite sidecars until the installed DB passes."""
+    staged: dict[Path, Path] = {}
+    swapped: list[Path] = []
+    try:
+        for dest, src in paths.items():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            stage = Path(tempfile.mkdtemp(prefix=f".{dest.name}.restore-", dir=dest.parent))
+            staged[dest] = stage
+            if src is not None:
+                if src.is_dir():
+                    shutil.copytree(src, stage / "new")
+                else:
+                    shutil.copy2(src, stage / "new")
+        for dest, stage in staged.items():
+            if dest.exists() or dest.is_symlink():
+                dest.replace(stage / "old")
+            swapped.append(dest)
+            if paths[dest] is not None:
+                (stage / "new").replace(dest)
+        if sqlite:
+            _check_sqlite(sqlite)
+            _match_parent_owner(sqlite)
+    except BaseException:
+        for dest in reversed(swapped):
+            stage = staged[dest]
+            try:
+                if dest.exists() or dest.is_symlink():
+                    dest.replace(stage / "failed")
+                if (stage / "old").exists() or (stage / "old").is_symlink():
+                    (stage / "old").replace(dest)
+            except OSError as exc:
+                del staged[dest]
+                warn(f"无法自动回滚 {dest}，请保留并核对 {stage}：{exc}")
+        raise
+    finally:
+        for stage in staged.values():
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def cmd_load_db(args: argparse.Namespace) -> int:
+    root, work = Path(args.root).resolve(), Path(args.dir).resolve()
+    plan = _preflight(args)
+    if plan.mysql:
+        conn = plan.mysql
         tool = find_tool(root, CLIENT_TOOLS)
-        if clean_db:
+        if args.clean_db or os.environ.get("ZHANGE_RESTORE_CLEAN_DB") == "1":
             log(f"清空目标库旧表：{conn.database} @ {conn.where}")
             _drop_mysql_objects(tool, conn)
-        log(f"导入 {conn.database} @ {conn.where}（配置来源：{source}）")
-        with dump.open("rb") as fh:
+        log(f"导入 {conn.database} @ {conn.where}（配置来源：{plan.source}）")
+        with (work / SQL_DUMP_NAME).open("rb") as fh:
             proc = subprocess.run([tool, *conn.client_args(), conn.database], stdin=fh, env=conn.env(), check=False)
         if proc.returncode != 0:
             raise BackupError(f"mysql 导入失败（exit={proc.returncode}）")
 
-    manifest = _read_json(work / MANIFEST_NAME)
-    arc = str((manifest.get("sqlite") or {}).get("arcname") or "")
-    if arc:
-        src = (work / arc).resolve()
-        if not _inside(src, work) or not src.is_file():
-            raise BackupError(f"归档里的 SQLite 路径无效：{arc}")
-        if target.engine != "sqlite" or target.sqlite_path is None:
-            raise BackupError("归档含 SQLite 库，但目标配置不是 SQLite（config/database.json 或 DATABASE_URL）")
-        target_path = target.sqlite_path.resolve()
-        managed_rel: Optional[Path] = None
-        for top in DATA_TREES:
-            top_dir = (root / top).resolve()
-            if target_path != top_dir and _inside(target_path, top_dir) and (work / top).is_dir():
-                managed_rel = target_path.relative_to(root)
+    paths: dict[Path, Optional[Path]] = {}
+    if args.install_files:
+        paths.update(plan.paths)
+        use_archive = args.use_archive_db_config or os.environ.get("ZHANGE_RESTORE_USE_ARCHIVE_DB_CONFIG") == "1"
+        if root / "config" in paths and (plan.source == "host" or not use_archive):
+            host_config, archived = root / "config/database.json", work / "config/database.json"
+            if host_config.is_file():
+                shutil.copy2(host_config, archived)
+            elif plan.source == "env":
+                archived.unlink(missing_ok=True)
+        if root / ".env" in paths:
+            (work / ".env").chmod(0o600)
+
+    verify = None
+    if plan.sqlite and plan.target.sqlite_path:
+        dest = plan.target.sqlite_path.resolve()
+        for tree, src in plan.paths.items():
+            if _inside(dest, tree):
+                # A managed DB must travel with the tree, including legacy var/data and renamed targets.
+                staged = src / dest.relative_to(tree)
+                if staged != plan.sqlite:
+                    staged.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(plan.sqlite, staged)
+                    _check_sqlite(staged)
+                    plan.sqlite.unlink()
+                if args.install_files:
+                    verify = dest
                 break
-        if managed_rel is not None:
-            staged_dest = (work / managed_rel).resolve()
-            if not _inside(staged_dest, work):
-                raise BackupError(f"目标 SQLite 路径无效：{target.sqlite_path}")
-            if staged_dest != src:
-                log(f"暂存 SQLite 库到 {managed_rel.as_posix()}（等待目录切换）")
-                _place_sqlite(src, staged_dest)
-                if any(arc.startswith(top + "/") for top in DATA_TREES):
-                    src.unlink(missing_ok=True)
         else:
-            log(f"恢复 SQLite 库到 {target.sqlite_path}")
-            _place_sqlite(src, target.sqlite_path)
+            paths[dest] = plan.sqlite
+            for suffix in SQLITE_SIDECARS:
+                sidecar = Path(str(dest) + suffix)
+                if sidecar.exists():
+                    paths[sidecar] = None
+            verify = dest
+    _install(paths, verify)
     return 0
 
 
@@ -664,27 +872,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--root", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--work", required=True)
+    p.add_argument("--files-only", action="store_true")
     p.set_defaults(func=cmd_backup, tag="backup")
     p = sub.add_parser("unpack")
     p.add_argument("--archive", required=True)
     p.add_argument("--dest", required=True)
     p.set_defaults(func=cmd_unpack, tag="restore")
-    p = sub.add_parser("inspect")
-    p.add_argument("--root", required=True)
-    p.add_argument("--dir", required=True)
-    p.set_defaults(func=cmd_inspect, tag="restore")
-    p = sub.add_parser("load-db")
-    p.add_argument("--root", required=True)
-    p.add_argument("--dir", required=True)
-    p.add_argument("--use-archive-db-config", action="store_true")
-    p.add_argument("--allow-remote-archive-db", action="store_true")
-    p.add_argument("--clean-db", action="store_true")
-    p.set_defaults(func=cmd_load_db, tag="restore")
+    for command, handler in (("inspect", cmd_inspect), ("load-db", cmd_load_db)):
+        p = sub.add_parser(command)
+        p.add_argument("--root", required=True)
+        p.add_argument("--dir", required=True)
+        p.add_argument("--use-archive-db-config", action="store_true")
+        p.add_argument("--allow-remote-archive-db", action="store_true")
+        if command == "load-db":
+            p.add_argument("--clean-db", action="store_true")
+            p.add_argument("--install-files", action="store_true")
+        p.set_defaults(func=handler, tag="restore")
     args = parser.parse_args(argv)
     _tag = args.tag
     try:
         return int(args.func(args))
-    except BackupError as exc:
+    except (BackupError, OSError) as exc:
         print(f"[{_tag}] ERROR: {exc}", file=sys.stderr)
         return 1
 

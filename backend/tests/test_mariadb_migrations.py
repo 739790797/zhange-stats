@@ -110,6 +110,40 @@ def test_fresh_chain_runs_twice_and_matches_models(mariadb) -> None:
     assert current == head
 
 
+@pytest.mark.parametrize("baseline,second", [(0, "b"), (1, "b"), (1, "reset"), (2, "b")])
+def test_moyu_save_race_on_migrated_database(mariadb, baseline: int, second: str) -> None:
+    from tests.test_moyu import assert_save_race
+
+    run_migrations()
+    assert_save_race(mariadb, baseline, second)
+
+
+def test_raid_upgrade_preserves_old_identity_and_distinct_suffixes(mariadb) -> None:
+    from app.models.tarkov import TarkovUserRaidLog
+    from app.models.user import User, UserRole
+    from app.services.tarkov.raid_logs import upsert_raids
+
+    cfg = _alembic_config()
+    command.upgrade(cfg, "20261225_0146")
+    prefix = "A" * 16
+    with Session(mariadb) as db:
+        user = User(username="raid", display_name="甲", password_hash="x", role=UserRole.user)
+        db.add(user)
+        db.flush()
+        uid = user.id
+        db.add(TarkovUserRaidLog(user_id=uid, folder="目录", raid_id=prefix, dedupe_key=f"目录|{prefix}"))
+        db.commit()
+    run_migrations()
+    with Session(mariadb) as db:
+        user = db.get(User, uid)
+        rows = [{"folder": "目录", "raid_id": prefix + suffix} for suffix in ("", "X", "Y")]
+        rows.extend({"folder": "x" * 255 + suffix, "raid_id": "A" * 64} for suffix in ("X", "Y"))
+        result = upsert_raids(db, user, rows)
+        assert (result["inserted"], result["unchanged"]) == (4, 1)
+        db.commit()
+        assert upsert_raids(db, user, rows)["unchanged"] == 5
+
+
 @pytest.mark.parametrize("upgrade", ["run_migrations", "alembic upgrade head"])
 def test_utc_era_database_is_shifted_once(mariadb, upgrade: str) -> None:
     command.upgrade(_alembic_config(), "20260801_0006")

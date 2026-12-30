@@ -244,9 +244,17 @@ function Get-ProvisionPython {
 }
 
 function Invoke-Python([hashtable]$Spec, [string[]]$PyArgs) {
-  & $Spec.File @($Spec.Prefix + $PyArgs)
-  if ($LASTEXITCODE -ne 0) {
-    throw "python exit $LASTEXITCODE"
+  # Windows PowerShell 5.1 treats native stderr lines as terminating errors under $ErrorActionPreference = "Stop".
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $Spec.File @($Spec.Prefix + $PyArgs)
+    $exitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+  if ($exitCode -ne 0) {
+    throw "python exit $exitCode"
   }
 }
 

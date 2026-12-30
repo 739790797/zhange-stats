@@ -18,11 +18,6 @@ export const REPOSITORY_SYNC_TIMEOUT_JOBS = [
     repository: "rmxlinux/EndfieldData",
   },
   {
-    jobId: "tarkov_overlay_repo_sync",
-    label: "逃离塔科夫数据图层",
-    repository: "MiwiDots/tarkov-data-overlay",
-  },
-  {
     jobId: "tarkov_svg_repo_sync",
     label: "逃离塔科夫地图 SVG",
     repository: "the-hideout/tarkov-dev-svg-maps",
@@ -58,7 +53,7 @@ export const EXTERNAL_REPOSITORIES: Readonly<Record<string, ExternalRepository>>
   },
 };
 
-const HIDDEN_TASK_FEATURE_IDS = new Set(["guides.tarkov.overlay_repo_sync"]);
+const HIDDEN_TASK_FEATURE_IDS = new Set<string>();
 
 export function taskFeatureDisplayName(id: string, name: string): string {
   const repository = EXTERNAL_REPOSITORIES[id];

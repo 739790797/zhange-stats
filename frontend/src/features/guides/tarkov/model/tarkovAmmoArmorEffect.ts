@@ -5,6 +5,26 @@
 
 export type ArmorEffectLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
+export type ArmorEffectOptions = {
+  unknownPenetration?: boolean;
+  unknownArmorDamage?: boolean;
+};
+
+/** 统一的对护甲效果估算标题与无障碍标签 */
+export const ARMOR_EFFECT_ESTIMATED_TITLE = "对护甲效果（估）";
+
+function toKnownNonNegativeStat(
+  value: number | null | undefined,
+  unknown?: boolean,
+): number | null {
+  if (unknown) return null;
+  if (value == null || typeof value === "boolean") return null;
+  if (typeof value === "string" && String(value).trim() === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return n;
+}
+
 /** Wiki 档位中文（短标签，适合色块） */
 export const ARMOR_EFFECT_LABELS: Record<ArmorEffectLevel, string> = {
   0: "无效",
@@ -91,21 +111,32 @@ function levelFromBlocked(blocked: number, firstShotChance: number): ArmorEffect
 }
 
 export function armorEffectLevel(
-  penetration: number,
+  penetration: number | null | undefined,
   armorClass: number,
-  armorDamagePct: number,
-): ArmorEffectLevel {
-  const pen = Math.max(0, Number(penetration) || 0);
-  const ad = Math.max(0, Number(armorDamagePct) || 0);
-  const cls = Math.min(6, Math.max(1, Math.round(armorClass)));
+  armorDamagePct: number | null | undefined,
+  opts?: ArmorEffectOptions,
+): ArmorEffectLevel | null {
+  const pen = toKnownNonNegativeStat(penetration, opts?.unknownPenetration);
+  const ad = toKnownNonNegativeStat(armorDamagePct, opts?.unknownArmorDamage);
+  const clsRaw = Number(armorClass);
+  if (pen === null || ad === null || !Number.isFinite(clsRaw)) return null;
+  const cls = Math.min(6, Math.max(1, Math.round(clsRaw)));
   const blocked = expectedBlockedShots(pen, cls, ad);
   const first = estimatePenChance(pen, cls, 100);
   return levelFromBlocked(blocked, first);
 }
 
 export function armorEffectsForAmmo(
-  penetration: number,
-  armorDamagePct: number,
-): ArmorEffectLevel[] {
-  return [1, 2, 3, 4, 5, 6].map((c) => armorEffectLevel(penetration, c, armorDamagePct));
+  penetration: number | null | undefined,
+  armorDamagePct: number | null | undefined,
+  opts?: ArmorEffectOptions,
+): ArmorEffectLevel[] | null {
+  const pen = toKnownNonNegativeStat(penetration, opts?.unknownPenetration);
+  const ad = toKnownNonNegativeStat(armorDamagePct, opts?.unknownArmorDamage);
+  if (pen === null || ad === null) return null;
+  return [1, 2, 3, 4, 5, 6].map((c) => {
+    const blocked = expectedBlockedShots(pen, c, ad);
+    const first = estimatePenChance(pen, c, 100);
+    return levelFromBlocked(blocked, first);
+  });
 }

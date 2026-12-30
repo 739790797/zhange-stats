@@ -5,6 +5,7 @@ import {
   clampScreenshotPruneKeep,
   classifyLogsRoot,
   classifyLogSessionMode,
+  collectPeerPrestigeObservationsByMode,
   formatBindPath,
   formatLatestLogPreview,
   formatLogClock,
@@ -25,6 +26,7 @@ import {
   isTarkovGameScreenshotName,
   latestScreenshotName,
   parseScreenshotPrunePref,
+  raidLogEndedKey,
   screenshotNamesToInspect,
   screenshotNamesToPrune,
   screenshotPruneVerifyResult,
@@ -41,7 +43,10 @@ import {
   parseTarkovLogBundle,
   parseTarkovLogText,
   taskIdFromQuestTemplate,
+  toRaidLogImportResult,
   raidModeLabel,
+  validateOutboundLocation,
+  validateOutboundMapId,
   screenshotWalkCandidatesFrom,
   sessionModeLabel,
   takeSessionStubs,
@@ -1189,5 +1194,307 @@ describe("session folder time zones", () => {
         { events: [], raids: [], clockOffset: "+01:00" },
       ),
     ).toBe("2026-10-13 15:00:00");
+  });
+
+  it("RF-115: tightens screenshot cleanup eligibility to confirmed EFT formats only", () => {
+    expect(
+      isTarkovGameScreenshotName(
+        "2025-03-30[21-04]_175.30, 1.37, 150.68_-0.01464, 0.98439, -0.14329, -0.10113_9.53 (0).png",
+      ),
+    ).toBe(true);
+    expect(isTarkovGameScreenshotName("2026-08-30[21-35]_19.91 (0).png")).toBe(true);
+    expect(isTarkovGameScreenshotName("2026-08-30[21-35]_vacation.png")).toBe(false);
+    expect(isTarkovGameScreenshotName("2026-08-30[21-35].png")).toBe(false);
+    expect(isTarkovGameScreenshotName("2026-08-30[21-35]_19.91_extra.png")).toBe(false);
+    expect(isTarkovGameScreenshotName("2026-08-30[21-35]_photo (0).png")).toBe(false);
+    expect(isTarkovGameScreenshotName(" 2026-08-30[21-35]_19.91 (0).png")).toBe(false);
+    expect(isTarkovGameScreenshotName("2026-02-30[21-35]_19.91 (0).png")).toBe(false);
+    expect(
+      screenshotNamesToPrune(
+        [
+          "2026-08-30[21-30]_vacation.png",
+          "2026-08-30[21-31]_19.91 (0).png",
+          "2026-08-30[21-32]_20.00 (0).png",
+        ],
+        "2026-08-30[21-32]_20.00 (0).png",
+        1,
+      ),
+    ).toEqual(["2026-08-30[21-31]_19.91 (0).png"]);
+  });
+
+  it("RF-118: aligns raid ID parsing, normalization and ended key rules without truncation", () => {
+    const parsed = parseTarkovLogText(
+      [
+        "2026-08-30 20:00:00.000|x|Info|application|TRACE-NetworkGameCreate profileStatus: 'RaidMode: Online, Location: Woods, shortId: pqxkr6'",
+        "2026-08-30 20:00:10.000|x|Info|application|GameStarted",
+        "2026-08-30 20:10:00.000|x|Info|notifications|Got notification | UserMatchOver",
+        '{ "location": "Woods", "shortId": " pqxkr6 " }',
+        "2026-08-30 20:20:00.000|x|Info|application|TRACE-NetworkGameCreate profileStatus: 'RaidMode: Online, Location: Woods, shortId: ab12c'",
+        "2026-08-30 20:20:10.000|x|Info|application|GameStarted",
+        "2026-08-30 20:30:00.000|x|Info|notifications|Got notification | UserMatchOver",
+        '{ "location": "Woods", "shortId": "AB12C" }',
+        "2026-08-30 20:40:00.000|x|Info|application|TRACE-NetworkGameCreate profileStatus: 'RaidMode: Online, Location: Woods, shortId: ab1234c'",
+        "2026-08-30 20:40:10.000|x|Info|application|GameStarted",
+        "2026-08-30 20:50:00.000|x|Info|application|TRACE-NetworkGameCreate profileStatus: 'RaidMode: Online, Location: Woods, shortId: " +
+          "a".repeat(65) +
+          "'",
+      ].join("\n"),
+    );
+    expect(parsed.raids.map((r) => r.raidId)).toEqual(["PQXKR6", "AB12C", "AB1234C", ""]);
+    expect(parsed.raids[0]?.endedAt).toBe("2026-08-30 20:10:00.000");
+    expect(parsed.raids[1]?.endedAt).toBe("2026-08-30 20:30:00.000");
+
+    expect(raidLogEndedKey({ folder: "f", raid_id: " pqxkr6 " })).toBe(
+      raidLogEndedKey({ folder: "f", raid_id: "PQXKR6" }),
+    );
+    expect(raidLogEndedKey({ folder: "f", raid_id: "ß".repeat(63) + "x" })).not.toBe(
+      raidLogEndedKey({ folder: "f", raid_id: "ß".repeat(63) + "y" }),
+    );
+  });
+
+  it("RF-120: recognizes explicit offline raids lacking shortId and Location", () => {
+    const parsed = parseTarkovLogBundle([
+      {
+        name: "application.log",
+        text: [
+          MATCH_LINE,
+          "2023-12-29 19:03:40.000|x|Info|application|GameStarted",
+          "2023-12-29 19:41:00.000|x|Info|notifications|Got notification | UserMatchOver",
+          '{ "location": "Shoreline", "shortId": "PQXKR6" }',
+          "2023-12-29 20:00:00.000|x|Info|application|TRACE-NetworkGameCreate profileStatus: 'RaidMode: Offline'",
+          "2023-12-29 20:00:10.000|x|Info|application|GameStarted",
+        ].join("\n"),
+      },
+    ]);
+    expect(latestLogMapId(parsed)).toBe("");
+    expect(logPhaseFromParsed(parsed)).toMatchObject({
+      kind: "raid_started",
+      raidMode: "offline",
+      mapId: "",
+      raidId: "",
+    });
+  });
+
+  it("RF-044: uses v2w: with ended_at only for weak-identity rows without raid_id and started_at", () => {
+    // Legacy formula unchanged when raid_id or started_at is present.
+    expect(raidLogEndedKey({ folder: "f", raid_id: "ABC123", ended_at: "t1" })).toBe(
+      raidLogEndedKey({ folder: "f", raid_id: "ABC123", ended_at: "t2" }),
+    );
+    expect(
+      raidLogEndedKey({ folder: "f", raid_id: "ABC123", ended_at: "t1" }).startsWith("v2w:"),
+    ).toBe(false);
+    expect(
+      raidLogEndedKey({
+        folder: "f",
+        started_at: "2026-08-30 10:00:00.000",
+        map_id: "woods",
+        ended_at: "t1",
+      }),
+    ).toBe(
+      raidLogEndedKey({
+        folder: "f",
+        started_at: "2026-08-30 10:00:00.000",
+        map_id: "woods",
+        ended_at: "t2",
+      }),
+    );
+
+    // Weak identity: v2w: distinguishes ended_at, empty map_id, aborted flip, and filled fields.
+    const w1 = raidLogEndedKey({
+      folder: "f",
+      map_id: "woods",
+      ended_at: "2026-08-30 10:10:00.000",
+    });
+    const w2 = raidLogEndedKey({
+      folder: "f",
+      map_id: "woods",
+      ended_at: "2026-08-30 10:20:00.000",
+    });
+    expect(w1.startsWith("v2w:")).toBe(true);
+    expect(w2.startsWith("v2w:")).toBe(true);
+    expect(w1).not.toBe(w2);
+    expect(raidLogEndedKey({ folder: "f", ended_at: "t1" })).not.toBe(
+      raidLogEndedKey({ folder: "f", ended_at: "t2" }),
+    );
+    expect(
+      raidLogEndedKey({ folder: "f", map_id: "woods", ended_at: "t1", aborted: false }),
+    ).not.toBe(raidLogEndedKey({ folder: "f", map_id: "woods", ended_at: "t1", aborted: true }));
+    expect(w1).not.toBe(
+      raidLogEndedKey({
+        folder: "f",
+        map_id: "woods",
+        started_at: "2026-08-30 10:00:00.000",
+        ended_at: "2026-08-30 10:10:00.000",
+      }),
+    );
+    expect(w1).not.toBe(
+      raidLogEndedKey({
+        folder: "f",
+        raid_id: "FILLED",
+        map_id: "woods",
+        ended_at: "2026-08-30 10:10:00.000",
+      }),
+    );
+    expect(
+      raidLogEndedKey({ folder: "f", map_id: "woods", ended_at: "2026-08-30 10:10:00.000" }),
+    ).toBe(w1);
+  });
+
+  it("RF-046: separates local display label from validated outbound location and map_id", () => {
+    expect(validateOutboundLocation("Shoreline")).toEqual({ value: "Shoreline" });
+    expect(validateOutboundLocation("Factory (Night)")).toEqual({ value: "Factory (Night)" });
+    expect(validateOutboundLocation("A".repeat(128))).toEqual({ value: "A".repeat(128) });
+    expect(validateOutboundLocation("A".repeat(129))).toEqual({ value: "", reason: "too_long" });
+    expect(validateOutboundLocation("../etc/passwd")).toEqual({ value: "", reason: "path_like" });
+    expect(validateOutboundLocation("Woods, east")).toEqual({
+      value: "",
+      reason: "invalid_charset",
+    });
+    expect(validateOutboundLocation("海岸线")).toEqual({ value: "", reason: "invalid_charset" });
+    expect(validateOutboundLocation("Woods\u0000")).toEqual({ value: "", reason: "control_char" });
+    expect(validateOutboundLocation(123)).toEqual({ value: "", reason: "non_string" });
+
+    expect(validateOutboundMapId("m".repeat(64))).toEqual({ value: "m".repeat(64) });
+    expect(validateOutboundMapId("m".repeat(65))).toEqual({ value: "", reason: "too_long" });
+    expect(validateOutboundMapId("../woods")).toEqual({ value: "", reason: "path_like" });
+    expect(validateOutboundMapId("森林")).toEqual({ value: "", reason: "invalid_charset" });
+    expect(validateOutboundMapId("woods,night")).toEqual({
+      value: "",
+      reason: "invalid_charset",
+    });
+    expect(validateOutboundMapId(42)).toEqual({ value: "", reason: "non_string" });
+
+    const { rows, diagnostics } = toRaidLogImportResult([
+      {
+        folder: "log_a",
+        parsed: {
+          events: [],
+          raids: [
+            {
+              raidId: "OK0001",
+              location: "Shoreline",
+              mapId: "shoreline",
+              mapLabel: "海岸线",
+              raidMode: "online",
+              startedAt: "2026-08-30 10:00:00.000",
+            },
+            {
+              raidId: "BAD001",
+              location: "../etc/passwd",
+              mapId: "woods",
+              mapLabel: "本地展示标签",
+              raidMode: "online",
+              startedAt: "2026-08-30 10:10:00.000",
+            },
+            {
+              raidId: "BAD002",
+              location: "Woods, east",
+              mapId: "m".repeat(65),
+              mapLabel: "森林",
+              raidMode: "online",
+              startedAt: "2026-08-30 10:20:00.000",
+            },
+          ],
+        },
+      },
+    ]);
+    expect(rows).toHaveLength(3);
+    const byId = new Map(rows.map((r) => [r.raid_id, r]));
+    expect(byId.get("OK0001")).toMatchObject({
+      location: "Shoreline",
+      map_id: "shoreline",
+      map_label: "海岸线",
+    });
+    expect(byId.get("BAD001")).toMatchObject({
+      location: "",
+      map_id: "woods",
+      map_label: "本地展示标签",
+    });
+    expect(byId.get("BAD002")).toMatchObject({
+      location: "",
+      map_id: "",
+      map_label: "森林",
+    });
+    expect(diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ raid_id: "BAD001", field: "location", reason: "path_like" }),
+        expect.objectContaining({
+          raid_id: "BAD002",
+          field: "location",
+          reason: "invalid_charset",
+        }),
+        expect.objectContaining({ raid_id: "BAD002", field: "map_id", reason: "too_long" }),
+      ]),
+    );
+  });
+});
+
+describe("peer prestige push-notifications parsing", () => {
+  it("extracts sanitized {aid, prestigeLevel, observedAt} from all 4 event types and stamps sessionMode", () => {
+    const appLog = [
+      "2026-12-30 10:00:00.000 +08:00|1.0|Info|application|Session mode: regular",
+      "2026-12-30 10:00:01.000 +08:00|1.0|Info|application|SelectProfile ProfileId:prof1 AccountId:10001",
+      "2026-12-30 11:00:00.000 +08:00|1.0|Info|application|Session mode: pve",
+      "2026-12-30 11:00:01.000 +08:00|1.0|Info|application|SelectProfile ProfileId:prof2 AccountId:10002",
+    ].join("\n");
+
+    const pushLog = [
+      '2026-12-30 10:05:00.000 +08:00|1.0|Info|push-notifications|Got notification | GroupMatchRaidReady {"members":[{"_id":"secret","aid":"20001","Info":{"Nickname":"MateA","PrestigeLevel":2}},{"aid":"20002","Info":{"PrestigeLevel":9}}]}',
+      '2026-12-30 10:06:00.000 +08:00|1.0|Info|push-notifications|Got notification | GroupMatchInviteAccept {"from":{"aid":20001,"info":{"prestigeLevel":3}}}',
+      '2026-12-30 10:07:00.000 +08:00|1.0|Info|push-notifications|Got notification | GroupMatchInviteSend {"to":{"aid":"20003","Info":{"PrestigeLevel":1}}}',
+      '2026-12-30 11:05:00.000 +08:00|1.0|Info|push-notifications|Got notification | FriendsListNewRequest {"profile":{"aid":"30001","Info":{"PrestigeLevel":4}}}',
+      '2026-12-30 11:06:00.000 +08:00|1.0|Info|push-notifications|Got notification | FriendsListNewRequest {"profile":{"aid":"10002","Info":{"PrestigeLevel":5}}}',
+    ].join("\n");
+
+    const full = parseTarkovLogBundle([
+      { name: "application.log", text: appLog },
+      { name: "push-notifications.log", text: pushLog },
+    ]);
+    expect(full.peerPrestiges).toHaveLength(5);
+    // Ensure no sensitive fields leaked into parsed peer objects
+    for (const row of full.peerPrestiges ?? []) {
+      expect(Object.keys(row).sort()).toEqual([
+        "aid",
+        "observedAt",
+        "prestigeLevel",
+        "sessionMode",
+      ]);
+    }
+
+    const grouped = collectPeerPrestigeObservationsByMode([{ parsed: full }], {
+      pvp: "10001",
+      pve: "10002",
+    });
+    expect(grouped.pvp).toEqual([
+      { aid: "20001", prestige_level: 3, observed_at: "2026-12-30 10:06:00.000" },
+      { aid: "20003", prestige_level: 1, observed_at: "2026-12-30 10:07:00.000" },
+    ]);
+    expect(grouped.pve).toEqual([
+      { aid: "30001", prestige_level: 4, observed_at: "2026-12-30 11:05:00.000" },
+    ]);
+  });
+
+  it("drops observations without sessionMode and matches full scan under incremental memo", () => {
+    const noMode =
+      '2026-12-30 09:00:00.000 +08:00|1.0|Info|push-notifications|Got notification | GroupMatchInviteAccept {"aid":"99999","Info":{"PrestigeLevel":2}}';
+    expect(collectPeerPrestigeObservationsByMode([{ parsed: parseTarkovLogText(noMode) }])).toEqual(
+      { pvp: [], pve: [] },
+    );
+
+    const memo: TarkovLogBundleMemo = new WeakMap();
+    const part1 = {
+      name: "application.log",
+      text: "2026-12-30 10:00:00.000 +08:00|1.0|Info|application|Session mode: regular\n",
+    };
+    const pushFirst =
+      '2026-12-30 10:01:00.000 +08:00|1.0|Info|push-notifications|Got notification | GroupMatchInviteAccept {"aid":"20010","Info":{"PrestigeLevel":1}}\n';
+    const pushSecond =
+      '2026-12-30 10:02:00.000 +08:00|1.0|Info|push-notifications|Got notification | GroupMatchRaidReady {"aid":"20010","Info":{"PrestigeLevel":2}}\n';
+    const part2a = { name: "push-notifications.log", text: pushFirst };
+    parseTarkovLogBundle([part1, part2a], memo);
+    const part2b = { name: "push-notifications.log", text: pushFirst + pushSecond };
+    const inc = parseTarkovLogBundle([part1, part2b], memo);
+    const full = parseTarkovLogBundle([part1, part2b]);
+    expect(inc.peerPrestiges).toEqual(full.peerPrestiges);
   });
 });

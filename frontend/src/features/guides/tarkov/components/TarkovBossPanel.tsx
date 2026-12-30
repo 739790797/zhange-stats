@@ -17,9 +17,13 @@ import {
   TARKOV_BOSS_KIND_LABELS,
 } from "@/features/guides/tarkov/model/tarkovBossKinds";
 import { buildBossPortraitIndex } from "@/features/guides/tarkov/model/tarkovBossHeatmap";
+import { Link } from "react-router-dom";
+import { tarkovBossHref } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import {
+  escortQtyLabel,
   resolveBossSpawnGroups,
   spawnGroupComboNumbers,
+  type BossSpawnEscortChip,
 } from "@/features/guides/tarkov/model/tarkovBossSpawnGroups";
 import styles from "./TarkovBossPanel.module.css";
 import {
@@ -78,6 +82,7 @@ export function TarkovBossPanel({ slug }: Props) {
 
   const spawnGroups = resolveBossSpawnGroups(detail);
   const comboNumbers = spawnGroupComboNumbers(spawnGroups);
+  const hasEscortWaves = spawnGroups.some((group) => group.isEscortWave);
   const wikiHref = safeHttpUrl(detail.wiki_link);
 
   return (
@@ -123,7 +128,9 @@ export function TarkovBossPanel({ slug }: Props) {
                   <LineChartOutlined className={styles.statIcon} />
                   刷新概率
                 </div>
-                <div className={styles.statValue}>{detail.spawn_label || "—"}</div>
+                <div className={styles.statValue}>
+                  {detail.spawn_label || (spawnGroups.length ? "未知" : "—")}
+                </div>
               </div>
               <div>
                 <div className={styles.statLabel}>
@@ -166,24 +173,42 @@ export function TarkovBossPanel({ slug }: Props) {
                   <th>地图</th>
                   <th>落地</th>
                   <th>区域</th>
-                  <th>随从</th>
+                  <th>{hasEscortWaves ? "随从 / 护卫条件" : "随从"}</th>
                 </tr>
               </thead>
               <tbody>
                 {spawnGroups.map((group, index) => (
-                  <tr key={group.maps.map((row) => row.slug || row.name).join("|") + index}>
+                  <tr
+                    key={`${group.parentMobId || "self"}-${group.maps.map((row) => row.slug || row.name).join("|")}-${index}`}
+                  >
                     <td>
                       {comboNumbers[index] ? (
                         <div className={styles.spawnCombo}>组合{comboNumbers[index]}</div>
                       ) : null}
+                      {group.isEscortWave ? (
+                        <div className={styles.spawnCombo}>
+                          随{" "}
+                          {group.parentSlug ? (
+                            <Link to={tarkovBossHref(group.parentSlug)}>
+                              {group.parentName || group.parentMobId || "父首领"}
+                            </Link>
+                          ) : (
+                            group.parentName || group.parentMobId || "父首领"
+                          )}
+                        </div>
+                      ) : null}
                       <TarkovBossMapChips group={group} />
                     </td>
-                    <td className={styles.spawnLand}>{group.landLabel || "—"}</td>
+                    <td className={styles.spawnLand}>{group.landLabel || "时间未知"}</td>
                     <td>
                       <TarkovBossLocationChips group={group} />
                     </td>
                     <td>
-                      <TarkovBossEscortChips group={group} portraits={portraits} />
+                      {group.isEscortWave ? (
+                        <EscortWaveCondition amounts={group.escortAmounts ?? []} />
+                      ) : (
+                        <TarkovBossEscortChips group={group} portraits={portraits} />
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -193,5 +218,14 @@ export function TarkovBossPanel({ slug }: Props) {
         </section>
       ) : null}
     </div>
+  );
+}
+
+function EscortWaveCondition({ amounts }: { amounts: readonly BossSpawnEscortChip[] }) {
+  if (!amounts.length) return <span className={styles.spawnEmpty}>数量未知</span>;
+  return (
+    <span className={styles.spawnEmpty}>
+      数量条件：{amounts.map((row) => escortQtyLabel(row)).join(" / ")}
+    </span>
   );
 }

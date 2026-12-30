@@ -25,8 +25,7 @@ from app.services.tarkov.game_mode import (
     parse_game_mode,
     run_for_modes,
 )
-from app.services.tarkov.overlay import OVERLAY_PARSE_REV, parsed_cache_key
-from app.services.tarkov.parse_cache import ModeCache, ModeKeyedCache
+from app.services.tarkov.parse_cache import ModeCache, ModeKeyedCache, PARSE_REV, parsed_cache_key
 from app.services.tarkov.task_lines import index_task_lines, stamp_task_line_fields
 from app.services.tarkov.tasks_enrich import (
     _build_image_catalogs,
@@ -103,14 +102,20 @@ _resource_locale_caches: dict[str, ModeCache[dict[str, Any]]] = {
 _task_detail_cache: ModeKeyedCache[dict[str, Any]] = ModeKeyedCache()
 
 
+TASK_ERROR_INVALID_ID = "invalid_id"
+TASK_ERROR_NOT_FOUND = "not_found"
+TASK_ERROR_UPSTREAM = "upstream_error"
+
+
 class TarkovTasksError(Exception):
-    def __init__(self, message: str):
+    def __init__(self, message: str, *, code: str = TASK_ERROR_UPSTREAM):
         super().__init__(message)
         self.message = message
+        self.code = code
 
 
-# 任务目录 ETag：搜索折词 / overlay 英文 wiki 变更后必须换，避免 304 旧的 3 条
-TASK_CATALOG_FRESHNESS = OVERLAY_PARSE_REV
+# 任务目录 ETag：解析规则变更后必须换，避免 304 旧缓存
+TASK_CATALOG_FRESHNESS = PARSE_REV
 
 
 @dataclass(frozen=True)
@@ -210,13 +215,21 @@ def catalog_objective_ids(
 
 
 def parse_task_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    from app.services.tarkov.prestige import build_prestige_index
+
     locale = _locale_map(payload)
     tasks_map = _tasks_map(payload)
     quest_items = _quest_items_map(payload)
-    line_index = index_task_lines(tasks_map, locale)
+    prestige_by_id, exclusive_cycles = build_prestige_index(payload, locale, tasks_map=tasks_map)
+    line_index = index_task_lines(
+        tasks_map,
+        locale,
+        exclusive_task_cycles=exclusive_cycles,
+        prestige_by_id=prestige_by_id,
+    )
     rows: list[dict[str, Any]] = []
     for raw in tasks_map.values():
-        row = project_task_summary(raw, locale, quest_items=quest_items)
+        row = project_task_summary(raw, locale, quest_items=quest_items, prestige_by_id=prestige_by_id)
         if row:
             rows.append(stamp_task_line_fields(row, line_index))
     rows.sort(
@@ -268,7 +281,6 @@ def task_search_haystack(row: dict[str, Any]) -> str:
     """名称 / slug / wiki 都折成空格，避免 New Beginning 对不上 new-beginning-2。"""
     parts = [
         str(row.get("name") or ""),
-        str(row.get("name_en") or ""),
         str(row.get("normalized_name") or ""),
         str(row.get("id") or ""),
         str(row.get("trader_name") or ""),
@@ -412,12 +424,21 @@ def _task_detail_bundle(
         hit = _detail_base_cache.get(parsed_cache_key(db, synced, resource="tasks"))
         if hit is not None:
             return source or "", synced, note, hit[0], hit[1], hit[2], hit[3], hit[4]
+    from app.services.tarkov.prestige import build_prestige_index
+
     source, payload, synced_at, note = _load_payload(db)
     tasks = _tasks_map(payload)
     quest_items = _quest_items_map(payload)
     locale = _locale_map(payload)
-    line_index = index_task_lines(tasks, locale)
+    prestige_by_id, exclusive_cycles = build_prestige_index(payload, locale, tasks_map=tasks)
+    line_index = index_task_lines(
+        tasks,
+        locale,
+        exclusive_task_cycles=exclusive_cycles,
+        prestige_by_id=prestige_by_id,
+    )
     image_catalogs = _build_image_catalogs(payload)
+    image_catalogs["prestige_by_id"] = prestige_by_id
     payload_base = (tasks, quest_items, locale, line_index, image_catalogs)
     _detail_base_cache.put(parsed_cache_key(db, synced_at, resource="tasks"), payload_base)
     return source, synced_at, note, tasks, quest_items, locale, line_index, image_catalogs
@@ -486,6 +507,9 @@ def persist_tasks_bundle(db: Session, bundle: TasksUpstreamBundle) -> dict[str, 
     _raid_prep_key_cache.clear()
     _detail_base_cache.clear()
     _task_detail_cache.clear()
+    from app.services.tarkov.prestige import clear_prestige_cache
+
+    clear_prestige_cache()
     for cache in _resource_locale_caches.values():
         cache.clear()
     return {
@@ -511,7 +535,6 @@ def sync_from_upstream(db: Session, *, game_mode: str | None = None) -> dict[str
 
 
 def _load_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | None]:
-    from app.services.tarkov import overlay as overlay_svc
     from app.services.tarkov import upstream as upstream_svc
 
     source, payload, synced, note = upstream_svc.load_main_payload(
@@ -521,7 +544,7 @@ def _load_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | N
         missing="无任务 raw",
         invalid="任务 raw_json 无效",
     )
-    return source, overlay_svc.apply_loaded_overlay(db, "tasks", payload), synced, note
+    return source, payload, synced, note
 
 
 def ensure_tasks(db: Session) -> None:
@@ -533,7 +556,7 @@ def ensure_tasks(db: Session) -> None:
 
 
 def catalog_task_id_set(db: Session) -> set[str] | None:
-    """当前图鉴任务 id（parse 前已合 overlay）。无 raw 时 None，进度接口不筛。"""
+    """当前图鉴任务 id。无 raw 时 None，进度接口不筛。"""
     if get_tasks_raw(db) is None:
         return None
     try:
@@ -548,7 +571,7 @@ def load_parsed_tasks(
     *,
     ensure: bool = True,
 ) -> tuple[str, list[dict[str, Any]], dict[str, Any], str | None, str | None]:
-    """表头键（synced_at + overlay）未变则直接用进程缓存，不再读任务 raw。"""
+    """表头键（synced_at + locale）未变则直接用进程缓存，不再读任务 raw。"""
     from app.services.tarkov import upstream as upstream_svc
 
     if ensure:
@@ -737,7 +760,6 @@ def crop_raid_prep_detail_for_map(
         **detail,
         "objectives": objectives_out,
         "needed_keys": needed,
-        "objective_count": len(this_map),
         "objective_types": type_list if type_list else list(detail.get("objective_types") or []),
     }
 
@@ -764,10 +786,10 @@ RAID_PREP_CATALOG_KEYS = (
     "has_map_markers",
     "on_this_map",
     "min_player_level",
-    "objective_count",
     "objective_types",
     "line_hint",
     "prestige_cycle",
+    "required_prestige",
     "faction_name",
 )
 
@@ -793,11 +815,19 @@ def collect_raid_prep_rows(
 
     当前图目标按图裁剪几何；其他图目标保留 stub。枪匠等无地图任务会出现在每一张图的列表里。
     """
+    from app.services.tarkov.prestige import build_prestige_index
+
     keys, ids = map_match_keys(map_slug)
     locale = _locale_map(payload)
     quest_items = _quest_items_map(payload)
     tasks = _tasks_map(payload)
-    line_index = index_task_lines(tasks, locale)
+    prestige_by_id, exclusive_cycles = build_prestige_index(payload, locale, tasks_map=tasks)
+    line_index = index_task_lines(
+        tasks,
+        locale,
+        exclusive_task_cycles=exclusive_cycles,
+        prestige_by_id=prestige_by_id,
+    )
     map_name = ""
     for mid, (slug, name) in MAP_BY_ID.items():
         if slug in keys or mid in ids:
@@ -813,6 +843,7 @@ def collect_raid_prep_rows(
             quest_items=quest_items,
             tasks_by_id=tasks,
             include_unlocks=False,
+            prestige_by_id=prestige_by_id,
         )
         if detail is None:
             continue
@@ -837,13 +868,13 @@ def collect_raid_prep_rows(
                 "faction_name": detail.get("faction_name") or "Any",
                 "task_image_link": detail.get("task_image_link") or "",
                 "wiki_link": safe_http_url(detail.get("wiki_link")),
-                "objective_count": detail.get("objective_count") or 0,
                 "objective_types": list(detail.get("objective_types") or []),
                 "objectives": list(detail.get("objectives") or []),
                 "needed_keys": list(detail.get("needed_keys") or []),
                 "fail_conditions": list(detail.get("fail_conditions") or []),
                 "has_map_markers": (task_has_map_markers(detail, map_slug) if on_this_map else False),
                 "on_this_map": on_this_map,
+                "required_prestige": detail.get("required_prestige"),
             }
         )
         stamp_task_line_fields(rows[-1], line_index)
@@ -1105,11 +1136,10 @@ def list_raid_prep(
 
 
 def task_detail_cache_parts(db: Session) -> tuple[str, ...]:
-    """任务详情 ETag 的表头部分：任务 / 地图 / items / 藏身处 / overlay，任一重新同步即失效。"""
+    """任务详情 ETag 的表头部分：任务 / 地图 / items / 藏身处，任一重新同步即失效。"""
     from app.services.tarkov import items as items_svc
     from app.services.tarkov import upstream as upstream_svc
     from app.services.tarkov.guides import guides_cache_token
-    from app.services.tarkov.overlay import overlay_cache_token
 
     _tasks_source, tasks_synced, _note = upstream_svc.raw_row_header(get_tasks_raw(db))
     _maps_source, maps_synced, _note = upstream_svc.raw_row_header(upstream_svc.load_raw_row(db, "maps"))
@@ -1122,13 +1152,12 @@ def task_detail_cache_parts(db: Session) -> tuple[str, ...]:
         items_synced or "",
         upstream_svc.locale_synced(db, "items"),
         guides_cache_token(db),
-        overlay_cache_token(db),
         # 投影规则变了但 raw 时间不变时，ETag 也要变，否则页面继续用旧详情。
-        "2026-10-15-exit-locale",
+        "2026-12-30-upstream-only-v3",
     )
 
 
-def _resource_locale(db: Session, resource: str) -> dict[str, Any]:
+def _resource_locale(db: Session, resource: str) -> dict[str, Any] | None:
     """地图 / 物品词表；优先直接读小体积 locale 行并缓存，避免每次详情解码整份 17MB/8.6MB dump。"""
     from app.services.tarkov import upstream as upstream_svc
 
@@ -1137,7 +1166,7 @@ def _resource_locale(db: Session, resource: str) -> dict[str, Any]:
         _src, main_synced, _note = upstream_svc.raw_row_header(main_row)
         loc_synced = upstream_svc.locale_synced(db, resource)
     except Exception:  # noqa: BLE001
-        return {}
+        return None
     if main_synced is None and not loc_synced:
         return {}
     token = f"{main_synced or ''}|{loc_synced or ''}"
@@ -1153,44 +1182,59 @@ def _resource_locale(db: Session, resource: str) -> dict[str, Any]:
             nested = payload.get("locale") if isinstance(payload, dict) else None
             locale = nested if isinstance(nested, dict) else {}
     except Exception:  # noqa: BLE001
-        return {}
+        return None
     if cache is not None:
         cache.put(token, locale)
     return locale
 
 
-def get_task_detail(
-    db: Session,
-    task_id: str,
-) -> dict[str, Any]:
+@dataclass(frozen=True)
+class TaskDetailResult:
+    detail: dict[str, Any]
+    # 只有完整投影能参与条件请求。版本与进程缓存使用同一组表头。
+    cache_parts: tuple[str, ...] | None
+
+
+def get_task_detail(db: Session, task_id: str) -> dict[str, Any]:
+    return load_task_detail(db, task_id).detail
+
+
+def load_task_detail(db: Session, task_id: str) -> TaskDetailResult:
     task_id = (task_id or "").strip()
     if not task_id:
-        raise TarkovTasksError("任务 id 无效")
+        raise TarkovTasksError("任务 id 无效", code=TASK_ERROR_INVALID_ID)
     source, synced_at, note, tasks, quest_items, locale, line_index, image_catalogs = _task_detail_bundle(db)
-    cache_key = "|".join(task_detail_cache_parts(db))
+    parts = task_detail_cache_parts(db)
+    cache_key = "|".join(parts)
     cached = _task_detail_cache.get(cache_key, task_id)
     if cached is not None:
-        return copy.deepcopy(cached)
+        return TaskDetailResult(copy.deepcopy(cached), parts)
     raw = tasks.get(task_id)
     if not isinstance(raw, dict):
-        raise TarkovTasksError(f"未找到任务: {task_id}")
+        raise TarkovTasksError(f"未找到任务: {task_id}", code=TASK_ERROR_NOT_FOUND)
+    maps_locale = _resource_locale(db, "maps")
+    items_locale = _resource_locale(db, "items")
     detail = project_task_detail(
         raw,
         locale,
         quest_items=quest_items,
         tasks_by_id=tasks,
-        maps_locale=_resource_locale(db, "maps"),
-        items_locale=_resource_locale(db, "items"),
+        maps_locale=maps_locale,
+        items_locale=items_locale,
+        prestige_by_id=image_catalogs.get("prestige_by_id"),
     )
     if detail is None:
-        raise TarkovTasksError(f"未找到任务: {task_id}")
+        raise TarkovTasksError(f"未找到任务: {task_id}", code=TASK_ERROR_NOT_FOUND)
     detail = stamp_task_line_fields(detail, line_index)
     detail["source"] = source
     detail["synced_at"] = synced_at
     detail["note"] = note
-    _enrich_items_from_catalog(db, detail, quest_items=quest_items)
-    _enrich_stations_from_hideout(db, detail)
-    _enrich_crafts_from_guides(db, detail)
+    # 各类关联独立补齐，某一项失败仍保留其余内容，下次请求再尝试。
+    items_ok = _enrich_items_from_catalog(db, detail, quest_items=quest_items)
+    stations_ok = _enrich_stations_from_hideout(db, detail)
+    crafts_ok = _enrich_crafts_from_guides(db, detail)
     _enrich_image_refs_from_tasks(db, detail, image_catalogs=image_catalogs)
+    if maps_locale is None or items_locale is None or not (items_ok and stations_ok and crafts_ok):
+        return TaskDetailResult(detail, None)
     _task_detail_cache.put(cache_key, task_id, copy.deepcopy(detail))
-    return detail
+    return TaskDetailResult(detail, parts)

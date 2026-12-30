@@ -3,6 +3,8 @@ export const CATALOG_HTTP_CACHE_MAX = 80;
 const SKIP_SUBSTRINGS = [
   "/raid-rooms",
   "/goons",
+  "/online-players",
+  "/traders/restock",
   "/search",
   "/key-owns",
   "/collection-owns",

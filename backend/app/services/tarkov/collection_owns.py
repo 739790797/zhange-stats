@@ -172,6 +172,8 @@ def replace_owns(
     *,
     game_mode: str | None = None,
     now: datetime | None = None,
+    previous_placements: set[str] | None = None,
+    confirmed_removals: set[str] | None = None,
 ) -> list[str]:
     mode = _mode(game_mode)
     stamp = now or now_naive()
@@ -188,14 +190,26 @@ def replace_owns(
         incoming.append(ident)
         if len(incoming) >= MERGE_MAX:
             break
-    rows = db.scalars(
-        select(TarkovUserCollectionOwn).where(
-            TarkovUserCollectionOwn.user_id == user.id,
-            TarkovUserCollectionOwn.game_mode == mode,
-        )
-    ).all()
+    stmt = select(TarkovUserCollectionOwn).where(
+        TarkovUserCollectionOwn.user_id == user.id,
+        TarkovUserCollectionOwn.game_mode == mode,
+    )
+    if previous_placements is not None or confirmed_removals is not None:
+        # 必须用当前读检查并替换同一批勾选，普通读可能仍停留在鉴权时的快照。
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    rows = db.scalars(stmt).all()
     have = {str(row.item_id): row for row in rows}
     want = set(incoming)
+    if confirmed_removals is not None:
+        # 首次保存只接受本次加锁读出的准确差集，避免复用过期确认。
+        if have.keys() - want != confirmed_removals:
+            raise TarkovCollectionOwnsError("首次保存会移除的历史勾选已变化，请重新核对并确认", 409)
+    elif previous_placements is not None:
+        # 布局未展示的新增勾选不可丢弃，旧接口取消的物品也不可随原摆放复活。
+        unplaced = have.keys() - previous_placements
+        unchecked = previous_placements - have.keys()
+        if unplaced - want or unchecked & want:
+            raise TarkovCollectionOwnsError("历史勾选与摆放不一致，已保留原记录，请核对后再保存", 409)
     for ident, row in have.items():
         if ident not in want:
             db.delete(row)

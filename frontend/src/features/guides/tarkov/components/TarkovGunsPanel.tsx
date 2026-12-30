@@ -26,10 +26,19 @@ type Props = {
   weaponClasses?: string[];
 };
 
-const GUN_SOURCE_LINKS: Record<string, { label: string; href: string }> = {
+const CONTROLLED_GUN_SOURCE_URLS: Record<
+  string,
+  Record<string, { label: string; href: string }>
+> = {
   "json.tarkov.dev": {
-    label: "json.tarkov.dev/regular/items",
-    href: "https://json.tarkov.dev/regular/items",
+    pvp: {
+      label: "json.tarkov.dev/regular/items",
+      href: "https://json.tarkov.dev/regular/items",
+    },
+    pve: {
+      label: "json.tarkov.dev/pve/items",
+      href: "https://json.tarkov.dev/pve/items",
+    },
   },
 };
 
@@ -39,9 +48,10 @@ function formatSyncedAt(value: string | null | undefined): string {
   return d.isValid() ? d.format("YYYY-MM-DD HH:mm:ss") : value;
 }
 
-function renderGunSource(source: string | null | undefined) {
+function renderGunSource(source: string | null | undefined, gameMode: string) {
   const key = (source || "").trim();
-  const hit = GUN_SOURCE_LINKS[key];
+  const modeKey = (gameMode || "").trim().toLowerCase();
+  const hit = CONTROLLED_GUN_SOURCE_URLS[key]?.[modeKey];
   if (!hit) {
     return <span>{key || "未知"}</span>;
   }
@@ -62,7 +72,18 @@ export function TarkovGunsPanel({
   const gameMode = useTarkovGameMode();
   const [searchParams, setSearchParams] = useSearchParams();
   const ammoFilterId = compact ? null : (searchParams.get("ammo") || "").trim() || null;
-  const caliberFilterParam = compact ? null : (searchParams.get("caliber") || "").trim() || null;
+  const caliberFilterValues = useMemo(() => {
+    if (compact) return [] as string[];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of searchParams.getAll("caliber")) {
+      const val = raw.trim();
+      if (!val || seen.has(val)) continue;
+      seen.add(val);
+      out.push(val);
+    }
+    return out;
+  }, [compact, searchParams]);
 
   const gunsQuery = useQuery({
     queryKey: ["guides-tarkov-guns", gameMode],
@@ -105,6 +126,16 @@ export function TarkovGunsPanel({
     setSearchParams(next, { replace: true });
   };
 
+  const setCaliberFilterValues = (values: string[] | null) => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("caliber");
+    for (const raw of values || []) {
+      const val = raw.trim();
+      if (val) next.append("caliber", val);
+    }
+    setSearchParams(next, { replace: true });
+  };
+
   if (gunsQuery.isLoading) {
     return (
       <div className={styles.status}>
@@ -130,7 +161,7 @@ export function TarkovGunsPanel({
     <div className={compact ? `${styles.stack} ${styles.compact}` : styles.stack}>
       {compact ? null : (
         <div className={styles.meta}>
-          <div>数据来源：{renderGunSource(meta?.source)}</div>
+          <div>数据来源：{renderGunSource(meta?.source, gameMode)}</div>
           <div>
             更新时间：{formatSyncedAt(meta?.synced_at)}
             {` · 共 ${visibleItems.length} 把`}
@@ -138,7 +169,7 @@ export function TarkovGunsPanel({
         </div>
       )}
 
-      {ammoFilterId || caliberFilterParam ? (
+      {ammoFilterId || caliberFilterValues.length > 0 ? (
         <div className={styles.filters}>
           <span className={styles.filterLabel}>当前筛选：</span>
           {ammoFilterId ? (
@@ -146,9 +177,9 @@ export function TarkovGunsPanel({
               可用弹药：{ammoFilterLabel}
             </Tag>
           ) : null}
-          {caliberFilterParam ? (
+          {caliberFilterValues.length > 0 ? (
             <Tag closable color="orange" onClose={clearCaliberFilter}>
-              口径：{formatCaliberLabel(caliberFilterParam)}
+              口径：{caliberFilterValues.map((c) => formatCaliberLabel(c)).join("、")}
             </Tag>
           ) : null}
         </div>
@@ -158,7 +189,8 @@ export function TarkovGunsPanel({
         <TarkovGunsTable
           data={visibleItems}
           ammoFilterId={ammoFilterId}
-          caliberFilterParam={caliberFilterParam}
+          caliberFilterValues={compact ? undefined : caliberFilterValues}
+          onCaliberFilterChange={compact ? undefined : setCaliberFilterValues}
           pickHref={pickHref}
           onPick={onPick}
           caliberHref={caliberHref}

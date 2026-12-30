@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from sqlalchemy import select, tuple_
+from sqlalchemy.orm import Session
+
 from app.services.checkin.adapter import CheckinPlatformAdapter
 from app.services.checkin.role_prefs import (
     PLATFORM_EXILIUM,
@@ -37,3 +42,14 @@ def get_checkin_adapters() -> dict[str, CheckinPlatformAdapter]:
     if ADAPTERS is None:
         ADAPTERS = _load_adapters()
     return ADAPTERS
+
+
+def current_log_scope(db: Session, platform: str, log_model: Any, member_ids: list[int]):
+    """任务与调度共用当前绑定的日志范围。按批读取凭证，不把旧账号或未知身份算作当前账号。"""
+    if not hasattr(log_model, "account_key"):
+        return log_model.member_id.in_(member_ids)
+    adapter = get_checkin_adapters()[platform]
+    model = adapter.bind_model
+    binds = db.scalars(select(model).where(model.member_id.in_(member_ids)))
+    identities = [(b.member_id, key) for b in binds if (key := adapter.account_key_from_bind(db, b))]
+    return tuple_(log_model.member_id, log_model.account_key).in_(identities)

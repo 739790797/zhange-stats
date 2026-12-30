@@ -28,9 +28,9 @@ function trackedFile(bytes: Uint8Array<ArrayBuffer>, lastModified: number) {
       reads.push(0);
       return file.arrayBuffer();
     },
-    slice: (start?: number) => {
+    slice: (start?: number, end?: number) => {
       reads.push(start ?? 0);
-      return file.slice(start);
+      return file.slice(start, end);
     },
   } as unknown as File;
   return { file: view, reads, text: () => file.text() };
@@ -98,8 +98,10 @@ describe("readTarkovLogText", () => {
     const grown = bytesOf(prefix, "partial line done\nnext");
     const second = await step(grown, 2, first.entry);
     expect(second.entry.read.text).toBe(second.expected);
-    expect(second.reads).toHaveLength(1);
-    expect(second.reads[0]).toBeGreaterThan(encoder.encode(prefix).length - 300);
+    // RF-116: bounded head probe (at 0) + incremental tail read (after last full line - 256B).
+    expect(second.reads).toHaveLength(2);
+    expect(second.reads[0]).toBe(0);
+    expect(second.reads[1]).toBeGreaterThan(encoder.encode(prefix).length - 300);
     expect(second.entry.read).not.toBe(first.entry.read);
     expect(logTextGrownFrom(second.entry.read)).toBe(first.entry.read);
     expect(logTextGrownFrom(first.entry.read)).toBeUndefined();
@@ -168,7 +170,11 @@ describe("readTarkovLogText", () => {
       `${stop("2026-10-13 08:09:59.000 +01:00")}\n${stop("2026-10-13 08:40:00.000 +01:00")}\n`,
     );
     expect(logTextGrownFrom(second.read)).toBe(first.read);
-    expect(moreFile.reads.every(([from]) => from > 0)).toBe(true);
+    // RF-116: bounded head probe (<=256B) + incremental tail chunks only.
+    const [headRead, ...tailReads] = moreFile.reads;
+    expect(headRead).toEqual([0, 256]);
+    expect(tailReads.length).toBeGreaterThan(0);
+    expect(tailReads.every(([from]) => from > 0)).toBe(true);
     for (const [from, to] of moreFile.reads) {
       expect(to - from).toBeLessThanOrEqual(256 * 1024);
     }
@@ -232,14 +238,125 @@ describe("readTarkovLogText", () => {
     const secondFile = trackedOutput(encoder.encode(partial), 2);
     const second = await readTarkovLogText("output.log", secondFile.file, first);
     expect(second.probe.length).toBe(256);
-    expect(secondFile.reads.every(([from]) => from > 0)).toBe(true);
+    expect(secondFile.reads[0]).toEqual([0, 256]);
+    expect(secondFile.reads.slice(1).every(([from]) => from > 0)).toBe(true);
 
     const longUtf8 = `${stop("2026-10-13 08:05:00.000 +01:00")}|${"中".repeat(800)}`;
     const thirdText = `${partial}-done\n${longUtf8}\n`;
     const thirdFile = trackedOutput(encoder.encode(thirdText), 3);
     const third = await readTarkovLogText("output.log", thirdFile.file, second);
-    expect(thirdFile.reads.every(([from]) => from > 0)).toBe(true);
+    expect(thirdFile.reads[0]).toEqual([0, 256]);
+    expect(thirdFile.reads.slice(1).every(([from]) => from > 0)).toBe(true);
     expect(third.read.text).toContain(stop("2026-10-13 08:05:00.000 +01:00"));
     expect(third.read.text).not.toContain("\uFFFD");
+  });
+
+  it("RF-116: detects header rewrite even when tail probe matches and file grows", async () => {
+    const sharedTail = Array.from({ length: 20 }, (_, i) => `tail-line-${i}-padding\n`).join("");
+    const firstText = `HEADER_OLD_${"a".repeat(300)}\n${sharedTail}`;
+    const first = await step(bytesOf(firstText), 1);
+    const rewrittenText = `HEADER_NEW_${"b".repeat(300)}\n${sharedTail}appended\n`;
+    const second = await step(bytesOf(rewrittenText), 2, first.entry);
+    expect(second.entry.read.text).toBe(rewrittenText);
+    expect(logTextGrownFrom(second.entry.read)).toBeUndefined();
+
+    // Same for output.log
+    const stop = (at: string) => `${at}|1|Info|application|EFT.NetworkGame\`1:GameStopping()`;
+    const out1Text = `OUT_OLD_${"x".repeat(300)}\n${stop("2026-10-13 08:00:00.000 +01:00")}\n${sharedTail}`;
+    const out1 = await readTarkovLogText(
+      "output.log",
+      trackedOutput(encoder.encode(out1Text), 1).file,
+    );
+    const out2Text = `OUT_NEW_${"y".repeat(300)}\n${stop("2026-10-13 08:01:00.000 +01:00")}\n${sharedTail}more\n`;
+    const out2 = await readTarkovLogText(
+      "output.log",
+      trackedOutput(encoder.encode(out2Text), 2).file,
+      out1,
+    );
+    expect(out2.read.text).toBe(`${stop("2026-10-13 08:01:00.000 +01:00")}\n`);
+    expect(logTextGrownFrom(out2.read)).toBeUndefined();
+  });
+
+  it("RF-116: detects same-size same-mtime overwrite when revalidate is requested", async () => {
+    const initial = bytesOf(`HEAD_1_${"a".repeat(300)}\nbody\n`);
+    const replaced = bytesOf(`HEAD_2_${"a".repeat(300)}\nbody\n`);
+    expect(replaced.length).toBe(initial.length);
+    const first = await step(initial, 10);
+    const reread = await (
+      readTarkovLogText as (
+        name: string,
+        file: File,
+        prev?: TarkovLogTextEntry | null,
+        opts?: { revalidate?: boolean },
+      ) => Promise<TarkovLogTextEntry>
+    )("application.log", trackedFile(replaced, 10).file, first.entry, { revalidate: true });
+    expect(reread.read.text).toBe(new TextDecoder().decode(replaced));
+  });
+
+  it("RF-117: preserves timestamp prefix and full GameStopping marker on ultra-long lines", async () => {
+    const ts = "2026-10-13 08:09:59.123 +01:00";
+    const marker = "EFT.NetworkGame`1:GameStopping()";
+    // Marker beyond 2048 bytes
+    const line2500 = `${ts}|1|Info|output|${"中".repeat(900)}${marker} trailing\n`;
+    const entry2500 = await readTarkovLogText(
+      "output.log",
+      trackedOutput(encoder.encode(line2500), 1).file,
+    );
+    expect(entry2500.read.text).toContain(ts);
+    expect(entry2500.read.text).toContain(marker);
+    expect(entry2500.read.text).not.toContain("\uFFFD");
+
+    // Marker straddling 2048 bytes
+    const padStraddle = "p".repeat(2040 - ts.length - 16);
+    const lineStraddle = `${ts}|1|Info|output|${padStraddle}${marker}\n`;
+    const entryStraddle = await readTarkovLogText(
+      "output.log",
+      trackedOutput(encoder.encode(lineStraddle), 2).file,
+    );
+    expect(entryStraddle.read.text).toContain(ts);
+    expect(entryStraddle.read.text).toContain(marker);
+
+    // Marker crossing OUTPUT_LINE_KEEP (8192 bytes) and 256 KiB chunk boundary
+    const huge = `${ts}|1|Info|output|${"z".repeat(262_200)}${marker} done\n`;
+    const entryHuge = await readTarkovLogText(
+      "output.log",
+      trackedOutput(encoder.encode(huge), 3).file,
+    );
+    expect(entryHuge.read.text).toContain(ts);
+    expect(entryHuge.read.text).toContain(marker);
+    expect(entryHuge.read.text.length).toBeLessThan(2200);
+  });
+
+  it("RF-147: caps logTextGrownFrom reference chain depth at 1 across repeated appends", async () => {
+    let prev: TarkovLogTextEntry | null = null;
+    let text = "";
+    for (let i = 0; i < 10; i += 1) {
+      text += `2026-12-30 10:00:0${i}.000 +08:00|0.15.0|Info|application|line ${i}\n`;
+      const result = await step(bytesOf(text), i + 1, prev);
+      if (prev) {
+        expect(logTextGrownFrom(result.entry.read)).toBe(prev.read);
+        expect(logTextGrownFrom(prev.read)).toBeUndefined();
+      }
+      prev = result.entry;
+    }
+    const predecessor = logTextGrownFrom(prev!.read);
+    expect(predecessor).toBeDefined();
+    expect(logTextGrownFrom(predecessor!)).toBeUndefined();
+
+    // Same depth-1 invariant for output.log
+    const stop = (n: number) =>
+      `2026-12-30 10:00:0${n}.000 +08:00|1|Info|application|EFT.NetworkGame\`1:GameStopping()\n`;
+    let outPrev: TarkovLogTextEntry | null = null;
+    let outText = "";
+    for (let i = 0; i < 6; i += 1) {
+      outText += `${"x".repeat(400)}\n${stop(i)}`;
+      const file = trackedOutput(encoder.encode(outText), i + 1);
+      const entry = await readTarkovLogText("output.log", file.file, outPrev);
+      if (outPrev) {
+        expect(logTextGrownFrom(entry.read)).toBe(outPrev.read);
+        expect(logTextGrownFrom(outPrev.read)).toBeUndefined();
+      }
+      outPrev = entry;
+    }
   });
 });

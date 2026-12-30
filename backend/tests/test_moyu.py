@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -177,7 +179,25 @@ def test_resolve_game_asset_requires_synced_repo(tmp_path: Path, monkeypatch) ->
         resolve_game_asset("adarkroom", "index.html")
 
 
-def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: Path, monkeypatch) -> None:
+@pytest.fixture
+def save_sessions():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    User.__table__.create(bind=engine)
+    MoyuGameSave.__table__.create(bind=engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+
+    try:
+        yield factory
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def moyu_client(tmp_path: Path, monkeypatch, save_sessions):
     _setup_fake_repo(
         tmp_path,
         monkeypatch,
@@ -191,17 +211,8 @@ def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: 
         head="1111111111111111111111111111111111111111",
     )
 
-    engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    User.__table__.create(bind=engine)
-    MoyuGameSave.__table__.create(bind=engine)
-    factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
-
     def _override_db():
-        with factory() as session:
+        with save_sessions() as session:
             yield session
 
     app = FastAPI()
@@ -218,7 +229,11 @@ def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: 
         if dep.dependency is not None and dep.dependency is not get_current_user:
             app.dependency_overrides[dep.dependency] = lambda: None
 
-    client = TestClient(app)
+    return TestClient(app)
+
+
+def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: Path, monkeypatch, moyu_client) -> None:
+    client = moyu_client
     html_resp = client.get("/api/moyu/play/adarkroom/")
     assert html_resp.status_code == 200
     assert html_resp.headers["x-frame-options"] == "SAMEORIGIN"
@@ -307,7 +322,9 @@ def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: 
     assert unsynced_json.status_code == 503
     assert unsynced_json.json()["detail"]["code"] == "UPSTREAM_REPO_NOT_SYNCED"
 
-    # Cloud save CRUD + optimistic lock + HTML escaping
+
+def test_moyu_cloud_save_crud_and_html_escaping(moyu_client) -> None:
+    client = moyu_client
     put_resp = client.put(
         "/api/moyu/saves/adarkroom",
         json={"storage": {"gameState": '{"wood":42,"evil":"</script><x>"}'}, "expected_revision": 0},
@@ -341,29 +358,100 @@ def test_moyu_play_endpoint_sets_game_csp_and_sameorigin_frame_header(tmp_path: 
     assert save_resp.status_code == 200
     assert save_resp.headers["cache-control"] == "private, no-store"
 
-    del_resp = client.delete("/api/moyu/saves/adarkroom")
+    del_resp = client.delete("/api/moyu/saves/adarkroom?expected_revision=1")
     assert del_resp.status_code == 200
-    assert del_resp.json() == {"ok": True, "deleted": True}
+    assert del_resp.json() == {"ok": True, "deleted": True, "revision": 2}
 
     empty_save = client.get("/api/moyu/saves/adarkroom")
     assert empty_save.status_code == 200
     assert empty_save.headers["cache-control"] == "private, no-store"
-    assert empty_save.json()["exists"] is False
+    assert empty_save.json() == {
+        "game_id": "adarkroom",
+        "exists": False,
+        "revision": 2,
+        "storage": {},
+        "indexeddb": None,
+        "save_bytes": 0,
+        "updated_at": None,
+    }
+    game = client.get("/api/moyu/games/adarkroom").json()
+    assert (game["has_save"], game["save_revision"], game["save_updated_at"]) == (False, 2, None)
+    assert '"revision":2,"exists":false' in client.get("/api/moyu/play/adarkroom/").text
 
-    engine.dispose()
+
+def test_game_list_and_detail_only_load_relevant_save_metadata(moyu_client, save_sessions) -> None:
+    with save_sessions() as db:
+        engine = db.get_bind()
+        payload = "x" * (1024 * 1024)
+        for spec in MOYU_GAMES:
+            moyu_saves.upsert_game_save(
+                db, 1, spec.id, storage={"k": payload}, indexeddb={"db": {"s": [{"key": 0, "value": payload}]}}
+            )
+
+    statements = []
+
+    def capture(_conn, _cursor, statement, params, _context, _many):
+        if "FROM moyu_game_saves" in statement:
+            statements.append((statement, params))
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        games = moyu_client.get("/api/moyu/games").json()["games"]
+        detail = moyu_client.get("/api/moyu/games/evolve").json()
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    assert all(g["has_save"] and g["save_bytes"] > 2 * 1024 * 1024 for g in games)
+    assert detail == next(g for g in games if g["id"] == "evolve")
+    assert len(statements) == 2
+    for sql, _ in statements:
+        assert "storage_json" not in sql and "indexeddb_json" not in sql
+    assert "evolve" in statements[1][1]
 
 
-def test_moyu_saves_enforce_user_isolation_and_size_limit(monkeypatch) -> None:
-    engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    User.__table__.create(bind=engine)
-    MoyuGameSave.__table__.create(bind=engine)
-    factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+def test_reset_and_recreate_never_accept_the_old_tabs_revision(moyu_client) -> None:
+    url = "/api/moyu/saves/adarkroom"
+    client = moyu_client
+    assert client.put(url, json={"storage": {"k": "old"}}).json()["revision"] == 1
+    assert client.delete(url, params={"expected_revision": 1}).status_code == 200
+    for baseline in (None, 0, 1):
+        stale = {"storage": {"k": "stale"}, "expected_revision": baseline}
+        assert client.put(url, json=stale).status_code == 409
+    assert client.delete(url, params={"expected_revision": 2}).status_code == 409
+    new = {"storage": {"k": "new"}, "expected_revision": 2}
+    assert client.put(url, json=new).json()["revision"] == 3
+    for baseline in (0, 1, 2):
+        assert client.put(url, json={"storage": {"k": "stale"}, "expected_revision": baseline}).status_code == 409
+        assert client.delete(url, params={"expected_revision": baseline}).status_code == 409
+    saved = client.get(url).json()
+    assert (saved["storage"], saved["revision"]) == ({"k": "new"}, 3)
 
-    with factory() as db:
+
+def test_save_mutations_reject_missing_delete_baseline_and_invalid_revisions(moyu_client) -> None:
+    url = "/api/moyu/saves/adarkroom"
+    assert moyu_client.put(url, json={"storage": {"k": "keep"}}).status_code == 200
+    assert moyu_client.delete(url).status_code == 422
+    assert moyu_client.delete(url, params={"expected_revision": -1}).status_code == 422
+    for invalid in (-1, True, 2**64):
+        assert moyu_client.put(url, json={"expected_revision": invalid}).status_code == 422
+    assert moyu_client.get(url).json()["storage"] == {"k": "keep"}
+
+
+def test_reset_clears_both_snapshots_and_preserves_other_saves(save_sessions) -> None:
+    with save_sessions() as db:
+        for uid, game in [(1, "evolve"), (2, "evolve"), (1, "adarkroom")]:
+            moyu_saves.upsert_game_save(
+                db, uid, game, storage={"k": "private"}, indexeddb={"db": {"s": [{"key": 0, "value": "payload"}]}}
+            )
+        moyu_saves.delete_game_save(db, 1, "evolve", expected_revision=1)
+    with save_sessions() as db:
+        row = db.scalars(select(MoyuGameSave).filter_by(user_id=1, game_id="evolve")).one()
+        assert (row.storage_json, row.indexeddb_json, row.save_bytes, row.revision) == ({}, None, 0, 2)
+        assert moyu_saves.get_game_save(db, 2, "evolve")["storage"] == {"k": "private"}
+        assert moyu_saves.get_game_save(db, 1, "adarkroom")["storage"] == {"k": "private"}
+
+
+def test_moyu_saves_enforce_user_isolation_and_size_limit(monkeypatch, save_sessions) -> None:
+    with save_sessions() as db:
         moyu_saves.upsert_game_save(db, 1, "evolve", storage={"k": "user1"})
         moyu_saves.upsert_game_save(db, 2, "evolve", storage={"k": "user2"})
         assert moyu_saves.get_game_save(db, 1, "evolve")["storage"] == {"k": "user1"}
@@ -393,7 +481,6 @@ def test_moyu_saves_enforce_user_isolation_and_size_limit(monkeypatch) -> None:
         default_storage={"com.nuclearunicorn.kittengame.language": "zh"},
     )
     assert '"com.nuclearunicorn.kittengame.language":"en"' in keep_user_lang_html
-    engine.dispose()
 
 
 def test_moyu_sync_replaces_repo_when_origin_url_changes_and_preserves_old_on_failure(
@@ -479,3 +566,71 @@ def test_moyu_repos_sync_job_aggregates_partial_failure_without_git(monkeypatch)
 def test_moyu_module_export_guard() -> None:
     # Ensure public symbols stay exported for router reuse
     assert callable(moyu_catalog.list_games_payload)
+
+
+@pytest.mark.parametrize("baseline,second", [(0, "b"), (1, "b"), (1, "reset"), (2, "b")])
+def test_concurrent_save_accepts_only_one_writer_per_revision(tmp_path: Path, baseline: int, second: str) -> None:
+    engine = create_engine(f"sqlite:///{(tmp_path / 'saves.sqlite').as_posix()}", connect_args={"timeout": 5})
+    try:
+        User.__table__.create(engine)
+        MoyuGameSave.__table__.create(engine)
+        assert_save_race(engine, baseline, second)
+    finally:
+        engine.dispose()
+
+
+def assert_save_race(engine, baseline: int, second: str) -> None:
+    factory = sessionmaker(bind=engine)
+    with factory() as db:
+        db.add(User(id=1, username="tester", display_name="tester", password_hash="x"))
+        db.commit()
+        if baseline:
+            moyu_saves.upsert_game_save(db, 1, "evolve", storage={"k": "original"}, expected_revision=0)
+        if baseline == 2:
+            moyu_saves.delete_game_save(db, 1, "evolve", expected_revision=1)
+
+    # 在各自连接第一次真正写入前会合，避免把两个已串行完成的请求误当成竞争。
+    barrier = Barrier(2, timeout=5)
+
+    def before_write(_conn, _cursor, _statement, _params, context, _many):
+        if context.isinsert or context.isupdate:
+            barrier.wait()
+
+    def write(name: str) -> tuple[str, int]:
+        with factory() as db:
+            try:
+                if name == "reset":
+                    saved = moyu_saves.delete_game_save(db, 1, "evolve", expected_revision=baseline)
+                else:
+                    saved = moyu_saves.upsert_game_save(
+                        db, 1, "evolve", storage={"k": name}, expected_revision=baseline
+                    )
+                return name, saved["revision"]
+            except moyu_saves.MoyuSaveError as exc:
+                return name, exc.status_code
+
+    event.listen(engine, "before_cursor_execute", before_write)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(write, ["a", second], timeout=15))
+    finally:
+        event.remove(engine, "before_cursor_execute", before_write)
+    assert sorted(code for _, code in results) == [baseline + 1, 409]
+    winner = next(name for name, code in results if code != 409)
+    with factory() as db:
+        saved = moyu_saves.get_game_save(db, 1, "evolve")
+        assert saved["exists"] == (winner != "reset")
+        assert saved["storage"] == ({} if winner == "reset" else {"k": winner})
+        assert saved["revision"] == baseline + 1
+
+
+def test_retry_after_lost_response_and_unversioned_write_do_not_overwrite_newer_save(save_sessions) -> None:
+    with save_sessions() as db:
+        moyu_saves.upsert_game_save(db, 1, "evolve", storage={"k": "start"}, expected_revision=0)
+        moyu_saves.upsert_game_save(db, 1, "evolve", storage={"k": "lost"}, expected_revision=1)
+        moyu_saves.upsert_game_save(db, 1, "evolve", storage={"k": "newer"}, expected_revision=2)
+        for baseline in (1, None):
+            with pytest.raises(moyu_saves.MoyuSaveError) as exc:
+                moyu_saves.upsert_game_save(db, 1, "evolve", storage={"k": "lost"}, expected_revision=baseline)
+            assert exc.value.status_code == 409
+        assert moyu_saves.get_game_save(db, 1, "evolve")["storage"] == {"k": "newer"}

@@ -11,6 +11,8 @@ import {
 import {
   applyRoomWsEvent,
   colorForUserId,
+  DRAFT_STALE_TTL_MS,
+  matchesRoomId,
   parsePlayerFixEvent,
   parsePlayerFixEvents,
   parseRaidRoomLogPhases,
@@ -86,6 +88,8 @@ export function useRaidRoomSession({
   const wsRef = useRef<WebSocket | null>(null);
   const logPhaseRoomRef = useRef("");
   const lastLogPhaseSigRef = useRef("");
+  const sourceIdRef = useRef(`web-${Math.random().toString(36).slice(2, 10)}`);
+  const phaseSeqRef = useRef(0);
   const meIdRef = useRef(meId);
   meIdRef.current = meId;
   const refetchRef = useRef(refetch);
@@ -108,15 +112,48 @@ export function useRaidRoomSession({
     let ws: WebSocket | null = null;
     let ping = 0;
     let retryTimer = 0;
+    let draftTimer = 0;
+
+    const clearDraftTimer = () => {
+      if (draftTimer) {
+        window.clearTimeout(draftTimer);
+        draftTimer = 0;
+      }
+    };
+
+    const scheduleDraftPrune = () => {
+      clearDraftTimer();
+      const drafts = useRaidRoomLiveStore.getState().drafts;
+      if (!drafts.length) return;
+      const now = Date.now();
+      let earliest = Infinity;
+      for (const row of drafts) {
+        if (row.updatedAt != null && Number.isFinite(row.updatedAt)) {
+          earliest = Math.min(earliest, row.updatedAt + DRAFT_STALE_TTL_MS);
+        }
+      }
+      if (!Number.isFinite(earliest)) return;
+      const delay = Math.max(0, earliest - now + 1);
+      draftTimer = window.setTimeout(() => {
+        draftTimer = 0;
+        useRaidRoomLiveStore.getState().pruneDrafts(Date.now(), DRAFT_STALE_TTL_MS);
+        scheduleDraftPrune();
+      }, delay);
+    };
 
     useRaidRoomLiveStore.getState().bind(publicId);
 
     const connect = () => {
       if (stopped) return;
       let authenticated = false;
-      ws = new WebSocket(tarkovRaidRoomWsUrl(publicId));
+      let handshakeDone = false;
+      let generation: string | undefined;
+      let serverEpoch: string | undefined;
+      const socket = new WebSocket(tarkovRaidRoomWsUrl(publicId) + "?with_generation=1");
+      ws = socket;
       wsRef.current = ws;
       ws.onopen = () => {
+        if (stopped || ws !== socket) return;
         ws?.send(
           JSON.stringify({
             event: "auth",
@@ -125,24 +162,48 @@ export function useRaidRoomSession({
         );
       };
       ws.onmessage = (event) => {
+        if (stopped || ws !== socket) return;
         let payload: RaidRoomSocketPayload;
         try {
           payload = JSON.parse(String(event.data || ""));
         } catch {
           return;
         }
-        if (payload.event === "snapshot") {
+        if (payload.event === "service_generation") {
+          if (!authenticated && !generation) generation = payload.service_generation;
+          return;
+        }
+        if (payload.snapshot && !matchesRoomId(payload.snapshot, publicId)) return;
+        if (generation) payload.service_generation = generation;
+        if (payload.event === "snapshot" && !payload.snapshot) return;
+        const firstFrame =
+          !authenticated &&
+          payload.event === "snapshot" &&
+          !!payload.snapshot &&
+          payload.is_handshake !== false;
+        if (firstFrame) {
           authenticated = true;
+          serverEpoch =
+            payload.server_epoch ??
+            (payload.snapshot as { server_epoch?: string } | undefined)?.server_epoch;
           retry = 0;
           setWsStopReason("");
+        } else if (
+          serverEpoch !== undefined &&
+          payload.server_epoch !== undefined &&
+          payload.server_epoch !== serverEpoch
+        ) {
+          return;
         }
-        handleMessage(payload);
+        handleMessage(payload, firstFrame);
       };
       ws.onclose = (event) => {
+        if (stopped || ws !== socket) return;
+        ws = null;
         const wasLive = authenticated;
         authenticated = false;
+        handshakeDone = false;
         setWsLive(false);
-        if (stopped) return;
         const reason = raidRoomWsCloseReason(event.code);
         if (wasLive && event.code !== 4401 && event.code !== 4429) {
           void refetchRef.current();
@@ -156,91 +217,122 @@ export function useRaidRoomSession({
         }, raidRoomWsRetryDelayMs(retry));
         retry += 1;
       };
-    };
 
-    const handleMessage = (payload: RaidRoomSocketPayload) => {
-      if (payload.event === "snapshot") {
-        setWsLive(true);
-        setWsGen((n) => n + 1);
-        logPhaseRoomRef.current = publicId;
-        setLogPhases(parseRaidRoomLogPhases(payload.log_phases));
+      const handleMessage = (payload: RaidRoomSocketPayload, firstFrame: boolean) => {
         const store = useRaidRoomLiveStore.getState();
-        store.bind(publicId);
-        for (const fix of parsePlayerFixEvents(payload.player_fixes)) {
-          if (playerFixIsFresh(fix.at)) store.upsertFix(fix);
-        }
-        if (payload.online_user_ids) {
-          store.dropFixesNotIn(new Set(payload.online_user_ids));
-        }
-        if (ws?.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ event: "ping" }));
-          const mine = mapIdRef.current;
-          if (mine) {
-            ws.send(JSON.stringify({ event: "view_map", map_id: mine }));
+        if (payload.event === "snapshot") {
+          const isHandshakeInit = firstFrame && !handshakeDone;
+          if (isHandshakeInit) {
+            handshakeDone = true;
+            setWsLive(true);
+            setWsGen((n) => n + 1);
+            store.bind(publicId);
+            store.clearDrafts();
+            clearDraftTimer();
+          }
+          if (Array.isArray(payload.log_phases)) {
+            logPhaseRoomRef.current = publicId;
+            setLogPhases(parseRaidRoomLogPhases(payload.log_phases));
+          }
+          if (Array.isArray(payload.player_fixes)) {
+            for (const fix of parsePlayerFixEvents(payload.player_fixes)) {
+              if (playerFixIsFresh(fix.at)) store.upsertFix(fix);
+            }
+          }
+          if (payload.online_user_ids) {
+            const online = new Set(payload.online_user_ids);
+            store.dropFixesNotIn(online);
+            store.dropDraftsNotIn(online);
+            scheduleDraftPrune();
+          }
+          if (isHandshakeInit && ws?.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ event: "ping" }));
+            const mine = mapIdRef.current;
+            if (mine) {
+              ws.send(JSON.stringify({ event: "view_map", map_id: mine }));
+            }
           }
         }
-      }
-      if (payload.event === "log_phase") {
-        logPhaseRoomRef.current = publicId;
-        setLogPhases(parseRaidRoomLogPhases(payload.log_phases));
-      }
-      if (payload.event === "player_fix") {
-        const parsed = parsePlayerFixEvent(payload);
-        if (!parsed || !playerFixIsFresh(parsed.at)) return;
-        useRaidRoomLiveStore.getState().upsertFix(parsed);
-        return;
-      }
-      if (payload.event === "presence" && payload.online_user_ids) {
-        const online = new Set(payload.online_user_ids);
-        useRaidRoomLiveStore.getState().dropFixesNotIn(online);
-      }
-      if (payload.event === "draw_draft") {
-        const uid = Number(payload.user_id);
-        if (!uid || uid === meIdRef.current) return;
-        const points = parseStrokePoints(payload.points);
-        useRaidRoomLiveStore.getState().setDraft(
-          points.length
-            ? {
-                userId: uid,
-                floor: String(payload.floor || ""),
-                points,
-                color: colorForUserId(uid),
-                mapId: String(payload.map_id || ""),
-              }
-            : null,
-          uid,
-        );
-        return;
-      }
-      if (payload.event === "mark_add") {
-        const uid = Number(payload.mark?.author_user_id);
-        if (uid) useRaidRoomLiveStore.getState().setDraft(null, uid);
-      }
-      if (payload.event === "board_clear") {
-        const cleared = String(payload.map_slug || "");
-        if (cleared) {
-          useRaidRoomLiveStore.getState().dropDraftsOnMap(cleared);
-          if (mapIdRef.current && raidPrepMapsEquivalent(cleared, mapIdRef.current)) {
-            clearPendingMarksRef.current();
-          }
-        } else {
-          useRaidRoomLiveStore.getState().clearDrafts();
-          clearPendingMarksRef.current();
+        if (payload.event === "log_phase" && Array.isArray(payload.log_phases)) {
+          logPhaseRoomRef.current = publicId;
+          setLogPhases(parseRaidRoomLogPhases(payload.log_phases));
         }
-      }
-      if (payload.event === "reset") {
-        navigate(TARKOV_HOME_PATH);
-        return;
-      }
-      if (payload.event === "member_leave") {
-        const uid = Number(payload.user_id);
-        if (uid) useRaidRoomLiveStore.getState().dropFixUser(uid);
-        if (uid && uid === meIdRef.current) {
-          navigate(TARKOV_RAID_PREP_PATH);
+        if (payload.event === "player_fix") {
+          const parsed = parsePlayerFixEvent(payload);
+          if (!parsed || !playerFixIsFresh(parsed.at)) return;
+          store.upsertFix(parsed);
           return;
         }
-      }
-      setRoom((current) => applyRoomWsEvent(current, payload, meIdRef.current));
+        if (payload.event === "presence" && payload.online_user_ids) {
+          const online = new Set(payload.online_user_ids);
+          store.dropFixesNotIn(online);
+          store.dropDraftsNotIn(online);
+          scheduleDraftPrune();
+        }
+        if (payload.event === "draw_draft") {
+          const uid = Number(payload.user_id);
+          if (!uid || uid === meIdRef.current) return;
+          const points = parseStrokePoints(payload.points);
+          store.setDraft(
+            points.length
+              ? {
+                  userId: uid,
+                  floor: String(payload.floor || ""),
+                  points,
+                  color: colorForUserId(uid),
+                  mapId: String(payload.map_id || ""),
+                  updatedAt: Date.now(),
+                }
+              : null,
+            uid,
+          );
+          scheduleDraftPrune();
+          return;
+        }
+        if (payload.event === "mark_add") {
+          const uid = Number(payload.mark?.author_user_id);
+          if (uid) {
+            store.setDraft(null, uid);
+            scheduleDraftPrune();
+          }
+        }
+        if (payload.event === "board_clear") {
+          const cleared = String(payload.map_slug || "");
+          if (cleared) {
+            store.dropDraftsOnMap(cleared);
+            if (mapIdRef.current && raidPrepMapsEquivalent(cleared, mapIdRef.current)) {
+              clearPendingMarksRef.current();
+            }
+          } else {
+            store.clearDrafts();
+            clearPendingMarksRef.current();
+          }
+          scheduleDraftPrune();
+        }
+        if (payload.event === "reset") {
+          store.clearDrafts();
+          store.clearFixes();
+          clearDraftTimer();
+          navigate(TARKOV_HOME_PATH);
+          return;
+        }
+        if (payload.event === "member_leave") {
+          const uid = Number(payload.user_id);
+          if (uid) {
+            store.dropFixUser(uid);
+            store.dropDraftUser(uid);
+            scheduleDraftPrune();
+          }
+          if (uid && uid === meIdRef.current) {
+            store.clearDrafts();
+            store.clearFixes();
+            clearDraftTimer();
+            navigate(TARKOV_RAID_PREP_PATH);
+            return;
+          }
+        }
+        setRoom((current) => applyRoomWsEvent(current, payload, meIdRef.current, firstFrame));
+      };
     };
 
     connect();
@@ -260,6 +352,11 @@ export function useRaidRoomSession({
       document.removeEventListener("visibilitychange", onVisible);
       window.clearInterval(ping);
       window.clearTimeout(retryTimer);
+      clearDraftTimer();
+      const store = useRaidRoomLiveStore.getState();
+      if (store.roomId === publicId) {
+        store.clearDrafts();
+      }
       setWsLive(false);
       setWsStopReason("");
       wsRef.current?.close();
@@ -277,6 +374,7 @@ export function useRaidRoomSession({
       const sig = raidRoomLogPhaseSig(phase, wsGen);
       if (lastLogPhaseSigRef.current === sig) return;
       lastLogPhaseSigRef.current = sig;
+      phaseSeqRef.current += 1;
       ws.send(
         JSON.stringify({
           event: "log_phase",
@@ -285,6 +383,9 @@ export function useRaidRoomSession({
           map_label: phase.mapLabel,
           raid_id: phase.raidId,
           at: phase.at,
+          source_id: sourceIdRef.current,
+          source_epoch: wsGen,
+          event_seq: phaseSeqRef.current,
         }),
       );
     },

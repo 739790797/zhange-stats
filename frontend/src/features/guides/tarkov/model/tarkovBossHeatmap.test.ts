@@ -52,7 +52,7 @@ describe("parseChancePct", () => {
 });
 
 describe("buildBossHeatmap", () => {
-  it("marks terminal as a 5-pick-1 pool and customs as independent", () => {
+  it("keeps terminal bosses independent without inferring a 5-pick-1 pool", () => {
     const model = buildBossHeatmap([
       terminal("bossGluhar", [{ slug: "g", name: "突击", count: 2, chance: 1 }]),
       terminal("bossKilla"),
@@ -81,13 +81,13 @@ describe("buildBossHeatmap", () => {
     ]);
     const terminalCol = model.maps.find((col) => col.slug === "terminal");
     const customsCol = model.maps.find((col) => col.slug === "customs");
-    expect(terminalCol?.pool).toBe(true);
+    expect(terminalCol?.pool).toBe(false);
     expect(customsCol?.pool).toBe(false);
     const killa = model.bosses.findIndex((row) => row.id === "bossKilla");
     const termIdx = model.maps.findIndex((col) => col.slug === "terminal");
     expect(model.cells[killa][termIdx]).toMatchObject({
       label: "20%",
-      pool: true,
+      pool: false,
       recipeCount: 1,
     });
     expect(heatmapCellHoverBlocks(model.cells[killa][termIdx].recipes)).toEqual([
@@ -105,11 +105,24 @@ describe("buildBossHeatmap", () => {
         chance: "20%",
         showChance: false,
         land: "与战局时间无关",
-        escorts: [{ slug: "g", name: "突击", count: 2, chance: 1 }],
+        escorts: [
+          {
+            slug: "g",
+            name: "突击",
+            count: 2,
+            countKnown: true,
+            countStatus: "known",
+            countValue: 2,
+            chance: 1,
+            chanceKnown: true,
+            chanceStatus: "known",
+            chanceValue: 1,
+          },
+        ],
         squadSizes: [],
       },
     ]);
-    expect(model.drilldowns.terminal.pool).toBe(true);
+    expect(model.drilldowns.terminal.pool).toBe(false);
     expect(model.drilldowns.terminal.entries).toHaveLength(5);
   });
 
@@ -147,21 +160,60 @@ describe("buildBossHeatmap", () => {
         chance: "100%",
         showChance: false,
         land: "与战局时间无关",
-        escorts: [{ slug: "g", name: "保镖", count: 2, chance: 1 }],
+        escorts: [
+          {
+            slug: "g",
+            name: "保镖",
+            count: 2,
+            countKnown: true,
+            countStatus: "known",
+            countValue: 2,
+            chance: 1,
+            chanceKnown: true,
+            chanceStatus: "known",
+            chanceValue: 1,
+          },
+        ],
         squadSizes: [],
       },
       {
         chance: "100%",
         showChance: false,
         land: "与战局时间无关",
-        escorts: [{ slug: "g", name: "保镖", count: 3, chance: 1 }],
+        escorts: [
+          {
+            slug: "g",
+            name: "保镖",
+            count: 3,
+            countKnown: true,
+            countStatus: "known",
+            countValue: 3,
+            chance: 1,
+            chanceKnown: true,
+            chanceStatus: "known",
+            chanceValue: 1,
+          },
+        ],
         squadSizes: [],
       },
       {
         chance: "100%",
         showChance: false,
         land: "与战局时间无关",
-        escorts: [{ slug: "g", name: "保镖", count: 4, chance: 1 }],
+        escorts: [
+          {
+            slug: "g",
+            name: "保镖",
+            count: 4,
+            countKnown: true,
+            countStatus: "known",
+            countValue: 4,
+            chance: 1,
+            chanceKnown: true,
+            chanceStatus: "known",
+            chanceValue: 1,
+          },
+        ],
         squadSizes: [],
       },
     ]);
@@ -256,7 +308,20 @@ describe("buildBossHeatmap", () => {
         chance: "25%",
         showChance: true,
         land: "开局",
-        escorts: [{ slug: "p", name: "Pipe", count: 1, chance: 1 }],
+        escorts: [
+          {
+            slug: "p",
+            name: "Pipe",
+            count: 1,
+            countKnown: true,
+            countStatus: "known",
+            countValue: 1,
+            chance: 1,
+            chanceKnown: true,
+            chanceStatus: "known",
+            chanceValue: 1,
+          },
+        ],
         squadSizes: [],
       },
       {
@@ -264,8 +329,30 @@ describe("buildBossHeatmap", () => {
         showChance: true,
         land: "开局",
         escorts: [
-          { slug: "p", name: "Pipe", count: 1, chance: 1 },
-          { slug: "b", name: "Birdeye", count: 1, chance: 1 },
+          {
+            slug: "p",
+            name: "Pipe",
+            count: 1,
+            countKnown: true,
+            countStatus: "known",
+            countValue: 1,
+            chance: 1,
+            chanceKnown: true,
+            chanceStatus: "known",
+            chanceValue: 1,
+          },
+          {
+            slug: "b",
+            name: "Birdeye",
+            count: 1,
+            countKnown: true,
+            countStatus: "known",
+            countValue: 1,
+            chance: 1,
+            chanceKnown: true,
+            chanceStatus: "known",
+            chanceValue: 1,
+          },
         ],
         squadSizes: [],
       },
@@ -732,6 +819,154 @@ describe("location-specific squad tables", () => {
         locations: ["BotZoneInside_t4"],
         sizes: [5],
       },
+    ]);
+  });
+});
+
+describe("RF-099/100/101 heatmap regressions & null-safe y", () => {
+  it("keeps unknown or invalid chances visible instead of blank (non-spawn) cells", () => {
+    const model = buildBossHeatmap([
+      {
+        id: "bossMissing",
+        slug: "boss-missing",
+        name: "Missing Boss",
+        spawn_groups: [
+          group({
+            maps: [
+              {
+                slug: "customs",
+                name: "海关",
+                spawn_chance: "",
+                spawn_chance_known: false,
+                spawn_chance_status: "missing",
+              },
+            ],
+            spawn_chance_known: false,
+            spawn_chance_status: "missing",
+            land_label: "时间未知",
+          }),
+        ],
+      },
+      {
+        id: "bossInvalid",
+        slug: "boss-invalid",
+        name: "Invalid Boss",
+        spawn_groups: [
+          group({
+            maps: [
+              {
+                slug: "customs",
+                name: "海关",
+                spawn_chance: "",
+                spawn_chance_known: false,
+                spawn_chance_status: "invalid",
+              },
+            ],
+            spawn_chance_known: false,
+            spawn_chance_status: "invalid",
+            land_label: "时间无效",
+          }),
+        ],
+      },
+      {
+        id: "bossMixed",
+        slug: "boss-mixed",
+        name: "Mixed Boss",
+        spawn_groups: [
+          group({
+            maps: [
+              {
+                slug: "customs",
+                name: "海关",
+                spawn_chance: "20%",
+                spawn_chance_known: true,
+                spawn_chance_status: "known",
+              },
+            ],
+            spawn_chance_known: true,
+            spawn_chance_status: "known",
+          }),
+          group({
+            maps: [
+              {
+                slug: "customs",
+                name: "海关",
+                spawn_chance: "",
+                spawn_chance_known: false,
+                spawn_chance_status: "missing",
+              },
+            ],
+            spawn_chance_known: false,
+            spawn_chance_status: "missing",
+          }),
+        ],
+      },
+    ]);
+    expect(model.cells[0][0].label).toBe("未知");
+    expect(model.cells[1][0].label).toBe("无效");
+    expect(model.cells[2][0].label).toBe("20%·含未知");
+    expect(model.maps[0]?.pool).toBe(false);
+  });
+
+  it("preserves full range when combining range labels and 100% waves", () => {
+    const model = buildBossHeatmap([
+      {
+        id: "bossRange",
+        slug: "boss-range",
+        name: "Range Boss",
+        spawn_groups: [
+          group({
+            maps: [{ slug: "customs", name: "海关", spawn_chance: "20–40%" }],
+          }),
+          group({
+            maps: [{ slug: "customs", name: "海关", spawn_chance: "100%" }],
+          }),
+        ],
+      },
+    ]);
+    expect(model.cells[0][0].label).toBe("20–100%");
+    expect(model.cells[0][0].chancePct).toBe(100);
+  });
+
+  it("ignores escort waves and unknown chances in 5-pick-1 pool detection", () => {
+    const loc = { map: "码头", map_slug: "terminal", name: "Zone", chance: 1 };
+    const model = buildBossHeatmap([
+      {
+        id: "bossA",
+        slug: "boss-a",
+        name: "A",
+        spawn_groups: [
+          group({
+            maps: [{ slug: "terminal", name: "码头", spawn_chance: "50%" }],
+            locations: [loc],
+            is_escort_wave: true,
+          }),
+        ],
+      },
+      {
+        id: "bossB",
+        slug: "boss-b",
+        name: "B",
+        spawn_groups: [
+          group({
+            maps: [{ slug: "terminal", name: "码头", spawn_chance: "50%" }],
+            locations: [loc],
+          }),
+        ],
+      },
+    ]);
+    expect(model.maps[0]?.pool).toBe(false);
+  });
+
+  it("handles null y safely in heatmapSpawnLocationOptions without skewing averages", () => {
+    const options = heatmapSpawnLocationOptions([
+      { name: "Dorms", chance: 1, x: 1, y: null as unknown as number, z: 2 },
+      { name: "Dorms", chance: 1, x: 3, y: 10, z: 4 },
+      { name: "OnlyNull", chance: 1, x: 5, y: null as unknown as number, z: 6 },
+    ]);
+    expect(options).toEqual([
+      { name: "Dorms", chance: 1, x: 2, y: 10, z: 3 },
+      { name: "OnlyNull", chance: 1, x: 5, y: 0, z: 6 },
     ]);
   });
 });

@@ -403,10 +403,14 @@ def test_shutdown_terminates_managed_processes(monkeypatch) -> None:
     from app.services import job_process_supervisor as supervisor
 
     terminated: list[int] = []
+    waits: list[float] = []
 
     class FakeMonitor:
         def join(self, *, timeout: float) -> None:
-            assert timeout == 5.0
+            waits.append(timeout)
+
+        def is_alive(self):
+            return False
 
     entry = SimpleNamespace(
         process=SimpleNamespace(pid=91),
@@ -424,3 +428,6 @@ def test_shutdown_terminates_managed_processes(monkeypatch) -> None:
 
     assert supervisor._STOPPING.is_set()
     assert terminated == [91]
+    assert len(waits) == 1 and 0 < waits[0] <= 5
+    with pytest.raises(RuntimeError, match="正在关闭"):
+        supervisor.launch_sync_job_process("endfield_repo_sync", 74)

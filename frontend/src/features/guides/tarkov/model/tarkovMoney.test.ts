@@ -7,10 +7,12 @@ describe("formatMoney", () => {
     expect(formatMoney(0)).toBe("0 ₽");
   });
 
-  it("uses the currency symbol", () => {
+  it("uses the currency symbol and preserves unknown codes", () => {
     expect(formatMoney(1500, "USD")).toBe("1,500 $");
     expect(formatMoney(1500, "eur")).toBe("1,500 €");
-    expect(formatMoney(1500, "other")).toBe("1,500 ₽");
+    expect(formatMoney(1500, "other")).toBe("1,500 OTHER");
+    expect(formatMoney(1500, "")).toBe("1,500（币种未知）");
+    expect(formatMoney(1500, null)).toBe("1,500（币种未知）");
   });
 
   it("renders a dash for missing values", () => {

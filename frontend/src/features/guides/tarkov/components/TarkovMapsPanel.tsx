@@ -105,6 +105,9 @@ export function TarkovMapsPanel() {
                     : [
                         api?.raid_duration ? `${api.raid_duration} 分钟` : null,
                         api?.players ? `${api.players} 人` : null,
+                        api?.max_player_level && api.max_player_level < 99
+                          ? `${api.min_player_level || 1}–${api.max_player_level} 级`
+                          : null,
                       ]
                         .filter(Boolean)
                         .join(" · ") || "突袭地图"}
@@ -145,6 +148,9 @@ export function TarkovMapsPanel() {
                 {[
                   row.raid_duration ? `${row.raid_duration} 分钟` : null,
                   row.players ? `${row.players} 人` : null,
+                  row.max_player_level && row.max_player_level < 99
+                    ? `${row.min_player_level || 1}–${row.max_player_level} 级`
+                    : null,
                 ]
                   .filter(Boolean)
                   .join(" · ") || "突袭地图"}

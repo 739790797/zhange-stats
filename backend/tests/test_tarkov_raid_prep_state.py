@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import tempfile
+from unittest.mock import patch
+
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.database import Base
@@ -121,3 +126,139 @@ def test_state_in_clips_oversize_and_drops_invalid() -> None:
     assert len(body.objective_dones) == 200
     assert len(body.key_brings) == 80
     assert body.objective_dones[0].task_id == "t0"
+
+
+def _sqlite_wal_sessionmakers():
+    fd, path = tempfile.mkstemp(suffix=".sqlite")
+    os.close(fd)
+    e1 = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False, "timeout": 5})
+    e2 = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False, "timeout": 5})
+    for eng in (e1, e2):
+
+        @event.listens_for(eng, "connect")
+        def _pragma(conn, _record):
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+
+    Base.metadata.create_all(bind=e1)
+    s1 = sessionmaker(bind=e1, autoflush=False)
+    s2 = sessionmaker(bind=e2, autoflush=False)
+    return path, e1, e2, s1, s2
+
+
+def _cleanup_sqlite(path: str, *engines) -> None:
+    for eng in engines:
+        eng.dispose()
+    for ext in ("", "-wal", "-shm"):
+        if os.path.exists(path + ext):
+            os.remove(path + ext)
+
+
+def test_first_write_same_key_race_recovers_and_session_stays_usable() -> None:
+    path, e1, e2, s1, s2 = _sqlite_wal_sessionmakers()
+    try:
+        setup_db = s1()
+        user = _user(setup_db)
+        setup_db.commit()
+        user_id = user.id
+        setup_db.close()
+
+        db_a = s1()
+        db_b = s2()
+        ua = db_a.get(User, user_id)
+        ub = db_b.get(User, user_id)
+        assert ua is not None and ub is not None
+
+        orig_begin_nested = db_a.begin_nested
+        raced = {"done": False}
+
+        def inject_concurrent_insert():
+            if not raced["done"]:
+                raced["done"] = True
+                prep.put_state(db_b, ub, "customs", selected=["from-b"], key_brings=["kb"], game_mode="pvp")
+                db_b.commit()
+            return orig_begin_nested()
+
+        with patch.object(db_a, "begin_nested", side_effect=inject_concurrent_insert):
+            saved = prep.put_state(db_a, ua, "customs", selected=["from-a"], key_brings=["ka"], game_mode="pvp")
+        db_a.commit()
+
+        assert saved["selected"] == ["from-a"]
+        assert saved["key_brings"] == ["ka"]
+        # Session remains usable after savepoint conflict recovery.
+        assert prep.get_state(db_a, ua, "customs", game_mode="pvp")["selected"] == ["from-a"]
+        updated = prep.put_state(db_a, ua, "customs", selected=["after-race"], key_brings=["kc"], game_mode="pvp")
+        db_a.commit()
+        assert updated["selected"] == ["after-race"]
+        assert db_a.query(TarkovUserRaidPrep).count() == 1
+
+        db_a.close()
+        db_b.close()
+    finally:
+        _cleanup_sqlite(path, e1, e2)
+
+
+def test_first_write_different_keys_both_commit_cleanly() -> None:
+    path, e1, e2, s1, s2 = _sqlite_wal_sessionmakers()
+    try:
+        setup_db = s1()
+        user = _user(setup_db)
+        setup_db.commit()
+        user_id = user.id
+        setup_db.close()
+
+        db_a = s1()
+        db_b = s2()
+        ua = db_a.get(User, user_id)
+        ub = db_b.get(User, user_id)
+        assert ua is not None and ub is not None
+
+        orig_begin_nested = db_a.begin_nested
+        raced = {"done": False}
+
+        def insert_other_map():
+            if not raced["done"]:
+                raced["done"] = True
+                prep.put_state(db_b, ub, "woods", selected=["w1"], game_mode="pvp")
+                db_b.commit()
+            return orig_begin_nested()
+
+        with patch.object(db_a, "begin_nested", side_effect=insert_other_map):
+            prep.put_state(db_a, ua, "customs", selected=["c1"], game_mode="pvp")
+        db_a.commit()
+
+        assert prep.get_state(db_a, ua, "customs", game_mode="pvp")["selected"] == ["c1"]
+        assert prep.get_state(db_a, ua, "woods", game_mode="pvp")["selected"] == ["w1"]
+        assert db_a.query(TarkovUserRaidPrep).count() == 2
+
+        db_a.close()
+        db_b.close()
+    finally:
+        _cleanup_sqlite(path, e1, e2)
+
+
+def test_unrelated_integrity_error_is_reraised_and_session_stays_usable() -> None:
+    db = _session()
+    user = _user(db)
+    db.commit()
+
+    orig_flush = db.flush
+    calls = {"n": 0}
+
+    def fail_first_flush(*args, **kwargs):
+        if calls["n"] == 0:
+            calls["n"] += 1
+            raise IntegrityError("INSERT", {}, Exception("NOT NULL constraint failed"))
+        return orig_flush(*args, **kwargs)
+
+    with (
+        patch.object(db, "flush", side_effect=fail_first_flush),
+        pytest.raises(IntegrityError, match="NOT NULL constraint failed"),
+    ):
+        prep.put_state(db, user, "customs", selected=["t1"], game_mode="pvp")
+
+    # Session remains usable after the rolled-back savepoint.
+    saved = prep.put_state(db, user, "customs", selected=["recovered"], game_mode="pvp")
+    db.commit()
+    assert saved["selected"] == ["recovered"]
+    assert prep.get_state(db, user, "customs", game_mode="pvp")["selected"] == ["recovered"]

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping
 
 STASH_SLUG = "stash"
@@ -141,6 +142,24 @@ def station_prereqs_met(
     return True
 
 
+def _longest_valid_prefix(
+    station: Mapping[str, Any],
+    limit: int,
+    levels: Mapping[str, int],
+    by_id: Mapping[str, dict[str, Any]],
+    stash_floor: int = STASH_FLOOR_STANDARD,
+) -> int:
+    low = default_level(station, stash_floor=stash_floor)
+    target = max(int(limit), low)
+    valid = low
+    for lvl in range(low + 1, target + 1):
+        spec = level_spec(station, lvl)
+        if spec is None or not station_prereqs_met(spec, levels, by_id, stash_floor=stash_floor):
+            break
+        valid = lvl
+    return valid
+
+
 def can_set_level(
     station: Mapping[str, Any] | None,
     target: int,
@@ -156,10 +175,7 @@ def can_set_level(
         return False
     if target == low:
         return True
-    spec = level_spec(station, target)
-    if spec is None:
-        return False
-    return station_prereqs_met(spec, levels, by_id, stash_floor=stash_floor)
+    return _longest_valid_prefix(station, target, levels, by_id, stash_floor=stash_floor) == target
 
 
 def _cascade(
@@ -171,16 +187,11 @@ def _cascade(
     while changed:
         changed = False
         for ident, station in by_id.items():
-            current = int(levels.get(ident, default_level(station, stash_floor=stash_floor)))
             low = default_level(station, stash_floor=stash_floor)
-            while current > low:
-                spec = level_spec(station, current)
-                if spec is not None and station_prereqs_met(spec, levels, by_id, stash_floor=stash_floor):
-                    break
-                current -= 1
-                changed = True
-            if levels.get(ident) != current:
-                levels[ident] = current
+            current = int(levels.get(ident, low))
+            clamped = _longest_valid_prefix(station, current, levels, by_id, stash_floor=stash_floor)
+            if clamped < current:
+                levels[ident] = clamped
                 changed = True
     return levels
 
@@ -275,10 +286,18 @@ def item_req_met(req: Mapping[str, Any], item_counts: Mapping[str, float] | None
     if item_counts is None:
         return None
     ident = str(req.get("id") or "").strip()
-    try:
-        need = float(req.get("count") or 1)
-    except (TypeError, ValueError):
+    raw_count = req.get("count")
+    if raw_count is None or raw_count == "" or isinstance(raw_count, bool):
         need = 1.0
+    else:
+        try:
+            need = float(raw_count)
+        except (TypeError, ValueError):
+            need = 1.0
+        if not math.isfinite(need) or need < 0:
+            need = 1.0
+    if need == 0.0:
+        return True
     have = item_counts.get(ident)
     if have is None:
         return False

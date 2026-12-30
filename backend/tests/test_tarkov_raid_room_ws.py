@@ -69,7 +69,7 @@ def test_ws_closes_extra_sockets_with_4429(monkeypatch) -> None:
         "_snapshot",
         lambda public_id, viewer: {"public_id": public_id, "is_member": True},
     )
-    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer: None)
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer, **_kw: None)
     monkeypatch.setattr(room_ws_svc, "_is_member", lambda public_id, viewer: True)
 
     async def refuse(public_id, ws, user_id, client=""):
@@ -101,6 +101,23 @@ def test_ws_rejects_cross_site_origin_before_auth(monkeypatch) -> None:
     assert calls == []
 
 
+def test_ws_generation_matches_http_only_when_requested(monkeypatch) -> None:
+    async def end_session(ws, public_id):
+        await ws.send_json({"event": "snapshot", "snapshot": {"public_id": public_id}})
+
+    monkeypatch.setattr(room_ws_svc, "run_room_session", end_session)
+    detail = rooms_api.TarkovRaidRoomDetailOut(public_id="wsgen001")
+    assert detail.service_generation
+    snapshot = {"event": "snapshot", "snapshot": {"public_id": detail.public_id}}
+    with _client().websocket_connect("/raid-rooms/wsgen001/ws") as ws:
+        assert _receive_frames_with_timeout(ws, 1) == [snapshot]
+    with _client().websocket_connect("/raid-rooms/wsgen001/ws?with_generation=1") as ws:
+        assert _receive_frames_with_timeout(ws, 2) == [
+            {"event": "service_generation", "service_generation": detail.service_generation},
+            snapshot,
+        ]
+
+
 def test_ws_closes_oversized_first_frame(monkeypatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(room_ws_svc, "_load_user", lambda token: calls.append(token))
@@ -120,7 +137,7 @@ def test_ws_drops_drafts_over_budget_and_evict_closes_socket(monkeypatch) -> Non
         "_snapshot",
         lambda public_id, viewer: {"public_id": public_id, "is_member": True},
     )
-    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer: None)
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer, **_kw: None)
     monkeypatch.setattr(room_ws_svc, "_is_member", lambda public_id, viewer: True)
     monkeypatch.setattr(
         room_ws_svc,
@@ -181,7 +198,7 @@ def test_ws_closes_on_idle_recheck_when_token_revoked(monkeypatch) -> None:
         "_snapshot",
         lambda public_id, viewer: {"public_id": public_id, "is_member": True},
     )
-    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer: None)
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer, **_kw: None)
     monkeypatch.setattr(room_ws_svc, "_is_member", lambda public_id, viewer: True)
     pid = "wsreauth1"
     try:
@@ -208,7 +225,7 @@ def test_ws_closes_with_4403_on_ping_when_seat_lost(monkeypatch) -> None:
         "_snapshot",
         lambda public_id, viewer: {"public_id": public_id, "is_member": True},
     )
-    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer: None)
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer, **_kw: None)
     monkeypatch.setattr(room_ws_svc, "_is_member", lambda public_id, viewer: state["seated"])
     pid = "wsseat001"
     try:
@@ -241,7 +258,7 @@ def test_ws_noop_frames_cannot_bypass_periodic_seat_recheck(monkeypatch) -> None
         "_snapshot",
         lambda public_id, viewer: {"public_id": public_id, "is_member": True},
     )
-    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer: None)
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer, **_kw: None)
     monkeypatch.setattr(room_ws_svc, "_is_member", lambda public_id, viewer: state["seated"])
     pid = "wsnoop001"
     try:
@@ -281,7 +298,7 @@ def test_ws_transient_db_error_during_recheck_does_not_evict_with_4403(monkeypat
         "_snapshot",
         lambda public_id, viewer: {"public_id": public_id, "is_member": True},
     )
-    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer: None)
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer, **_kw: None)
     monkeypatch.setattr(room_ws_svc, "_is_member", flaky_is_member)
     pid = "wsdberr01"
     try:
@@ -292,5 +309,185 @@ def test_ws_transient_db_error_during_recheck_does_not_evict_with_4403(monkeypat
             time.sleep(0.03)
             ws.send_json({"event": "ping"})
             assert _receive_frames_with_timeout(ws, 1, timeout=2.0) == [{"event": "pong"}]
+    finally:
+        hub.close_room(pid)
+
+
+def test_ws_player_fix_strips_legacy_file_name_from_broadcast_and_snapshot(monkeypatch) -> None:
+    """RF-074: 兼容旧客户端携带 file_name，但广播、Hub 存储与晚加入快照都不得包含 file_name。"""
+    user = User(id=10, username="u10", display_name="十", password_hash="x", role=UserRole.user)
+    monkeypatch.setattr(room_ws_svc, "_load_user", lambda _token: user)
+    monkeypatch.setattr(
+        room_ws_svc,
+        "_snapshot",
+        lambda public_id, viewer: {"public_id": public_id, "is_member": True},
+    )
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda public_id, viewer, **_kw: None)
+    monkeypatch.setattr(room_ws_svc, "_is_member", lambda public_id, viewer: True)
+    pid = "wsfixpriv"
+    try:
+        with _client().websocket_connect(f"/raid-rooms/{pid}/ws") as ws:
+            ws.send_json({"event": "auth", "token": "t", "client": "web"})
+            assert _receive_frames_with_timeout(ws, 1)[0]["event"] == "snapshot"
+            assert _receive_frames_with_timeout(ws, 1)[0]["event"] == "presence"
+
+            ws.send_json({"event": "view_map", "map_id": "streets"})
+            assert _receive_frames_with_timeout(ws, 1)[0]["event"] == "view_map"
+
+            # 旧客户端带 file_name：应被接纳且剥离 file_name
+            ws.send_json(
+                {
+                    "event": "player_fix",
+                    "x": 10.123,
+                    "y": 1.5,
+                    "z": 20.456,
+                    "yaw": 90.0,
+                    "map_id": "streets-of-tarkov",
+                    "file_name": "2026-12-30[10-00]_secret.png",
+                }
+            )
+            legacy_evt = _receive_frames_with_timeout(ws, 1)[0]
+            assert legacy_evt["event"] == "player_fix"
+            assert "file_name" not in legacy_evt
+            assert legacy_evt["map_id"] == "streets"
+            assert legacy_evt["x"] == 10.12
+            assert legacy_evt["y"] == 1.5
+            assert legacy_evt["z"] == 20.46
+            assert isinstance(legacy_evt.get("at"), int)
+
+            # 新客户端不带 file_name：正常广播且同位置仍带时间戳
+            ws.send_json(
+                {
+                    "event": "player_fix",
+                    "x": 10.123,
+                    "y": 1.5,
+                    "z": 20.456,
+                    "yaw": 90.0,
+                    "map_id": "streets",
+                }
+            )
+            new_evt = _receive_frames_with_timeout(ws, 1)[0]
+            assert new_evt["event"] == "player_fix"
+            assert "file_name" not in new_evt
+            assert isinstance(new_evt.get("at"), int)
+
+            # Hub 中快照与仍在房间期间晚加入的 WS snapshot 均不含 file_name
+            assert len(hub.player_fixes(pid)) == 1
+            assert all("file_name" not in row for row in hub.player_fixes(pid))
+            with _client().websocket_connect(f"/raid-rooms/{pid}/ws") as ws_late:
+                ws_late.send_json({"event": "auth", "token": "t", "client": "web"})
+                snap = _receive_frames_with_timeout(ws_late, 1)[0]
+                assert snap["event"] == "snapshot"
+                fixes = snap["player_fixes"]
+                assert len(fixes) == 1
+                assert "file_name" not in fixes[0]
+                assert fixes[0]["map_id"] == "streets"
+    finally:
+        hub.close_room(pid)
+
+
+def test_rf105_ws_disconnect_forces_touch_only_for_last_non_revoked_connection(monkeypatch) -> None:
+    """RF-105: 多连接关闭第一条不强制落库；最后一条正常断开强制落库；被踢连接不落库。"""
+    user = User(id=21, username="u21", display_name="廿一", password_hash="x", role=UserRole.user)
+    monkeypatch.setattr(room_ws_svc, "_load_user", lambda _token: user)
+    monkeypatch.setattr(
+        room_ws_svc,
+        "_snapshot",
+        lambda public_id, viewer: {"public_id": public_id, "is_member": True, "seq": 0},
+    )
+    monkeypatch.setattr(room_ws_svc, "_is_member", lambda _public_id, _viewer: True)
+    touches: list[bool] = []
+
+    def record_touch(_public_id, _viewer, *, force=False):
+        touches.append(bool(force))
+
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", record_touch)
+    pid = "wsforce01"
+    try:
+        with _client().websocket_connect(f"/raid-rooms/{pid}/ws") as ws1:
+            ws1.send_json({"event": "auth", "token": "t", "client": "web"})
+            assert _receive_frames_with_timeout(ws1, 1)[0]["event"] == "snapshot"
+            assert _receive_frames_with_timeout(ws1, 1)[0]["event"] == "presence"
+            touches.clear()
+            with _client().websocket_connect(f"/raid-rooms/{pid}/ws") as ws2:
+                ws2.send_json({"event": "auth", "token": "t", "client": "web"})
+                assert _receive_frames_with_timeout(ws2, 1)[0]["event"] == "snapshot"
+                assert _receive_frames_with_timeout(ws2, 1)[0]["event"] == "presence"
+                touches.clear()
+            # ws2 关闭时 ws1 仍在线 -> 不应强制落库
+            assert True not in touches
+        # ws1 关闭（最后一条正常连接）-> 必须强制落库
+        assert True in touches
+    finally:
+        hub.close_room(pid)
+
+
+def test_rf108_rf109_ws_handshake_includes_server_epoch_and_is_handshake(monkeypatch) -> None:
+    """RF-108 / RF-109: 握手帧带 server_epoch 与 is_handshake=True，外层 seq 为 0，内层保留当前 seq。"""
+    user = User(id=22, username="u22", display_name="廿二", password_hash="x", role=UserRole.user)
+    monkeypatch.setattr(room_ws_svc, "_load_user", lambda _token: user)
+    monkeypatch.setattr(
+        room_ws_svc,
+        "_snapshot",
+        lambda public_id, viewer: {"public_id": public_id, "is_member": True, "seq": 5},
+    )
+    monkeypatch.setattr(room_ws_svc, "_is_member", lambda _public_id, _viewer: True)
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda _p, _u, **_kw: None)
+    pid = "wsepoch01"
+    try:
+        with _client().websocket_connect(f"/raid-rooms/{pid}/ws") as ws:
+            ws.send_json({"event": "auth", "token": "t", "client": "web"})
+            snap = _receive_frames_with_timeout(ws, 1)[0]
+            assert snap["event"] == "snapshot"
+            assert snap["seq"] == 0
+            assert snap["snapshot"]["seq"] == 5
+            assert snap["server_epoch"] == hub.server_epoch
+            assert snap["is_handshake"] is True
+    finally:
+        hub.close_room(pid)
+
+
+def test_rf111_ws_ignores_stale_log_phase_and_does_not_broadcast(monkeypatch) -> None:
+    """RF-111: 已结束战局的迟到相位不得被广播或改写查看图。"""
+    user = User(id=23, username="u23", display_name="廿三", password_hash="x", role=UserRole.user)
+    monkeypatch.setattr(room_ws_svc, "_load_user", lambda _token: user)
+    monkeypatch.setattr(
+        room_ws_svc,
+        "_snapshot",
+        lambda public_id, viewer: {"public_id": public_id, "is_member": True},
+    )
+    monkeypatch.setattr(room_ws_svc, "_is_member", lambda _public_id, _viewer: True)
+    monkeypatch.setattr(room_ws_svc, "_touch_ws_member", lambda _p, _u, **_kw: None)
+    pid = "wsphase01"
+    try:
+        with _client().websocket_connect(f"/raid-rooms/{pid}/ws") as ws:
+            ws.send_json({"event": "auth", "token": "t", "client": "web"})
+            assert _receive_frames_with_timeout(ws, 1)[0]["event"] == "snapshot"
+            assert _receive_frames_with_timeout(ws, 1)[0]["event"] == "presence"
+            ws.send_json(
+                {
+                    "event": "log_phase",
+                    "kind": "raid_exited",
+                    "map_id": "woods",
+                    "raid_id": "OLD999",
+                    "source_id": "devA",
+                    "source_epoch": 1,
+                    "event_seq": 2,
+                }
+            )
+            assert _receive_frames_with_timeout(ws, 1)[0]["event"] == "log_phase"
+            # 迟到旧局 raid_started：不得广播，直接发 ping 验证先收到 pong
+            ws.send_json(
+                {
+                    "event": "log_phase",
+                    "kind": "raid_started",
+                    "map_id": "woods",
+                    "raid_id": "OLD999",
+                    "source_id": "devB",
+                }
+            )
+            ws.send_json({"event": "ping"})
+            assert _receive_frames_with_timeout(ws, 1)[0]["event"] == "pong"
+            assert hub.log_phase_of(pid, 23)["kind"] == "raid_exited"
     finally:
         hub.close_room(pid)

@@ -1,4 +1,6 @@
-export type Granularity = "day" | "week" | "month" | "year";
+import type { SteamCalendarGranularity } from "@/features/platforms/steam/api/types";
+
+export type TimelineGranularity = Extract<SteamCalendarGranularity, "day" | "week">;
 
 export const DAY_SECONDS = 86400;
 export const HOUR_MARKS = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24];

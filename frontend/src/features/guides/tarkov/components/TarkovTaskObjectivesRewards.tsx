@@ -1,15 +1,15 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   TARKOV_MAPS,
   tarkovHideoutHref,
-  tarkovMapHref,
   tarkovMapIdFromSlug,
   tarkovTaskHref,
   tarkovTraderHref,
   tarkovWorkbenchHref,
   traderDisplayName,
 } from "@/features/guides/tarkov/model/tarkovHomeNav";
+import { tarkovMapHrefWithTask } from "@/features/guides/tarkov/model/tarkovMapViewerDetail";
 import {
   formatTaskCompare,
   formatTaskExtractLines,
@@ -22,7 +22,10 @@ import {
 } from "@/features/guides/tarkov/model/tarkovTaskObjective";
 import { itemDetailHref, itemHrefFromTypes } from "@/features/guides/tarkov/model/tarkovItemTypes";
 import { transparentThumbUrl } from "@/features/guides/tarkov/model/tarkovItemImages";
-import { collectRaidPrepFailChips } from "@/features/guides/tarkov/model/tarkovRaidPrep";
+import {
+  collectRaidPrepFailChips,
+  tarkovFailConditionTypeLabel,
+} from "@/features/guides/tarkov/model/tarkovRaidPrep";
 import { isGunsmithObjectiveType } from "@/features/guides/tarkov/model/tarkovWorkbenchGunsmith";
 import type { TarkovTaskDetail } from "@/features/guides/tarkov/api/guidesApi";
 import type { components } from "@/shared/api/generated/schema";
@@ -39,24 +42,31 @@ function itemHref(item: NamedRef): string {
   return itemDetailHref("keys", item.id);
 }
 
-function mapHref(slug: string): string | null {
+function mapHref(
+  slug: string,
+  context?: { taskId?: string | null; objectiveId?: string | null },
+): string | null {
   const key = tarkovMapIdFromSlug(slug);
   if (!key) return null;
   const known = TARKOV_MAPS.find((row) => row.id === key);
-  return known ? tarkovMapHref(known.id) : null;
+  return known ? tarkovMapHrefWithTask(known.id, context) : null;
 }
 
 function MapNameLink({
   slug,
   name,
   fallback = "未知地图",
+  taskId,
+  objectiveId,
 }: {
   slug?: string | null;
   name?: string | null;
   fallback?: string;
+  taskId?: string | null;
+  objectiveId?: string | null;
 }) {
   const label = (name || "").trim() || fallback;
-  const href = mapHref(slug || "");
+  const href = mapHref(slug || "", taskId ? { taskId, objectiveId } : undefined);
   if (href) {
     return (
       <Link className={styles.inlineLink} to={href}>
@@ -177,17 +187,18 @@ function RequiredKeyGroups({ groups }: { groups: NamedRef[][] | undefined }) {
   );
 }
 
-function objectivePinHref(obj: Objective): string | null {
-  for (const map of obj.maps || []) {
-    const href = mapHref(map.slug || "");
-    if (href) return href;
-  }
+function objectivePinHref(obj: Objective, taskId?: string): string | null {
+  const context = taskId ? { taskId, objectiveId: obj.id } : undefined;
   for (const zone of obj.zones || []) {
-    const href = mapHref(zone.map_slug || "");
+    const href = mapHref(zone.map_slug || "", context);
     if (href) return href;
   }
   for (const loc of obj.possible_locations || []) {
-    const href = mapHref(loc.map_slug || "");
+    const href = mapHref(loc.map_slug || "", context);
+    if (href) return href;
+  }
+  for (const map of obj.maps || []) {
+    const href = mapHref(map.slug || "", context);
     if (href) return href;
   }
   return null;
@@ -202,11 +213,16 @@ function objectivePinCount(obj: Objective): number {
   return zones + spots;
 }
 
+const LARGE_SELL_ITEM_LIMIT = 24;
+
 function ObjectiveRow({ obj, taskId }: { obj: Objective; taskId?: string }) {
+  const [showSellSample, setShowSellSample] = useState(false);
   const extractLines = formatTaskExtractLines(obj);
   const items = obj.items || [];
   const maps = obj.maps || [];
-  const showItems = items.length > 0;
+  const isLargeSellList = obj.type === "sellItem" && items.length > LARGE_SELL_ITEM_LIMIT;
+  const showItems = items.length > 0 && !isLargeSellList;
+  const objTraders = obj.traders || [];
   const extraLines = formatTaskObjectiveExtraLines({
     ...obj,
     count: items.length === 1 || extractLines.length ? null : obj.count,
@@ -222,7 +238,7 @@ function ObjectiveRow({ obj, taskId }: { obj: Objective; taskId?: string }) {
     .filter(Boolean)
     .join(" · ");
   const pinCount = objectivePinCount(obj);
-  const pinHref = pinCount ? objectivePinHref(obj) : null;
+  const pinHref = pinCount ? objectivePinHref(obj, taskId) : null;
   return (
     <div className={styles.objCard} data-tone={tarkovObjectiveTypeTone(obj.type || "")}>
       <span className={styles.check} aria-hidden />
@@ -245,7 +261,10 @@ function ObjectiveRow({ obj, taskId }: { obj: Objective; taskId?: string }) {
             地图：
             {maps.map((map, index) => {
               const label = map.name || map.slug || map.id;
-              const href = mapHref(map.slug || "");
+              const href = mapHref(
+                map.slug || "",
+                taskId ? { taskId, objectiveId: obj.id } : undefined,
+              );
               return (
                 <span key={map.id || `${label}-${index}`}>
                   {index > 0 ? "、" : null}
@@ -267,6 +286,32 @@ function ObjectiveRow({ obj, taskId }: { obj: Objective; taskId?: string }) {
               <ObjectiveItem key={item.id} item={item} count={countForSingle} />
             ))}
           </ItemGrid>
+        ) : null}
+        {isLargeSellList ? (
+          <div className={styles.objMaps}>
+            符合出售条件的物品共 {items.length.toLocaleString("zh-CN")} 种
+            <button
+              type="button"
+              className={styles.inlineLink}
+              style={{
+                background: "transparent",
+                border: 0,
+                padding: 0,
+                marginLeft: 8,
+                cursor: "pointer",
+              }}
+              onClick={() => setShowSellSample((prev) => !prev)}
+            >
+              {showSellSample ? "收起示例" : `查看前 ${LARGE_SELL_ITEM_LIMIT} 项`}
+            </button>
+            {showSellSample ? (
+              <ItemGrid>
+                {items.slice(0, LARGE_SELL_ITEM_LIMIT).map((item) => (
+                  <ObjectiveItem key={item.id} item={item} />
+                ))}
+              </ItemGrid>
+            ) : null}
+          </div>
         ) : null}
         {(obj.using_weapon || []).length ? (
           <ItemGrid label="使用武器">
@@ -341,6 +386,23 @@ function ObjectiveRow({ obj, taskId }: { obj: Objective; taskId?: string }) {
             {standing ? ` 声望 ${standing}` : ""}
           </div>
         ) : null}
+        {objTraders.length ? (
+          <div className={styles.objMaps}>
+            对话商人：
+            {objTraders.map((trader, index) => (
+              <span key={trader.id || `${trader.slug}-${index}`}>
+                {index > 0 ? "、" : null}
+                {trader.slug ? (
+                  <Link className={styles.inlineLink} to={tarkovTraderHref(trader.slug)}>
+                    {traderDisplayName(trader.slug, trader.name || trader.id)}
+                  </Link>
+                ) : (
+                  namedLabel(trader)
+                )}
+              </span>
+            ))}
+          </div>
+        ) : null}
         {pinCount ? (
           <div className={styles.objMaps}>
             {pinHref ? (
@@ -379,7 +441,7 @@ function leftoverFailConditions(conditions: FailCondition[]): FailCondition[] {
   return conditions.filter((row) => {
     const type = (row.type || "").trim();
     if (!type) return Boolean((row.description || "").trim());
-    return !["taskStatus", "extract", "useItem", "traderStanding", "shoot"].includes(type);
+    return !tarkovFailConditionTypeLabel(type);
   });
 }
 
@@ -393,7 +455,8 @@ function rewardsHaveContent(rewards: Rewards | undefined): boolean {
       rewards.trader_unlock?.length ||
       rewards.craft_unlock?.length ||
       rewards.achievement?.length ||
-      rewards.customization?.length,
+      rewards.customization?.length ||
+      rewards.trader_dialogue_unlock?.length,
   );
 }
 
@@ -568,6 +631,17 @@ function RewardsBlock({
             ))}
           </RewardCard>
         ) : null}
+        {rewards?.trader_dialogue_unlock?.length ? (
+          <RewardCard title="解锁对话">
+            {rewards.trader_dialogue_unlock.map((row) => (
+              <RewardLine
+                key={`dlg-${row.id}`}
+                href={row.slug ? tarkovTraderHref(row.slug) : undefined}
+                name={row.slug ? traderDisplayName(row.slug, row.name || row.id) : namedLabel(row)}
+              />
+            ))}
+          </RewardCard>
+        ) : null}
         {rewards?.skill_level_reward?.length ? (
           <RewardCard title="技能">
             {rewards.skill_level_reward.map((row) => (
@@ -631,17 +705,28 @@ function FailSection({
         {restartable ? <div className={styles.muted}>失败后可重新接取。</div> : null}
         {chips.length ? (
           <div className={styles.failList}>
-            {chips.map((chip) => (
-              <div key={`${chip.type}-${chip.text}`} className={styles.failRow}>
+            {chips.map((chip, chipIndex) => (
+              <div
+                key={
+                  chip.tasks?.length
+                    ? `${chip.type}-${chip.tasks.map((task, idx) => (task.id ? `id:${task.id}` : `name:${task.name}-${idx}`)).join(",")}`
+                    : `${chip.type}-${chipIndex}`
+                }
+                className={styles.failRow}
+              >
                 {chip.tasks?.length ? (
                   <>
                     完成该任务会使
                     {chip.tasks.map((task, index) => (
-                      <span key={task.id}>
+                      <span key={task.id ? `id:${task.id}` : `name:${task.name}-${index}`}>
                         {index > 0 ? "、" : ""}
-                        <Link className={styles.inlineLink} to={tarkovTaskHref(task.id)}>
-                          {task.name}
-                        </Link>
+                        {task.id ? (
+                          <Link className={styles.inlineLink} to={tarkovTaskHref(task.id)}>
+                            {task.name}
+                          </Link>
+                        ) : (
+                          <span>{task.name}</span>
+                        )}
                       </span>
                     ))}
                     失败
@@ -653,8 +738,8 @@ function FailSection({
             ))}
           </div>
         ) : null}
-        {leftover.map((row) => (
-          <div key={row.id || row.description} className={styles.failRow}>
+        {leftover.map((row, index) => (
+          <div key={row.id || `${row.type || "fail"}-${index}`} className={styles.failRow}>
             {tarkovFailConditionText(row)}
           </div>
         ))}
@@ -707,7 +792,7 @@ export function TarkovTaskObjectivesRewards({
             {keys.map((row, index) => (
               <div key={`${row.map?.id || "map"}-${index}`} className={styles.keyGroup}>
                 <div className={styles.keyMap}>
-                  <MapNameLink slug={row.map?.slug} name={row.map?.name} />
+                  <MapNameLink slug={row.map?.slug} name={row.map?.name} taskId={detail.id} />
                 </div>
                 <div className={styles.itemGrid}>
                   {(row.keys || []).map((key) => (

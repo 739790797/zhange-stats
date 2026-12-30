@@ -286,8 +286,13 @@ export function mergeRaidPrepGeometryItems<T extends { id?: string }>(
   return next;
 }
 
-export function raidPrepGeometryQueryKey(gameMode: string, mapId: string) {
-  return ["guides-tarkov-raid-prep-geometry", gameMode, mapId] as const;
+export function raidPrepGeometryQueryKey(
+  gameMode: string,
+  mapId: string,
+  taskVersion: string | number,
+  mapVersion: string | number,
+) {
+  return ["guides-tarkov-raid-prep-geometry", gameMode, mapId, taskVersion, mapVersion] as const;
 }
 
 export function hydrateRaidPrepCatalogRows<T extends { id?: string }>(

@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -11,9 +13,7 @@ from app.api.guides import (
 )
 from app.api.guides.schemas import (
     TarkovAmmoCatalogOut,
-    TarkovAmmoDetailOut,
     TarkovAmmoItemOut,
-    TarkovBarterCatalogOut,
     TarkovBossCatalogOut,
     TarkovBossDetailOut,
     TarkovBossesSyncOut,
@@ -25,10 +25,11 @@ from app.api.guides.schemas import (
     TarkovGunCatalogOut,
     TarkovGunItemOut,
     TarkovHideoutCatalogOut,
-    TarkovHideoutDetailOut,
     TarkovItemDetailOut,
     TarkovItemsSyncOut,
     TarkovKeyPacksOut,
+    TarkovOnlinePlayersOut,
+    TarkovPrestigeCatalogOut,
     TarkovRaidPrepOut,
     TarkovSiteSearchOut,
     TarkovTaskCatalogOut,
@@ -36,11 +37,13 @@ from app.api.guides.schemas import (
     TarkovTasksSyncOut,
     TarkovTraderCatalogOut,
     TarkovTraderDetailOut,
+    TarkovTraderRestockOut,
     TarkovTradersSyncOut,
     TarkovUserRaidPrepStateIn,
     TarkovUserRaidPrepStateOut,
 )
 from app.api.guides.tarkov_shared import (
+    RESPONSE_409_SYNC_BUSY,
     SYNC_BUSY_RETRY_AFTER_SEC as SYNC_BUSY_RETRY_AFTER_SEC,
     _TarkovRoute,
     _catalog_fresh,
@@ -48,9 +51,9 @@ from app.api.guides.tarkov_shared import (
     _hit_ip,
     _hit_owns_write,
     _parse_csv_ids,
-    _parse_str_list,
     _raw_synced,
     _sync_conflict,
+    build_responses,
     tarkov_game_mode,
 )
 from app.api.upstream_repo_errors import upstream_repo_not_synced_http_error
@@ -67,12 +70,15 @@ from app.services.tarkov import guns as gun_svc
 from app.services.tarkov import items as items_svc
 from app.services.tarkov import key_packs as key_packs_svc
 from app.services.tarkov import maps as maps_svc
-from app.services.tarkov import overlay as overlay_svc
+from app.services.tarkov import online_players as online_players_svc
+from app.services.tarkov.parse_cache import PARSE_REV
+from app.services.tarkov import prestige as prestige_svc
 from app.services.tarkov import raid_prep_state as raid_prep_state_svc
 from app.services.tarkov import search as search_svc
 from app.services.tarkov import sync as full_sync_svc
 from app.services.tarkov import sync_lock
 from app.services.tarkov import tasks as tasks_svc
+from app.services.tarkov import trader_restock as trader_restock_svc
 from app.services.tarkov import traders as traders_svc
 from app.services.tarkov import upstream as upstream_svc
 
@@ -88,6 +94,15 @@ _MAP_SVG_HEADERS = {
 
 @router.get(
     "/map-svg/{name}",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "description": "互动地图 SVG 原文",
+            "content": {"image/svg+xml": {"schema": {"type": "string"}}},
+        },
+        404: {"description": "地图 SVG 文件不存在或路径非法"},
+        503: {"description": "地图 SVG 资源仓未同步或暂不可用"},
+    },
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def tarkov_map_svg(name: str) -> FileResponse:
@@ -156,6 +171,7 @@ def _sync_items(db: Session) -> dict:
     "/sync",
     status_code=202,
     response_model=TarkovFullSyncStartOut,
+    responses=build_responses(403, overrides={409: RESPONSE_409_SYNC_BUSY}),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_full_sync(_: User = Depends(require_admin)):
@@ -174,6 +190,7 @@ def guides_tarkov_full_sync(_: User = Depends(require_admin)):
 @router.post(
     "/items/sync",
     response_model=TarkovItemsSyncOut,
+    responses=build_responses(403, 502, overrides={409: RESPONSE_409_SYNC_BUSY}),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_items_sync(
@@ -187,13 +204,14 @@ def guides_tarkov_items_sync(
         gun_count=int(result.get("gun_count") or 0),
         source=result.get("source"),
         synced_at=result.get("synced_at"),
-        message="ok",
+        message=result.get("message") or "ok",
     )
 
 
 @router.get(
     "/items",
     response_model=TarkovCatalogOut,
+    responses=build_responses(400, 502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_item_catalog(
@@ -219,11 +237,10 @@ def guides_tarkov_item_catalog(
     etag, hit = _catalog_fresh(
         request,
         "items",
+        PARSE_REV,
         _raw_synced(items_svc.get_items_raw(db)),
         # 只翻中文不改结构时主文件字节不变，只有 locale 行会动。
         upstream_svc.locale_synced(db, "items"),
-        # 物品正文合 overlay：overlay 变了 ETag 就得变，否则浏览器一直吃旧 304。
-        overlay_svc.overlay_cache_token(db),
         category_ids,
         types,
         q,
@@ -266,6 +283,7 @@ def guides_tarkov_item_catalog(
 @router.get(
     "/search",
     response_model=TarkovSiteSearchOut,
+    responses=build_responses(429),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_site_search(
@@ -282,6 +300,7 @@ def guides_tarkov_site_search(
 @router.get(
     "/items/{item_id}",
     response_model=TarkovItemDetailOut,
+    responses=build_responses(404, 502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_item_detail(
@@ -327,6 +346,7 @@ def guides_tarkov_item_detail(
 @router.get(
     "/ammo",
     response_model=TarkovAmmoCatalogOut,
+    responses=build_responses(502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_ammo(
@@ -343,9 +363,9 @@ def guides_tarkov_ammo(
     etag, hit = _catalog_fresh(
         request,
         "ammo",
+        PARSE_REV,
         synced_at,
         upstream_svc.locale_synced(db, "items"),
-        overlay_svc.overlay_cache_token(db),
     )
     if hit is not None:
         return hit
@@ -364,54 +384,9 @@ def guides_tarkov_ammo(
 
 
 @router.get(
-    "/ammo/{item_id}",
-    response_model=TarkovAmmoDetailOut,
-    dependencies=[Depends(require_feature("guides.tarkov"))],
-)
-def guides_tarkov_ammo_detail(
-    item_id: str,
-    request: Request,
-    response: Response,
-    db: Session = Depends(get_db),
-):
-    """弹药详情：从 items raw 返回完整 item / properties；items / overlay 表头未变时 304。"""
-    try:
-        items_svc.ensure_items(db)
-        _source, synced_at, _note = items_svc.items_raw_header(db)
-        etag, hit = _catalog_fresh(
-            request,
-            "ammo-detail",
-            item_id,
-            synced_at,
-            upstream_svc.locale_synced(db, "items"),
-            overlay_svc.overlay_cache_token(db),
-        )
-        if hit is not None:
-            return hit
-        detail = items_svc.get_ammo_item_detail(db, item_id)
-    except items_svc.TarkovItemsError as exc:
-        msg = str(exc)
-        if msg.startswith("未找到弹药"):
-            raise HTTPException(status_code=404, detail=msg) from exc
-        raise HTTPException(status_code=502, detail=msg) from exc
-    return _catalog_ok(
-        response,
-        etag,
-        TarkovAmmoDetailOut(
-            id=str(detail.get("id") or item_id),
-            name=str(detail.get("name") or item_id),
-            short_name=str(detail.get("short_name") or ""),
-            description=str(detail.get("description") or ""),
-            source=detail.get("source"),
-            item=detail.get("item") if isinstance(detail.get("item"), dict) else {},
-            properties=(detail.get("properties") if isinstance(detail.get("properties"), dict) else {}),
-        ),
-    )
-
-
-@router.get(
     "/guns",
     response_model=TarkovGunCatalogOut,
+    responses=build_responses(502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_guns(
@@ -428,31 +403,13 @@ def guides_tarkov_guns(
     etag, hit = _catalog_fresh(
         request,
         "guns",
+        PARSE_REV,
         synced_at,
         upstream_svc.locale_synced(db, "items"),
-        overlay_svc.overlay_cache_token(db),
     )
     if hit is not None:
         return hit
-    items = [
-        TarkovGunItemOut(
-            id=row.item_id,
-            name=row.name,
-            short_name=row.short_name,
-            caliber=row.caliber,
-            weapon_class=row.weapon_class,
-            fire_rate=row.fire_rate,
-            ergonomics=row.ergonomics,
-            recoil_vertical=row.recoil_vertical,
-            recoil_horizontal=row.recoil_horizontal,
-            effective_distance=row.effective_distance,
-            fire_modes=_parse_str_list(row.fire_modes_json),
-            default_ammo_id=row.default_ammo_id,
-            allowed_ammo_ids=_parse_str_list(row.allowed_ammo_json),
-            icon_link=row.icon_link,
-        )
-        for row in gun_svc.list_guns(db)
-    ]
+    items = [TarkovGunItemOut(**row) for row in gun_svc.gun_catalog_rows(db)]
     return _catalog_ok(
         response,
         etag,
@@ -478,6 +435,7 @@ def _sync_tasks(db: Session) -> dict:
 @router.post(
     "/tasks/sync",
     response_model=TarkovTasksSyncOut,
+    responses=build_responses(403, 502, overrides={409: RESPONSE_409_SYNC_BUSY}),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_tasks_sync(
@@ -490,13 +448,14 @@ def guides_tarkov_tasks_sync(
         task_count=int(result.get("task_count") or 0),
         source=result.get("source"),
         synced_at=result.get("synced_at"),
-        message="ok",
+        message=result.get("message") or "ok",
     )
 
 
 @router.get(
     "/tasks",
     response_model=TarkovTaskCatalogOut,
+    responses=build_responses(502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_task_catalog(
@@ -521,7 +480,6 @@ def guides_tarkov_task_catalog(
         "tasks",
         "trader-en",
         tasks_svc.TASK_CATALOG_FRESHNESS,
-        overlay_svc.overlay_cache_token(db),
         _raw_synced(tasks_svc.get_tasks_raw(db)),
         upstream_svc.locale_synced(db, "tasks"),
         q,
@@ -553,6 +511,7 @@ def guides_tarkov_task_catalog(
 @router.get(
     "/raid-prep",
     response_model=TarkovRaidPrepOut,
+    responses=build_responses(400, 502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_raid_prep(
@@ -578,7 +537,6 @@ def guides_tarkov_raid_prep(
         "raid-prep",
         "trader-en",
         tasks_svc.TASK_CATALOG_FRESHNESS,
-        overlay_svc.overlay_cache_token(db),
         _raw_synced(tasks_svc.get_tasks_raw(db)),
         upstream_svc.locale_synced(db, "tasks"),
         map_slug,
@@ -611,6 +569,7 @@ def guides_tarkov_raid_prep(
 @router.get(
     "/raid-prep/state",
     response_model=TarkovUserRaidPrepStateOut,
+    responses=build_responses(400, 401),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_raid_prep_state_get(
@@ -629,6 +588,7 @@ def guides_tarkov_raid_prep_state_get(
 @router.put(
     "/raid-prep/state",
     response_model=TarkovUserRaidPrepStateOut,
+    responses=build_responses(400, 401, 429),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_raid_prep_state_put(
@@ -657,6 +617,7 @@ def guides_tarkov_raid_prep_state_put(
 @router.get(
     "/tasks/{task_id}",
     response_model=TarkovTaskDetailOut,
+    responses=build_responses(404, 502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_task_detail(
@@ -667,21 +628,18 @@ def guides_tarkov_task_detail(
 ):
     """任务详情：目标、奖励（投影，不含多边形）。相关 raw 表头未变时 304。"""
     try:
-        etag, hit = _catalog_fresh(
-            request,
-            "task-detail",
-            task_id,
-            *tasks_svc.task_detail_cache_parts(db),
-        )
-        if hit is not None:
-            return hit
-        detail = tasks_svc.get_task_detail(db, task_id)
+        result = tasks_svc.load_task_detail(db, task_id)
     except tasks_svc.TarkovTasksError as exc:
-        msg = str(exc)
-        if msg.startswith("未找到任务") or msg.startswith("任务 id"):
-            raise HTTPException(status_code=404, detail=msg) from exc
-        raise HTTPException(status_code=502, detail=msg) from exc
-    return _catalog_ok(response, etag, TarkovTaskDetailOut.model_validate(detail))
+        if exc.code in (tasks_svc.TASK_ERROR_NOT_FOUND, tasks_svc.TASK_ERROR_INVALID_ID):
+            raise HTTPException(status_code=404, detail=exc.message) from exc
+        raise HTTPException(status_code=502, detail=exc.message) from exc
+    if result.cache_parts is None:
+        response.headers["Cache-Control"] = "no-store"
+        return TarkovTaskDetailOut.model_validate(result.detail)
+    etag, hit = _catalog_fresh(request, "task-detail", task_id, *result.cache_parts)
+    if hit is not None:
+        return hit
+    return _catalog_ok(response, etag, TarkovTaskDetailOut.model_validate(result.detail))
 
 
 def _sync_traders(db: Session) -> dict:
@@ -696,6 +654,7 @@ def _sync_traders(db: Session) -> dict:
 @router.post(
     "/traders/sync",
     response_model=TarkovTradersSyncOut,
+    responses=build_responses(403, 502, overrides={409: RESPONSE_409_SYNC_BUSY}),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_traders_sync(
@@ -709,13 +668,14 @@ def guides_tarkov_traders_sync(
         offer_count=int(result.get("offer_count") or 0),
         source=result.get("source"),
         synced_at=result.get("synced_at"),
-        message="ok",
+        message=result.get("message") or "ok",
     )
 
 
 @router.get(
     "/traders",
     response_model=TarkovTraderCatalogOut,
+    responses=build_responses(502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_trader_catalog(
@@ -738,14 +698,54 @@ def guides_tarkov_trader_catalog(
         return hit
     try:
         result = traders_svc.list_traders(db)
-    except traders_svc.TarkovTradersError as exc:
+    except (traders_svc.TarkovTradersError, ValueError, TypeError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return _catalog_ok(response, etag, TarkovTraderCatalogOut.model_validate(result))
 
 
 @router.get(
+    "/online-players",
+    response_model=TarkovOnlinePlayersOut,
+    responses=build_responses(429),
+    dependencies=[Depends(require_feature("guides.tarkov"))],
+)
+def guides_tarkov_online_players(
+    request: Request,
+    response: Response,
+    range_: Literal["today", "week"] = Query(
+        default="today",
+        alias="range",
+        description="统计范围：today（今天 00:00–24:00）或 week（本周周一–周日）",
+    ),
+    db: Session = Depends(get_db),
+):
+    """塔科夫 Steam 全服实时在线人数与今天/本周趋势（模式无关）。"""
+    _hit_ip(request, "tarkov-online-players", limit=60, window_sec=60)
+    response.headers["Cache-Control"] = "no-store"
+    return TarkovOnlinePlayersOut.model_validate(online_players_svc.get_online_players(db, range_mode=range_))
+
+
+@router.get(
+    "/traders/restock",
+    response_model=TarkovTraderRestockOut,
+    responses=build_responses(429),
+    dependencies=[Depends(require_feature("guides.tarkov"))],
+)
+def guides_tarkov_trader_restock(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """11 位常规商人实时补货时间（PVP / PVE 分开，轻量轮询 json.tarkov.dev）。"""
+    _hit_ip(request, "tarkov-trader-restock", limit=60, window_sec=60)
+    response.headers["Cache-Control"] = "no-store"
+    return TarkovTraderRestockOut.model_validate(trader_restock_svc.get_restock_status(db=db))
+
+
+@router.get(
     "/traders/{trader_slug}",
     response_model=TarkovTraderDetailOut,
+    responses=build_responses(404, 502, 503),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_trader_detail(
@@ -754,6 +754,7 @@ def guides_tarkov_trader_detail(
     q: str | None = Query(default=None, max_length=80),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=100),
+    all_rows: bool = Query(default=False, alias="all"),
     db: Session = Depends(get_db),
 ):
     """商人详情：简介、补货时间、忠诚等级现金报价。"""
@@ -765,12 +766,15 @@ def guides_tarkov_trader_detail(
             q=q,
             page=page,
             page_size=page_size,
+            all_rows=all_rows,
         )
     except traders_svc.TarkovTradersError as exc:
         msg = str(exc)
         if msg.startswith("未找到商人") or msg.startswith("商人 slug"):
             raise HTTPException(status_code=404, detail=msg) from exc
         raise HTTPException(status_code=502, detail=msg) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return TarkovTraderDetailOut.model_validate(detail)
 
 
@@ -786,6 +790,7 @@ def _sync_bosses(db: Session) -> dict:
 @router.post(
     "/bosses/sync",
     response_model=TarkovBossesSyncOut,
+    responses=build_responses(403, 502, overrides={409: RESPONSE_409_SYNC_BUSY}),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_bosses_sync(
@@ -798,13 +803,14 @@ def guides_tarkov_bosses_sync(
         boss_count=int(result.get("boss_count") or 0),
         source=result.get("source"),
         synced_at=result.get("synced_at"),
-        message="ok",
+        message=result.get("message") or "ok",
     )
 
 
 @router.get(
     "/bosses",
     response_model=TarkovBossCatalogOut,
+    responses=build_responses(502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_boss_catalog(
@@ -835,6 +841,7 @@ def guides_tarkov_boss_catalog(
 @router.get(
     "/bosses/{boss_slug}",
     response_model=TarkovBossDetailOut,
+    responses=build_responses(404, 502, 503),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_boss_detail(
@@ -855,6 +862,7 @@ def guides_tarkov_boss_detail(
 @router.get(
     "/hideout",
     response_model=TarkovHideoutCatalogOut,
+    responses=build_responses(502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_hideout_catalog(
@@ -878,66 +886,9 @@ def guides_tarkov_hideout_catalog(
 
 
 @router.get(
-    "/hideout/{station_slug}",
-    response_model=TarkovHideoutDetailOut,
-    dependencies=[Depends(require_feature("guides.tarkov"))],
-)
-def guides_tarkov_hideout_detail(
-    station_slug: str,
-    db: Session = Depends(get_db),
-):
-    """单个藏身处模块的全部等级。"""
-    try:
-        detail = guides_svc.get_hideout_station(db, station_slug)
-    except guides_svc.TarkovGuidesError as exc:
-        msg = str(exc)
-        if msg.startswith("未找到") or "slug 无效" in msg:
-            raise HTTPException(status_code=404, detail=msg) from exc
-        raise HTTPException(status_code=502, detail=msg) from exc
-    return TarkovHideoutDetailOut.model_validate(detail)
-
-
-@router.get(
-    "/barters",
-    response_model=TarkovBarterCatalogOut,
-    dependencies=[Depends(require_feature("guides.tarkov"))],
-)
-def guides_tarkov_barter_catalog(
-    request: Request,
-    response: Response,
-    q: str | None = Query(default=None, max_length=80),
-    trader: str | None = Query(default=None, max_length=64),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=100),
-    db: Session = Depends(get_db),
-):
-    """商人以物易物。"""
-    try:
-        guides_svc.ensure_guides(db)
-    except guides_svc.TarkovGuidesError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    etag, hit = _catalog_fresh(
-        request,
-        "barters",
-        "trader-en",
-        guides_svc.guides_cache_token(db),
-        q,
-        trader,
-        page,
-        page_size,
-    )
-    if hit is not None:
-        return hit
-    try:
-        result = guides_svc.list_barters(db, trader=trader, q=q, page=page, page_size=page_size)
-    except guides_svc.TarkovGuidesError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return _catalog_ok(response, etag, TarkovBarterCatalogOut.model_validate(result))
-
-
-@router.get(
     "/crafts",
     response_model=TarkovCraftCatalogOut,
+    responses=build_responses(502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_craft_catalog(
@@ -958,6 +909,8 @@ def guides_tarkov_craft_catalog(
         request,
         "crafts",
         guides_svc.guides_cache_token(db),
+        _raw_synced(tasks_svc.get_tasks_raw(db)),
+        upstream_svc.locale_synced(db, "tasks"),
         q,
         station,
         page,
@@ -975,6 +928,7 @@ def guides_tarkov_craft_catalog(
 @router.get(
     "/key-packs",
     response_model=TarkovKeyPacksOut,
+    responses=build_responses(502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_key_packs(
@@ -998,12 +952,11 @@ def guides_tarkov_key_packs(
         request,
         "key-packs",
         "trader-en",
-        _raw_synced(items_svc.get_items_raw(db)),
-        upstream_svc.locale_synced(db, "items"),
+        # 交换和制作来源也依赖设施及其译文。此令牌已包含物品与物品译文。
+        guides_svc.guides_cache_token(db),
         maps_svc.maps_cache_token(db),
         _raw_synced(tasks_svc.get_tasks_raw(db)),
         upstream_svc.locale_synced(db, "tasks"),
-        overlay_svc.overlay_cache_token(db),
     )
     if hit is not None:
         return hit
@@ -1017,6 +970,7 @@ def guides_tarkov_key_packs(
 @router.get(
     "/collection",
     response_model=TarkovCollectionOut,
+    responses=build_responses(502, 503, conditional=True),
     dependencies=[Depends(require_feature("guides.tarkov"))],
 )
 def guides_tarkov_collection(
@@ -1033,12 +987,11 @@ def guides_tarkov_collection(
     etag, hit = _catalog_fresh(
         request,
         "collection",
+        PARSE_REV,
         _raw_synced(items_svc.get_items_raw(db)),
         upstream_svc.locale_synced(db, "items"),
         _raw_synced(tasks_svc.get_tasks_raw(db)),
         upstream_svc.locale_synced(db, "tasks"),
-        # 3×4 的货物名与任务目标都合过 overlay。
-        overlay_svc.overlay_cache_token(db),
     )
     if hit is not None:
         return hit
@@ -1047,3 +1000,28 @@ def guides_tarkov_collection(
     except collection_svc.TarkovCollectionError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return _catalog_ok(response, etag, TarkovCollectionOut.model_validate(result))
+
+
+@router.get(
+    "/prestige",
+    response_model=TarkovPrestigeCatalogOut,
+    responses=build_responses(502, 503, conditional=True),
+    dependencies=[Depends(require_feature("guides.tarkov"))],
+)
+def guides_tarkov_prestige(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """当前模式 1~6 档转生（Prestige）配置与门控任务前置闭环摘要。"""
+    try:
+        result, cache_parts = prestige_svc.list_prestige(db)
+    except tasks_svc.TarkovTasksError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if cache_parts is None:
+        response.headers["Cache-Control"] = "no-store"
+        return TarkovPrestigeCatalogOut.model_validate(result)
+    etag, hit = _catalog_fresh(request, "prestige", *cache_parts)
+    if hit is not None:
+        return hit
+    return _catalog_ok(response, etag, TarkovPrestigeCatalogOut.model_validate(result))

@@ -3,6 +3,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Float,
@@ -88,13 +89,6 @@ class TarkovCraftsRaw(TarkovCatalogRawMixin, Base):
     __table_args__ = (UniqueConstraint("mode_id", "lang", name="uq_tarkov_crafts_raws_mode_lang"),)
 
 
-class TarkovOverlayRaw(TarkovCatalogRawMixin, Base):
-    """tarkov-data-overlay dist/overlay.json。读库解析时与 json.tarkov.dev raw 内存合入。"""
-
-    __tablename__ = "tarkov_overlay_raws"
-    __table_args__ = (UniqueConstraint("mode_id", "lang", name="uq_tarkov_overlay_raws_mode_lang"),)
-
-
 class TarkovAmmo(Base):
     """逃离塔科夫弹药（由 items raw 二次解析的派生读模型）。"""
 
@@ -108,6 +102,7 @@ class TarkovAmmo(Base):
     # 上游 properties.ammoType：bullet / buckshot / grenade / flashbang 等
     ammo_type: Mapped[str] = mapped_column(String(32), nullable=False, default="", index=True)
     damage: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    projectile_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     penetration: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     armor_damage: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     initial_speed: Mapped[float] = mapped_column(Float, nullable=False, default=0)
@@ -343,6 +338,8 @@ class TarkovUserTaskReset(Base):
     profile_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     reason: Mapped[str] = mapped_column(String(16), nullable=False, default="")
     epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # 同一 epoch 的已接受写入也占用一个版本，包括内容不变的写入。
+    ledger_seq: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -404,7 +401,7 @@ class TarkovUserCollectionOwn(Base):
 
 
 class TarkovUserCollectionLayout(Base):
-    """用户 3×4 收集摆放过账号：空格子也算已保存，避免被本地旧数据盖回去。"""
+    """按账号和模式记录布局版本。空布局也保留标记，旧标记从版本 0 起算。"""
 
     __tablename__ = "tarkov_user_collection_layouts"
 
@@ -414,6 +411,7 @@ class TarkovUserCollectionLayout(Base):
         primary_key=True,
     )
     game_mode: Mapped[str] = mapped_column(String(8), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -446,9 +444,10 @@ class TarkovUserCollectionPlacement(Base):
 
 
 class TarkovUserProfile(Base):
-    """用户个人资料：阵营 / 版本 / 等级 / 商人好感，按 PVP/PVE 分开。"""
+    """用户个人资料：阵营 / 版本 / 等级 / 商人好感 / 账号 ID 与转生，按 PVP/PVE 分开。"""
 
     __tablename__ = "tarkov_user_profiles"
+    __table_args__ = (Index("ix_tarkov_user_profiles_mode_account", "game_mode", "account_id"),)
 
     user_id: Mapped[int] = mapped_column(
         Integer,
@@ -460,6 +459,13 @@ class TarkovUserProfile(Base):
     game_edition: Mapped[str] = mapped_column(String(16), nullable=False, default="standard")
     player_level: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     trader_levels: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    account_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    prestige_level: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    prestige_source: Mapped[str] = mapped_column(String(16), nullable=False, default="")
+    prestige_observed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -528,15 +534,15 @@ class TarkovUserRaidLog(Base):
         nullable=False,
     )
     dedupe_key: Mapped[str] = mapped_column(String(220), nullable=False)
-    folder: Mapped[str] = mapped_column(String(128), nullable=False, default="")
-    raid_id: Mapped[str] = mapped_column(String(16), nullable=False, default="")
-    location: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    map_id: Mapped[str] = mapped_column(String(32), nullable=False, default="")
-    map_label: Mapped[str] = mapped_column(String(32), nullable=False, default="")
-    raid_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="")
-    session_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="")
-    started_at: Mapped[str] = mapped_column(String(32), nullable=False, default="")
-    ended_at: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    folder: Mapped[str] = mapped_column(String(256), nullable=False, default="")
+    raid_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    location: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    map_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    map_label: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    raid_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    session_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    started_at: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    ended_at: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     reconnected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     aborted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -679,6 +685,12 @@ class TarkovMapPlace(Base):
     top: Mapped[float | None] = mapped_column(Float, nullable=True)
     bottom: Mapped[float | None] = mapped_column(Float, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="unknown",
+        server_default="unknown",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -690,3 +702,18 @@ class TarkovMapPlace(Base):
         default=now_naive,
         onupdate=now_naive,
     )
+
+
+class TarkovOnlinePlayerSample(Base):
+    """塔科夫 Steam 实时在线人数轻量时序样本（全服模式无关，自动清理 7 天前历史）。"""
+
+    __tablename__ = "tarkov_online_player_samples"
+    __table_args__ = (Index("ix_tarkov_online_player_samples_sampled_at", "sampled_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    sampled_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=now_naive,
+    )
+    player_count: Mapped[int] = mapped_column(Integer, nullable=False)

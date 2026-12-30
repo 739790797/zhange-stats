@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.timeutil import now_naive
 from app.models.user_files import UserFile
+from app.services.user_files.transactions import stage_file
 
 NS_ARTICLES = "articles"
 NS_AVATARS = "avatars"
@@ -291,6 +292,22 @@ def _apply_stored_meta(
     row.status = STATUS_STORED
 
 
+def _stage_change(db: Session, rel: str, raw: bytes | None, root: Path | None) -> None:
+    base = (root or upload_root()).resolve()
+    dest = _resolve_in_upload(rel, root=base)
+    private = base / ".transactions"
+    # 备份和临时文件必须位于同卷的非公开目录，不能借软链接落进静态挂载。
+    if private.resolve() != private or dest != base / rel:
+        raise UserFileError("附件路径无效")
+    stage_file(db, dest, private, raw)
+
+
+def _locked_file(db: Session, rel: str) -> UserFile | None:
+    return db.scalar(
+        select(UserFile).where(UserFile.rel_path == rel).with_for_update().execution_options(populate_existing=True)
+    )
+
+
 def replace_bytes(
     db: Session,
     *,
@@ -304,23 +321,15 @@ def replace_bytes(
     root: Path | None = None,
     commit: bool = False,
 ) -> StoredUserFile:
-    """按固定相对路径覆盖写盘并 upsert 登记（头像等一人一文件）。"""
+    """固定路径复用流水号，提交外层事务时才切换文件。"""
     ns = _assert_namespace(namespace)
     vis = _assert_visibility(visibility)
     if not raw:
         raise UserFileError("文件为空")
     rel = _rel_under_namespace(rel_path, ns)
-    dest = _resolve_in_upload(rel, root=root)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.tmp")
     try:
-        tmp.write_bytes(raw)
-        tmp.replace(dest)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
-    found = get_by_rel_path(db, rel)
-    try:
+        _stage_change(db, rel, raw, root)
+        found = _locked_file(db, rel)
         if found is not None:
             _apply_stored_meta(
                 found,
@@ -330,11 +339,7 @@ def replace_bytes(
                 owner_user_id=owner_user_id,
                 visibility=vis,
             )
-            if commit:
-                db.commit()
-                db.refresh(found)
-            else:
-                db.flush()
+            db.flush()
             row = found
         else:
             row = _insert_row(
@@ -347,11 +352,11 @@ def replace_bytes(
                 owner_user_id=owner_user_id,
                 visibility=vis,
                 created_at=now_naive(),
-                commit=commit,
+                commit=False,
             )
+        if commit:
+            db.commit()
     except Exception:
-        if found is None:
-            dest.unlink(missing_ok=True)
         db.rollback()
         raise
     return StoredUserFile(
@@ -370,21 +375,21 @@ def mark_deleted(
     commit: bool = False,
     root: Path | None = None,
 ) -> UserFile | None:
-    """标 deleted；默认同时删盘。无登记行时仍可清盘。"""
+    """标 deleted；默认随外层事务删除文件。无登记行时仍可清盘。"""
     rel = normalize_rel_path(rel_path)
-    dest = _resolve_in_upload(rel, root=root)
-    row = get_by_rel_path(db, rel)
-    if row is not None:
-        row.status = STATUS_DELETED
-    if unlink:
-        dest.unlink(missing_ok=True)
-    if commit:
-        db.commit()
+    try:
+        if unlink:
+            _stage_change(db, rel, None, root)
+        row = _locked_file(db, rel)
         if row is not None:
-            db.refresh(row)
-    elif row is not None:
-        db.flush()
-    return row
+            row.status = STATUS_DELETED
+            db.flush()
+        if commit:
+            db.commit()
+        return row
+    except Exception:
+        db.rollback()
+        raise
 
 
 def unlink_rel_path(rel_path: str, *, root: Path | None = None) -> None:

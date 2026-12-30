@@ -12,6 +12,8 @@ import {
   itemPageBySlug,
   itemTypeHrefFromTypes,
   itemTypeLabelFromTypes,
+  mergeLegacyItemRedirectHref,
+  resolveLegacyItemsHubRedirect,
   TARKOV_ITEM_LEAVES,
 } from "./tarkovItemTypes";
 
@@ -214,5 +216,62 @@ describe("TARKOV_ITEM_LEAVES", () => {
 
   it("encodes dynamic fallback slugs in item listing hrefs", () => {
     expect(itemListingHref("foo/bar?x=1")).toBe("/guides/tarkov/items/foo%2Fbar%3Fx%3D1");
+  });
+});
+
+describe("resolveLegacyItemsHubRedirect (RF-149)", () => {
+  const parse = (href: string) => {
+    expect(href.match(/\?/g)?.length ?? 0).toBeLessThanOrEqual(1);
+    const [pathname, qs = ""] = href.split("?");
+    return { pathname, params: new URLSearchParams(qs) };
+  };
+
+  it("redirects legacy leaf tab without double question mark and preserves Chinese & special chars", () => {
+    const href = resolveLegacyItemsHubRedirect(
+      new URLSearchParams({
+        tab: "helmets",
+        page: "2",
+        q: "头盔 A+B&C=1#x",
+      }),
+    );
+    const { pathname, params } = parse(href);
+    expect(pathname).toBe("/guides/tarkov/items/gear");
+    expect(params.get("tab")).toBeNull();
+    expect(params.get("child")).toBe(itemPageBySlug("helmets")?.categoryIds[0] ?? null);
+    expect(params.get("page")).toBe("2");
+    expect(params.get("q")).toBe("头盔 A+B&C=1#x");
+  });
+
+  it("gives explicit child precedence over legacy leaf tab and deduplicates repeated child params", () => {
+    const paramsIn = new URLSearchParams("tab=helmets&child=explicit-1&child=explicit-2&page=3");
+    const { pathname, params } = parse(resolveLegacyItemsHubRedirect(paramsIn));
+    expect(pathname).toBe("/guides/tarkov/items/gear");
+    expect(params.getAll("child")).toEqual(["explicit-1"]);
+    expect(params.get("page")).toBe("3");
+  });
+
+  it("handles empty tab and empty child cleanly", () => {
+    const emptyTab = parse(resolveLegacyItemsHubRedirect(new URLSearchParams("tab=&page=2")));
+    expect(emptyTab.pathname).toBe("/guides/tarkov/items/gear");
+    expect(emptyTab.params.get("tab")).toBeNull();
+    expect(emptyTab.params.get("page")).toBe("2");
+
+    const emptyChild = parse(
+      resolveLegacyItemsHubRedirect(new URLSearchParams("tab=helmets&child=")),
+    );
+    expect(emptyChild.params.get("child")).toBe(itemPageBySlug("helmets")?.categoryIds[0] ?? null);
+  });
+
+  it("supports direct mergeLegacyItemRedirectHref for parentSlug redirects", () => {
+    const href = mergeLegacyItemRedirectHref(
+      "/guides/tarkov/items/gear",
+      new URLSearchParams("child=&tag=a&tag=b&q=护甲"),
+      { derivedChildId: "derived-id" },
+    );
+    const { pathname, params } = parse(href);
+    expect(pathname).toBe("/guides/tarkov/items/gear");
+    expect(params.get("child")).toBe("derived-id");
+    expect(params.getAll("tag")).toEqual(["a", "b"]);
+    expect(params.get("q")).toBe("护甲");
   });
 });

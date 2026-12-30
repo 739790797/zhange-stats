@@ -7,7 +7,6 @@ from app.services.tarkov.bosses import map_xyz
 from app.services.tarkov.maps import (
     FACTORY_EXIT_KEY_ID,
     HUB_SKIP,
-    _apply_map_markers,
     _fill_item_refs,
     classify_map_spawn,
     collect_key_lock_maps,
@@ -104,7 +103,6 @@ def test_parse_map_rows_variants_and_extracts() -> None:
     assert factory["thumb_link"] == "https://assets.tarkov.dev/maps/svg/Factory.svg"
     assert by_slug["night-factory"]["thumb_link"] == factory["thumb_link"]
     assert by_slug["the-lab"]["thumb_link"].endswith("/labs_v4/1st/0/0/0.png")
-    assert factory["interactive_url"].endswith("/map/factory")
     names = {row["name"] for row in factory["extracts"]}
     assert "3 号门" in names
     transit = next(row for row in factory["extracts"] if row["id"] == "transit:15")
@@ -168,106 +166,6 @@ def test_parse_map_rows_keeps_extract_and_boss_coords() -> None:
     assert locs and locs[0]["positions"][0]["x"] == 3
 
 
-def test_apply_map_markers_fills_missing_coords() -> None:
-    factory = {str(r["slug"]): r for r in parse_map_rows(_payload())}["factory"]
-    overlay = {
-        "factory": {
-            "normalizedName": "factory",
-            "extracts": [
-                {
-                    "id": "e1",
-                    "name": "Gate 3",
-                    "position": {"x": 10, "y": 1, "z": 20},
-                }
-            ],
-            "bosses": [
-                {
-                    "normalizedName": "tagilla",
-                    "spawnLocations": [
-                        {
-                            "name": "Shop",
-                            "chance": 1,
-                            "positions": [{"x": 3, "y": 0, "z": 4}],
-                        }
-                    ],
-                }
-            ],
-        }
-    }
-    _apply_map_markers(factory, {"Shop": "商店"}, overlay=overlay)
-    gate = next(row for row in factory["extracts"] if row["id"] == "e1")
-    assert gate["x"] == 10
-    assert gate["z"] == 20
-    locs = factory["bosses"][0]["locations"]
-    assert locs and locs[0]["positions"][0]["z"] == 4
-    assert locs[0]["name"] == "商店"
-
-
-def test_apply_map_markers_appends_transits_when_coords_exist() -> None:
-    factory = {str(r["slug"]): r for r in parse_map_rows(_payload())}["factory"]
-    factory["extracts"] = [row for row in factory["extracts"] if not str(row.get("id") or "").startswith("transit:")]
-    for row in factory["extracts"]:
-        row["x"] = 1
-        row["z"] = 2
-    overlay = {
-        "factory": {
-            "normalizedName": "factory",
-            "extracts": [],
-            "transits": [
-                {
-                    "id": "99",
-                    "description": "WOO_TRANSIT_15_DESC",
-                    "position": {"x": 4, "y": 0, "z": 5},
-                }
-            ],
-        }
-    }
-    _apply_map_markers(factory, {"WOO_TRANSIT_15_DESC": "前往海关"}, overlay=overlay)
-    transit = next(row for row in factory["extracts"] if row["id"] == "transit:99")
-    assert transit["name"] == "前往海关"
-    assert transit["faction"] == "转图"
-    assert transit["x"] == 4
-    assert transit["z"] == 5
-
-
-def test_apply_map_markers_fills_existing_transit_coords() -> None:
-    """撤离点已有坐标、转移点已在列表但缺坐标时，仍要从 overlay transits 补点。"""
-    factory = {
-        "id": "factory",
-        "slug": "factory",
-        "extracts": [
-            {"id": "e1", "name": "Gate 3", "faction": "PMC", "x": 1, "z": 2},
-            {"id": "transit:15", "name": "前往海关", "faction": "转图"},
-        ],
-        "bosses": [],
-    }
-    overlay = {
-        "factory": {
-            "normalizedName": "factory",
-            "extracts": [
-                {
-                    "id": "e1",
-                    "name": "Gate 3",
-                    "faction": "pmc",
-                    "position": {"x": 1, "y": 0, "z": 2},
-                }
-            ],
-            "transits": [
-                {
-                    "id": "15",
-                    "description": "WOO_TRANSIT_15_DESC",
-                    "position": {"x": 8, "y": 0, "z": 9},
-                }
-            ],
-        }
-    }
-    _apply_map_markers(factory, {}, overlay=overlay)
-    transit = next(row for row in factory["extracts"] if row["id"] == "transit:15")
-    assert transit["x"] == 8
-    assert transit["z"] == 9
-    assert transit["faction"] == "转图"
-
-
 def test_classify_map_spawn_pmc_scav_and_skip_boss() -> None:
     assert (
         classify_map_spawn(
@@ -309,49 +207,6 @@ def test_classify_map_spawn_pmc_scav_and_skip_boss() -> None:
         )
         == "sniper"
     )
-
-
-def test_apply_map_markers_fills_spawns_when_extracts_complete() -> None:
-    factory = {str(r["slug"]): r for r in parse_map_rows(_payload())}["factory"]
-    for row in factory["extracts"]:
-        row["x"] = 1
-        row["z"] = 2
-    assert factory["spawns"] == []
-    overlay = {
-        "factory": {
-            "normalizedName": "factory",
-            "extracts": [],
-            "transits": [],
-            "bosses": [],
-            "spawns": [
-                {
-                    "zoneName": "ZoneA",
-                    "categories": ["player"],
-                    "sides": ["pmc"],
-                    "position": {"x": 11, "y": 0, "z": 22},
-                },
-                {
-                    "zoneName": "ZoneB",
-                    "categories": ["bot"],
-                    "sides": ["scav"],
-                    "position": {"x": 33, "y": 0, "z": 44},
-                },
-                {
-                    "zoneName": "BossZone",
-                    "categories": ["boss"],
-                    "sides": ["scav"],
-                    "position": {"x": 55, "y": 0, "z": 66},
-                },
-            ],
-        }
-    }
-    _apply_map_markers(factory, {}, overlay=overlay)
-    kinds = {row["kind"] for row in factory["spawns"]}
-    assert kinds == {"pmc", "scav"}
-    pmc = next(row for row in factory["spawns"] if row["kind"] == "pmc")
-    assert pmc["x"] == 11
-    assert pmc["z"] == 22
-    assert pmc["zone_name"] == "ZoneA"
 
 
 def test_parse_map_rows_projects_lock_and_hazard_coords() -> None:
@@ -573,137 +428,6 @@ def test_slim_loot_loose_drops_icon_and_types() -> None:
     assert item["handbook_ids"] == ["cat1"]
     assert "icon_link" not in item
     assert "types" not in item
-
-
-def test_apply_map_markers_skips_loot_when_disabled() -> None:
-    factory = {str(r["slug"]): r for r in parse_map_rows(_payload())}["factory"]
-    factory["loot_loose"] = []
-    factory["loot_containers"] = []
-    overlay = {
-        "factory": {
-            "normalizedName": "factory",
-            "lootLoose": [{"items": [{"id": "rouble"}], "position": {"x": 3, "y": 0, "z": 4}}],
-            "lootContainers": [
-                {
-                    "lootContainer": "box",
-                    "position": {"x": 1, "y": 0, "z": 2},
-                }
-            ],
-        }
-    }
-    _apply_map_markers(factory, loot_loose=False, loot_containers=False, overlay=overlay)
-    assert factory["loot_loose"] == []
-    assert factory["loot_containers"] == []
-
-
-def test_apply_map_markers_fills_lock_coords_when_dump_lacks_them() -> None:
-    factory = {str(r["slug"]): r for r in parse_map_rows(_payload())}["factory"]
-    factory["locks"] = [
-        {
-            "id": "lock:dorm-114:door:0",
-            "lock_type": "door",
-            "needs_power": False,
-            "key_id": "dorm-114",
-            "key_name": "宿舍 114",
-            "key_short_name": "Dorm 114",
-        }
-    ]
-    factory["extracts"] = [{"id": "e1", "name": "Gate 3", "faction": "PMC", "x": 1, "z": 2}]
-    overlay = {
-        "factory": {
-            "normalizedName": "factory",
-            "locks": [
-                {
-                    "lockType": "door",
-                    "needsPower": False,
-                    "key": {"id": "dorm-114", "name": "Dorm 114 Key"},
-                    "position": {"x": 21, "y": 0, "z": 22},
-                }
-            ],
-        }
-    }
-    _apply_map_markers(factory, {"Dorm 114 Key": "宿舍 114"}, overlay=overlay)
-    lock = factory["locks"][0]
-    assert lock["x"] == 21
-    assert lock["z"] == 22
-    assert lock["key_id"] == "dorm-114"
-
-
-def test_apply_map_markers_replaces_empty_locks_from_overlay() -> None:
-    factory = {str(r["slug"]): r for r in parse_map_rows(_payload())}["factory"]
-    for row in factory["extracts"]:
-        row["x"] = 1
-        row["z"] = 2
-    assert factory["locks"] == []
-    overlay = {
-        "factory": {
-            "normalizedName": "factory",
-            "locks": [
-                {
-                    "lockType": "door",
-                    "key": {"id": "pump", "name": "Pumping Station"},
-                    "position": {"x": 5, "y": 0, "z": 6},
-                }
-            ],
-            "lootLoose": [{"items": [{"id": "rouble"}], "position": {"x": 1, "y": 0, "z": 2}}],
-        }
-    }
-    _apply_map_markers(factory, {}, overlay=overlay)
-    assert len(factory["locks"]) == 1
-    assert factory["locks"][0]["key_id"] == "pump"
-    assert factory["locks"][0]["x"] == 5
-    assert factory["locks"][0]["z"] == 6
-    loose = factory["loot_loose"]
-    assert len(loose) == 1
-    assert loose[0]["items"][0]["id"] == "rouble"
-    assert loose[0]["x"] == 1
-    assert loose[0]["z"] == 2
-    assert "lootLoose" not in factory
-
-
-def test_apply_map_markers_fills_lock_key_names() -> None:
-    factory = {
-        "id": "factory",
-        "slug": "factory",
-        "extracts": [{"id": "e1", "name": "Gate 3", "faction": "PMC", "x": 1, "z": 2}],
-        "bosses": [],
-        "locks": [
-            {
-                "id": "lock:factory-key:door:0",
-                "lock_type": "door",
-                "needs_power": False,
-                "key_id": "5448ba0b4bdc2d02308b456c",
-                "key_name": "",
-                "key_short_name": "",
-                "key_icon": "",
-                "x": -19,
-                "z": -48,
-            }
-        ],
-    }
-    overlay = {
-        "factory": {
-            "normalizedName": "factory",
-            "locks": [
-                {
-                    "lockType": "door",
-                    "key": {
-                        "id": "5448ba0b4bdc2d02308b456c",
-                        "name": "工厂钥匙",
-                        "shortName": "工厂",
-                        "iconLink": "https://assets.tarkov.dev/factory-icon.webp",
-                    },
-                    "position": {"x": -19, "y": 1, "z": -48},
-                }
-            ],
-        }
-    }
-    _apply_map_markers(factory, {}, overlay=overlay)
-    lock = factory["locks"][0]
-    assert lock["key_name"] == "工厂钥匙"
-    assert lock["key_short_name"] == "工厂"
-    assert lock["key_icon"] == "https://assets.tarkov.dev/factory-icon.webp"
-    assert lock["x"] == -19
 
 
 def test_enrich_lock_keys_from_item_catalog() -> None:
@@ -978,99 +702,6 @@ def test_collect_key_lock_maps_groups_and_skips_variants() -> None:
     assert collect_key_lock_maps(payload, "missing") == []
 
 
-def test_apply_map_markers_early_return_still_drops_factory_exit_trunks() -> None:
-    lighthouse = {
-        "id": "lighthouse",
-        "slug": "lighthouse",
-        "extracts": [{"id": "e1", "name": "Road to Customs", "faction": "PMC", "x": 1, "z": 2}],
-        "bosses": [],
-        "locks": [
-            {
-                "id": "lock:factory-exit:trunk:0",
-                "lock_type": "trunk",
-                "key_id": FACTORY_EXIT_KEY_ID,
-                "key_name": "工厂紧急出口钥匙",
-                "x": 206.0,
-                "z": 521.8,
-            },
-            {
-                "id": "lock:police-truck:door:1",
-                "lock_type": "door",
-                "key_id": "police-truck",
-                "key_name": "警车钥匙",
-                "x": 3,
-                "z": 4,
-            },
-        ],
-        "spawns": [{"id": "s1", "kind": "pmc", "x": 1, "z": 2}],
-        "hazards": [{"id": "h1", "hazard_type": "minefield", "name": "雷区", "x": 1, "z": 2}],
-        "switches": [{"id": "sw1", "name": "开关", "x": 1, "z": 2}],
-        "stationary_weapons": [{"id": "st1", "name": "机枪", "x": 1, "z": 2}],
-        "btr_stops": [{"name": "BTR", "x": 1, "z": 2}],
-        "loot_containers": [
-            {
-                "container_id": "c1",
-                "normalized_name": "duffle-bag",
-                "name": "旅行袋",
-                "x": 1,
-                "z": 2,
-            }
-        ],
-        "loot_loose": [{"id": "loose:0", "items": [{"id": "rouble"}], "x": 1, "z": 2}],
-    }
-    _apply_map_markers(lighthouse, {}, overlay={"lighthouse": {"normalizedName": "lighthouse"}})
-    assert [row["key_id"] for row in lighthouse["locks"]] == ["police-truck"]
-
-
-def test_apply_map_markers_does_not_readd_factory_exit_trunks() -> None:
-    lighthouse = {
-        "id": "lighthouse",
-        "slug": "lighthouse",
-        "extracts": [{"id": "e1", "name": "Road to Customs", "faction": "PMC", "x": 1, "z": 2}],
-        "bosses": [],
-        "locks": [],
-        "spawns": [{"id": "s1", "kind": "pmc", "x": 1, "z": 2}],
-        "hazards": [{"id": "h1", "hazard_type": "minefield", "name": "雷区", "x": 1, "z": 2}],
-        "switches": [{"id": "sw1", "name": "开关", "x": 1, "z": 2}],
-        "stationary_weapons": [{"id": "st1", "name": "机枪", "x": 1, "z": 2}],
-        "btr_stops": [{"name": "BTR", "x": 1, "z": 2}],
-        "loot_containers": [
-            {
-                "container_id": "c1",
-                "normalized_name": "duffle-bag",
-                "name": "旅行袋",
-                "x": 1,
-                "z": 2,
-            }
-        ],
-        "loot_loose": [{"id": "loose:0", "items": [{"id": "rouble"}], "x": 1, "z": 2}],
-    }
-    _apply_map_markers(
-        lighthouse,
-        {},
-        overlay={
-            "lighthouse": {
-                "normalizedName": "lighthouse",
-                "locks": [
-                    {
-                        "lockType": "trunk",
-                        "key": FACTORY_EXIT_KEY_ID,
-                        "position": {"x": 206.0, "y": 3.8, "z": 521.8},
-                    },
-                    {
-                        "lockType": "door",
-                        "key": "police-truck",
-                        "position": {"x": 3, "y": 0, "z": 4},
-                    },
-                ],
-            }
-        },
-    )
-    assert [row["key_id"] for row in lighthouse["locks"]] == ["police-truck"]
-    assert lighthouse["locks"][0]["x"] == 3
-    assert lighthouse["locks"][0]["z"] == 4
-
-
 def test_factory_exit_lock_does_not_pull_office_across_map() -> None:
     payload = _payload()
     payload["maps"]["factory"]["extracts"] = [
@@ -1202,3 +833,216 @@ def test_maps_bundle_cold_cache_miss_is_single_flight(monkeypatch) -> None:
 
     assert len(calls) == 1
     assert all(bundle.source == "json.tarkov.dev" for bundle in bundles)
+
+
+def test_rf071_map_xyz_and_copy_point_keep_unknown_y_as_none() -> None:
+    from app.services.tarkov.maps import _copy_point
+
+    assert map_xyz({"x": 1, "y": 0, "z": 2}) == {"x": 1.0, "y": 0.0, "z": 2.0}
+    assert map_xyz({"x": 1, "y": -4.2, "z": 2}) == {"x": 1.0, "y": -4.2, "z": 2.0}
+    assert map_xyz({"x": 1, "z": 2}) == {"x": 1.0, "y": None, "z": 2.0}
+    assert map_xyz({"x": 1, "y": "oops", "z": 2}) == {"x": 1.0, "y": None, "z": 2.0}
+    assert map_xyz({"x": 1, "y": float("nan"), "z": 2}) == {"x": 1.0, "y": None, "z": 2.0}
+    assert map_xyz({"x": 1, "y": True, "z": 2}) == {"x": 1.0, "y": None, "z": 2.0}
+    assert map_xyz([1, 2]) == {"x": 1.0, "y": None, "z": 2.0}
+    assert map_xyz([1, 0, 2]) == {"x": 1.0, "y": 0.0, "z": 2.0}
+    assert map_xyz([1, None, 2]) == {"x": 1.0, "y": None, "z": 2.0}
+    assert map_xyz([1, "bad", 2]) == {"x": 1.0, "y": None, "z": 2.0}
+
+    dst: dict = {}
+    assert _copy_point(dst, {"x": 5, "z": 6, "top": 12, "bottom": 8}) is True
+    assert dst["y"] is None
+    assert dst["top"] == 12.0
+    assert dst["bottom"] == 8.0
+
+    dst_zero: dict = {}
+    assert _copy_point(dst_zero, {"x": 5, "y": 0, "z": 6}) is True
+    assert dst_zero["y"] == 0.0
+
+
+def test_maps_transits_boss_switches_padlocks_and_end_of_the_line_thumb() -> None:
+    payload = _payload()
+    payload["maps"]["factory"]["transits"][0].update(
+        {
+            "map": "thelab",
+            "conditions": "FAC_TRANSIT_COND",
+        }
+    )
+    payload["maps"]["factory"]["switches"] = [{"id": "sw1", "name": "Lever", "position": {"x": 2, "y": 0, "z": 3}}]
+    payload["maps"]["factory"]["bosses"][0].update(
+        {
+            "switches": ["sw1"],
+            "spawnTrigger": "Switch",
+        }
+    )
+    payload["maps"]["factory"]["padlocks"] = [{"id": "pad1", "position": {"x": 7, "y": 0, "z": 8}, "key": "key1"}]
+    payload["maps"]["end-of-the-line"] = {
+        "id": "6abfb97d7cf98258c40ebf11",
+        "name": "End of the Line",
+        "normalizedName": "end-of-the-line",
+        "raidDuration": 45,
+        "players": "1-10",
+    }
+    payload["locale"]["FAC_TRANSIT_COND"] = "需要拉闸"
+
+    by_slug = {str(r["slug"]): r for r in parse_map_rows(payload)}
+    factory = by_slug["factory"]
+    transit = next(row for row in factory["extracts"] if row["id"] == "transit:15")
+    assert transit["target_map_id"] == "thelab"
+    assert transit["target_map_slug"] == "the-lab"
+    assert transit["target_map_name"] == "实验室"
+    assert transit["conditions"] == "需要拉闸"
+
+    boss = factory["bosses"][0]
+    assert boss["switches"] and boss["switches"][0]["id"] == "sw1"
+    assert boss["spawn_triggers"] == ["拉闸触发"]
+
+    assert factory["padlocks"] and factory["padlocks"][0]["id"] == "pad1"
+    assert by_slug["end-of-the-line"]["thumb_link"] == ""
+
+
+def test_boss_switch_id_resolution_drops_orphan_sha1_and_is_idempotent() -> None:
+    from app.services.tarkov.maps import _link_extracts_and_switches
+
+    h_hermetic = "cbd8f56af5db8a61af31a025066c370773c732f7"
+    h_d2 = "f80645e94a217039eba5d122e6465985b501430f"
+    h_real_hermetic = "2c4a9ff1d031afefbd0965b189f58e3834cdb367"
+    h_real_d2 = "9cad024bc31223f02f7296c3cb1834c5f6fa2fe2"
+    h_orphan_1 = "ec86d288cd4e0226773e9fe42079ccbf11e05729"
+    h_orphan_2 = "20beeb86aa59963ba1d04ef3517b9af2a2bdd2d6"
+    h_orphan_extract = "1111111111111111111111111111111111111111"
+    h_orphan_act = "2222222222222222222222222222222222222222"
+    h_orphan_ab = "3333333333333333333333333333333333333333"
+
+    payload = {
+        "maps": {
+            "reserve": {
+                "id": "reserve",
+                "name": "Reserve",
+                "normalizedName": "reserve",
+                "extracts": [
+                    {"id": "e1", "name": "Gate", "faction": "pmc", "switches": [h_real_hermetic, h_orphan_extract]}
+                ],
+                "switches": [
+                    {
+                        "id": h_real_hermetic,
+                        "name": "switch_autoId_00632_EXFIL_reserve_electric_switcher_lever",
+                        "activatedBy": h_orphan_ab,
+                        "activates": [
+                            {"operation": "Unlock", "extract": "e1"},
+                            {"operation": "Unlock", "switch": h_orphan_act},
+                        ],
+                    },
+                    {
+                        "id": h_real_d2,
+                        "name": "switch_autoId_00000_D2_LEVER_reserve_electric_switcher_lever",
+                    },
+                    {
+                        "id": "4444444444444444444444444444444444444444",
+                        "name": "switch_autoId_000070_EXFIL_Decoy",
+                    },
+                ],
+                "bosses": [
+                    {
+                        "mob": "PmcBot",
+                        "spawnChance": 0.5,
+                        "switch": h_hermetic,
+                        "switch_id": "autoId_00632_EXFIL",
+                        "spawnTrigger": "Switch",
+                    },
+                    {
+                        "mob": "PmcBot",
+                        "spawnChance": 0.4,
+                        "switch": h_d2,
+                        "switch_id": "autoId_00000_D2_LEVER",
+                        "spawnTrigger": "autoId_00000_D2_LEVER",
+                    },
+                    {
+                        "mob": "PmcBot",
+                        "spawnChance": 0.3,
+                        "switch": h_orphan_1,
+                        "switch_id": "autoId_00007",
+                        "spawnTrigger": "Switch",
+                    },
+                    {
+                        "mob": "ExUsec",
+                        "spawnChance": 0.2,
+                        "switch": h_orphan_2,
+                        "switch_id": "autoId_00009_EXFIL",
+                        "spawnTrigger": "autoId_00009_EXFIL",
+                    },
+                ],
+            }
+        },
+        "mobs": {
+            "PmcBot": {"id": "PmcBot", "name": "Raider", "normalizedName": "raider"},
+            "ExUsec": {"id": "ExUsec", "name": "Rogue", "normalizedName": "rogue"},
+        },
+        "locale": {
+            "switch_autoId_00632_EXFIL_reserve_electric_switcher_lever": "Bunker Hermetic Door Power Switch",
+            "switch_autoId_00000_D2_LEVER_reserve_electric_switcher_lever": "D-2 Power Switch",
+            "switch_autoId_000070_EXFIL_Decoy": "Decoy Switch",
+        },
+    }
+
+    row = parse_map_rows(payload)[0]
+    by_mob = {b["id"]: b for b in row["bosses"]}
+    raider = by_mob["PmcBot"]
+    assert raider["switches"] == [
+        {"id": h_real_hermetic, "name": "Bunker Hermetic Door Power Switch"},
+        {"id": h_real_d2, "name": "D-2 Power Switch"},
+    ]
+    assert all("_switch_id" not in sw for sw in raider["switches"])
+    assert raider["spawn_triggers"] == ["拉闸触发"]
+
+    rogue = by_mob["ExUsec"]
+    assert rogue["switches"] == []
+    assert rogue["spawn_triggers"] == []
+
+    extract = row["extracts"][0]
+    assert extract["switches"] == [{"id": h_real_hermetic, "name": "Bunker Hermetic Door Power Switch"}]
+
+    sw_hermetic = next(s for s in row["switches"] if s["id"] == h_real_hermetic)
+    assert sw_hermetic["activated_by"] == ""
+    assert [a["name"] for a in sw_hermetic["activates"]] == ["Gate"]
+
+    # Second pass without raw_switches (simulating _attach_map_loot_layers) must be idempotent.
+    snapshot = (
+        [dict(sw) for sw in raider["switches"]],
+        list(rogue["switches"]),
+        [dict(sw) for sw in extract["switches"]],
+        [dict(a) for a in sw_hermetic["activates"]],
+    )
+    _link_extracts_and_switches(row["extracts"], row["switches"], row["bosses"])
+    assert (raider["switches"], rogue["switches"], extract["switches"], sw_hermetic["activates"]) == snapshot
+
+
+def test_transit_conditions_filter_internal_keys_and_keep_readable_text() -> None:
+    payload = _payload()
+    payload["maps"]["factory"]["transits"] = [
+        {"id": "14", "description": "to_woods", "conditions": "FAC_TRANSIT_14_COND"},
+        {"id": "15", "description": "to_ice", "conditions": "tr_lighthouse_icebreaker_cond"},
+        {"id": "16", "description": "to_streets", "conditions": "STR_TRANSIT_5_COND"},
+        {"id": "17", "description": "to_customs", "conditions": "Requires power switch"},
+    ]
+    payload["locale"]["STR_TRANSIT_5_COND"] = "需要电源开关"
+    factory = {str(r["slug"]): r for r in parse_map_rows(payload)}["factory"]
+    by_id = {r["id"]: r for r in factory["extracts"]}
+    assert "conditions" not in by_id["transit:14"]
+    assert "conditions" not in by_id["transit:15"]
+    assert by_id["transit:16"]["conditions"] == "需要电源开关"
+    assert by_id["transit:17"]["conditions"] == "Requires power switch"
+
+
+def test_maps_cache_token_includes_version(monkeypatch) -> None:
+    from datetime import datetime
+
+    from app.services.tarkov import maps as maps_svc, upstream as upstream_svc
+
+    row = type("Row", (), {"synced_at": datetime(2026, 12, 30, 12, 0, 0)})()
+    monkeypatch.setattr(maps_svc, "get_maps_raw", lambda _db: row)
+    monkeypatch.setattr(upstream_svc, "locale_synced", lambda _db, _res: "2026-12-30T12:01:00")
+    token = maps_svc.maps_cache_token(object())
+    assert maps_svc._MAPS_CACHE_VER in token
+    assert "2026-12-30T12:00:00" in token
+    assert "2026-12-30T12:01:00" in token

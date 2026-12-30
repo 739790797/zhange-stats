@@ -7,16 +7,46 @@ import {
   formatCaliberLabel,
   formatWeaponClass,
 } from "@/features/guides/tarkov/model/tarkovGunCategories";
+import { resolveCompatibleAmmoSet } from "@/features/guides/tarkov/model/tarkovItemFormat";
 import { itemDetailHref, ITEMS_BASE_PATH } from "@/features/guides/tarkov/model/tarkovItemTypes";
 import { hdPreviewUrl, transparentThumbUrl } from "@/features/guides/tarkov/model/tarkovItemImages";
 import tableStyles from "./TarkovDarkTable.module.css";
+
+type GunRowWithMeta = TarkovGunItem & {
+  unknown_fields?: string[];
+};
+
+function isGunStatUnknown(row: GunRowWithMeta, key: SortKey): boolean {
+  if (row.unknown_fields?.includes(key)) return true;
+  const val = row[key];
+  return val == null || !Number.isFinite(Number(val));
+}
+
+function compareGunStat(
+  a: GunRowWithMeta,
+  b: GunRowWithMeta,
+  key: SortKey,
+  order: "ascend" | "descend",
+): number {
+  const aUnknown = isGunStatUnknown(a, key);
+  const bUnknown = isGunStatUnknown(b, key);
+  if (aUnknown && bUnknown) return 0;
+  if (aUnknown) return 1;
+  if (bUnknown) return -1;
+  const delta = Number(a[key]) - Number(b[key]);
+  return order === "ascend" ? delta : -delta;
+}
 
 type Props = {
   data: TarkovGunItem[];
   /** 仅展示 allowed_ammo_ids 含该弹药 id 的枪械 */
   ammoFilterId?: string | null;
-  /** URL ?caliber= 口径筛选（原始口径 id） */
+  /** URL ?caliber= 口径筛选（原始口径 id，单值兼容） */
   caliberFilterParam?: string | null;
+  /** URL ?caliber= 口径筛选（受控多值） */
+  caliberFilterValues?: string[];
+  /** 受控口径变更回调；提供时表内不再维护本地口径筛选状态（消除隐藏交集） */
+  onCaliberFilterChange?: (values: string[] | null) => void;
   /** 点枪名 / 整行跳转；不传则进图鉴物品详情 */
   pickHref?: (gunId: string) => string;
   /** 点枪名 / 整行回调；优先于 pickHref */
@@ -53,6 +83,8 @@ export function TarkovGunsTable({
   data,
   ammoFilterId = null,
   caliberFilterParam = null,
+  caliberFilterValues,
+  onCaliberFilterChange,
   pickHref,
   onPick,
   caliberHref,
@@ -67,6 +99,15 @@ export function TarkovGunsTable({
   const [nameKeyword, setNameKeyword] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
+  const controlledCaliber = Boolean(onCaliberFilterChange);
+  const activeCaliberFilter = useMemo<string[] | null>(() => {
+    if (controlledCaliber) {
+      return caliberFilterValues && caliberFilterValues.length > 0 ? caliberFilterValues : null;
+    }
+    if (caliberFilterValues && caliberFilterValues.length > 0) return caliberFilterValues;
+    if (caliberFilterParam) return [caliberFilterParam];
+    return caliberFilter && caliberFilter.length > 0 ? caliberFilter : null;
+  }, [caliberFilter, caliberFilterParam, caliberFilterValues, controlledCaliber]);
 
   const caliberFilters = useMemo(() => {
     const set = new Set(data.map((r) => r.caliber).filter(Boolean));
@@ -85,13 +126,14 @@ export function TarkovGunsTable({
   const rows = useMemo(() => {
     let list = data;
     if (ammoFilterId) {
-      list = list.filter((r) => (r.allowed_ammo_ids || []).includes(ammoFilterId));
+      list = list.filter((r) =>
+        resolveCompatibleAmmoSet(r.allowed_ammo_ids || [], r.default_ammo_id).confirmedIds.includes(
+          ammoFilterId,
+        ),
+      );
     }
-    if (caliberFilterParam) {
-      list = list.filter((r) => r.caliber === caliberFilterParam);
-    }
-    if (caliberFilter && caliberFilter.length > 0) {
-      const allow = new Set(caliberFilter);
+    if (activeCaliberFilter && activeCaliberFilter.length > 0) {
+      const allow = new Set(activeCaliberFilter);
       list = list.filter((r) => allow.has(r.caliber));
     }
     if (classFilter && classFilter.length > 0) {
@@ -115,13 +157,11 @@ export function TarkovGunsTable({
       if (pickColumns) {
         return (a.name || a.short_name || "").localeCompare(b.name || b.short_name || "", "zh");
       }
-      const delta = Number(a[sortKey]) - Number(b[sortKey]);
-      return sortOrder === "ascend" ? delta : -delta;
+      return compareGunStat(a as GunRowWithMeta, b as GunRowWithMeta, sortKey, sortOrder);
     });
   }, [
+    activeCaliberFilter,
     ammoFilterId,
-    caliberFilter,
-    caliberFilterParam,
     classFilter,
     data,
     nameKeyword,
@@ -155,7 +195,12 @@ export function TarkovGunsTable({
     }
     const calibers = filters?.caliber;
     const classes = filters?.weapon_class;
-    setCaliberFilter(Array.isArray(calibers) && calibers.length ? calibers.map(String) : null);
+    const nextCalibers = Array.isArray(calibers) && calibers.length ? calibers.map(String) : null;
+    if (onCaliberFilterChange) {
+      onCaliberFilterChange(nextCalibers);
+    } else {
+      setCaliberFilter(nextCalibers);
+    }
     setClassFilter(Array.isArray(classes) && classes.length ? classes.map(String) : null);
 
     const s = Array.isArray(sorter) ? sorter[0] : sorter;
@@ -186,7 +231,7 @@ export function TarkovGunsTable({
       width: pickColumns ? 128 : 88,
       fixed: pickColumns ? undefined : "left",
       filters: caliberFilters,
-      filteredValue: caliberFilterParam ? [caliberFilterParam] : caliberFilter,
+      filteredValue: activeCaliberFilter,
       filterSearch: true,
       onCell: (row) => ({
         rowSpan: caliberRowSpan.get(row.id) ?? 1,
@@ -317,6 +362,7 @@ export function TarkovGunsTable({
       align: "right",
       sorter: true,
       sortOrder: sortKey === "fire_rate" ? sortOrder : null,
+      render: (v: number, row) => (isGunStatUnknown(row as GunRowWithMeta, "fire_rate") ? "—" : v),
     },
     {
       title: "人机",
@@ -326,7 +372,12 @@ export function TarkovGunsTable({
       align: "right",
       sorter: true,
       sortOrder: sortKey === "ergonomics" ? sortOrder : null,
-      render: (v: number) => (Number.isFinite(v) ? Math.round(v * 10) / 10 : v),
+      render: (v: number, row) =>
+        isGunStatUnknown(row as GunRowWithMeta, "ergonomics")
+          ? "—"
+          : Number.isFinite(v)
+            ? Math.round(v * 10) / 10
+            : "—",
     },
     {
       title: "垂后坐",
@@ -336,6 +387,8 @@ export function TarkovGunsTable({
       align: "right",
       sorter: true,
       sortOrder: sortKey === "recoil_vertical" ? sortOrder : null,
+      render: (v: number, row) =>
+        isGunStatUnknown(row as GunRowWithMeta, "recoil_vertical") ? "—" : v,
     },
     {
       title: "横后坐",
@@ -345,6 +398,26 @@ export function TarkovGunsTable({
       align: "right",
       sorter: true,
       sortOrder: sortKey === "recoil_horizontal" ? sortOrder : null,
+      render: (v: number, row) =>
+        isGunStatUnknown(row as GunRowWithMeta, "recoil_horizontal") ? "—" : v,
+    },
+    {
+      title: "射击模式",
+      dataIndex: "fire_modes",
+      key: "fire_modes",
+      width: 112,
+      render: (modes: string[] | undefined) => {
+        if (!modes?.length) return "—";
+        const labels: Record<string, string> = {
+          single: "单发",
+          fullauto: "全自动",
+          burst: "点射",
+          semiauto: "半自动",
+          doublet: "两连发",
+          doubleaction: "双动式",
+        };
+        return modes.map((m) => labels[m.toLowerCase()] || m).join(" / ");
+      },
     },
     {
       title: "有效距离",
@@ -354,6 +427,8 @@ export function TarkovGunsTable({
       align: "right",
       sorter: true,
       sortOrder: sortKey === "effective_distance" ? sortOrder : null,
+      render: (v: number, row) =>
+        isGunStatUnknown(row as GunRowWithMeta, "effective_distance") ? "—" : v,
     },
   ];
 

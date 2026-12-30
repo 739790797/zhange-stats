@@ -1,6 +1,10 @@
 /** 藏身处规划器：仓库默认 1（蓝边 4）、设施前置、降级级联。 */
 
-import { guideItemFleaCost, type TarkovGuideItemRef } from "./tarkovGuideItemCost";
+import {
+  guideItemFleaCost,
+  guideItemReqCount,
+  type TarkovGuideItemRef,
+} from "./tarkovGuideItemCost";
 
 export const TARKOV_HIDEOUT_STASH_SLUG = "stash";
 export const TARKOV_STASH_FLOOR_STANDARD = 1;
@@ -154,6 +158,27 @@ export function stationPrereqsMet(
   return true;
 }
 
+export function longestValidHideoutPrefix(
+  station: HideoutStationSpec | undefined,
+  limit: number,
+  levels: Record<string, number>,
+  byId: Map<string, HideoutStationSpec>,
+  stashFloor = TARKOV_STASH_FLOOR_STANDARD,
+): number {
+  if (!station) return 0;
+  const low = hideoutDefaultLevel(station, stashFloor);
+  const target = Math.max(Math.trunc(limit), low);
+  let valid = low;
+  for (let lvl = low + 1; lvl <= target; lvl += 1) {
+    const spec = hideoutLevelSpec(station, lvl);
+    if (!spec || !stationPrereqsMet(spec, levels, byId, stashFloor)) {
+      break;
+    }
+    valid = lvl;
+  }
+  return valid;
+}
+
 export function canSetHideoutLevel(
   station: HideoutStationSpec | undefined,
   target: number,
@@ -166,9 +191,7 @@ export function canSetHideoutLevel(
   const high = hideoutMaxLevel(station);
   if (target < low || target > high) return false;
   if (target === low) return true;
-  const spec = hideoutLevelSpec(station, target);
-  if (!spec) return false;
-  return stationPrereqsMet(spec, levels, byId, stashFloor);
+  return longestValidHideoutPrefix(station, target, levels, byId, stashFloor) === target;
 }
 
 export type HideoutStationPartition<T extends HideoutStationSpec> = {
@@ -210,16 +233,11 @@ function cascadeHideoutLevels(
   while (changed) {
     changed = false;
     for (const [ident, station] of byId) {
-      let current = levels[ident] ?? hideoutDefaultLevel(station, stashFloor);
       const low = hideoutDefaultLevel(station, stashFloor);
-      while (current > low) {
-        const spec = hideoutLevelSpec(station, current);
-        if (spec && stationPrereqsMet(spec, levels, byId, stashFloor)) break;
-        current -= 1;
-        changed = true;
-      }
-      if (levels[ident] !== current) {
-        levels[ident] = current;
+      const current = levels[ident] ?? low;
+      const clamped = longestValidHideoutPrefix(station, current, levels, byId, stashFloor);
+      if (clamped < current) {
+        levels[ident] = clamped;
         changed = true;
       }
     }
@@ -531,10 +549,8 @@ export function defaultHideoutCalcRange(station: HideoutStationSpec | undefined)
   return { from: low, to: high };
 }
 
-function hideoutItemReqCount(raw: unknown): number {
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0) return 1;
-  return Math.trunc(value);
+export function hideoutItemReqCount(raw: unknown): number {
+  return guideItemReqCount(raw);
 }
 
 function hideoutStationLabel(station: HideoutStationSpec, ident: string): string {

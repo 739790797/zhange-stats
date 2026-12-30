@@ -2,7 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.api.guides import tarkov
+from app.core.database import get_db
+from app.services.tarkov import catalog, guides, upstream
 from app.services.tarkov import tasks as tasks
+from app.services.tarkov.game_mode import game_mode_scope
 
 PRAPOR = "54cb50c76803fa8b248b4571"
 THERAPIST = "54cb57776803fa99248b456e"
@@ -98,7 +110,6 @@ def test_parse_locale_and_trader_map():
     assert by_id["t1"]["trader_slug"] == "prapor"
     assert by_id["t1"]["trader_name"] == "Prapor"
     assert by_id["t1"]["map_name"] == "塔科夫街区"
-    assert by_id["t1"]["objective_count"] == 2
     assert by_id["t1"]["objective_types"] == ["visit", "giveItem"]
     assert by_id["t1"]["min_trader_level"] == 1
     assert by_id["t2"]["objective_types"] == []
@@ -903,7 +914,6 @@ def test_project_zones_graphql_map_object():
         {},
     )
     assert detail is not None
-    assert detail["objectives"][0]["zone_names"] == ["Dorms"]
     zone = detail["objectives"][0]["zones"][0]
     assert zone["map_id"] == STREETS
     assert zone["map_slug"] == "streets"
@@ -1042,7 +1052,6 @@ def test_crop_raid_prep_detail_keeps_other_map_stubs():
     assert detail is not None
     cropped = tasks.crop_raid_prep_detail_for_map(detail, "streets")
     assert [o["id"] for o in cropped["objectives"]] == ["o1", "o2"]
-    assert cropped["objective_count"] == 1
     o1 = cropped["objectives"][0]
     assert [z["id"] for z in o1["zones"]] == ["zs"]
     assert {m.get("slug") for m in o1["maps"]} >= {"streets", "customs"}
@@ -1082,7 +1091,6 @@ def test_crop_raid_prep_keeps_dump_objective_order():
     assert detail is not None
     cropped = tasks.crop_raid_prep_detail_for_map(detail, "factory")
     assert [o["id"] for o in cropped["objectives"]] == ["ex", "find", "plant"]
-    assert cropped["objective_count"] == 1
     assert cropped["objectives"][0]["zones"] == []
     assert cropped["objectives"][2]["id"] == "plant"
 
@@ -1325,39 +1333,6 @@ def test_project_detail_kappa_prereqs_and_unlocks():
     assert later is not None
     assert later["task_requirements"][0]["id"] == "t1"
     assert later["task_requirements"][0]["name"] == "首秀"
-    assert detail["dialogue"] == {
-        "description": "",
-        "start": "",
-        "success": "",
-        "fail": "",
-    }
-
-
-def test_project_dialogue_from_locale_message_ids():
-    raw = {
-        "id": "t1",
-        "name": "Debut",
-        "trader": PRAPOR,
-        "descriptionMessageId": "msg-desc",
-        "startMessageId": "msg-start",
-        "successMessageId": "msg-ok",
-        "failMessageId": "msg-fail",
-        "objectives": [],
-    }
-    locale = {
-        "msg-desc": "简介台词",
-        "msg-start description": "接取台词",
-        "msg-ok": "完成台词",
-        "msg-fail": "????",
-    }
-    detail = tasks.project_task_detail(raw, locale)
-    assert detail is not None
-    assert detail["dialogue"] == {
-        "description": "简介台词",
-        "start": "接取台词",
-        "success": "完成台词",
-        "fail": "",
-    }
 
 
 def test_project_objective_structured_fields():
@@ -1444,7 +1419,7 @@ def test_project_objective_structured_fields():
     assert shoot["using_weapon_mods"][0][0]["id"] == "mod1"
     assert [r["id"] for r in shoot["wearing"][0]] == ["hat1", "hat2"]
     assert shoot["time_from_hour"] == 22
-    assert shoot["enemy_health_effect"]["effects"] == ["Pain"]
+    assert shoot["enemy_health_effect"]["effects"] == ["疼痛"]
     assert build["contains_all"][0]["id"] == "grip1"
     assert build["contains_category"][0]["slug"] == "sights"
     assert build["attributes"][0]["name"] == "ergonomics"
@@ -1612,3 +1587,462 @@ def test_task_detail_fills_images_from_tasks_dump(tmp_path) -> None:
     customization = detail["finish_rewards"]["customization"][0]
     assert customization["name"] == "帽子"
     assert customization["image_link"] == "https://img/c.png"
+
+
+@pytest.fixture
+def detail_engine(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'detail.db'}")
+    for model in upstream.RAW_MODELS.values():
+        model.__table__.create(engine)
+    monkeypatch.setattr("app.core.platform_deps.is_feature_enabled", lambda _db, _feature: True)
+    try:
+        with Session(engine) as db:
+            for mode in ("pvp", "pve"):
+                with game_mode_scope(mode):
+                    rows = _envelope()["tasks"]
+                    rows["station"] = {
+                        "id": "station",
+                        "name": "Upgrade",
+                        "trader": PRAPOR,
+                        "objectives": [{"id": "s", "type": "hideoutStation", "hideoutStation": "bench"}],
+                    }
+                    rows["craft"] = {
+                        "id": "craft",
+                        "name": "Craft",
+                        "trader": PRAPOR,
+                        "finishRewards": {"craftUnlock": ["recipe"]},
+                    }
+                    rows["exit"] = {
+                        "id": "exit",
+                        "name": "Travel",
+                        "trader": PRAPOR,
+                        "objectives": [{"id": "e", "type": "extract", "exitName": "WOO_TRANSIT_17"}],
+                    }
+                    for key, value in {
+                        "tasks": {"tasks": rows},
+                        "items": {"items": {"item1": {"id": "item1", "name": mode + " reward"}}},
+                        "maps_zh": {"WOO_TRANSIT_17_DESC": "前往灯塔"},
+                    }.items():
+                        resource, _, lang = key.partition("_")
+                        upstream.persist_raw(
+                            db, resource, {"data": value}, lang=lang, source="json.tarkov.dev", note="fixture"
+                        )
+        yield engine
+    finally:
+        tasks._task_detail_cache.clear()
+        engine.dispose()
+
+
+def _unavailable(*args, **kwargs):
+    raise RuntimeError("fixture temporarily unavailable")
+
+
+def _reward(detail):
+    return detail["finish_rewards"]["items"][0]["name"]
+
+
+@pytest.mark.parametrize("failure", ["peek_items_index", "_row_from_raw"])
+def test_task_detail_recovers_item_with_same_version(detail_engine, monkeypatch, failure):
+    with Session(detail_engine) as db, game_mode_scope("pvp"):
+        parts = tasks.task_detail_cache_parts(db)
+        with monkeypatch.context() as patch:
+            patch.setattr(catalog, failure, _unavailable)
+            assert _reward(tasks.get_task_detail(db, "t1")) != "pvp reward"
+        assert tasks.task_detail_cache_parts(db) == parts
+        recovered = tasks.get_task_detail(db, "t1")
+        assert _reward(recovered) == "pvp reward"
+        recovered["finish_rewards"]["items"].clear()
+        monkeypatch.setattr(catalog, "peek_items_index", _unavailable)
+        assert _reward(tasks.get_task_detail(db, "t1")) == "pvp reward"
+
+
+@pytest.mark.parametrize("task_id", ["station", "craft"])
+def test_task_detail_recovers_guide_with_same_version(detail_engine, monkeypatch, task_id):
+    def value(detail):
+        if task_id == "station":
+            return detail["objectives"][0]["hideout_station"]["name"]
+        return detail["finish_rewards"]["craft_unlock"][0]["level"]
+
+    parsed = {"stations": [{"id": "bench", "name": "工作台"}], "crafts": [{"id": "recipe", "level": 3}]}
+    expected = "工作台" if task_id == "station" else 3
+    with Session(detail_engine) as db, game_mode_scope("pve"):
+        monkeypatch.setattr(guides, "load_parsed_guides", _unavailable)
+        assert value(tasks.get_task_detail(db, task_id)) != expected
+        monkeypatch.setattr(guides, "load_parsed_guides", lambda db: ("fixture", parsed, None, None))
+        assert value(tasks.get_task_detail(db, task_id)) == expected
+
+
+def test_task_detail_recovers_map_locale_with_same_version(detail_engine, monkeypatch):
+    load = upstream.load_locale_map
+
+    def fail_maps(db, resource, **kwargs):
+        if resource == "maps":
+            return _unavailable()
+        return load(db, resource, **kwargs)
+
+    with Session(detail_engine) as db, game_mode_scope("pvp"):
+        with monkeypatch.context() as patch:
+            patch.setattr(upstream, "load_locale_map", fail_maps)
+            assert "前往灯塔" not in tasks.get_task_detail(db, "exit")["objectives"][0]["exit_name"]
+        assert "前往灯塔" in tasks.get_task_detail(db, "exit")["objectives"][0]["exit_name"]
+
+
+@pytest.mark.parametrize("mode", ["pvp", "pve"])
+@pytest.mark.parametrize("conditional", [False, True])
+def test_task_detail_http_recovery(detail_engine, monkeypatch, mode, conditional):
+    def request_db():
+        with Session(detail_engine) as db:
+            yield db
+
+    app = FastAPI()
+    app.include_router(tarkov.router)
+    app.dependency_overrides[get_db] = request_db
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            path = f"/tarkov/tasks/t1?game_mode={mode}"
+            headers = {}
+            if conditional:
+                first = await client.get(path)
+                assert _reward(first.json()) == mode + " reward"
+                headers = {"If-None-Match": first.headers["etag"]}
+                tasks._task_detail_cache.clear()
+            with monkeypatch.context() as patch:
+                patch.setattr(catalog, "peek_items_index", _unavailable)
+                partial = await client.get(path, headers=headers)
+                assert partial.status_code == 200
+                assert _reward(partial.json()) != mode + " reward"
+                assert "etag" not in partial.headers
+                assert "no-store" in partial.headers["cache-control"]
+            full = await client.get(path)
+            assert full.status_code == 200
+            assert _reward(full.json()) == mode + " reward"
+            cached = await client.get(path, headers={"If-None-Match": full.headers["etag"]})
+            assert cached.status_code == 304 and not cached.content
+            assert (await client.get(f"/tarkov/tasks/unknown?game_mode={mode}")).status_code == 404
+
+    asyncio.run(check())
+
+
+def test_task_detail_empty_references_remain_cacheable(detail_engine, monkeypatch):
+    from fastapi import Request, Response
+
+    with Session(detail_engine) as db, game_mode_scope("pvp"):
+        monkeypatch.setattr(catalog, "peek_items_index", _unavailable)
+        response = Response()
+        request = Request({"type": "http", "headers": []})
+        body = tarkov.guides_tarkov_task_detail("t2", request, response, db)
+        assert body.id == "t2" and response.headers["etag"]
+
+
+def test_rf060_prereqs_unlocks_and_task_lines_agree() -> None:
+    from app.services.tarkov.task_lines import index_task_lines
+
+    tasks_by_id = {
+        "a": {
+            "id": "a",
+            "name": "Task A",
+            "normalizedName": "task-a",
+            "trader": PRAPOR,
+            "objectives": [],
+            "taskRequirements": [],
+        },
+        "by_task_id": {
+            "id": "by_task_id",
+            "name": "By TaskId",
+            "normalizedName": "by-task-id",
+            "trader": PRAPOR,
+            "objectives": [],
+            "taskRequirements": [{"taskId": "a", "status": ["completed"]}],
+        },
+        "empty_status": {
+            "id": "empty_status",
+            "name": "Empty Status",
+            "normalizedName": "empty-status",
+            "trader": PRAPOR,
+            "objectives": [],
+            "taskRequirements": [{"task": "a", "status": []}],
+        },
+        "dup_active_complete": {
+            "id": "dup_active_complete",
+            "name": "Dup Active Complete",
+            "normalizedName": "dup-active-complete",
+            "trader": PRAPOR,
+            "objectives": [],
+            "taskRequirements": [
+                {"task": "a", "status": ["active"]},
+                {"task": "a", "status": ["complete"]},
+            ],
+        },
+        "dup_flex": {
+            "id": "dup_flex",
+            "name": "Dup Flex",
+            "normalizedName": "dup-flex",
+            "trader": PRAPOR,
+            "objectives": [],
+            "taskRequirements": [
+                {"task": "a", "status": ["complete"]},
+                {"task": {"id": "a"}, "status": ["fail"]},
+            ],
+        },
+        "unknown_status": {
+            "id": "unknown_status",
+            "name": "Unknown Status",
+            "normalizedName": "unknown-status",
+            "trader": PRAPOR,
+            "objectives": [],
+            "taskRequirements": [{"task": "a", "status": ["Mystery"]}],
+        },
+    }
+    line_idx = index_task_lines(tasks_by_id, {})
+    detail_a = tasks.project_task_detail(tasks_by_id["a"], {}, tasks_by_id=tasks_by_id)
+    assert detail_a is not None
+    unlock_by_id = {row["id"]: row for row in detail_a["unlocks"]}
+
+    for tid in ("by_task_id", "empty_status", "dup_active_complete", "dup_flex", "unknown_status"):
+        detail = tasks.project_task_detail(tasks_by_id[tid], {}, tasks_by_id=tasks_by_id)
+        assert detail is not None
+        assert [r["id"] for r in detail["task_requirements"]] == ["a"], tid
+        assert tid in unlock_by_id, tid
+        assert unlock_by_id[tid]["status"] == detail["task_requirements"][0]["status"], tid
+
+    assert line_idx["by_task_id"]["prereq_ids"] == ["a"]
+    assert line_idx["empty_status"]["prereq_ids"] == ["a"]
+    assert line_idx["dup_active_complete"]["prereq_ids"] == ["a"]
+    assert line_idx["dup_flex"]["fail_or_complete_ids"] == ["a"]
+    assert line_idx["dup_flex"]["prereq_ids"] == []
+    assert line_idx["dup_flex"]["fail_prereq_ids"] == []
+    assert line_idx["unknown_status"]["prereq_ids"] == []
+    assert unlock_by_id["by_task_id"]["status"] == ["complete"]
+    assert unlock_by_id["empty_status"]["status"] == ["complete"]
+    assert unlock_by_id["dup_active_complete"]["status"] == ["active", "complete"]
+    assert unlock_by_id["dup_flex"]["status"] == ["complete", "failed"]
+    assert unlock_by_id["unknown_status"]["status"] == ["Mystery"]
+
+
+def test_rf070_zone_dedupe_includes_map_geometry_height_and_order() -> None:
+    from app.services.tarkov.tasks_projection import _project_zones, _zone_dedupe_key
+
+    factory = {"id": "factory-id", "normalizedName": "factory", "name": "Factory"}
+    customs = {"id": "customs-id", "normalizedName": "customs", "name": "Customs"}
+
+    k_fac = _zone_dedupe_key("z1", {"x": 10.1, "y": 1.0, "z": 20.0}, [], map_key="factory-id")
+    k_cus = _zone_dedupe_key("z2", {"x": 10.2, "y": 1.0, "z": 20.0}, [], map_key="customs-id")
+    assert k_fac != k_cus
+
+    # Cross-map near-identical points, sub-meter distinct points, same-centroid different outlines,
+    # different height bands, genuine 0 vs unknown y, and exact duplicate / rotated polygon.
+    square = [
+        {"x": 0, "y": 1, "z": 0},
+        {"x": 4, "y": 1, "z": 0},
+        {"x": 4, "y": 1, "z": 4},
+        {"x": 0, "y": 1, "z": 4},
+    ]
+    square_rot_rev = [square[2], square[1], square[0], square[3]]
+    diamond = [
+        {"x": 2, "y": 1, "z": -1},
+        {"x": 5, "y": 1, "z": 2},
+        {"x": 2, "y": 1, "z": 5},
+        {"x": -1, "y": 1, "z": 2},
+    ]
+    zones = [
+        {"id": "z_fac", "map": factory, "position": {"x": 10.1, "y": 1, "z": 20}},
+        {"id": "z_cus", "map": customs, "position": {"x": 10.2, "y": 1, "z": 20}},
+        {"id": "z_near", "map": factory, "position": {"x": 10.2, "y": 1, "z": 20}},
+        {"id": "z_sq", "map": factory, "outline": square, "bottom": 0, "top": 3},
+        {"id": "z_sq", "map": factory, "outline": square_rot_rev, "bottom": 0, "top": 3},
+        {"id": "z_dia", "map": factory, "outline": diamond, "bottom": 0, "top": 3},
+        {"id": "z_sq_f2", "map": factory, "outline": square, "bottom": 4, "top": 7},
+        {"id": "z_y0", "map": factory, "position": {"x": 30, "y": 0, "z": 30}},
+        {"id": "z_ynone", "map": factory, "position": {"x": 30, "z": 30}},
+    ]
+    out_fwd = _project_zones(zones, {})
+    out_rev = _project_zones(list(reversed(zones)), {})
+    assert len(out_fwd) == 8
+    assert len(out_rev) == 8
+    assert {r["id"] for r in out_fwd} == {r["id"] for r in out_rev}
+
+
+def test_rf071_project_point_and_schemas_preserve_unknown_height() -> None:
+    from app.api.guides.schemas import (
+        TarkovBossSpawnPointOut,
+        TarkovMapPointOut,
+        TarkovMapSpawnOut,
+        TarkovTaskPointOut,
+    )
+    from app.services.tarkov.tasks_projection import _project_point
+
+    assert _project_point({"x": 1, "y": 0, "z": 2}) == {"x": 1.0, "y": 0.0, "z": 2.0}
+    assert _project_point({"x": 1, "y": -3.5, "z": 2}) == {"x": 1.0, "y": -3.5, "z": 2.0}
+    assert _project_point({"x": 1, "z": 2}) == {"x": 1.0, "y": None, "z": 2.0}
+    assert _project_point({"x": 1, "y": "bad", "z": 2}) == {"x": 1.0, "y": None, "z": 2.0}
+    assert _project_point({"x": 1, "y": float("nan"), "z": 2}) == {"x": 1.0, "y": None, "z": 2.0}
+
+    assert TarkovTaskPointOut(x=1, y=None, z=2).y is None
+    assert TarkovTaskPointOut(x=1, y=0, z=2).y == 0.0
+    assert TarkovBossSpawnPointOut(x=1, y=None, z=2).y is None
+    assert TarkovMapPointOut(x=1, y=None, z=2).y is None
+    assert TarkovMapSpawnOut(kind="pmc", x=1, y=None, z=2).y is None
+
+
+def test_rf061_task_requirement_schema_preserves_missing_flag() -> None:
+    from app.api.guides.schemas import TarkovTaskDetailOut, TarkovTaskRequirementOut
+    from app.services.tarkov.tasks_projection import _project_task_requirements
+
+    reqs = _project_task_requirements(
+        [
+            {"task": "known_t", "status": ["complete"]},
+            {"task": "disabled_t", "status": ["complete"]},
+        ],
+        {},
+        tasks_by_id={"known_t": {"id": "known_t", "name": "已知任务", "trader": PRAPOR}},
+    )
+    assert reqs[0]["missing"] is False
+    assert reqs[1]["missing"] is True
+    validated = [TarkovTaskRequirementOut.model_validate(item) for item in reqs]
+    assert [item.missing for item in validated] == [False, True]
+    detail = TarkovTaskDetailOut.model_validate({"id": "cur", "name": "当前任务", "task_requirements": reqs})
+    assert [item.missing for item in detail.task_requirements] == [False, True]
+    assert TarkovTaskRequirementOut(id="legacy").missing is False
+
+
+def test_rf062_project_task_detail_trader_requirements_three_state() -> None:
+    legacy_reqs = [{"trader": PRAPOR, "requirementType": "level", "value": 3}]
+    absent = tasks.project_task_detail(
+        {"id": "t-absent", "name": "Absent", "trader": PRAPOR, "traderLevelRequirements": legacy_reqs},
+        {},
+    )
+    assert absent is not None
+    assert len(absent["trader_requirements"]) == 1
+    assert absent["trader_requirements"][0]["value"] == 3
+    assert absent["min_trader_level"] == 3
+
+    cleared = tasks.project_task_detail(
+        {
+            "id": "t-cleared",
+            "name": "Cleared",
+            "trader": PRAPOR,
+            "traderRequirements": [],
+            "traderLevelRequirements": legacy_reqs,
+        },
+        {},
+    )
+    assert cleared is not None
+    assert cleared["trader_requirements"] == []
+    assert cleared["min_trader_level"] == 1
+
+    overridden = tasks.project_task_detail(
+        {
+            "id": "t-overridden",
+            "name": "Overridden",
+            "trader": PRAPOR,
+            "traderRequirements": [
+                {"trader": PRAPOR, "requirementType": "level", "value": 2},
+                {"trader": THERAPIST, "requirementType": "reputation", "value": 0.5, "compareMethod": ">="},
+            ],
+            "traderLevelRequirements": legacy_reqs,
+        },
+        {},
+    )
+    assert overridden is not None
+    assert [(r["slug"], r["value"]) for r in overridden["trader_requirements"]] == [
+        ("prapor", 2.0),
+        ("therapist", 0.5),
+    ]
+    assert overridden["min_trader_level"] == 2
+
+
+def test_rf065_fail_conditions_keyed_by_task_id_with_missing_id_fallback() -> None:
+    from app.services.tarkov.tasks_projection import _project_fail_conditions
+
+    tasks_by_id = {
+        "price1": {"id": "price1", "name": "The Price of Independence", "trader": PRAPOR},
+        "price2": {"id": "price2", "name": "The Price of Independence", "trader": PRAPOR},
+        "curio": {"id": "curio", "name": "Out of Curiosity", "trader": PRAPOR},
+    }
+    raw_conditions = [
+        {"id": "f1", "type": "taskStatus", "task": "price1", "status": ["complete"]},
+        {"id": "f2", "type": "taskStatus", "task": "price2", "status": ["complete"]},
+        {"id": "f3", "type": "taskStatus", "task": "curio", "status": ["complete"]},
+        {"id": "f4", "type": "taskStatus", "task": {"id": "CURIO", "name": "Duplicate"}, "status": ["complete"]},
+        {"id": "f5", "type": "taskStatus", "task": {"name": "Mystery Task"}, "status": ["complete"]},
+        {"id": "f6", "type": "taskStatus", "task": {"name": "  mystery   task  "}, "status": ["complete"]},
+        {"id": "f7", "type": "taskStatus", "task": {"name": "Mystery Task"}, "status": ["fail"]},
+    ]
+    zh_locale = {
+        "price1 name": "独立的代价",
+        "price2 name": "独立的代价",
+        "curio name": "好奇心",
+    }
+    en_locale = {
+        "price1 name": "The Price of Independence",
+        "price2 name": "The Price of Independence",
+        "curio name": "Out of Curiosity",
+    }
+
+    zh_out = _project_fail_conditions(raw_conditions, zh_locale, tasks_by_id=tasks_by_id)
+    en_out = _project_fail_conditions(raw_conditions, en_locale, tasks_by_id=tasks_by_id)
+
+    # Same-name distinct IDs preserved; duplicate same ID deduped; missing ID deduped by name+condition.
+    zh_task_ids = [row["tasks"][0]["id"] for row in zh_out]
+    en_task_ids = [row["tasks"][0]["id"] for row in en_out]
+    assert zh_task_ids == ["price1", "price2", "curio", "", ""]
+    assert en_task_ids == zh_task_ids
+    assert [row["tasks"][0]["name"] for row in zh_out[:2]] == ["独立的代价", "独立的代价"]
+    assert [row["tasks"][0]["name"] for row in en_out[:2]] == [
+        "The Price of Independence",
+        "The Price of Independence",
+    ]
+    assert [row["status"] for row in zh_out[3:]] == [["complete"], ["fail"]]
+
+
+def test_new_map_ids_resolve_without_hex_ids() -> None:
+    from app.services.tarkov.tasks_localize import MAP_BY_ID
+
+    assert MAP_BY_ID["6abfb97d7cf98258c40ebf11"] == ("end-of-the-line", "末路")
+    assert MAP_BY_ID["6a294a5b5eb5f9a1700417b7"] == ("the-lab-dark", "暗室")
+
+
+def test_zones_name_and_non_task_fail_condition_details() -> None:
+    from app.services.tarkov.tasks_projection import _project_fail_conditions, _project_zones
+
+    locale = {
+        "zone_alpha": "宿舍区",
+        "item1 Name": "头盔",
+        "item2 Name": "医疗包",
+    }
+    zones = _project_zones(
+        [{"id": "z1", "name": "zone_alpha", "map": CUSTOMS, "position": {"x": 1, "y": 2, "z": 3}}],
+        locale,
+    )
+    assert zones[0]["name"] == "宿舍区"
+
+    raw_conditions = [
+        {
+            "id": "f_shoot",
+            "type": "shoot",
+            "shotType": "headshot",
+            "count": 1,
+            "targetNames": ["PMC"],
+            "maps": [CUSTOMS],
+            "timeFromHour": 22,
+            "timeUntilHour": 5,
+            "notWearing": ["item1"],
+        },
+        {
+            "id": "f_use",
+            "type": "useItem",
+            "useAny": ["item2"],
+            "maps": ["6abfb97d7cf98258c40ebf11"],
+        },
+    ]
+    out = _project_fail_conditions(raw_conditions, locale)
+    assert len(out) == 2
+    assert out[0]["shot_type"] == "headshot"
+    assert out[0]["count"] == 1
+    assert out[0]["time_from_hour"] == 22
+    assert out[0]["time_until_hour"] == 5
+    assert out[0]["not_wearing"][0]["name"] == "头盔"
+    assert out[0]["maps"][0]["slug"] == "customs"
+    assert out[1]["use_any"][0]["name"] == "医疗包"
+    assert out[1]["maps"][0]["name"] == "末路"

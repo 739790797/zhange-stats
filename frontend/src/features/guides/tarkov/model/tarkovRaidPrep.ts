@@ -4,6 +4,7 @@ import {
   parseTarkovPmcFaction,
   taskVisibleForFaction,
 } from "@/features/guides/tarkov/model/tarkovPmcFaction";
+import { taskVisibleForPrestige } from "@/features/guides/tarkov/model/tarkovPrestige";
 import {
   orderObjectiveTypes,
   tarkovObjectiveTypeLabel,
@@ -27,7 +28,6 @@ import {
   uniqueRaidPrepPoints,
   validPoints,
   zoneAnchorPoint,
-  zoneDedupeKey,
   zoneHeightSpan,
   type RaidPrepFloorAt,
   type RaidPrepFloorBand,
@@ -312,7 +312,6 @@ export type RaidPrepObjectiveLike = {
   required_keys?: RaidPrepNamedRef[][] | null;
   zones?: ZoneLike[] | null;
   possible_locations?: PossibleLocationLike[] | null;
-  zone_names?: string[] | null;
 };
 
 export type RaidPrepFailConditionLike = {
@@ -323,6 +322,13 @@ export type RaidPrepFailConditionLike = {
   tasks?: RaidPrepNamedRef[] | null;
   exit_status?: string[] | null;
   trader?: RaidPrepNamedRef | null;
+  maps?: RaidPrepNamedRef[] | null;
+  target_names?: string[] | null;
+  time_from_hour?: number | null;
+  time_until_hour?: number | null;
+  use_any?: RaidPrepNamedRef[] | null;
+  items?: RaidPrepNamedRef[] | null;
+  zones?: Array<{ name?: string | null }> | null;
 };
 
 export type RaidPrepFailChipTask = {
@@ -621,6 +627,8 @@ export function filterRaidPrepRows<
     trader_name?: string | null;
     map_name?: string | null;
     faction_name?: string | null;
+    prestige_cycle?: number | null;
+    required_prestige?: { prestige_level?: number | null } | null;
   },
 >(
   rows: T[],
@@ -629,18 +637,28 @@ export function filterRaidPrepRows<
     q?: string;
     faction?: string;
     excludeIds?: readonly string[];
+    prestigeLevel?: number;
+    showAllPrestige?: boolean;
+    keepIds?: ReadonlySet<string>;
   } = {},
 ): T[] {
   const traderKey = (opts.trader || "").trim().toLowerCase();
   const needle = (opts.q || "").trim().toLowerCase();
   const faction = parseTarkovPmcFaction(opts.faction);
   const exclude = new Set((opts.excludeIds || []).map((id) => (id || "").trim()).filter(Boolean));
+  const checkPrestige = opts.prestigeLevel != null && !opts.showAllPrestige;
   return rows.filter((row) => {
-    if (exclude.size && exclude.has(String(row.id || "").trim())) {
+    const rowId = String(row.id || "").trim();
+    if (exclude.size && exclude.has(rowId)) {
       return false;
     }
     if (!taskVisibleForFaction(row.faction_name, faction)) {
       return false;
+    }
+    if (checkPrestige && !(rowId && opts.keepIds?.has(rowId))) {
+      if (!taskVisibleForPrestige(row, opts.prestigeLevel ?? 0, false)) {
+        return false;
+      }
     }
     if (traderKey) {
       const slug = String(row.trader_slug || "").toLowerCase();
@@ -2202,6 +2220,55 @@ export function filterRaidPrepOverlaysForSelection(
   return out;
 }
 
+function normZoneCoord(value: number | null | undefined): string {
+  if (!isFiniteNumber(value)) return "none";
+  const rounded = Math.round(value * 1000) / 1000;
+  return (rounded === 0 ? 0 : rounded).toFixed(3);
+}
+
+function normZoneOutlineKey(
+  outline: Array<{ x?: number | null; y?: number | null; z?: number | null }> | null | undefined,
+): string {
+  const valid = validPoints(outline);
+  if (!valid.length) return "";
+  let pts = valid.map((p) => `${normZoneCoord(p.x)},${normZoneCoord(p.y)},${normZoneCoord(p.z)}`);
+  if (pts.length >= 3) {
+    if (pts[0] === pts[pts.length - 1]) pts = pts.slice(0, -1);
+    if (pts.length) {
+      const n = pts.length;
+      const seqs = [pts, [...pts].reverse()];
+      let best = "";
+      for (const seq of seqs) {
+        for (let i = 0; i < n; i += 1) {
+          const cand = [...seq.slice(i), ...seq.slice(0, i)].join(";");
+          if (!best || cand < best) best = cand;
+        }
+      }
+      return best;
+    }
+  }
+  return pts.join(";");
+}
+
+function raidPrepOverlayZoneDedupeKey(
+  zone: NonNullable<NonNullable<RaidPrepTaskLike["objectives"]>[number]["zones"]>[number],
+  mapSlug: string,
+): string {
+  const mapKey = String(zone.map_id || zone.map_slug || mapSlug || "")
+    .trim()
+    .toLowerCase();
+  const zoneId = String(zone.id || "").trim();
+  const parts: string[] = [];
+  if (isFiniteNumber(zone.x) && isFiniteNumber(zone.z)) {
+    parts.push(`pt:${normZoneCoord(zone.x)},${normZoneCoord(zone.y)},${normZoneCoord(zone.z)}`);
+  }
+  const outlineKey = normZoneOutlineKey(zone.outline);
+  if (outlineKey) parts.push(`ol:${outlineKey}`);
+  if (!parts.length && !zoneId) return "";
+  const height = `h:${normZoneCoord(zone.bottom)}..${normZoneCoord(zone.top)}`;
+  return `m:${mapKey}|id:${zoneId}|${parts.join("|")}|${height}`;
+}
+
 /** 地图任务点：按本图几何生成；缺钥匙不藏点。个人勾选由 filterRaidPrepOverlaysForViewer 处理。 */
 export function buildRaidPrepOverlays(
   tasks: RaidPrepTaskLike[],
@@ -2229,7 +2296,7 @@ export function buildRaidPrepOverlays(
       const seenZones = new Set<string>();
       for (const zone of obj.zones || []) {
         if (!locationHitsMap(zone, keys)) continue;
-        const dedupe = zoneDedupeKey(zone);
+        const dedupe = raidPrepOverlayZoneDedupeKey(zone, mapSlug);
         if (dedupe) {
           if (seenZones.has(dedupe)) continue;
           seenZones.add(dedupe);

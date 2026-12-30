@@ -6,6 +6,7 @@ import type {
 } from "@/features/guides/tarkov/api/guidesApi";
 import {
   ARMOR_EFFECT_COLORS,
+  ARMOR_EFFECT_ESTIMATED_TITLE,
   ARMOR_EFFECT_LABELS,
   armorEffectsForAmmo,
 } from "@/features/guides/tarkov/model/tarkovAmmoArmorEffect";
@@ -137,8 +138,17 @@ function AmmoRow({ item }: { item: GearContained }) {
   const href = itemHrefFromTypes(item.item_id, item.types);
   const title = bossGearItemLabel(item);
   const stats = bossGearAmmoStats(item);
+  const unknownFields = (item as { unknown_fields?: string[] }).unknown_fields;
+  const penUnknown = Boolean(unknownFields?.includes("penetration"));
+  const adUnknown = Boolean(unknownFields?.includes("armor_damage"));
   const showStats = stats.damage != null || stats.penetration != null;
-  const showEffects = stats.penetration != null && stats.armorDamage != null;
+  const effects =
+    stats.penetration != null && stats.armorDamage != null
+      ? armorEffectsForAmmo(stats.penetration, stats.armorDamage, {
+          unknownPenetration: penUnknown,
+          unknownArmorDamage: adUnknown,
+        })
+      : null;
   return (
     <div className={styles.ammoRow}>
       <Link className={styles.stowIcon} to={href} title={title}>
@@ -157,25 +167,28 @@ function AmmoRow({ item }: { item: GearContained }) {
           </>
         ) : null}
       </div>
-      {showEffects ? (
-        <AmmoArmorStrip penetration={stats.penetration ?? 0} armorDamage={stats.armorDamage ?? 0} />
+      {effects ? (
+        <AmmoArmorStrip effects={effects} />
       ) : (
-        <span />
+        <span
+          aria-label={`${ARMOR_EFFECT_ESTIMATED_TITLE}：缺少数据无法估算`}
+          title="缺少穿透或护甲伤害，无法估算"
+          style={{ color: "#8a8a8a", fontSize: 11 }}
+        >
+          —
+        </span>
       )}
     </div>
   );
 }
 
 function AmmoArmorStrip({
-  penetration,
-  armorDamage,
+  effects,
 }: {
-  penetration: number;
-  armorDamage: number;
+  effects: NonNullable<ReturnType<typeof armorEffectsForAmmo>>;
 }) {
-  const effects = armorEffectsForAmmo(penetration, armorDamage);
   return (
-    <div className={styles.effects} aria-label="对护甲效果">
+    <div className={styles.effects} aria-label={ARMOR_EFFECT_ESTIMATED_TITLE}>
       {effects.map((level, index) => {
         const { bg, fg } = ARMOR_EFFECT_COLORS[level];
         return (
@@ -183,7 +196,7 @@ function AmmoArmorStrip({
             key={index}
             className={styles.effect}
             style={{ background: bg, color: fg }}
-            title={`${index + 1}级 ${ARMOR_EFFECT_LABELS[level]}`}
+            title={`${index + 1}级 ${ARMOR_EFFECT_LABELS[level]}（估）`}
           >
             <span className={styles.effectClass}>{index + 1}级</span>
             <span className={styles.effectLabel}>{ARMOR_EFFECT_LABELS[level]}</span>

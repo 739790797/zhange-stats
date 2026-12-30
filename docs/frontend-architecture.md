@@ -14,8 +14,7 @@ frontend/src/
 │   ├── theme/
 │   └── telemetry/               # 应用启动的遥测接线
 ├── features/
-│   ├── home/                    # 首页/工作台
-│   ├── auth/                    # 登录、注册、会话与初始化
+│   ├── auth/                    # 登录、注册、会话与初始化（`/` 与 `/app` 由 `app/router/HomeRedirect.tsx` 重定向至 `/tavern`）
 │   ├── profile/                 # 个人资料、绑定与角色
 │   ├── admin/                   # 管理页面、系统设置与运维
 │   ├── daily/                   # 签到聚合与每日任务

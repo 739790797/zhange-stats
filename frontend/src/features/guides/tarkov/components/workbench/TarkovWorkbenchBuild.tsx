@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, Modal, Spin, message } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   fetchTarkovWorkbenchAllowed,
@@ -51,6 +51,7 @@ import {
   WORKBENCH_GUN_COL,
   WORKBENCH_GUN_COL_SPAN,
 } from "@/features/guides/tarkov/model/tarkovWorkbenchIconLayout";
+import { summarizeCommunityImportDiff } from "@/features/guides/tarkov/model/tarkovCommunityBuilds";
 import { TarkovWorkbenchCommunityModal } from "./TarkovWorkbenchCommunityModal";
 import { TarkovWorkbenchGunsmithPanel } from "./TarkovWorkbenchGunsmithPanel";
 import { TarkovWorkbenchStatsPane } from "./TarkovWorkbenchStatsPane";
@@ -59,6 +60,26 @@ import {
   collectInstalledCategoryIds,
   findGunsmithSpec,
 } from "@/features/guides/tarkov/model/tarkovWorkbenchGunsmith";
+import type { TarkovWorkbenchGunsmithSolve } from "@/features/guides/tarkov/api/guidesApi";
+
+type SolveContext = {
+  epoch: number;
+  scope: number;
+  gameMode: string;
+  gunId: string;
+  taskId: string;
+  objectiveId: string;
+};
+
+type SolveExtra = TarkovWorkbenchGunsmithSolve & {
+  ammo_substituted?: boolean;
+  checklist?:
+    | (NonNullable<TarkovWorkbenchGunsmithSolve["checklist"]> & {
+        verification_status?: string;
+        unverified_constraints?: string[];
+      })
+    | null;
+};
 
 type Props = {
   gunId: string;
@@ -353,7 +374,16 @@ export function TarkovWorkbenchBuild({
   const [stats, setStats] = useState<TarkovWorkbenchStats | null>(null);
   const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
   const [communityOpen, setCommunityOpen] = useState(false);
+  const [pendingCandidate, setPendingCandidate] = useState<{
+    data: SolveExtra;
+    context: SolveContext;
+    nextAmmo: string | null;
+  } | null>(null);
+  const [importedSourceNote, setImportedSourceNote] = useState<string | null>(null);
   const calcEpoch = useRef(0);
+  const solveScope = useRef(0);
+  const contextRef = useRef({ gameMode, gunId, taskId, objectiveId });
+  contextRef.current = { gameMode, gunId, taskId, objectiveId };
 
   const gunQuery = useQuery({
     queryKey: ["guides-tarkov-workbench-gun", gameMode, gunId],
@@ -371,10 +401,23 @@ export function TarkovWorkbenchBuild({
     retry: 1,
   });
   const spec = findGunsmithSpec(gunsmithQuery.data?.items, taskId, objectiveId);
+  const specRef = useRef(spec);
+  specRef.current = spec;
 
-  useEffect(() => {
+  // 同枪切模式或换枪时，同步使旧计算与旧求解候选失效。
+  useLayoutEffect(() => {
     calcEpoch.current += 1;
-  }, [gunId]);
+    setPendingCandidate(null);
+    setImportedSourceNote(null);
+  }, [gameMode, gunId]);
+
+  // 目标变更只取消该目标发起的计算，手动换件仍可正常完成。
+  useLayoutEffect(() => {
+    setPendingCandidate(null);
+    return () => {
+      solveScope.current += 1;
+    };
+  }, [gameMode, gunId, taskId, objectiveId, spec?.objective_id]);
 
   useEffect(() => {
     const gun = gunQuery.data;
@@ -384,6 +427,7 @@ export function TarkovWorkbenchBuild({
     setPairs(gun.factory_pairs?.length ? gun.factory_pairs : pairsFromTree(gun.slots));
     setAmmoId(gun.default_ammo_id || gun.stats?.ammo_id || null);
     setActiveSlotId(null);
+    setImportedSourceNote(null);
   }, [gunQuery.data]);
 
   const calcMutation = useMutation({
@@ -391,6 +435,9 @@ export function TarkovWorkbenchBuild({
       pairs: TarkovWorkbenchPair[];
       ammoId?: string | null;
       epoch: number;
+      gameMode: string;
+      gunId: string;
+      solveScope?: number;
       rollback?: {
         pairs: TarkovWorkbenchPair[];
         slots: TarkovWorkbenchSlotNode[];
@@ -398,21 +445,47 @@ export function TarkovWorkbenchBuild({
       };
     }) =>
       fetchTarkovWorkbenchCalculate({
-        gunId,
+        gunId: next.gunId,
         pairs: next.pairs,
         ammoId: next.ammoId === undefined ? ammoId : next.ammoId,
       }),
     onSuccess: (data, vars) => {
-      if (vars.epoch !== calcEpoch.current) return;
+      if (
+        vars.epoch !== calcEpoch.current ||
+        vars.gameMode !== contextRef.current.gameMode ||
+        vars.gunId !== contextRef.current.gunId
+      ) {
+        return;
+      }
+      if (vars.solveScope !== undefined && vars.solveScope !== solveScope.current) return;
       const nextSlots = data.slots || [];
       setSlots(nextSlots);
       setStats(data.stats);
       setPairs(pairsFromTree(nextSlots));
       if (vars.ammoId !== undefined) setAmmoId(vars.ammoId);
       setActiveSlotId((current) => (current && findSlotNode(nextSlots, current) ? current : null));
+      const diag = data.diagnostics;
+      if (diag && (diag.rejected_pairs?.length || diag.truncated)) {
+        const parts: string[] = [];
+        if (diag.rejected_pairs?.length) {
+          parts.push(`已忽略 ${diag.rejected_pairs.length} 个不兼容或无效槽位配件`);
+        }
+        if (diag.truncated) {
+          parts.push("配件数量超过上限，已截断");
+        }
+        message.warning(parts.join("；"));
+      }
     },
     onError: (error, vars) => {
-      if (vars.epoch === calcEpoch.current && vars.rollback) {
+      if (
+        vars.epoch !== calcEpoch.current ||
+        vars.gameMode !== contextRef.current.gameMode ||
+        vars.gunId !== contextRef.current.gunId
+      ) {
+        return;
+      }
+      if (vars.solveScope !== undefined && vars.solveScope !== solveScope.current) return;
+      if (vars.rollback) {
         setPairs(vars.rollback.pairs);
         setSlots(vars.rollback.slots);
         setAmmoId(vars.rollback.ammoId);
@@ -447,14 +520,28 @@ export function TarkovWorkbenchBuild({
       slots: TarkovWorkbenchSlotNode[];
       ammoId: string | null;
     },
+    scope?: number,
   ) => {
     const epoch = ++calcEpoch.current;
-    return calcMutation.mutateAsync({
-      pairs: next,
-      ammoId: nextAmmo,
-      epoch,
-      rollback,
-    });
+    const reqMode = contextRef.current.gameMode;
+    const reqGunId = contextRef.current.gunId;
+    return calcMutation
+      .mutateAsync({
+        pairs: next,
+        ammoId: nextAmmo,
+        epoch,
+        gameMode: reqMode,
+        gunId: reqGunId,
+        rollback,
+        solveScope: scope,
+      })
+      .then(
+        () =>
+          epoch === calcEpoch.current &&
+          reqMode === contextRef.current.gameMode &&
+          reqGunId === contextRef.current.gunId &&
+          (scope === undefined || scope === solveScope.current),
+      );
   };
 
   const applyPairs = (
@@ -466,36 +553,75 @@ export function TarkovWorkbenchBuild({
       ammoId: string | null;
     },
   ) => {
+    setPendingCandidate(null);
+    setImportedSourceNote(null);
     void applyPairsAsync(next, nextAmmo, rollback).catch(() => {
       /* calcMutation onError 已提示并回滚 */
     });
   };
 
+  const isSolveContextFresh = (context: SolveContext) =>
+    context.epoch === calcEpoch.current &&
+    context.scope === solveScope.current &&
+    context.gameMode === contextRef.current.gameMode &&
+    context.gunId === contextRef.current.gunId &&
+    context.taskId === (specRef.current?.task_id || contextRef.current.taskId) &&
+    context.objectiveId === (specRef.current?.objective_id || contextRef.current.objectiveId);
+
   const solveMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (context: SolveContext) =>
       fetchTarkovWorkbenchGunsmithSolve({
-        taskId: spec?.task_id || taskId,
-        objectiveId: spec?.objective_id || objectiveId,
+        taskId: context.taskId,
+        objectiveId: context.objectiveId,
         ammoId,
       }),
-    onSuccess: (data) => {
+    onSuccess: (rawData, context) => {
+      if (!isSolveContextFresh(context)) return;
+      const data = rawData as SolveExtra;
+      const nextAmmo = data.ammo_id !== undefined ? data.ammo_id : ammoId;
+      if (
+        !Array.isArray(data.pairs) ||
+        data.weapon_id !== context.gunId ||
+        data.task_id !== context.taskId ||
+        (data.objective_id || "") !== context.objectiveId
+      ) {
+        message.warning(data.reason || "未获得可应用的枪匠方案");
+        return;
+      }
+      // 未达标/部分结果不自动覆盖玩家当前装配，仅展示候选待显式确认。
+      if (data.status !== "optimal" || data.checklist?.ok === false) {
+        if (data.pairs.length > 0) {
+          setPendingCandidate({ data, context, nextAmmo });
+        }
+        message.warning(data.reason || "当前改装未完全满足要求");
+        return;
+      }
+      setPendingCandidate(null);
+      setImportedSourceNote(null);
       setActiveSlotId(null);
-      const nextPairs = data.pairs || [];
-      const nextAmmo = data.ammo_id ?? ammoId;
-      const apply = nextPairs.length ? applyPairsAsync(nextPairs, nextAmmo) : Promise.resolve();
-      void apply
-        .then(() => {
-          if (data.status === "optimal") {
-            message.success("已满足枪匠要求");
+      void applyPairsAsync(data.pairs, nextAmmo, undefined, context.scope)
+        .then((committed) => {
+          if (!committed) return;
+          const partial =
+            data.checklist?.verification_status === "partial" ||
+            Boolean(data.checklist?.unverified_constraints?.length);
+          const subReason = (data as SolveExtra & { ammo_substitution_reason?: string | null })
+            .ammo_substitution_reason;
+          const ammoNote = data.ammo_substituted
+            ? `（弹药已按可用项替换${subReason ? `：${subReason}` : ""}）`
+            : "";
+          if (partial) {
+            message.warning(`已满足可核验项，另有待上交核验条件${ammoNote}`);
           } else {
-            message.warning(data.reason || "当前改装未完全满足要求");
+            message.success(`已满足枪匠要求${ammoNote}`);
           }
         })
         .catch(() => {
           /* calcMutation onError 已提示 */
         });
     },
-    onError: (error) => {
+    onError: (error, context) => {
+      if (!isSolveContextFresh(context)) return;
       message.error(apiError(error, "枪匠求解失败"));
     },
   });
@@ -522,13 +648,22 @@ export function TarkovWorkbenchBuild({
 
   const applyCommunity = (build: TarkovWorkbenchCommunityBuild) => {
     setCommunityOpen(false);
+    setPendingCandidate(null);
     closePicker();
+    const notes = summarizeCommunityImportDiff(build);
     void applyPairsAsync(build.pairs || [], build.ammo_id ?? null)
-      .then(() => {
+      .then((committed) => {
+        if (!committed) return;
+        setImportedSourceNote(`当前数值为本站重算结果（导入自「${build.name}」）`);
         if (build.dropped_pair_count) {
+          const detail = notes.filter((line) => !line.startsWith("省略 ")).join("；");
           message.warning(
-            `已装入「${build.name}」，省略了 ${build.dropped_pair_count} 件本站没有的配件`,
+            `已装入「${build.name}」，省略了 ${build.dropped_pair_count} 件本站没有的配件${
+              detail ? `（${detail}）` : ""
+            }`,
           );
+        } else if (notes.length) {
+          message.warning(`已装入「${build.name}」（${notes.join("；")}）`);
         } else {
           message.success(`已装入「${build.name}」`);
         }
@@ -684,6 +819,7 @@ export function TarkovWorkbenchBuild({
           ammoId={ammoId}
           ammoOptions={ammoOptions}
           hasConflicts={conflicts.size > 0}
+          sourceNote={importedSourceNote}
           onAmmoChange={(value) => applyPairs(pairs, value)}
           lead={
             spec ? (
@@ -693,13 +829,54 @@ export function TarkovWorkbenchBuild({
                 installedIds={installedIds}
                 installedCategoryIds={installedCategoryIds}
                 solving={solveMutation.isPending}
-                onSolve={() => solveMutation.mutate()}
+                pendingCandidate={
+                  pendingCandidate
+                    ? {
+                        reason:
+                          pendingCandidate.data.reason || "求解结果未完全达标，未自动覆盖当前装配",
+                        pairCount: pendingCandidate.data.pairs?.length || 0,
+                        onApply: () => {
+                          const candidate = pendingCandidate;
+                          setPendingCandidate(null);
+                          if (!candidate) return;
+                          void applyPairsAsync(
+                            candidate.data.pairs || [],
+                            candidate.nextAmmo,
+                            undefined,
+                            candidate.context.scope,
+                          )
+                            .then((committed) => {
+                              if (!committed) return;
+                              message.warning(
+                                candidate.data.reason || "已应用参考候选（未完全达标）",
+                              );
+                            })
+                            .catch(() => {
+                              /* calcMutation onError 已提示 */
+                            });
+                        },
+                        onDismiss: () => setPendingCandidate(null),
+                      }
+                    : null
+                }
+                onSolve={() =>
+                  solveMutation.mutate({
+                    epoch: calcEpoch.current,
+                    scope: solveScope.current,
+                    gameMode,
+                    gunId,
+                    taskId: spec.task_id,
+                    objectiveId: spec.objective_id || "",
+                  })
+                }
                 onClear={() =>
                   onClearGunsmith ? onClearGunsmith() : navigate(tarkovWorkbenchHref(gunId))
                 }
               />
             ) : taskId && gunsmithQuery.isFetched && !spec ? (
-              <p className={styles.hint}>没有这条枪匠任务</p>
+              <p className={styles.hint}>
+                {objectiveId ? "指定的枪匠目标不存在或已失效" : "没有这条枪匠任务"}
+              </p>
             ) : null
           }
         />

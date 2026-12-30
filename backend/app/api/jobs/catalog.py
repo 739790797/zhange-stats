@@ -72,7 +72,7 @@ JOB_CATALOG: list[dict[str, Any]] = [
         "id": "tarkov_full_sync",
         "sync_category": SYNC_JOB_CATEGORIES["tarkov_full_sync"],
         "name": "攻略数据全量更新",
-        "description": "回源 json.tarkov.dev 全文件，并从本地 tarkov-data-overlay 克隆读 overlay，整站落本地库后再投影现有栏目",
+        "description": "回源 json.tarkov.dev 全文件，整站落本地库后再投影现有栏目",
         "kind": "cron",
         "platform": "tarkov_full",
     },
@@ -99,14 +99,6 @@ JOB_CATALOG: list[dict[str, Any]] = [
         "description": "同步 ArknightsGameResource，提供本地头像、立绘、物品、技能、敌人与皮肤图片",
         "kind": "interval",
         "platform": "arknights_repo",
-    },
-    {
-        "id": "tarkov_overlay_repo_sync",
-        "sync_category": SYNC_JOB_CATEGORIES["tarkov_overlay_repo_sync"],
-        "name": "外部仓库更新",
-        "description": "同步 MiwiDots/tarkov-data-overlay 到 data/repos/tarkov-data-overlay",
-        "kind": "cron",
-        "platform": "tarkov_overlay_repo",
     },
     {
         "id": "tarkov_svg_repo_sync",

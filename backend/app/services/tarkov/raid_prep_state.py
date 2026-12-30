@@ -168,14 +168,15 @@ def put_state(
             key_brings_json=brings,
             updated_at=stamp,
         )
-        db.add(created)
         try:
             with db.begin_nested():
+                db.add(created)
                 db.flush()
             row = created
         except IntegrityError:
-            db.expunge(created)
-            row = db.scalars(select(TarkovUserRaidPrep).where(*filters)).one()
+            row = db.scalars(select(TarkovUserRaidPrep).where(*filters)).one_or_none()
+            if row is None:
+                raise
             row.selected_json = selected_ids
             row.objective_dones_json = dones
             row.key_brings_json = brings

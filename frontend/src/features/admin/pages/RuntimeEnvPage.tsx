@@ -449,7 +449,7 @@ export default function RuntimeEnvPage() {
                   block
                   options={[
                     { value: "sqlite", label: "SQLite" },
-                    { value: "mysql", label: "MySQL / MariaDB" },
+                    { value: "mysql", label: "MariaDB 11.4+" },
                   ]}
                 />
               </Form.Item>

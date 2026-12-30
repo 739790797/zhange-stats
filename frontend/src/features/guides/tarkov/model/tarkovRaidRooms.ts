@@ -1,6 +1,10 @@
 import { escapeHtml } from "@/shared/lib/escapeHtml";
 import { formatRequestError } from "@/shared/api/formatRequestError";
 import { logMapLabel } from "@/features/guides/tarkov/model/tarkovGameLogs";
+import {
+  activeGoonMapSlug,
+  type GoonStatusLike,
+} from "@/features/guides/tarkov/model/tarkovGoonTracker";
 import { tarkovRaidRoomHref } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import { toFiniteNumber } from "@/features/guides/tarkov/model/tarkovNumbers";
 import {
@@ -171,6 +175,8 @@ export const RAID_ROOM_OTHER_FLOOR_OPACITY = 0.28;
 
 /** 房间内截图定位：超过此时长没有新点就从地图上拿掉。 */
 export const PLAYER_FIX_TTL_MS = 8 * 60_000;
+/** 远端草图短有效期：超过此时长未收到抬笔或后续点即自动丢弃。 */
+export const DRAFT_STALE_TTL_MS = 10_000;
 
 export type RaidRoomClaimLike = {
   task_id: string;
@@ -214,7 +220,17 @@ export type RaidRoomDraftStroke = {
   points: StrokePoint[];
   color: string;
   mapId?: string;
+  updatedAt?: number;
 };
+
+export function draftIsFresh(
+  updatedAt: number | undefined,
+  now = Date.now(),
+  ttlMs = DRAFT_STALE_TTL_MS,
+): boolean {
+  if (updatedAt == null || !Number.isFinite(updatedAt)) return true;
+  return now - updatedAt <= ttlMs;
+}
 
 export type RaidRoomViewMapLike = {
   user_id: number;
@@ -533,7 +549,9 @@ export function formatRaidRoomMemberChipLine(opts: {
 
 export type RaidRoomSnapshotLike = {
   public_id: string;
-  /** 广播序号：0 / 缺省表示服务端没给（按可接受处理）。 */
+  service_generation?: string;
+  server_epoch?: string;
+  /** 0 / 缺省表示未编号，只能覆盖同代未编号的快照。 */
   seq?: number;
   title?: string;
   map_slug: string;
@@ -622,9 +640,11 @@ export function withRaidRoomViewerFlags<T extends RaidRoomSnapshotLike>(
   };
 }
 
-/** 选图页右侧任务栏默认预览哪张图：三狗图 → 重叠表前列 → 当前图 → 目录第一张。 */
+/** 选图页右侧任务栏默认预览哪张图：活跃三狗图 → 重叠表前列 → 当前图 → 目录第一张。 */
 export function raidRoomPickDockMapId(opts: {
   goonMapSlug?: string | null;
+  goonStatus?: GoonStatusLike | null;
+  nowMs?: number;
   overlapSlugs?: readonly string[];
   mapOptionIds?: readonly string[];
   currentMapId?: string | null;
@@ -638,7 +658,11 @@ export function raidRoomPickDockMapId(opts: {
     if (allowed.size && !allowed.has(id)) return "";
     return id;
   };
-  const goon = pick(opts.goonMapSlug);
+  const goonCandidate =
+    opts.goonStatus !== undefined
+      ? activeGoonMapSlug(opts.goonStatus, opts.nowMs)
+      : opts.goonMapSlug;
+  const goon = pick(goonCandidate);
   if (goon) return goon;
   for (const slug of opts.overlapSlugs || []) {
     const id = pick(slug);
@@ -881,16 +905,20 @@ export function keepRaidRoomPresence<T extends RaidRoomSnapshotLike>(
   };
 }
 
-/** 快照新旧只看 seq：新序号覆盖旧的，序号相同或缺失按可接受处理。 */
+function roomSequence(value?: number): number {
+  return value && Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
+/** 同代同号允许补全成员或权限；无号不能抹掉已有的正序号。 */
 export function isNewerRoomSnapshot(
-  next: object | null | undefined,
-  current: object | null | undefined,
+  next: { seq?: number } | null | undefined,
+  current: { seq?: number } | null | undefined,
 ): boolean {
-  if (!current) return true;
-  const nextSeq = Number((next as { seq?: number } | null | undefined)?.seq || 0);
-  const curSeq = Number((current as { seq?: number } | null | undefined)?.seq || 0);
-  if (!nextSeq || !curSeq) return true;
-  return nextSeq >= curSeq;
+  return roomSequence(next?.seq) >= roomSequence(current?.seq);
+}
+
+export function matchesRoomId(room: RaidRoomSnapshotLike, publicId: string): boolean {
+  return room.public_id?.trim().toLowerCase() === publicId.trim().toLowerCase();
 }
 
 export function raidRoomLiveSig(room: RaidRoomSnapshotLike | null | undefined): string {
@@ -953,6 +981,9 @@ export type RaidRoomOnlineClient = {
 
 export type RaidRoomWsEvent<T extends RaidRoomSnapshotLike = RaidRoomSnapshotLike> = {
   event?: string;
+  service_generation?: string;
+  server_epoch?: string;
+  is_handshake?: boolean;
   seq?: number;
   snapshot?: T;
   online_user_ids?: number[];
@@ -969,14 +1000,46 @@ export type RaidRoomWsEvent<T extends RaidRoomSnapshotLike = RaidRoomSnapshotLik
   marks?: RaidRoomMarkLike[];
 };
 
+/** HTTP 与 WS 共用。跨代仅限当前连接的首帧，或主动加入时从预览切换为成员。 */
+export function applyRoomSnapshot<T extends RaidRoomSnapshotLike>(
+  current: T | null,
+  next: T,
+  publicId: string,
+  userId?: number | null,
+  allowGenerationChange = false,
+): T | null {
+  if (!matchesRoomId(next, publicId)) return current;
+  const previous = current && matchesRoomId(current, publicId) ? current : null;
+  const genChanged = previous != null && previous.service_generation !== next.service_generation;
+  const epochChanged =
+    previous != null &&
+    (previous.server_epoch !== undefined || next.server_epoch !== undefined) &&
+    previous.server_epoch !== next.server_epoch;
+  const changed = genChanged || epochChanged;
+  if (changed && !allowGenerationChange) return current;
+  if (!changed && !isNewerRoomSnapshot(next, previous)) return current;
+  return withRaidRoomViewerFlags(keepRaidRoomPresence(next, changed ? null : previous), userId);
+}
+
 export function applyRoomWsEvent<T extends RaidRoomSnapshotLike>(
   current: T | null,
   event: RaidRoomWsEvent<T>,
   userId?: number | null,
-): (T & { is_host: boolean; is_member: boolean; can_edit: boolean }) | null {
-  const effectiveSeq = Number(event.seq || event.snapshot?.seq || 0);
+  firstFrame = false,
+): T | null {
+  const effectiveSeq = roomSequence(event.seq) || roomSequence(event.snapshot?.seq);
+  const generation = event.service_generation ?? event.snapshot?.service_generation;
+  const epoch = event.server_epoch ?? event.snapshot?.server_epoch;
+  if (!event.snapshot && generation !== undefined && generation !== current?.service_generation)
+    return current;
+  if (!event.snapshot && epoch !== undefined && epoch !== current?.server_epoch) return current;
   // 比手上更旧的帧直接丢：服务端按提交顺序发，但重连 / 补推仍可能交错。
-  if (current && effectiveSeq && !isNewerRoomSnapshot({ seq: effectiveSeq }, current)) {
+  if (
+    !event.snapshot &&
+    current &&
+    effectiveSeq &&
+    !isNewerRoomSnapshot({ seq: effectiveSeq }, current)
+  ) {
     return withRaidRoomViewerFlags(current, userId);
   }
   const online = event.online_user_ids;
@@ -1019,12 +1082,20 @@ export function applyRoomWsEvent<T extends RaidRoomSnapshotLike>(
   };
   if (event.snapshot) {
     const base = event.snapshot;
-    if (online || clientMap) return withPresence(base);
-    const nextBase = effectiveSeq ? { ...base, seq: effectiveSeq } : base;
-    if (current) {
-      return withRaidRoomViewerFlags(keepRaidRoomPresence(nextBase, current), userId);
-    }
-    return withRaidRoomViewerFlags(nextBase, userId);
+    const next = applyRoomSnapshot<T>(
+      current,
+      {
+        ...base,
+        ...(effectiveSeq ? { seq: effectiveSeq } : {}),
+        service_generation: generation,
+        ...(epoch !== undefined ? { server_epoch: epoch } : {}),
+      },
+      current?.public_id ?? base.public_id,
+      userId,
+      firstFrame,
+    );
+    if (next === current || !next || (!online && !clientMap)) return next;
+    return withPresence(next);
   }
   if (!current) return null;
   const kind = event.event || "";

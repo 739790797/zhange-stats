@@ -15,6 +15,7 @@ import {
   formatCommunityErgo,
   formatCommunityEvoDelta,
   formatCommunityPublishedAt,
+  summarizeCommunityImportDiff,
   type CommunitySortKey,
 } from "@/features/guides/tarkov/model/tarkovCommunityBuilds";
 import tableStyles from "@/features/guides/tarkov/components/TarkovDarkTable.module.css";
@@ -65,11 +66,20 @@ export function TarkovWorkbenchCommunityModal({ gunId, open, onCancel, onPick }:
             {build.featured ? <span className={styles.communityFeaturedMark}>精选</span> : null}
             <span className={styles.communityName}>{build.name}</span>
             <span className={styles.communityMeta}>{build.author || "匿名"}</span>
-            {build.dropped_pair_count ? (
-              <span className={styles.communityDrop}>
-                省略 {build.dropped_pair_count} 件本站没有的配件
-              </span>
-            ) : null}
+            {(() => {
+              const notes = summarizeCommunityImportDiff(build);
+              if (build.dropped_pair_count) {
+                return (
+                  <span className={styles.communityDrop}>
+                    省略 {build.dropped_pair_count} 件本站没有的配件
+                    {notes.length ? `（${notes.join("；")}）` : ""}
+                  </span>
+                );
+              }
+              return notes.length ? (
+                <span className={styles.communityDrop}>{notes.join("；")}</span>
+              ) : null;
+            })()}
           </div>
         ),
       },
@@ -188,7 +198,7 @@ export function TarkovWorkbenchCommunityModal({ gunId, open, onCancel, onPick }:
       title="社区方案"
       footer={
         <p className={styles.communityCredit}>
-          列表来自 EFTForge 社区公开方案，按本站图鉴装入。不代为点赞或评论。
+          列表数值为 EFTForge 社区预览值，加载后按本站图鉴重算。不代为点赞或评论。
         </p>
       }
       destroyOnClose

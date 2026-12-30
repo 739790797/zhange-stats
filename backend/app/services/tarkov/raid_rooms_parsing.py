@@ -452,11 +452,8 @@ def parse_draw_draft(payload: dict[str, Any]) -> dict[str, Any] | None:
         return None
 
 
-PLAYER_FIX_NAME_MAX = 200
-
-
 def parse_player_fix(payload: dict[str, Any]) -> dict[str, Any] | None:
-    """校验截图坐标广播；只传数字，不传图片。无效输入返回 None。"""
+    """校验截图坐标广播；只传数字与地图 ID，忽略旧版 file_name。无效输入返回 None。"""
     try:
         x = _round_coord(_coord(payload.get("x"), "x"))
         y = _round_coord(_coord(payload.get("y"), "y"))
@@ -478,16 +475,12 @@ def parse_player_fix(payload: dict[str, Any]) -> dict[str, Any] | None:
     map_id = normalize_room_map_slug(str(payload.get("map_id") or ""))
     if not map_id:
         return None
-    file_name = str(payload.get("file_name") or "").strip().replace("\n", " ")
-    if len(file_name) > PLAYER_FIX_NAME_MAX:
-        file_name = file_name[:PLAYER_FIX_NAME_MAX]
     return {
         "x": x,
         "y": y,
         "z": z,
         "yaw": yaw,
         "map_id": map_id,
-        "file_name": file_name,
     }
 
 
@@ -506,6 +499,26 @@ LOG_PHASE_KIND_MAX = 32
 LOG_PHASE_AT_MAX = 32
 LOG_PHASE_RAID_ID_MAX = 16
 LOG_PHASE_MAP_LABEL_MAX = 32
+LOG_PHASE_SOURCE_ID_MAX = 48
+
+_LOG_PHASE_STAGE_ORDER = {
+    "map_loading": 1,
+    "matching": 2,
+    "match_found": 3,
+    "raid_starting": 4,
+    "raid_started": 5,
+    "matching_aborted": 6,
+    "raid_exited": 6,
+}
+
+VIEWER_SNAPSHOT_FIELDS = ("is_host", "is_member", "can_edit")
+
+
+def strip_viewer_flags(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """快照按发起人视角生成；广播给全员前去掉顶层视角字段，各端按 user_id 推导。"""
+    if not isinstance(snapshot, dict):
+        return snapshot
+    return {key: value for key, value in snapshot.items() if key not in VIEWER_SNAPSHOT_FIELDS}
 
 
 LIVE_RAID_PHASE_KINDS = frozenset({"match_found", "raid_starting", "raid_started"})
@@ -518,10 +531,21 @@ VIEW_MAP_PHASE_KINDS = frozenset(
         "raid_started",
     }
 )
+ENDED_RAID_PHASE_KINDS = frozenset({"matching_aborted", "raid_exited"})
 
 
 def normalize_raid_id(raw: Any) -> str:
     return str(raw or "").strip().upper()[:LOG_PHASE_RAID_ID_MAX]
+
+
+def _nonneg_int(raw: Any) -> int | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
 
 
 def parse_log_phase(payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -535,13 +559,73 @@ def parse_log_phase(payload: dict[str, Any]) -> dict[str, Any] | None:
     map_label = str(payload.get("map_label") or "").strip().replace("\n", " ")
     if len(map_label) > LOG_PHASE_MAP_LABEL_MAX:
         map_label = map_label[:LOG_PHASE_MAP_LABEL_MAX]
-    return {
+    out: dict[str, Any] = {
         "kind": kind,
         "map_id": map_id,
         "map_label": map_label,
         "raid_id": raid_id,
         "at": at,
     }
+    source_id = str(payload.get("source_id") or "").strip()[:LOG_PHASE_SOURCE_ID_MAX]
+    if source_id:
+        out["source_id"] = source_id
+    source_epoch = _nonneg_int(payload.get("source_epoch"))
+    if source_epoch is not None:
+        out["source_epoch"] = source_epoch
+    event_seq = _nonneg_int(payload.get("event_seq"))
+    if event_seq is not None:
+        out["event_seq"] = event_seq
+    return out
+
+
+def should_accept_log_phase(
+    previous: dict[str, Any] | None,
+    incoming: dict[str, Any],
+    *,
+    ended_raid_ids: set[str] | frozenset[str] = frozenset(),
+) -> bool:
+    """判定新上报相位是否应覆盖当前相位。
+
+    不使用客户端时间戳排序（避免时钟差）：结合来源代次、事件序号、战局 ID 与已知已结束战局
+    判定新鲜度，显式允许合法新局重新开始。
+    """
+    in_kind = str(incoming.get("kind") or "")
+    in_raid = normalize_raid_id(incoming.get("raid_id"))
+    if in_raid and in_raid in ended_raid_ids and in_kind in VIEW_MAP_PHASE_KINDS:
+        return False
+    if previous is None:
+        return True
+
+    prev_source = str(previous.get("source_id") or "").strip()
+    in_source = str(incoming.get("source_id") or "").strip()
+    prev_epoch = _nonneg_int(previous.get("source_epoch"))
+    in_epoch = _nonneg_int(incoming.get("source_epoch"))
+    prev_seq = _nonneg_int(previous.get("event_seq"))
+    in_seq = _nonneg_int(incoming.get("event_seq"))
+
+    if prev_source and in_source and prev_source == in_source:
+        if prev_epoch is not None and in_epoch is not None and in_epoch != prev_epoch:
+            return in_epoch > prev_epoch
+        if prev_seq is not None and in_seq is not None:
+            return in_seq > prev_seq
+        return True
+
+    prev_kind = str(previous.get("kind") or "")
+    prev_raid = normalize_raid_id(previous.get("raid_id"))
+
+    if prev_kind in LIVE_RAID_PHASE_KINDS and prev_raid:
+        if in_kind in ENDED_RAID_PHASE_KINDS and in_raid and in_raid != prev_raid:
+            return False
+        if not in_raid and in_kind in ("map_loading", "matching", "matching_aborted"):
+            return False
+
+    if prev_raid and in_raid and prev_raid == in_raid:
+        prev_stage = _LOG_PHASE_STAGE_ORDER.get(prev_kind, 0)
+        in_stage = _LOG_PHASE_STAGE_ORDER.get(in_kind, 0)
+        if prev_stage and in_stage and in_stage < prev_stage:
+            return False
+
+    return True
 
 
 def serialize_mark(row: TarkovRaidRoomMark, author_name: str) -> dict[str, Any]:

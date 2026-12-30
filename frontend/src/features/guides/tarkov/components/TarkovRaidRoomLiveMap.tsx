@@ -26,6 +26,7 @@ import {
   pulseDemoBotMapId,
   collectPlayerFixMarks,
   detectPlayerFixPulseUpdaters,
+  draftIsFresh,
   isPulseDemoSession,
   nextPulseDemoBotIndex,
   nextPulseDemoWaitMs,
@@ -173,7 +174,6 @@ function RaidRoomFixRelay({
         z: fix.z,
         yaw: fix.yaw,
         map_id: logMap,
-        file_name: fix.fileName,
       }),
     );
   }, [canEdit, fix, lastLogMapId, lastLogPhase, mapId, wsGen, wsRef]);
@@ -249,7 +249,9 @@ export function TarkovRaidRoomLiveMap({
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      useRaidRoomLiveStore.getState().pruneFixes();
+      const store = useRaidRoomLiveStore.getState();
+      store.pruneFixes();
+      store.pruneDrafts();
     }, 15_000);
     return () => window.clearInterval(timer);
   }, []);
@@ -333,7 +335,7 @@ export function TarkovRaidRoomLiveMap({
           });
         })
         .map((row) => ({
-          key: `u:${row.userId}:${row.fileName || row.at}`,
+          key: `u:${row.userId}:${row.at}`,
           userId: row.userId,
           name: (row.userId === authorUserId ? selfName : "") || names.get(row.userId) || "",
           color: colorForUserId(row.userId),
@@ -467,7 +469,13 @@ export function TarkovRaidRoomLiveMap({
   }, [pulseLines]);
 
   const viewDrafts = useMemo(
-    () => drafts.filter((row) => !row.mapId || !mapId || raidPrepMapsEquivalent(row.mapId, mapId)),
+    () =>
+      drafts.filter(
+        (row) =>
+          Boolean(row.mapId) &&
+          (!mapId || raidPrepMapsEquivalent(row.mapId || "", mapId)) &&
+          draftIsFresh(row.updatedAt),
+      ),
     [drafts, mapId],
   );
 

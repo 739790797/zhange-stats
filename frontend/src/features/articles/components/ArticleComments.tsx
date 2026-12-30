@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Avatar, Button, Input, List, Popconfirm, Space, Typography, message } from "antd";
-import { useState } from "react";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Alert, Avatar, Button, Input, List, Popconfirm, Space, Typography, message } from "antd";
+import { useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   createArticleComment,
@@ -8,6 +8,7 @@ import {
   fetchArticleComments,
   type ArticleComment,
 } from "@/features/articles/api/articlesApi";
+import { commentThreads } from "@/features/articles/model/commentThreads";
 import { apiError } from "@/shared/api/apiError";
 import { isAdminUser } from "@/features/auth/model/isAdminUser";
 import { formatBeijing } from "@/shared/lib/time";
@@ -22,9 +23,11 @@ export function ArticleComments({ slug }: { slug: string }) {
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState<number | null>(null);
 
-  const commentsQuery = useQuery({
+  const commentsQuery = useInfiniteQuery({
     queryKey: ["article-comments", slug],
-    queryFn: () => fetchArticleComments(slug),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => fetchArticleComments(slug, pageParam),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
   });
 
   const postMut = useMutation({
@@ -55,9 +58,10 @@ export function ArticleComments({ slug }: { slug: string }) {
     },
   });
 
-  const comments = commentsQuery.data || [];
-  const roots = comments.filter((c) => !c.parent_id);
-  const repliesOf = (id: number) => comments.filter((c) => c.parent_id === id);
+  const comments = useMemo(
+    () => commentThreads(commentsQuery.data?.pages.flatMap((page) => page.items) ?? []),
+    [commentsQuery.data],
+  );
 
   const renderItem = (item: ArticleComment, nested = false) => (
     <List.Item
@@ -117,10 +121,42 @@ export function ArticleComments({ slug }: { slug: string }) {
       <Typography.Title level={4}>评论</Typography.Title>
       <List
         loading={commentsQuery.isLoading}
-        locale={{ emptyText: "还没有评论" }}
-        dataSource={roots.flatMap((root) => [root, ...repliesOf(root.id)])}
+        locale={{ emptyText: commentsQuery.isError ? null : "还没有评论" }}
+        rowKey="id"
+        dataSource={comments}
+        loadMore={
+          commentsQuery.hasNextPage &&
+          !commentsQuery.isError && (
+            <Button
+              onClick={() => void commentsQuery.fetchNextPage()}
+              loading={commentsQuery.isFetching}
+            >
+              加载更多评论
+            </Button>
+          )
+        }
         renderItem={(item) => renderItem(item, Boolean(item.parent_id))}
       />
+      {commentsQuery.isError && (
+        <Alert
+          type="error"
+          showIcon
+          message={apiError(commentsQuery.error, "评论加载失败")}
+          action={
+            <Button
+              size="small"
+              loading={commentsQuery.isFetching}
+              onClick={() =>
+                void (commentsQuery.isFetchNextPageError
+                  ? commentsQuery.fetchNextPage()
+                  : commentsQuery.refetch())
+              }
+            >
+              重试
+            </Button>
+          }
+        />
+      )}
       {token ? (
         <div style={{ marginTop: 16 }}>
           {replyTo ? (

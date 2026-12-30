@@ -120,7 +120,6 @@ def test_parse_hideout_stations() -> None:
     by_slug = {str(r["slug"]): r for r in rows}
     bench = by_slug["workbench"]
     assert bench["name"] == "工作台"
-    assert bench["level_count"] == 1
     level = bench["levels"][0]
     assert level["construction_time"] == 3600
     assert level["description"] == "解锁制作"
@@ -128,6 +127,10 @@ def test_parse_hideout_stations() -> None:
         "id": "item1",
         "count": 2,
         "found_in_raid": True,
+        "tool": False,
+        "functional": False,
+        "min_level": None,
+        "base_id": "",
     }
     assert level["trader_requirements"][0]["slug"] == "prapor"
     assert level["trader_requirements"][0]["level"] == 2
@@ -159,3 +162,47 @@ def test_parse_crafts_resolves_station() -> None:
     assert row["duration"] == 120
     assert row["required_items"][0]["count"] == 1.5
     assert row["product_item"]["id"] == "item2"
+
+
+def test_parse_crafts_tools_quest_items_and_editions() -> None:
+    payload = _payload()
+    payload["crafts"][0].update(
+        {
+            "requiredItems": [
+                {"item": "wrench", "count": 1, "attributes": {"tool": True}},
+                {"item": "wire", "count": 2, "attributes": {"functional": True}},
+            ],
+            "requiredQuestItems": [
+                {"item": "qi1", "count": 1, "consumed": False},
+                {"item": "qi2", "count": 2, "consumed": True},
+            ],
+            "gameEditions": ["eod", "unheard"],
+        }
+    )
+    row = parse_crafts(payload)[0]
+    assert row["required_items"][0]["tool"] is True
+    assert row["required_items"][0]["functional"] is False
+    assert row["required_items"][1]["tool"] is False
+    assert row["required_items"][1]["functional"] is True
+    assert row["required_quest_items"] == [
+        {"id": "qi1", "count": 1, "consumed": False},
+        {"id": "qi2", "count": 2, "consumed": True},
+    ]
+    assert row["game_editions"] == ["eod", "unheard"]
+
+
+def test_parse_barters_limits_min_level_and_base_id() -> None:
+    payload = _payload()
+    payload["barters"][0].update(
+        {
+            "buyLimit": 2,
+            "restockAmount": 100,
+            "requiredItems": [{"item": "dogtag", "count": 3, "attributes": {"minLevel": 25}}],
+            "offeredItem": {"item": "preset1", "count": 1, "baseId": "gun1"},
+        }
+    )
+    row = parse_barters(payload)[0]
+    assert row["buy_limit"] == 2
+    assert row["restock_amount"] == 100
+    assert row["required_items"][0]["min_level"] == 25
+    assert row["offered_item"]["base_id"] == "gun1"

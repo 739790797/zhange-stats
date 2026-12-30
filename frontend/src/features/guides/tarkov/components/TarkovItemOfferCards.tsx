@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
+  tarkovTaskHref,
   tarkovTraderHref,
   traderDisplayName,
   traderPortraitUrl,
@@ -9,6 +10,7 @@ import {
   formatMoney,
   formatOfferPrice,
   isFleaVendor,
+  vendorOfferKey,
   type VendorOffer,
 } from "@/features/guides/tarkov/model/tarkovItemFormat";
 import { hasFleaQuote, type ItemFleaQuote } from "@/features/guides/tarkov/model/tarkovItemSources";
@@ -49,7 +51,8 @@ function OfferCard({ offer, best }: { offer: VendorOffer; best?: boolean }) {
   const href = vendorHref(offer);
   const icon = isFleaVendor(offer.vendor) ? "" : traderPortraitUrl(offer.vendor);
   const label = traderDisplayName(offer.vendor, offer.vendorName);
-  const inner = (
+  const className = `${styles.offer} ${best ? styles.offerBest : ""}`;
+  const mainInner = (
     <>
       <span className={styles.offerIcon}>
         {icon ? (
@@ -57,24 +60,43 @@ function OfferCard({ offer, best }: { offer: VendorOffer; best?: boolean }) {
         ) : (
           <span className={styles.offerFlea}>跳蚤</span>
         )}
-        {offer.minLevel ? <span className={styles.offerLevel}>{offer.minLevel}</span> : null}
+        {offer.minLevel != null ? (
+          <span className={styles.offerLevel}>{offer.minLevel}</span>
+        ) : null}
       </span>
       <span className={styles.offerName}>{label}</span>
       <span className={styles.offerPrice}>{formatOfferPrice(offer)}</span>
     </>
   );
-  const className = `${styles.offer} ${best ? styles.offerBest : ""}`;
-  if (href) {
+  const hasMeta = offer.buyLimit != null || Boolean(offer.taskUnlockId);
+  if (!hasMeta) {
+    if (href) {
+      return (
+        <Link className={className} to={href} title={label}>
+          {mainInner}
+        </Link>
+      );
+    }
     return (
-      <Link className={className} to={href} title={label}>
-        {inner}
-      </Link>
+      <span className={className} title={label}>
+        {mainInner}
+      </span>
     );
   }
   return (
-    <span className={className} title={label}>
-      {inner}
-    </span>
+    <div className={className} title={label}>
+      {href ? (
+        <Link to={href} title={label}>
+          {mainInner}
+        </Link>
+      ) : (
+        mainInner
+      )}
+      {offer.buyLimit != null ? <span>限购 {offer.buyLimit}</span> : null}
+      {offer.taskUnlockId ? (
+        <Link to={tarkovTaskHref(offer.taskUnlockId)}>{offer.taskUnlockName || "任务解锁"}</Link>
+      ) : null}
+    </div>
   );
 }
 
@@ -86,16 +108,14 @@ export function TarkovItemOfferRow({
   best?: VendorOffer | null;
 }) {
   if (!offers.length) return null;
+  const bestKey = best ? vendorOfferKey(best) : null;
   return (
     <div className={styles.offerPad}>
       <div className={styles.offerRow}>
-        {offers.map((offer, index) => (
-          <OfferCard
-            key={`${offer.vendor}-${index}`}
-            offer={offer}
-            best={best != null && offer.vendor === best.vendor && offer.priceRub === best.priceRub}
-          />
-        ))}
+        {offers.map((offer) => {
+          const key = vendorOfferKey(offer);
+          return <OfferCard key={key} offer={offer} best={bestKey != null && key === bestKey} />;
+        })}
       </div>
     </div>
   );

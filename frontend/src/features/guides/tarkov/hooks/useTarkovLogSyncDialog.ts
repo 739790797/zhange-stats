@@ -1,5 +1,5 @@
 import { message } from "antd";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatLogSyncActionLabel } from "@/features/guides/tarkov/model/tarkovLiveWatch";
 import type { TarkovLogSessionStub } from "@/features/guides/tarkov/model/tarkovGameLogs";
 import type { TarkovLogSyncRange } from "@/features/guides/tarkov/model/tarkovLogSyncRange";
@@ -14,6 +14,14 @@ export function useTarkovLogSyncDialog() {
   const [open, setOpen] = useState(false);
   const [sessions, setSessions] = useState<TarkovLogSessionStub[]>([]);
   const [listing, setListing] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const closeDialog = useCallback(() => {
     setOpen(false);
@@ -27,6 +35,7 @@ export function useTarkovLogSyncDialog() {
     setListing(true);
     try {
       const preview = await live.previewLogSessions();
+      if (!mountedRef.current) return;
       if (!preview.ok) {
         if (preview.hint) message.error(preview.hint);
         return;
@@ -34,19 +43,29 @@ export function useTarkovLogSyncDialog() {
       setSessions(preview.sessions);
       setOpen(true);
     } finally {
-      setListing(false);
+      if (mountedRef.current) setListing(false);
     }
   }, [live]);
 
   const confirm = useCallback(
     (range: TarkovLogSyncRange) => {
       setOpen(false);
-      void live.syncLogs({ ...range, confirmReset: confirmTarkovQuestReset }).then((result) => {
-        if (result.review?.rows.length || result.review?.dropHint) return;
-        if (!result.hint) return;
-        if (result.ok) message.success(result.hint);
-        else message.error(result.hint);
-      });
+      void live
+        .syncLogs({
+          ...range,
+          confirmReset: (info) =>
+            mountedRef.current ? confirmTarkovQuestReset(info) : Promise.resolve(false),
+        })
+        .then((result) => {
+          if (!mountedRef.current) return;
+          if (!result.ok) {
+            if (result.hint) message.error(result.hint);
+            return;
+          }
+          if (result.review?.rows.length || result.review?.dropHint) return;
+          if (!result.hint) return;
+          message.success(result.hint);
+        });
     },
     [live],
   );

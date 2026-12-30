@@ -302,6 +302,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/articles/{slug}/comments/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Comment Page
+         * @description 每页最多 20 条根评论，附带它们的全部回复。下一页原样传回 next_cursor。
+         */
+        get: operations["get_comment_page_api_articles__slug__comments_page_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/articles/{slug}/comments/{comment_id}": {
         parameters: {
             query?: never;
@@ -1088,46 +1108,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/guides/tarkov/ammo/{item_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Guides Tarkov Ammo Detail
-         * @description 弹药详情：从 items raw 返回完整 item / properties；items / overlay 表头未变时 304。
-         */
-        get: operations["guides_tarkov_ammo_detail_api_guides_tarkov_ammo__item_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/guides/tarkov/barters": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Guides Tarkov Barter Catalog
-         * @description 商人以物易物。
-         */
-        get: operations["guides_tarkov_barter_catalog_api_guides_tarkov_barters_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/guides/tarkov/bosses": {
         parameters: {
             query?: never;
@@ -1386,26 +1366,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/guides/tarkov/hideout/{station_slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Guides Tarkov Hideout Detail
-         * @description 单个藏身处模块的全部等级。
-         */
-        get: operations["guides_tarkov_hideout_detail_api_guides_tarkov_hideout__station_slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/guides/tarkov/items": {
         parameters: {
             query?: never;
@@ -1594,6 +1554,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/guides/tarkov/maps/places/seed-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guides Tarkov Map Places Seed Preview
+         * @description 管理员只读：预览本地地名快照指纹与各图空表保护状态（不写库）。
+         */
+        get: operations["guides_tarkov_map_places_seed_preview_api_guides_tarkov_maps_places_seed_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/guides/tarkov/maps/{map_key}/places/seed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Guides Tarkov Map Places Seed
+         * @description 管理员：按快照指纹显式确认导入空图地名，拒绝覆盖非空图。
+         */
+        post: operations["guides_tarkov_map_places_seed_api_guides_tarkov_maps__map_key__places_seed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/guides/tarkov/maps/{map_slug}": {
         parameters: {
             query?: never;
@@ -1669,7 +1669,7 @@ export interface paths {
         put?: never;
         /**
          * Guides Tarkov Map Places Import
-         * @description 管理员：空图批量写入地名（不再从上游 overlays 自动接管）。
+         * @description 管理员：空图批量写入地名。
          */
         post: operations["guides_tarkov_map_places_import_api_guides_tarkov_maps__map_slug__places_import_post"];
         delete?: never;
@@ -1700,6 +1700,66 @@ export interface paths {
          * @description 管理员：改名、移位或改框。
          */
         patch: operations["guides_tarkov_map_place_update_api_guides_tarkov_maps__map_slug__places__place_id__patch"];
+        trace?: never;
+    };
+    "/api/guides/tarkov/online-players": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guides Tarkov Online Players
+         * @description 塔科夫 Steam 全服实时在线人数与今天/本周趋势（模式无关）。
+         */
+        get: operations["guides_tarkov_online_players_api_guides_tarkov_online_players_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/guides/tarkov/prestige": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guides Tarkov Prestige
+         * @description 当前模式 1~6 档转生（Prestige）配置与门控任务前置闭环摘要。
+         */
+        get: operations["guides_tarkov_prestige_api_guides_tarkov_prestige_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/guides/tarkov/prestige/observations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Guides Tarkov Prestige Observations Post
+         * @description 上报队友 push-notifications 中的公开转生观测，按 account_id + game_mode 只升不降更新。
+         */
+        post: operations["guides_tarkov_prestige_observations_post_api_guides_tarkov_prestige_observations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/guides/tarkov/profile": {
@@ -1921,9 +1981,30 @@ export interface paths {
          * Join Tarkov Raid Room
          * @description 加入房间。有密码须带明文；成功与失败（含密码错误）都计入限流。
          *
+         *     目标房间的 `game_mode` 为权威值，兼容但忽略旧客户端传入的 `body.game_mode`（DEC-031）。
          *     限流：每 IP+房间、每账号+房间各 10 次/10 分钟。
          */
         post: operations["join_tarkov_raid_room_api_guides_tarkov_raid_rooms__public_id__join_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/guides/tarkov/raid-rooms/{public_id}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep Tarkov Raid Room
+         * @description 用户明确选择保留一个已有座位，并退出确认清单里的其他房间。
+         */
+        post: operations["keep_tarkov_raid_room_api_guides_tarkov_raid_rooms__public_id__keep_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2193,8 +2274,7 @@ export interface paths {
          * Guides Tarkov Task Dones Write
          * @description 合并或整表替换当前模式的完成 / 进行中 / 失败 / 小步骤。省略 started_ids、failed_ids 或 objective_dones 则不改对应集合。
          *
-         *     带 expect_epoch 且与服务端不同时回 409：调用方的本机账是在清空 / 转生之前算的。
-         *     账号记过边界（reset_epoch>0）后，不带 expect_epoch 的写入同样回 409（还没和账号对过的页面）。
+         *     必须回传读到的 reset_epoch 和 ledger_revision。缺失或版本不匹配时返回 409。
          */
         put: operations["guides_tarkov_task_dones_write_api_guides_tarkov_task_dones_put"];
         post?: never;
@@ -2400,6 +2480,26 @@ export interface paths {
          * @description 商人目录：头像 / 英文名 / 报价数量。
          */
         get: operations["guides_tarkov_trader_catalog_api_guides_tarkov_traders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/guides/tarkov/traders/restock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guides Tarkov Trader Restock
+         * @description 11 位常规商人实时补货时间（PVP / PVE 分开，轻量轮询 json.tarkov.dev）。
+         */
+        get: operations["guides_tarkov_trader_restock_api_guides_tarkov_traders_restock_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5797,7 +5897,7 @@ export interface components {
         /** ArticleAuthorsPutIn */
         ArticleAuthorsPutIn: {
             /** User Ids */
-            user_ids?: number[];
+            user_ids: number[];
         };
         /** ArticleCapabilityOut */
         ArticleCapabilityOut: {
@@ -5872,6 +5972,13 @@ export interface components {
             id: number;
             /** Parent Id */
             parent_id?: number | null;
+        };
+        /** ArticleCommentPageOut */
+        ArticleCommentPageOut: {
+            /** Items */
+            items: components["schemas"]["ArticleCommentOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** ArticleDetailOut */
         ArticleDetailOut: {
@@ -9030,10 +9137,15 @@ export interface components {
             deleted: boolean;
             /** Ok */
             ok: boolean;
+            /** Revision */
+            revision: number;
         };
         /** MoyuGameSaveIn */
         MoyuGameSaveIn: {
-            /** Expected Revision */
+            /**
+             * Expected Revision
+             * @description 首次创建为 0，缺省仅允许首次创建；重置后须使用读取到的最新版本。
+             */
             expected_revision?: number | null;
             /** Indexeddb */
             indexeddb?: {
@@ -10049,8 +10161,11 @@ export interface components {
         SteamCalendarResponse: {
             /** Cells */
             cells: components["schemas"]["SteamCalendarCell"][];
-            /** Granularity */
-            granularity: string;
+            /**
+             * Granularity
+             * @enum {string}
+             */
+            granularity: "day" | "week" | "month" | "year";
             /** Members */
             members?: components["schemas"]["SteamCalendarMemberSeries"][];
             /** Range End */
@@ -11437,36 +11552,6 @@ export interface components {
             /** Synced At */
             synced_at?: string | null;
         };
-        /**
-         * TarkovAmmoDetailOut
-         * @description 弹药详情：来自 items raw 的完整 item + properties。
-         */
-        TarkovAmmoDetailOut: {
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-            /** Id */
-            id: string;
-            /** Item */
-            item?: {
-                [key: string]: unknown;
-            };
-            /** Name */
-            name: string;
-            /** Properties */
-            properties?: {
-                [key: string]: unknown;
-            };
-            /**
-             * Short Name
-             * @default
-             */
-            short_name: string;
-            /** Source */
-            source?: string | null;
-        };
         /** TarkovAmmoItemOut */
         TarkovAmmoItemOut: {
             /**
@@ -11522,13 +11607,13 @@ export interface components {
              * @default
              */
             pack_icon_link: string;
-            /**
-             * Pack Item Id
-             * @default
-             */
-            pack_item_id: string;
             /** Penetration */
             penetration: number;
+            /**
+             * Projectile Count
+             * @default 1
+             */
+            projectile_count: number;
             /**
              * Recoil Modifier
              * @default 0
@@ -11554,42 +11639,13 @@ export interface components {
              * @default
              */
             tracer_color: string;
-        };
-        /** TarkovBarterCatalogOut */
-        TarkovBarterCatalogOut: {
-            /**
-             * Barter Count
-             * @default 0
-             */
-            barter_count: number;
-            /** Items */
-            items?: components["schemas"]["TarkovBarterOut"][];
-            /** Note */
-            note?: string | null;
-            /**
-             * Page
-             * @default 1
-             */
-            page: number;
-            /**
-             * Page Size
-             * @default 50
-             */
-            page_size: number;
-            /** Source */
-            source?: string | null;
-            /** Synced At */
-            synced_at?: string | null;
-            /**
-             * Total
-             * @default 0
-             */
-            total: number;
-            /** Traders */
-            traders?: components["schemas"]["TarkovTraderChipOut"][];
+            /** Unknown Fields */
+            unknown_fields?: string[];
         };
         /** TarkovBarterOut */
         TarkovBarterOut: {
+            /** Buy Limit */
+            buy_limit?: number | null;
             /** Id */
             id: string;
             /**
@@ -11600,6 +11656,8 @@ export interface components {
             offered_item: components["schemas"]["TarkovGuideItemRefOut"];
             /** Required Items */
             required_items?: components["schemas"]["TarkovGuideItemRefOut"][];
+            /** Restock Amount */
+            restock_amount?: number | null;
             /** Task Unlock */
             task_unlock?: string | null;
             /**
@@ -11665,11 +11723,6 @@ export interface components {
             equipment_slots?: components["schemas"]["TarkovBossGearSlotOut"][];
             /** Escorts */
             escorts?: components["schemas"]["TarkovBossEscortOut"][];
-            /**
-             * Escorts Label
-             * @default
-             */
-            escorts_label: string;
             /** Health */
             health?: components["schemas"]["TarkovBossHealthPartOut"][];
             /**
@@ -11727,11 +11780,6 @@ export interface components {
             spawn_label: string;
             /** Spawn Locations */
             spawn_locations?: components["schemas"]["TarkovBossSpawnLocationOut"][];
-            /**
-             * Spawn Short
-             * @default
-             */
-            spawn_short: string;
             /** Synced At */
             synced_at?: string | null;
             /**
@@ -11747,11 +11795,37 @@ export interface components {
              * @default 0
              */
             chance: number;
+            /** Chance Known */
+            chance_known?: boolean | null;
+            /**
+             * Chance Status
+             * @description known | missing | invalid
+             * @default
+             */
+            chance_status: string;
+            /**
+             * Chance Value
+             * @description 解析后的随从数量档位概率 [0, 1]；显式 0 为 0.0，缺失/无效为 null
+             */
+            chance_value?: number | null;
             /**
              * Count
              * @default 0
              */
             count: number;
+            /** Count Known */
+            count_known?: boolean | null;
+            /**
+             * Count Status
+             * @description known | missing | invalid
+             * @default
+             */
+            count_status: string;
+            /**
+             * Count Value
+             * @description 解析后的随从数量；显式 0 为 0，缺失/无效为 null
+             */
+            count_value?: number | null;
             /**
              * Map
              * @default
@@ -11762,6 +11836,11 @@ export interface components {
              * @default
              */
             map_slug: string;
+            /**
+             * Mob Id
+             * @default
+             */
+            mob_id: string;
             /**
              * Name
              * @default
@@ -11879,11 +11958,6 @@ export interface components {
              */
             behavior_zh: string;
             /**
-             * Escorts Label
-             * @default
-             */
-            escorts_label: string;
-            /**
              * Health Total
              * @default 0
              */
@@ -11931,11 +12005,6 @@ export interface components {
              */
             spawn_label: string;
             /**
-             * Spawn Short
-             * @default
-             */
-            spawn_short: string;
-            /**
              * Wiki Link
              * @default
              */
@@ -11960,6 +12029,16 @@ export interface components {
              * @default
              */
             spawn_chance: string;
+            /** Spawn Chance Known */
+            spawn_chance_known?: boolean | null;
+            /**
+             * Spawn Chance Status
+             * @description known | missing | invalid | partial（为空表示旧投影未标注）
+             * @default
+             */
+            spawn_chance_status: string;
+            /** Wave Count */
+            wave_count?: number | null;
         };
         /** TarkovBossSpawnGroupMapOut */
         TarkovBossSpawnGroupMapOut: {
@@ -11983,11 +12062,31 @@ export interface components {
              * @default
              */
             spawn_chance: string;
+            /** Spawn Chance Known */
+            spawn_chance_known?: boolean | null;
+            /**
+             * Spawn Chance Status
+             * @description known | missing | invalid | partial
+             * @default
+             */
+            spawn_chance_status: string;
+            /** Wave Count */
+            wave_count?: number | null;
         };
         /** TarkovBossSpawnGroupOut */
         TarkovBossSpawnGroupOut: {
+            /**
+             * Escort Amounts
+             * @description 护卫波次（is_escort_wave=true）下的随从数量条件，独立于父波次概率，不直接相乘
+             */
+            escort_amounts?: components["schemas"]["TarkovBossEscortOut"][];
             /** Escorts */
             escorts?: components["schemas"]["TarkovBossEscortOut"][];
+            /**
+             * Is Escort Wave
+             * @default false
+             */
+            is_escort_wave: boolean;
             /**
              * Land Label
              * @default
@@ -11998,6 +12097,39 @@ export interface components {
             /** Maps */
             maps?: components["schemas"]["TarkovBossSpawnGroupMapOut"][];
             /**
+             * Parent Mob Id
+             * @default
+             */
+            parent_mob_id: string;
+            /**
+             * Parent Name
+             * @default
+             */
+            parent_name: string;
+            /**
+             * Parent Slug
+             * @default
+             */
+            parent_slug: string;
+            /**
+             * Parent Spawn Chance
+             * @default
+             */
+            parent_spawn_chance: string;
+            /** Parent Spawn Chance Known */
+            parent_spawn_chance_known?: boolean | null;
+            /**
+             * Parent Spawn Chance Status
+             * @description known | missing | invalid | partial
+             * @default
+             */
+            parent_spawn_chance_status: string;
+            /**
+             * Parent Wave Key
+             * @default
+             */
+            parent_wave_key: string;
+            /**
              * Shared Spawn Chance
              * @default
              */
@@ -12007,6 +12139,37 @@ export interface components {
              * @default false
              */
             show_location_chance: boolean;
+            /** Spawn Chance Known */
+            spawn_chance_known?: boolean | null;
+            /**
+             * Spawn Chance Status
+             * @description known | missing | invalid | partial
+             * @default
+             */
+            spawn_chance_status: string;
+            /**
+             * Spawn Time
+             * @description 原始 spawnTime（秒）；显式 -1 表示开局；缺失或无效为 null
+             */
+            spawn_time?: number | null;
+            /** Spawn Time Known */
+            spawn_time_known?: boolean | null;
+            /**
+             * Spawn Time Random
+             * @default false
+             */
+            spawn_time_random: boolean;
+            /**
+             * Spawn Time Status
+             * @description known | missing | invalid
+             * @default
+             */
+            spawn_time_status: string;
+            /**
+             * Spawn Trigger
+             * @default
+             */
+            spawn_trigger: string;
         };
         /** TarkovBossSpawnLocationOut */
         TarkovBossSpawnLocationOut: {
@@ -12015,6 +12178,24 @@ export interface components {
              * @default 0
              */
             chance: number;
+            /**
+             * Chance Inherited
+             * @description 地点原始权重 >= 0.999 并沿用父波次概率时为 true
+             */
+            chance_inherited?: boolean | null;
+            /** Chance Known */
+            chance_known?: boolean | null;
+            /**
+             * Chance Status
+             * @description known | missing | invalid
+             * @default
+             */
+            chance_status: string;
+            /**
+             * Chance Value
+             * @description 解析后的地点概率 [0, 1]；显式 0 为 0.0，缺失/无效为 null
+             */
+            chance_value?: number | null;
             /**
              * Map
              * @default
@@ -12037,11 +12218,8 @@ export interface components {
         TarkovBossSpawnPointOut: {
             /** X */
             x: number;
-            /**
-             * Y
-             * @default 0
-             */
-            y: number;
+            /** Y */
+            y?: number | null;
             /** Z */
             z: number;
         };
@@ -12172,13 +12350,37 @@ export interface components {
         };
         /** TarkovCollectionLayoutIn */
         TarkovCollectionLayoutIn: {
-            /** Placements */
-            placements?: components["schemas"]["TarkovCollectionPlacementIn"][];
+            /**
+             * Confirmed Remove Item Ids
+             * @description 首次保存时玩家已确认移除的历史勾选 ID，须与实际移除项完全一致。
+             */
+            confirmed_remove_item_ids?: string[];
+            /**
+             * Expected Revision
+             * @description 本次编辑依据的布局版本。缺失或过期返回 409，请重新读取。
+             */
+            expected_revision?: number | null;
+            /**
+             * Placements
+             * @description 完整摆放列表。仅显式传空数组表示清空，任一项无效时拒绝整份布局。
+             */
+            placements: components["schemas"]["TarkovCollectionPlacementIn"][];
         };
         /** TarkovCollectionLayoutOut */
         TarkovCollectionLayoutOut: {
+            /**
+             * Legacy Item Ids
+             * @description 仅在没有布局标记和摆放时返回历史勾选。首次保存前须确认将移除的项。
+             */
+            legacy_item_ids?: string[] | null;
             /** Placements */
             placements?: components["schemas"]["TarkovCollectionPlacementOut"][];
+            /**
+             * Revision
+             * @description 账号与模式下的收集布局版本。历史无 marker 的布局按 0 处理。
+             * @default 0
+             */
+            revision: number;
             /**
              * Saved
              * @default false
@@ -12230,9 +12432,9 @@ export interface components {
             item_id: string;
             /**
              * Rotated
-             * @default false
+             * @description 默认 false（不旋转）
              */
-            rotated: boolean;
+            rotated?: boolean;
             /** Row */
             row: number;
         };
@@ -12315,6 +12517,8 @@ export interface components {
              * @default 0
              */
             duration: number;
+            /** Game Editions */
+            game_editions?: string[];
             /** Id */
             id: string;
             /**
@@ -12325,6 +12529,8 @@ export interface components {
             product_item: components["schemas"]["TarkovGuideItemRefOut"];
             /** Required Items */
             required_items?: components["schemas"]["TarkovGuideItemRefOut"][];
+            /** Required Quest Items */
+            required_quest_items?: components["schemas"]["TarkovCraftQuestItemOut"][];
             /**
              * Station Id
              * @default
@@ -12347,6 +12553,36 @@ export interface components {
              * @default
              */
             task_unlock_name: string;
+        };
+        /** TarkovCraftQuestItemOut */
+        TarkovCraftQuestItemOut: {
+            /**
+             * Consumed
+             * @default true
+             */
+            consumed: boolean;
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
+            /**
+             * Icon Link
+             * @default
+             */
+            icon_link: string;
+            /** Id */
+            id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Short Name
+             * @default
+             */
+            short_name: string;
         };
         /**
          * TarkovFullSyncStartOut
@@ -12379,15 +12615,19 @@ export interface components {
          */
         TarkovGoonTrackerOut: {
             /**
+             * Future Skew
+             * @default false
+             */
+            future_skew: boolean;
+            /**
              * Game Mode
              * @default pvp
              */
             game_mode: string;
-            /**
-             * Map English
-             * @default
-             */
-            map_english: string;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /** Last Success At */
+            last_success_at?: string | null;
             /**
              * Map Name
              * @default
@@ -12411,13 +12651,24 @@ export interface components {
              */
             source: string;
             /**
-             * Source Url
-             * @default
+             * Source Status
+             * @default unsynced
+             * @enum {string}
              */
-            source_url: string;
+            source_status: "ok" | "empty" | "error" | "unsynced";
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
         };
         /** TarkovGuideItemRefOut */
         TarkovGuideItemRefOut: {
+            /**
+             * Base Id
+             * @default
+             */
+            base_id: string;
             /**
              * Count
              * @default 1
@@ -12431,12 +12682,19 @@ export interface components {
              */
             found_in_raid: boolean;
             /**
+             * Functional
+             * @default false
+             */
+            functional: boolean;
+            /**
              * Icon Link
              * @default
              */
             icon_link: string;
             /** Id */
             id: string;
+            /** Min Level */
+            min_level?: number | null;
             /**
              * Name
              * @default
@@ -12447,6 +12705,11 @@ export interface components {
              * @default
              */
             short_name: string;
+            /**
+             * Tool
+             * @default false
+             */
+            tool: boolean;
             /** Types */
             types?: string[];
         };
@@ -12542,6 +12805,8 @@ export interface components {
              * @default
              */
             short_name: string;
+            /** Unknown Fields */
+            unknown_fields?: string[];
             /**
              * Weapon Class
              * @default
@@ -12560,11 +12825,6 @@ export interface components {
              * @default true
              */
             passive: boolean;
-            /**
-             * Production
-             * @default false
-             */
-            production: boolean;
             /**
              * Skill
              * @default
@@ -12601,33 +12861,6 @@ export interface components {
              * @default 0
              */
             station_count: number;
-            /** Synced At */
-            synced_at?: string | null;
-        };
-        /** TarkovHideoutDetailOut */
-        TarkovHideoutDetailOut: {
-            /** Id */
-            id: string;
-            /**
-             * Image Link
-             * @default
-             */
-            image_link: string;
-            /**
-             * Level Count
-             * @default 0
-             */
-            level_count: number;
-            /** Levels */
-            levels?: components["schemas"]["TarkovHideoutLevelOut"][];
-            /** Name */
-            name: string;
-            /** Note */
-            note?: string | null;
-            /** Slug */
-            slug: string;
-            /** Source */
-            source?: string | null;
             /** Synced At */
             synced_at?: string | null;
         };
@@ -12718,11 +12951,6 @@ export interface components {
              * @default
              */
             image_link: string;
-            /**
-             * Level Count
-             * @default 0
-             */
-            level_count: number;
             /** Levels */
             levels?: components["schemas"]["TarkovHideoutLevelOut"][];
             /** Name */
@@ -12976,6 +13204,10 @@ export interface components {
             drops?: components["schemas"]["TarkovItemDropSourceOut"][];
             /** Quest Rewards */
             quest_rewards?: components["schemas"]["TarkovItemQuestRewardOut"][];
+            /** Resource Status */
+            resource_status?: {
+                [key: string]: string;
+            };
         };
         /**
          * TarkovItemTaskStepOut
@@ -13046,6 +13278,10 @@ export interface components {
             crafts?: components["schemas"]["TarkovCraftOut"][];
             /** Hideout */
             hideout?: components["schemas"]["TarkovItemHideoutUseOut"][];
+            /** Resource Status */
+            resource_status?: {
+                [key: string]: string;
+            };
             /** Tasks */
             tasks?: components["schemas"]["TarkovItemTaskUseOut"][];
         };
@@ -13282,6 +13518,10 @@ export interface components {
              * @default 0
              */
             spawn_chance: number;
+            /** Spawn Triggers */
+            spawn_triggers?: string[];
+            /** Switches */
+            switches?: components["schemas"]["TarkovMapExtractSwitchOut"][];
         };
         /** TarkovMapBtrStopOut */
         TarkovMapBtrStopOut: {
@@ -13340,11 +13580,6 @@ export interface components {
             hazards?: components["schemas"]["TarkovMapHazardOut"][];
             /** Id */
             id: string;
-            /**
-             * Interactive Url
-             * @default
-             */
-            interactive_url: string;
             /** Locks */
             locks?: components["schemas"]["TarkovMapLockOut"][];
             /** Loot Containers */
@@ -13365,6 +13600,8 @@ export interface components {
             name: string;
             /** Note */
             note?: string | null;
+            /** Padlocks */
+            padlocks?: components["schemas"]["TarkovMapPadlockOut"][];
             /**
              * Parent Slug
              * @default
@@ -13412,6 +13649,11 @@ export interface components {
             /** Bottom */
             bottom?: number | null;
             /**
+             * Conditions
+             * @default
+             */
+            conditions: string;
+            /**
              * Faction
              * @default
              */
@@ -13430,6 +13672,21 @@ export interface components {
             outline?: components["schemas"]["TarkovTaskPointOut"][];
             /** Switches */
             switches?: components["schemas"]["TarkovMapExtractSwitchOut"][];
+            /**
+             * Target Map Id
+             * @default
+             */
+            target_map_id: string;
+            /**
+             * Target Map Name
+             * @default
+             */
+            target_map_name: string;
+            /**
+             * Target Map Slug
+             * @default
+             */
+            target_map_slug: string;
             /** Top */
             top?: number | null;
             transfer_item?: components["schemas"]["TarkovMapItemRefOut"] | null;
@@ -13545,11 +13802,6 @@ export interface components {
             english: string;
             /** Id */
             id: string;
-            /**
-             * Interactive Url
-             * @default
-             */
-            interactive_url: string;
             /**
              * Max Player Level
              * @default 0
@@ -13699,6 +13951,20 @@ export interface components {
             /** Synced At */
             synced_at?: string | null;
         };
+        /** TarkovMapPadlockOut */
+        TarkovMapPadlockOut: {
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /** X */
+            x: number;
+            /** Y */
+            y?: number | null;
+            /** Z */
+            z: number;
+        };
         /** TarkovMapPlaceImportIn */
         TarkovMapPlaceImportIn: {
             /** Items */
@@ -13768,6 +14034,11 @@ export interface components {
              * @default 0
              */
             sort_order: number;
+            /**
+             * Source
+             * @default unknown
+             */
+            source: string;
             /** Top */
             top?: number | null;
             /** X */
@@ -13806,6 +14077,52 @@ export interface components {
             /** Z2 */
             z2?: number | null;
         };
+        /** TarkovMapPlaceSeedIn */
+        TarkovMapPlaceSeedIn: {
+            /** Confirm */
+            confirm: boolean;
+            /** Snapshot Version */
+            snapshot_version: string;
+        };
+        /** TarkovMapPlaceSeedOut */
+        TarkovMapPlaceSeedOut: {
+            /** Inserted Count */
+            inserted_count: number;
+            /** Items */
+            items?: components["schemas"]["TarkovMapPlaceOut"][];
+            /** Map Key */
+            map_key: string;
+            /** Snapshot Version */
+            snapshot_version: string;
+            /**
+             * Source
+             * @default seed
+             */
+            source: string;
+        };
+        /** TarkovMapPlaceSeedPreviewItemOut */
+        TarkovMapPlaceSeedPreviewItemOut: {
+            /** Existing Row Count */
+            existing_row_count: number;
+            /**
+             * Impact
+             * @enum {string}
+             */
+            impact: "empty_eligible" | "occupied_protected";
+            /** Is Empty */
+            is_empty: boolean;
+            /** Map Key */
+            map_key: string;
+            /** Snapshot Row Count */
+            snapshot_row_count: number;
+            /** Snapshot Version */
+            snapshot_version: string;
+        };
+        /** TarkovMapPlaceSeedPreviewOut */
+        TarkovMapPlaceSeedPreviewOut: {
+            /** Items */
+            items?: components["schemas"]["TarkovMapPlaceSeedPreviewItemOut"][];
+        };
         /** TarkovMapPlacesOut */
         TarkovMapPlacesOut: {
             /** Items */
@@ -13817,11 +14134,8 @@ export interface components {
         TarkovMapPointOut: {
             /** X */
             x: number;
-            /**
-             * Y
-             * @default 0
-             */
-            y: number;
+            /** Y */
+            y?: number | null;
             /** Z */
             z: number;
         };
@@ -13837,11 +14151,8 @@ export interface components {
             kind: string;
             /** X */
             x: number;
-            /**
-             * Y
-             * @default 0
-             */
-            y: number;
+            /** Y */
+            y?: number | null;
             /** Z */
             z: number;
             /**
@@ -13949,14 +14260,354 @@ export interface components {
              */
             slug: string;
         };
+        /** TarkovOnlinePlayerPointOut */
+        TarkovOnlinePlayerPointOut: {
+            /** Player Count */
+            player_count: number;
+            /** Sampled At */
+            sampled_at: string;
+        };
+        /**
+         * TarkovOnlinePlayersOut
+         * @description 逃离塔科夫 Steam 全服实时在线人数与今天/本周趋势（模式无关）。
+         */
+        TarkovOnlinePlayersOut: {
+            /**
+             * App Id
+             * @default 3932890
+             */
+            app_id: number;
+            /** Avg */
+            avg?: number | null;
+            /** Avg 24H */
+            avg_24h?: number | null;
+            /** Current Players */
+            current_players?: number | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /** Peak */
+            peak?: number | null;
+            /** Peak 24H */
+            peak_24h?: number | null;
+            /**
+             * Point Count
+             * @default 0
+             */
+            point_count: number;
+            /** Points */
+            points?: components["schemas"]["TarkovOnlinePlayerPointOut"][];
+            /**
+             * Range
+             * @default today
+             * @enum {string}
+             */
+            range: "today" | "week";
+            /**
+             * Source
+             * @default steam
+             */
+            source: string;
+            /**
+             * Source Status
+             * @default unsynced
+             * @enum {string}
+             */
+            source_status: "ok" | "degraded" | "error" | "unsynced";
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /** Updated At */
+            updated_at?: string | null;
+            /**
+             * Window End
+             * @default
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * @default
+             */
+            window_start: string;
+        };
+        /** TarkovPeerPrestigeObservationIn */
+        TarkovPeerPrestigeObservationIn: {
+            /** Aid */
+            aid: string;
+            /** Observed At */
+            observed_at: string;
+            /** Prestige Level */
+            prestige_level: number;
+        };
+        /** TarkovPeerPrestigeObservationsIn */
+        TarkovPeerPrestigeObservationsIn: {
+            /** Observations */
+            observations?: components["schemas"]["TarkovPeerPrestigeObservationIn"][];
+        };
+        /** TarkovPeerPrestigeObservationsOut */
+        TarkovPeerPrestigeObservationsOut: {
+            /**
+             * Ignored
+             * @default 0
+             */
+            ignored: number;
+            /**
+             * Matched
+             * @default 0
+             */
+            matched: number;
+            /**
+             * Received
+             * @default 0
+             */
+            received: number;
+            /**
+             * Skipped
+             * @default 0
+             */
+            skipped: number;
+            /**
+             * Updated
+             * @default 0
+             */
+            updated: number;
+        };
+        /** TarkovPrestigeCatalogOut */
+        TarkovPrestigeCatalogOut: {
+            /**
+             * Game Mode
+             * @default pvp
+             */
+            game_mode: string;
+            /** Note */
+            note?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Synced At */
+            synced_at?: string | null;
+            /** Task Specs */
+            task_specs?: {
+                [key: string]: components["schemas"]["TarkovPrestigeTaskSpecOut"];
+            };
+            /** Tiers */
+            tiers?: components["schemas"]["TarkovPrestigeTierOut"][];
+        };
+        /** TarkovPrestigeConditionOut */
+        TarkovPrestigeConditionOut: {
+            /** Count */
+            count?: number | null;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Found In Raid */
+            found_in_raid?: boolean | null;
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /** Items */
+            items?: components["schemas"]["TarkovTaskNamedRefOut"][];
+            /**
+             * Optional
+             * @default false
+             */
+            optional: boolean;
+            /** Player Level */
+            player_level?: number | null;
+            /** Skill Level */
+            skill_level?: number | null;
+            /**
+             * Skill Name
+             * @default
+             */
+            skill_name: string;
+            station?: components["schemas"]["TarkovTaskNamedRefOut"] | null;
+            /** Station Level */
+            station_level?: number | null;
+            task?: components["schemas"]["TarkovTaskFailTaskRefOut"] | null;
+            /**
+             * Type
+             * @default
+             */
+            type: string;
+        };
+        /** TarkovPrestigeTaskItemObjectiveOut */
+        TarkovPrestigeTaskItemObjectiveOut: {
+            /**
+             * Count
+             * @default 1
+             */
+            count: number;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Found In Raid
+             * @default false
+             */
+            found_in_raid: boolean;
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /** Items */
+            items?: components["schemas"]["TarkovTaskNamedRefOut"][];
+            /**
+             * Type
+             * @default
+             */
+            type: string;
+        };
+        /** TarkovPrestigeTaskSpecOut */
+        TarkovPrestigeTaskSpecOut: {
+            /** Blocked By */
+            blocked_by?: string[];
+            /**
+             * Faction Name
+             * @default Any
+             */
+            faction_name: string;
+            /** Fail Or Complete Ids */
+            fail_or_complete_ids?: string[];
+            /** Fail Prereq Ids */
+            fail_prereq_ids?: string[];
+            /** Id */
+            id: string;
+            /** Item Objectives */
+            item_objectives?: components["schemas"]["TarkovPrestigeTaskItemObjectiveOut"][];
+            /**
+             * Line Hint
+             * @default
+             */
+            line_hint: string;
+            /**
+             * Min Player Level
+             * @default 0
+             */
+            min_player_level: number;
+            /** Mutex Ids */
+            mutex_ids?: string[];
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /** Needed Keys */
+            needed_keys?: components["schemas"]["TarkovTaskNeededKeysOut"][];
+            /**
+             * Normalized Name
+             * @default
+             */
+            normalized_name: string;
+            /** Prereq Ids */
+            prereq_ids?: string[];
+            /**
+             * Prestige Cycle
+             * @default 0
+             */
+            prestige_cycle: number;
+            /**
+             * Trader Id
+             * @default
+             */
+            trader_id: string;
+            /**
+             * Trader Name
+             * @default
+             */
+            trader_name: string;
+            /**
+             * Trader Slug
+             * @default
+             */
+            trader_slug: string;
+        };
+        /** TarkovPrestigeTierOut */
+        TarkovPrestigeTierOut: {
+            /** Conditions */
+            conditions?: components["schemas"]["TarkovPrestigeConditionOut"][];
+            /**
+             * Icon Link
+             * @default
+             */
+            icon_link: string;
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /**
+             * Image Link
+             * @default
+             */
+            image_link: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Prestige Level
+             * @default 0
+             */
+            prestige_level: number;
+            rewards?: components["schemas"]["TarkovTaskFinishRewardsOut"];
+            transfer_settings?: components["schemas"]["TarkovPrestigeTransferSettingsOut"];
+        };
+        /** TarkovPrestigeTransferSettingsOut */
+        TarkovPrestigeTransferSettingsOut: {
+            /**
+             * Allowed Categories Count
+             * @default 0
+             */
+            allowed_categories_count: number;
+            /**
+             * Allowed Items Count
+             * @default 0
+             */
+            allowed_items_count: number;
+            /**
+             * Grid Height
+             * @default 0
+             */
+            grid_height: number;
+            /**
+             * Grid Width
+             * @default 0
+             */
+            grid_width: number;
+            /**
+             * Mastering Transfer Rate
+             * @default 0
+             */
+            mastering_transfer_rate: number;
+            /**
+             * Skills Transfer Rate
+             * @default 0
+             */
+            skills_transfer_rate: number;
+        };
         /** TarkovProfileIn */
         TarkovProfileIn: {
+            /** Account Id */
+            account_id?: string | null;
             /** Game Edition */
             game_edition?: string | null;
             /** Player Level */
             player_level?: number | null;
             /** Pmc Faction */
             pmc_faction?: string | null;
+            /** Prestige Level */
+            prestige_level?: number | null;
             /** Trader Levels */
             trader_levels?: {
                 [key: string]: number;
@@ -13964,6 +14615,11 @@ export interface components {
         };
         /** TarkovProfileOut */
         TarkovProfileOut: {
+            /**
+             * Account Id
+             * @default
+             */
+            account_id: string;
             /**
              * Game Edition
              * @default standard
@@ -13984,6 +14640,18 @@ export interface components {
              * @default
              */
             pmc_faction: string;
+            /**
+             * Prestige Level
+             * @default 0
+             */
+            prestige_level: number;
+            /** Prestige Observed At */
+            prestige_observed_at?: string | null;
+            /**
+             * Prestige Source
+             * @default
+             */
+            prestige_source: string;
             /** Trader Levels */
             trader_levels?: {
                 [key: string]: number;
@@ -13991,61 +14659,34 @@ export interface components {
         };
         /** TarkovRaidLogIn */
         TarkovRaidLogIn: {
-            /**
-             * Aborted
-             * @default false
-             */
-            aborted: boolean;
-            /**
-             * Ended At
-             * @default
-             */
-            ended_at: string;
-            /**
-             * Folder
-             * @default
-             */
-            folder: string;
+            /** Aborted */
+            aborted?: boolean;
+            /** Ended At */
+            ended_at?: string;
+            /** Folder */
+            folder?: string;
             /**
              * Location
-             * @default
+             * @description 安全 ASCII 地点标签（[A-Za-z0-9 _-()]，禁控制字符/路径片段/逗号）；超长（>128）或非法值清空为 ''
              */
-            location: string;
+            location?: string;
             /**
              * Map Id
-             * @default
+             * @description 小写地图 slug（[a-z0-9_-]）；转小写后超长按无效行跳过以免截断去重键
              */
-            map_id: string;
-            /**
-             * Map Label
-             * @default
-             */
-            map_label: string;
-            /**
-             * Raid Id
-             * @default
-             */
-            raid_id: string;
-            /**
-             * Raid Mode
-             * @default
-             */
-            raid_mode: string;
-            /**
-             * Reconnected
-             * @default false
-             */
-            reconnected: boolean;
-            /**
-             * Session Mode
-             * @default
-             */
-            session_mode: string;
-            /**
-             * Started At
-             * @default
-             */
-            started_at: string;
+            map_id?: string;
+            /** Map Label */
+            map_label?: string;
+            /** Raid Id */
+            raid_id?: string;
+            /** Raid Mode */
+            raid_mode?: string;
+            /** Reconnected */
+            reconnected?: boolean;
+            /** Session Mode */
+            session_mode?: string;
+            /** Started At */
+            started_at?: string;
         };
         /** TarkovRaidLogOut */
         TarkovRaidLogOut: {
@@ -14070,11 +14711,13 @@ export interface components {
             id?: number | null;
             /**
              * Location
+             * @description 安全 ASCII 地点标签（[A-Za-z0-9 _-()]，禁控制字符/路径片段/逗号）；超长（>128）或非法值清空为 ''
              * @default
              */
             location: string;
             /**
              * Map Id
+             * @description 小写地图 slug（[a-z0-9_-]）；转小写后超长按无效行跳过以免截断去重键
              * @default
              */
             map_id: string;
@@ -14110,6 +14753,12 @@ export interface components {
             started_at: string;
             /** Updated At */
             updated_at?: string | null;
+            /**
+             * Weak Identity
+             * @description 是否为既无 raid_id 又无 started_at 的弱身份记录（RF-044 / DEC-021 Option C）
+             * @default false
+             */
+            weak_identity: boolean;
         };
         /** TarkovRaidLogsImportOut */
         TarkovRaidLogsImportOut: {
@@ -14119,15 +14768,52 @@ export interface components {
              */
             inserted: number;
             /**
+             * Location Cleared
+             * @description 本次因字符集/路径/控制字符/超长/非字符串被清空为 '' 的 location 条数（RF-046）
+             * @default 0
+             */
+            location_cleared: number;
+            /**
+             * Map Id Cleared
+             * @description 本次因字符集/路径/控制字符/超长/非字符串被清空为 '' 的 map_id 条数（RF-046）
+             * @default 0
+             */
+            map_id_cleared: number;
+            /**
+             * Pruned
+             * @description 本次导入后按开局时间最旧顺序清理的条数（RF-045）
+             * @default 0
+             */
+            pruned: number;
+            /**
+             * Retained
+             * @description 本次导入及裁剪后当前用户实际保留的局数（RF-045）
+             */
+            retained?: number | null;
+            /**
+             * Retention Limit
+             * @description 每名用户云端战局摘要保留上限（RF-045）
+             * @default 2000
+             */
+            retention_limit: number;
+            /**
              * Skipped
+             * @description 无效摘要（含模式或地图 ID 转小写后超长）或批内重复项（以首条有效摘要为准）
              * @default 0
              */
             skipped: number;
             /**
              * Total
+             * @description 本次变更数：inserted + updated
              * @default 0
              */
             total: number;
+            /**
+             * Unchanged
+             * @description 已有且内容无变化
+             * @default 0
+             */
+            unchanged: number;
             /**
              * Updated
              * @default 0
@@ -14138,6 +14824,11 @@ export interface components {
         TarkovRaidLogsIn: {
             /** Raids */
             raids?: components["schemas"]["TarkovRaidLogIn"][];
+            /**
+             * Replace
+             * @description 默认 false 为补齐更新（省略字段、空串或布尔 false 不覆盖已有非空/true 摘要）；true 时按请求显式提供的字段替换，可用于明确清空或纠错
+             */
+            replace?: boolean;
         };
         /** TarkovRaidLogsOut */
         TarkovRaidLogsOut: {
@@ -14251,11 +14942,6 @@ export interface components {
              * @default
              */
             normalized_name: string;
-            /**
-             * Objective Count
-             * @default 0
-             */
-            objective_count: number;
             /** Objective Types */
             objective_types?: string[];
             /** Objectives */
@@ -14272,6 +14958,7 @@ export interface components {
              * @default 0
              */
             prestige_cycle: number;
+            required_prestige?: components["schemas"]["TarkovTaskPrestigeOut"] | null;
             /**
              * Restartable
              * @default false
@@ -14325,9 +15012,9 @@ export interface components {
             game_mode?: string | null;
             /**
              * Listed
-             * @default true
+             * @description 默认 true；设为 false 时不在公开大厅展示
              */
-            listed: boolean;
+            listed?: boolean;
             /** Password */
             password?: string | null;
             /** Title */
@@ -14412,6 +15099,8 @@ export interface components {
              * @default 0
              */
             seq: number;
+            /** Service Generation */
+            service_generation?: string;
             /** Task Progress */
             task_progress?: components["schemas"]["TarkovRaidRoomMemberProgressOut"][];
             /**
@@ -14429,10 +15118,21 @@ export interface components {
         };
         /** TarkovRaidRoomJoinIn */
         TarkovRaidRoomJoinIn: {
-            /** Game Mode */
+            /**
+             * Game Mode
+             * @deprecated
+             * @description 已废弃（DEC-031）：目标房间的 game_mode 为权威值；兼容旧客户端传入但服务端忽略。
+             */
             game_mode?: string | null;
             /** Password */
             password?: string | null;
+        };
+        /** TarkovRaidRoomKeepIn */
+        TarkovRaidRoomKeepIn: {
+            /** Expected Public Ids */
+            expected_public_ids: string[];
+            /** User Id */
+            user_id: number;
         };
         /** TarkovRaidRoomKeyBringOut */
         TarkovRaidRoomKeyBringOut: {
@@ -14555,16 +15255,16 @@ export interface components {
         TarkovRaidRoomMarkIn: {
             /**
              * Floor
-             * @default
+             * @description 默认空串
              */
-            floor: string;
+            floor?: string;
             /** Kind */
             kind: string;
             /**
              * Label
-             * @default
+             * @description 默认空串
              */
-            label: string;
+            label?: string;
             /** Points */
             points?: number[][] | null;
             /** X */
@@ -14667,6 +15367,8 @@ export interface components {
         };
         /** TarkovRaidRoomMineOut */
         TarkovRaidRoomMineOut: {
+            /** Conflicts */
+            conflicts?: components["schemas"]["TarkovRaidRoomSeatOut"][];
             item?: components["schemas"]["TarkovRaidRoomLobbyItemOut"] | null;
         };
         /** TarkovRaidRoomObjectiveDoneOut */
@@ -14746,6 +15448,19 @@ export interface components {
             /** User Ids */
             user_ids?: number[];
         };
+        /** TarkovRaidRoomSeatOut */
+        TarkovRaidRoomSeatOut: {
+            /** Game Mode */
+            game_mode: string;
+            /** Host User Id */
+            host_user_id?: number | null;
+            /** Member Count */
+            member_count: number;
+            /** Public Id */
+            public_id: string;
+            /** Title */
+            title: string;
+        };
         /** TarkovRaidRoomTaskProgressIn */
         TarkovRaidRoomTaskProgressIn: {
             /** Done Ids */
@@ -14805,6 +15520,10 @@ export interface components {
             items?: components["schemas"]["TarkovSearchHitOut"][];
             /** Q */
             q: string;
+            /** Resource Status */
+            resource_status?: {
+                [key: string]: string;
+            };
             /**
              * Task Count
              * @default 0
@@ -14839,6 +15558,11 @@ export interface components {
              * @default
              */
             name: string;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
             /** Value */
             value?: number | null;
         };
@@ -14897,7 +15621,6 @@ export interface components {
             available_delay_seconds_min?: number | null;
             /** Blocked By */
             blocked_by?: string[];
-            dialogue?: components["schemas"]["TarkovTaskDialogueOut"];
             /**
              * Experience
              * @default 0
@@ -14971,15 +15694,12 @@ export interface components {
             normalized_name: string;
             /** Note */
             note?: string | null;
-            /**
-             * Objective Count
-             * @default 0
-             */
-            objective_count: number;
             /** Objective Types */
             objective_types?: string[];
             /** Objectives */
             objectives?: components["schemas"]["TarkovTaskObjectiveOut"][];
+            /** Other Requirements */
+            other_requirements?: components["schemas"]["TarkovTaskOtherRequirementOut"][];
             /** Prereq Ids */
             prereq_ids?: string[];
             /**
@@ -15030,45 +15750,34 @@ export interface components {
              */
             wiki_link: string;
         };
-        /** TarkovTaskDialogueOut */
-        TarkovTaskDialogueOut: {
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-            /**
-             * Fail
-             * @default
-             */
-            fail: string;
-            /**
-             * Start
-             * @default
-             */
-            start: string;
-            /**
-             * Success
-             * @default
-             */
-            success: string;
-        };
         /** TarkovTaskDonesIn */
         TarkovTaskDonesIn: {
             /**
              * Expect Epoch
-             * @description 调用方读到的 reset_epoch。与服务端不同则 409、不写入；账号记过边界（reset_epoch>0）后省略也 409。
+             * @description 本次操作基于的 reset_epoch，缺失或过期回 409。
              */
             expect_epoch?: number | null;
+            /**
+             * Expect Revision
+             * @description 本次操作基于的 ledger_revision，缺失或过期回 409。
+             */
+            expect_revision?: string | null;
             /** Failed Ids */
             failed_ids?: string[] | null;
             /** Objective Dones */
             objective_dones?: components["schemas"]["TarkovTaskObjectiveDonePair"][] | null;
             /**
-             * Replace
-             * @default false
+             * Remove Ids
+             * @description 本次同事务取消的任务 ID（原已完成会记清除时刻），与合并写入原子提交
              */
-            replace: boolean;
+            remove_ids?: string[] | null;
+            /**
+             * Remove Objectives
+             * @description 本次同事务取消勾选的小步骤，与任务状态变更原子提交
+             */
+            remove_objectives?: components["schemas"]["TarkovTaskObjectiveDonePair"][] | null;
+            /** Replace */
+            replace?: boolean;
             /** Started Ids */
             started_ids?: string[] | null;
             /** Task Ids */
@@ -15083,6 +15792,17 @@ export interface components {
             cleared?: components["schemas"]["TarkovTaskClearedOut"][];
             /** Failed Ids */
             failed_ids?: string[];
+            /**
+             * Ledger Revision
+             * @description 账号与模式下的完整任务账版本，写入任务、小步骤和确认清空时与 reset_epoch 一起回传。
+             * @default
+             */
+            ledger_revision: string;
+            /**
+             * Mutex Conflicts
+             * @description 仅在任务目录可用时诊断的直接互斥已完成冲突对（复用 task_lines 直接互斥边，不做连通分量、不自动删行）。
+             */
+            mutex_conflicts?: components["schemas"]["TarkovTaskMutexConflictOut"][];
             /** Objective Dones */
             objective_dones?: components["schemas"]["TarkovTaskObjectiveDonePair"][];
             /**
@@ -15114,6 +15834,8 @@ export interface components {
         };
         /** TarkovTaskFailConditionOut */
         TarkovTaskFailConditionOut: {
+            /** Count */
+            count?: number | null;
             /**
              * Description
              * @default
@@ -15126,16 +15848,40 @@ export interface components {
              * @default
              */
             id: string;
+            /** Items */
+            items?: components["schemas"]["TarkovTaskNamedRefOut"][];
+            /** Maps */
+            maps?: components["schemas"]["TarkovTaskNamedRefOut"][];
+            /** Not Wearing */
+            not_wearing?: components["schemas"]["TarkovTaskNamedRefOut"][];
+            /**
+             * Shot Type
+             * @default
+             */
+            shot_type: string;
+            standing?: components["schemas"]["TarkovTaskNumberCompareOut"] | null;
             /** Status */
             status?: string[];
+            /** Target Names */
+            target_names?: string[];
             /** Tasks */
             tasks?: components["schemas"]["TarkovTaskFailTaskRefOut"][];
+            /** Time From Hour */
+            time_from_hour?: number | null;
+            /** Time Until Hour */
+            time_until_hour?: number | null;
             trader?: components["schemas"]["TarkovTaskNamedRefOut"] | null;
             /**
              * Type
              * @default
              */
             type: string;
+            /** Use Any */
+            use_any?: components["schemas"]["TarkovTaskNamedRefOut"][];
+            /** Wearing */
+            wearing?: components["schemas"]["TarkovTaskNamedRefOut"][][];
+            /** Zones */
+            zones?: components["schemas"]["TarkovTaskZoneOut"][];
         };
         /** TarkovTaskFailTaskRefOut */
         TarkovTaskFailTaskRefOut: {
@@ -15181,10 +15927,27 @@ export interface components {
             offer_unlock?: components["schemas"]["TarkovTaskOfferUnlockOut"][];
             /** Skill Level Reward */
             skill_level_reward?: components["schemas"]["TarkovTaskSkillRewardOut"][];
+            /** Trader Dialogue Unlock */
+            trader_dialogue_unlock?: components["schemas"]["TarkovTaskNamedRefOut"][];
             /** Trader Standing */
             trader_standing?: components["schemas"]["TarkovTaskStandingOut"][];
             /** Trader Unlock */
             trader_unlock?: components["schemas"]["TarkovTaskNamedRefOut"][];
+        };
+        /** TarkovTaskGlobalVariableOut */
+        TarkovTaskGlobalVariableOut: {
+            /**
+             * Compare Method
+             * @default
+             */
+            compare_method: string;
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /** Value */
+            value?: number | null;
         };
         /** TarkovTaskHealthEffectOut */
         TarkovTaskHealthEffectOut: {
@@ -15291,11 +16054,6 @@ export interface components {
              * @default
              */
             normalized_name: string;
-            /**
-             * Objective Count
-             * @default 0
-             */
-            objective_count: number;
             /** Objective Types */
             objective_types?: string[];
             /** Prereq Ids */
@@ -15305,6 +16063,7 @@ export interface components {
              * @default 0
              */
             prestige_cycle: number;
+            required_prestige?: components["schemas"]["TarkovTaskPrestigeOut"] | null;
             /**
              * Restartable
              * @default false
@@ -15335,6 +16094,13 @@ export interface components {
              * @default
              */
             wiki_link: string;
+        };
+        /** TarkovTaskMutexConflictOut */
+        TarkovTaskMutexConflictOut: {
+            /** Conflicting Task Id */
+            conflicting_task_id: string;
+            /** Task Id */
+            task_id: string;
         };
         /** TarkovTaskNamedRefOut */
         TarkovTaskNamedRefOut: {
@@ -15401,6 +16167,8 @@ export interface components {
             distance?: components["schemas"]["TarkovTaskNumberCompareOut"] | null;
             /** Dog Tag Level */
             dog_tag_level?: number | null;
+            /** Effects */
+            effects?: string[];
             enemy_health_effect?: components["schemas"]["TarkovTaskHealthEffectOut"] | null;
             /**
              * Exit Name
@@ -15411,6 +16179,7 @@ export interface components {
             exit_status?: string[];
             /** Found In Raid */
             found_in_raid?: boolean | null;
+            global_variable?: components["schemas"]["TarkovTaskGlobalVariableOut"] | null;
             health_effect?: components["schemas"]["TarkovTaskHealthEffectOut"] | null;
             hideout_station?: components["schemas"]["TarkovTaskNamedRefOut"] | null;
             /** Id */
@@ -15465,6 +16234,8 @@ export interface components {
             trader?: components["schemas"]["TarkovTaskNamedRefOut"] | null;
             /** Trader Level */
             trader_level?: number | null;
+            /** Traders */
+            traders?: components["schemas"]["TarkovTaskNamedRefOut"][];
             /**
              * Type
              * @default
@@ -15478,8 +16249,6 @@ export interface components {
             using_weapon_mods?: components["schemas"]["TarkovTaskNamedRefOut"][][];
             /** Wearing */
             wearing?: components["schemas"]["TarkovTaskNamedRefOut"][][];
-            /** Zone Names */
-            zone_names?: string[];
             /** Zones */
             zones?: components["schemas"]["TarkovTaskZoneOut"][];
         };
@@ -15498,15 +16267,39 @@ export interface components {
             level: number;
             trader?: components["schemas"]["TarkovTaskNamedRefOut"] | null;
         };
+        /** TarkovTaskOtherRequirementOut */
+        TarkovTaskOtherRequirementOut: {
+            /**
+             * Compare Method
+             * @default
+             */
+            compare_method: string;
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /** Traders */
+            traders?: components["schemas"]["TarkovTaskNamedRefOut"][];
+            /**
+             * Type
+             * @default
+             */
+            type: string;
+            /** Value */
+            value?: number | null;
+            /**
+             * Variable Id
+             * @default
+             */
+            variable_id: string;
+        };
         /** TarkovTaskPointOut */
         TarkovTaskPointOut: {
             /** X */
             x: number;
-            /**
-             * Y
-             * @default 0
-             */
-            y: number;
+            /** Y */
+            y?: number | null;
             /** Z */
             z: number;
         };
@@ -15555,6 +16348,11 @@ export interface components {
         };
         /** TarkovTaskProfileIn */
         TarkovTaskProfileIn: {
+            /**
+             * Expect Epoch
+             * @description 本次写入基于的 reset_epoch；提供且不匹配时回 409。
+             */
+            expect_epoch?: number | null;
             /** Profile Id */
             profile_id: string;
         };
@@ -15562,6 +16360,12 @@ export interface components {
         TarkovTaskRequirementOut: {
             /** Id */
             id: string;
+            /**
+             * Missing
+             * @description 前置任务已禁用或不在当前目录中
+             * @default false
+             */
+            missing: boolean;
             /**
              * Name
              * @default
@@ -15601,11 +16405,8 @@ export interface components {
             failed_ids?: string[];
             /** Objective Dones */
             objective_dones?: components["schemas"]["TarkovTaskObjectiveDonePair"][];
-            /**
-             * Profile Id
-             * @default
-             */
-            profile_id: string;
+            /** Profile Id */
+            profile_id?: string;
             /** Reason */
             reason: string;
             /** Reset At */
@@ -15741,6 +16542,11 @@ export interface components {
              * @default
              */
             map_slug: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
             /** Outline */
             outline?: components["schemas"]["TarkovTaskPointOut"][];
             /** Top */
@@ -15772,27 +16578,22 @@ export interface components {
             items: components["schemas"]["TarkovTraderListItemOut"][];
             /** Note */
             note?: string | null;
+            /**
+             * Resource Status
+             * @default available
+             */
+            resource_status: string;
             /** Source */
             source?: string | null;
             /** Synced At */
             synced_at?: string | null;
             /** Trader Count */
             trader_count: number;
-        };
-        /** TarkovTraderChipOut */
-        TarkovTraderChipOut: {
-            /** Name */
-            name: string;
-            /** Slug */
-            slug: string;
+            /** Warnings */
+            warnings?: string[];
         };
         /** TarkovTraderDetailOut */
         TarkovTraderDetailOut: {
-            /**
-             * Chinese
-             * @default
-             */
-            chinese: string;
             /**
              * Currency
              * @default RUB
@@ -15845,12 +16646,19 @@ export interface components {
              * @default
              */
             reset_time: string;
+            /**
+             * Resource Status
+             * @default available
+             */
+            resource_status: string;
             /** Slug */
             slug: string;
             /** Source */
             source?: string | null;
             /** Synced At */
             synced_at?: string | null;
+            /** Warnings */
+            warnings?: string[];
             /**
              * Wiki Link
              * @default
@@ -15867,6 +16675,11 @@ export interface components {
              */
             required_commerce: number;
             /**
+             * Required Commerce Known
+             * @default true
+             */
+            required_commerce_known: boolean;
+            /**
              * Required Player Level
              * @default 0
              */
@@ -15876,14 +16689,16 @@ export interface components {
              * @default 0
              */
             required_reputation: number;
+            /**
+             * Required Reputation Known
+             * @default true
+             */
+            required_reputation_known: boolean;
+            /** Unknown Fields */
+            unknown_fields?: string[];
         };
         /** TarkovTraderListItemOut */
         TarkovTraderListItemOut: {
-            /**
-             * Chinese
-             * @default
-             */
-            chinese: string;
             /**
              * Currency
              * @default RUB
@@ -15922,8 +16737,15 @@ export interface components {
              * @default
              */
             reset_time: string;
+            /**
+             * Resource Status
+             * @default available
+             */
+            resource_status: string;
             /** Slug */
             slug: string;
+            /** Warnings */
+            warnings?: string[];
             /**
              * Wiki Link
              * @default
@@ -15934,6 +16756,11 @@ export interface components {
         TarkovTraderOfferOut: {
             /** Avg24H Price */
             avg24h_price?: number | null;
+            /**
+             * Background Color
+             * @default
+             */
+            background_color: string;
             /** Buy Limit */
             buy_limit?: number | null;
             /**
@@ -15941,6 +16768,18 @@ export interface components {
              * @default RUB
              */
             currency: string;
+            /**
+             * Currency Known
+             * @default true
+             */
+            currency_known: boolean;
+            /** Handbook Ids */
+            handbook_ids?: string[];
+            /**
+             * Height
+             * @default 1
+             */
+            height: number;
             /**
              * Icon Link
              * @default
@@ -15955,18 +16794,38 @@ export interface components {
              * @default 1
              */
             min_trader_level: number;
+            /**
+             * Min Trader Level Known
+             * @default true
+             */
+            min_trader_level_known: boolean;
             /** Name */
             name: string;
+            /**
+             * Offer Key
+             * @default
+             */
+            offer_key: string;
             /**
              * Price
              * @default 0
              */
             price: number;
             /**
+             * Price Known
+             * @default true
+             */
+            price_known: boolean;
+            /**
              * Price Rub
              * @default 0
              */
             price_rub: number;
+            /**
+             * Price Rub Known
+             * @default true
+             */
+            price_rub_known: boolean;
             /**
              * Short Name
              * @default
@@ -15986,6 +16845,75 @@ export interface components {
             trader_id: string;
             /** Types */
             types?: string[];
+            /** Unknown Fields */
+            unknown_fields?: string[];
+            /**
+             * Width
+             * @default 1
+             */
+            width: number;
+        };
+        /** TarkovTraderRestockItemOut */
+        TarkovTraderRestockItemOut: {
+            /** English */
+            english: string;
+            /**
+             * Id
+             * @default
+             */
+            id: string;
+            /**
+             * Image Link
+             * @default
+             */
+            image_link: string;
+            /**
+             * Portrait Link
+             * @default
+             */
+            portrait_link: string;
+            /**
+             * Reset Time
+             * @default
+             */
+            reset_time: string;
+            /** Slug */
+            slug: string;
+        };
+        /**
+         * TarkovTraderRestockOut
+         * @description 11 位常规商人实时补货倒计时（PVP / PVE 分开，源自 json.tarkov.dev）。
+         */
+        TarkovTraderRestockOut: {
+            /**
+             * Game Mode
+             * @default pvp
+             */
+            game_mode: string;
+            /** Items */
+            items?: components["schemas"]["TarkovTraderRestockItemOut"][];
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /**
+             * Source
+             * @default json.tarkov.dev
+             */
+            source: string;
+            /**
+             * Source Status
+             * @default unsynced
+             * @enum {string}
+             */
+            source_status: "ok" | "degraded" | "error" | "unsynced";
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /** Upstream At */
+            upstream_at?: string | null;
         };
         /** TarkovTradersSyncOut */
         TarkovTradersSyncOut: {
@@ -16059,6 +16987,7 @@ export interface components {
         };
         /** TarkovWorkbenchCalculateOut */
         TarkovWorkbenchCalculateOut: {
+            diagnostics?: components["schemas"]["TarkovWorkbenchDiagnosticsOut"] | null;
             /** Slots */
             slots?: components["schemas"]["TarkovWorkbenchSlotNodeOut"][];
             stats: components["schemas"]["TarkovWorkbenchStatsOut"];
@@ -16084,6 +17013,7 @@ export interface components {
             featured: boolean;
             /** Id */
             id: string;
+            import_diff?: components["schemas"]["TarkovWorkbenchCommunityImportDiffOut"] | null;
             /**
              * Load Count
              * @default 0
@@ -16115,6 +17045,59 @@ export interface components {
             /** Source Url */
             source_url: string;
         };
+        /** TarkovWorkbenchCommunityImportDiffOut */
+        TarkovWorkbenchCommunityImportDiffOut: {
+            /** Ammo Id */
+            ammo_id?: string | null;
+            /**
+             * Ammo Substituted
+             * @default false
+             */
+            ammo_substituted: boolean;
+            /** Conflict Ids */
+            conflict_ids?: string[];
+            /** Cycle Slot Ids */
+            cycle_slot_ids?: string[];
+            /**
+             * Dropped Pair Count
+             * @default 0
+             */
+            dropped_pair_count: number;
+            /** Duplicate Slots */
+            duplicate_slots?: string[];
+            /** Incompatible Slot Ids */
+            incompatible_slot_ids?: string[];
+            /**
+             * Kept Pair Count
+             * @default 0
+             */
+            kept_pair_count: number;
+            /**
+             * Malformed Pair Count
+             * @default 0
+             */
+            malformed_pair_count: number;
+            /** Missing Required Slots */
+            missing_required_slots?: string[];
+            /**
+             * Raw Pair Count
+             * @default 0
+             */
+            raw_pair_count: number;
+            /** Requested Ammo Id */
+            requested_ammo_id?: string | null;
+            /**
+             * Truncated Pair Count
+             * @default 0
+             */
+            truncated_pair_count: number;
+            /** Unknown Item Ids */
+            unknown_item_ids?: string[];
+            /** Unknown Slot Ids */
+            unknown_slot_ids?: string[];
+            /** Unreachable Slot Ids */
+            unreachable_slot_ids?: string[];
+        };
         /** TarkovWorkbenchCommunityPreviewOut */
         TarkovWorkbenchCommunityPreviewOut: {
             /** Ergonomics */
@@ -16134,6 +17117,25 @@ export interface components {
             recoil_vertical?: number | null;
             /** Weight */
             weight?: number | null;
+        };
+        /** TarkovWorkbenchDiagnosticsOut */
+        TarkovWorkbenchDiagnosticsOut: {
+            /**
+             * Complete
+             * @default true
+             */
+            complete: boolean;
+            /** Duplicate Slots */
+            duplicate_slots?: string[];
+            /** Missing Required Slots */
+            missing_required_slots?: string[];
+            /** Rejected Pairs */
+            rejected_pairs?: components["schemas"]["TarkovWorkbenchRejectedPairOut"][];
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /** TarkovWorkbenchGunOut */
         TarkovWorkbenchGunOut: {
@@ -16189,10 +17191,14 @@ export interface components {
         TarkovWorkbenchGunsmithChecklistOut: {
             /** Conflicts */
             conflicts?: string[];
+            /** Constraint Conflicts */
+            constraint_conflicts?: string[];
             /** Missing Categories */
             missing_categories?: components["schemas"]["TarkovWorkbenchGunsmithNamedOut"][][];
             /** Missing Items */
             missing_items?: components["schemas"]["TarkovWorkbenchGunsmithNamedOut"][];
+            /** Missing Required Slots */
+            missing_required_slots?: string[];
             /**
              * Ok
              * @default false
@@ -16203,9 +17209,37 @@ export interface components {
              * @default 0
              */
             recoil_sum: number;
+            /** Satisfied Constraints */
+            satisfied_constraints?: string[];
             stats?: components["schemas"]["TarkovWorkbenchStatsOut"] | null;
             /** Unmet Constraints */
             unmet_constraints?: string[];
+            /** Unverified Constraints */
+            unverified_constraints?: string[];
+            /**
+             * Verification Status
+             * @default failed
+             */
+            verification_status: string;
+        };
+        /** TarkovWorkbenchGunsmithConstraintRuleOut */
+        TarkovWorkbenchGunsmithConstraintRuleOut: {
+            /**
+             * Compare Method
+             * @default
+             */
+            compare_method: string;
+            /** Field */
+            field: string;
+            /** Name */
+            name: string;
+            /**
+             * Source
+             * @default
+             */
+            source: string;
+            /** Value */
+            value: number;
         };
         /** TarkovWorkbenchGunsmithNamedOut */
         TarkovWorkbenchGunsmithNamedOut: {
@@ -16230,6 +17264,13 @@ export interface components {
         TarkovWorkbenchGunsmithSolveOut: {
             /** Ammo Id */
             ammo_id?: string | null;
+            /**
+             * Ammo Substituted
+             * @default false
+             */
+            ammo_substituted: boolean;
+            /** Ammo Substitution Reason */
+            ammo_substitution_reason?: string | null;
             checklist?: components["schemas"]["TarkovWorkbenchGunsmithChecklistOut"] | null;
             /**
              * Objective Id
@@ -16243,6 +17284,8 @@ export interface components {
              * @default
              */
             reason: string;
+            /** Requested Ammo Id */
+            requested_ammo_id?: string | null;
             stats?: components["schemas"]["TarkovWorkbenchStatsOut"] | null;
             /** Status */
             status: string;
@@ -16253,6 +17296,10 @@ export interface components {
         };
         /** TarkovWorkbenchGunsmithTaskOut */
         TarkovWorkbenchGunsmithTaskOut: {
+            /** Constraint Conflicts */
+            constraint_conflicts?: string[];
+            /** Constraint Rules */
+            constraint_rules?: components["schemas"]["TarkovWorkbenchGunsmithConstraintRuleOut"][];
             /** Constraints */
             constraints?: {
                 [key: string]: number;
@@ -16330,15 +17377,35 @@ export interface components {
             busy: boolean;
             /**
              * Enabled
+             * @description 兼容旧字段：裸枪/工厂静图时为 true，自定义组合时反映代理开关状态
              * @default true
              */
             enabled: boolean;
+            /**
+             * Image Available
+             * @description 本次响应是否包含可用预览图（含回退静态图）
+             * @default false
+             */
+            image_available: boolean;
             /** Image Url */
             image_url?: string | null;
             /** Kind */
             kind: string;
             /** Message */
             message?: string | null;
+            /**
+             * Proxy Enabled
+             * @description 第三方自定义出图代理是否启用（TARKOV_WORKBENCH_IMAGE_GEN）
+             * @default false
+             */
+            proxy_enabled: boolean;
+            /**
+             * Source
+             * @description 预览图来源：static=dump 静态图，proxy=第三方出图代理，none=无可用图
+             * @default none
+             * @enum {string}
+             */
+            source: "static" | "proxy" | "none";
         };
         /** TarkovWorkbenchImageStatusOut */
         TarkovWorkbenchImageStatusOut: {
@@ -16349,11 +17416,24 @@ export interface components {
             busy: boolean;
             /**
              * Enabled
+             * @description 兼容旧字段：自定义出图代理开关状态；静态预览图可用性请看 static_available
              * @default true
              */
             enabled: boolean;
             /** Message */
             message?: string | null;
+            /**
+             * Proxy Enabled
+             * @description 第三方自定义出图代理是否启用（TARKOV_WORKBENCH_IMAGE_GEN）
+             * @default false
+             */
+            proxy_enabled: boolean;
+            /**
+             * Static Available
+             * @description dump 静态预览图（裸枪/工厂）是否可用，不受代理开关影响
+             * @default true
+             */
+            static_available: boolean;
         };
         /** TarkovWorkbenchPairOut */
         TarkovWorkbenchPairOut: {
@@ -16404,6 +17484,15 @@ export interface components {
              */
             weight: number;
         };
+        /** TarkovWorkbenchRejectedPairOut */
+        TarkovWorkbenchRejectedPairOut: {
+            /** Item Id */
+            item_id: string;
+            /** Reason */
+            reason: string;
+            /** Slot Id */
+            slot_id: string;
+        };
         /** TarkovWorkbenchSlotNodeOut */
         TarkovWorkbenchSlotNodeOut: {
             /** Children */
@@ -16451,6 +17540,8 @@ export interface components {
             evo_ergo_delta: number;
             /** Mag Capacity */
             mag_capacity?: number | null;
+            /** Missing Price Ids */
+            missing_price_ids?: string[];
             /** Muzzle Velocity */
             muzzle_velocity?: number | null;
             /**
@@ -16458,8 +17549,16 @@ export interface components {
              * @default false
              */
             overswing: boolean;
+            /** Price Complete */
+            price_complete?: boolean | null;
+            /** Price Partial */
+            price_partial?: boolean | null;
             /** Price Rub */
             price_rub?: number | null;
+            /** Price Total Count */
+            price_total_count?: number | null;
+            /** Priced Count */
+            priced_count?: number | null;
             /**
              * Recoil Horizontal
              * @default 0
@@ -16472,6 +17571,8 @@ export interface components {
             recoil_vertical: number;
             /** Sighting Range */
             sighting_range?: number | null;
+            /** Unknown Fields */
+            unknown_fields?: string[];
             /**
              * Weight
              * @default 0
@@ -17966,6 +19067,39 @@ export interface operations {
             };
         };
     };
+    get_comment_page_api_articles__slug__comments_page_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArticleCommentPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     remove_comment_api_articles__slug__comments__comment_id__delete: {
         parameters: {
             query?: never;
@@ -19334,45 +20468,26 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovAmmoCatalogOut"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    guides_tarkov_ammo_detail_api_guides_tarkov_ammo__item_id__get: {
-        parameters: {
-            query?: {
-                /** @description PVP（regular）或 PVE */
-                game_mode?: string;
-            };
-            header?: never;
-            path: {
-                item_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TarkovAmmoDetailOut"];
-                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -19383,41 +20498,21 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-        };
-    };
-    guides_tarkov_barter_catalog_api_guides_tarkov_barters_get: {
-        parameters: {
-            query?: {
-                q?: string | null;
-                trader?: string | null;
-                page?: number;
-                page_size?: number;
-                /** @description PVP（regular）或 PVE */
-                game_mode?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["TarkovBarterCatalogOut"];
-                };
+                content?: never;
             };
-            /** @description Validation Error */
-            422: {
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
                 headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
+                content?: never;
             };
         };
     };
@@ -19436,11 +20531,26 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovBossCatalogOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -19450,6 +20560,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19474,6 +20600,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovBossesSyncOut"];
                 };
             };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 已有回源同步任务正在执行 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19482,6 +20622,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19508,6 +20655,13 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovBossDetailOut"];
                 };
             };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19516,6 +20670,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19534,11 +20704,26 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovCollectionOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -19548,6 +20733,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19571,6 +20772,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovCollectionLayoutOut"];
                 };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -19608,6 +20816,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovCollectionLayoutOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 布局版本缺失、过期或历史记录冲突，保留草稿并重新核对 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19616,6 +20845,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19639,6 +20884,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovCollectionOwnsOut"];
                 };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -19676,6 +20928,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovCollectionOwnsOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19684,6 +20950,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19710,6 +20983,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovCollectionOwnsOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19718,6 +21012,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19744,6 +21045,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovCollectionOwnsOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19752,6 +21067,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19774,11 +21096,26 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovCraftCatalogOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -19788,6 +21125,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19870,11 +21223,26 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovGunCatalogOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -19884,6 +21252,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19902,11 +21286,26 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovHideoutCatalogOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -19916,6 +21315,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19940,6 +21355,13 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovHideoutLevelsOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19948,6 +21370,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -19976,6 +21414,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovHideoutLevelsOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -19985,39 +21437,28 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-        };
-    };
-    guides_tarkov_hideout_detail_api_guides_tarkov_hideout__station_slug__get: {
-        parameters: {
-            query?: {
-                /** @description PVP（regular）或 PVE */
-                game_mode?: string;
-            };
-            header?: never;
-            path: {
-                station_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["TarkovHideoutDetailOut"];
-                };
+                content?: never;
             };
-            /** @description Validation Error */
-            422: {
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
                 };
+                content?: never;
             };
         };
     };
@@ -20042,11 +21483,33 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovCatalogOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20056,6 +21519,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20080,6 +21559,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovItemsSyncOut"];
                 };
             };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 已有回源同步任务正在执行 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20088,6 +21581,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20108,11 +21608,33 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovItemDetailOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20122,6 +21644,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20145,6 +21683,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovKeyOwnsOut"];
                 };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20182,6 +21727,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovKeyOwnsOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20190,6 +21749,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20216,6 +21782,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovKeyOwnsOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20224,6 +21811,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20250,6 +21853,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovKeyOwnsOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20258,6 +21875,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20276,11 +21900,26 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovKeyPacksOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20290,6 +21929,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20313,6 +21968,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovMapFiltersOut"];
                 };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20350,6 +22012,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovMapFiltersOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20358,6 +22034,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20375,14 +22058,21 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
+            /** @description 互动地图 SVG 原文 */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "image/svg+xml": string;
                 };
+            };
+            /** @description 地图 SVG 文件不存在或路径非法 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20392,6 +22082,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 地图 SVG 资源仓未同步或暂不可用 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20415,6 +22112,125 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovMapCatalogOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    guides_tarkov_map_places_seed_preview_api_guides_tarkov_maps_places_seed_preview_get: {
+        parameters: {
+            query?: {
+                /** @description PVP（regular）或 PVE */
+                game_mode?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TarkovMapPlaceSeedPreviewOut"];
+                };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    guides_tarkov_map_places_seed_api_guides_tarkov_maps__map_key__places_seed_post: {
+        parameters: {
+            query?: {
+                /** @description PVP（regular）或 PVE */
+                game_mode?: string;
+            };
+            header?: never;
+            path: {
+                map_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TarkovMapPlaceSeedIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TarkovMapPlaceSeedOut"];
+                };
+            };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20683,6 +22499,167 @@ export interface operations {
             };
         };
     };
+    guides_tarkov_online_players_api_guides_tarkov_online_players_get: {
+        parameters: {
+            query?: {
+                /** @description 统计范围：today（今天 00:00–24:00）或 week（本周周一–周日） */
+                range?: "today" | "week";
+                /** @description PVP（regular）或 PVE */
+                game_mode?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TarkovOnlinePlayersOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    guides_tarkov_prestige_api_guides_tarkov_prestige_get: {
+        parameters: {
+            query?: {
+                /** @description PVP（regular）或 PVE */
+                game_mode?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TarkovPrestigeCatalogOut"];
+                };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    guides_tarkov_prestige_observations_post_api_guides_tarkov_prestige_observations_post: {
+        parameters: {
+            query?: {
+                /** @description PVP（regular）或 PVE */
+                game_mode?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TarkovPeerPrestigeObservationsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TarkovPeerPrestigeObservationsOut"];
+                };
+            };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     guides_tarkov_profile_get_api_guides_tarkov_profile_get: {
         parameters: {
             query?: {
@@ -20703,6 +22680,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovProfileOut"];
                 };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20740,6 +22724,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovProfileOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20748,6 +22746,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20773,6 +22778,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovRaidLogsOut"];
                 };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20810,6 +22822,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidLogsImportOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20818,6 +22844,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20842,11 +22875,33 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovRaidPrepOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20856,6 +22911,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20880,6 +22951,20 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovUserRaidPrepStateOut"];
                 };
+            };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -20918,6 +23003,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovUserRaidPrepStateOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20926,6 +23025,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -20961,6 +23067,13 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     create_tarkov_raid_room_api_guides_tarkov_raid_rooms_post: {
@@ -20988,6 +23101,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -20996,6 +23130,20 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无法分配房间号，请稍后重试 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21019,6 +23167,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovRaidRoomMineOut"];
                 };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -21054,6 +23209,13 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21062,6 +23224,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21092,6 +23261,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21100,6 +23304,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21127,6 +23338,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21135,6 +23381,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21162,6 +23415,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21170,6 +23458,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21200,6 +23495,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21208,6 +23538,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21238,6 +23575,34 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21246,6 +23611,79 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    keep_tarkov_raid_room_api_guides_tarkov_raid_rooms__public_id__keep_post: {
+        parameters: {
+            query?: {
+                /** @description PVP（regular）或 PVE */
+                game_mode?: string;
+            };
+            header?: never;
+            path: {
+                public_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TarkovRaidRoomKeepIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
+                };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21273,6 +23711,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21281,6 +23754,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21308,6 +23788,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21316,6 +23831,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21342,6 +23864,34 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21350,6 +23900,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21380,6 +23937,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21388,6 +23980,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21418,6 +24017,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21426,6 +24060,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21452,6 +24093,34 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21460,6 +24129,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21486,6 +24162,34 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21494,6 +24198,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21521,6 +24232,34 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21529,6 +24268,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21560,6 +24306,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21568,6 +24349,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21595,6 +24383,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21603,6 +24426,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21633,6 +24463,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21641,6 +24506,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21669,6 +24541,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21677,6 +24584,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21705,6 +24619,41 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21713,6 +24662,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21739,6 +24695,34 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21747,6 +24731,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21777,6 +24768,34 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovRaidRoomDetailOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21785,6 +24804,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21820,6 +24846,13 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     guides_tarkov_full_sync_api_guides_tarkov_sync_post: {
@@ -21842,6 +24875,20 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovFullSyncStartOut"];
                 };
+            };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 已有回源同步任务正在执行 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -21874,6 +24921,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -21911,6 +24965,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 任务版本缺失或过期，需刷新后核对 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21920,11 +24995,22 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     guides_tarkov_task_dones_clear_api_guides_tarkov_task_dones_clear_post: {
         parameters: {
             query?: {
+                /** @description 打开确认时的 reset_epoch，缺失回 409 */
+                expect_epoch?: number | null;
+                /** @description 打开确认时的 ledger_revision，缺失回 409 */
+                expect_revision?: string | null;
                 /** @description PVP（regular）或 PVE */
                 game_mode?: string;
             };
@@ -21943,6 +25029,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 确认版本缺失或过期，需刷新后重新确认清空 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21951,6 +25058,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -21979,6 +25093,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 任务边界 epoch 已变化，需刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -21987,6 +25122,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -22015,6 +25157,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -22023,6 +25186,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -22049,6 +25219,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
             };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 状态或版本冲突，请刷新后重试 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -22057,14 +25241,23 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
     guides_tarkov_task_dones_add_api_guides_tarkov_task_dones__task_id__put: {
         parameters: {
             query?: {
-                /** @description 本页任务账基于的 reset_epoch；账号清空 / 转生过（epoch>0）后必带，对不上回 409 */
+                /** @description 操作基于的 reset_epoch，缺失或过期回 409 */
                 expect_epoch?: number | null;
+                /** @description 操作基于的 ledger_revision，缺失或过期回 409 */
+                expect_revision?: string | null;
                 /** @description PVP（regular）或 PVE */
                 game_mode?: string;
             };
@@ -22085,6 +25278,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 任务版本缺失或过期，需刷新后核对 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -22093,14 +25307,23 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
     guides_tarkov_task_dones_remove_api_guides_tarkov_task_dones__task_id__delete: {
         parameters: {
             query?: {
-                /** @description 本页任务账基于的 reset_epoch；账号清空 / 转生过（epoch>0）后必带，对不上回 409 */
+                /** @description 操作基于的 reset_epoch，缺失或过期回 409 */
                 expect_epoch?: number | null;
+                /** @description 操作基于的 ledger_revision，缺失或过期回 409 */
+                expect_revision?: string | null;
                 /** @description PVP（regular）或 PVE */
                 game_mode?: string;
             };
@@ -22121,6 +25344,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 任务版本缺失或过期，需刷新后核对 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -22129,14 +25373,23 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
     guides_tarkov_task_objective_add_api_guides_tarkov_task_dones__task_id__objectives__objective_id__put: {
         parameters: {
             query?: {
-                /** @description 本页任务账基于的 reset_epoch；账号清空 / 转生过（epoch>0）后必带，对不上回 409 */
+                /** @description 操作基于的 reset_epoch，缺失或过期回 409 */
                 expect_epoch?: number | null;
+                /** @description 操作基于的 ledger_revision，缺失或过期回 409 */
+                expect_revision?: string | null;
                 /** @description PVP（regular）或 PVE */
                 game_mode?: string;
             };
@@ -22158,6 +25411,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 任务版本缺失或过期，需刷新后核对 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -22166,14 +25440,23 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
     guides_tarkov_task_objective_remove_api_guides_tarkov_task_dones__task_id__objectives__objective_id__delete: {
         parameters: {
             query?: {
-                /** @description 本页任务账基于的 reset_epoch；账号清空 / 转生过（epoch>0）后必带，对不上回 409 */
+                /** @description 操作基于的 reset_epoch，缺失或过期回 409 */
                 expect_epoch?: number | null;
+                /** @description 操作基于的 ledger_revision，缺失或过期回 409 */
+                expect_revision?: string | null;
                 /** @description PVP（regular）或 PVE */
                 game_mode?: string;
             };
@@ -22195,6 +25478,27 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTaskDonesOut"];
                 };
             };
+            /** @description 请求参数不满足业务约束 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未登录或登录状态失效 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 任务版本缺失或过期，需刷新后核对 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -22203,6 +25507,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -22228,11 +25539,26 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovTaskCatalogOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -22242,6 +25568,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -22266,6 +25608,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTasksSyncOut"];
                 };
             };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 已有回源同步任务正在执行 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -22274,6 +25630,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -22294,11 +25657,33 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovTaskDetailOut"];
                 };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -22308,6 +25693,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -22326,10 +25727,73 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["TarkovTraderCatalogOut"];
+                };
+            };
+            /** @description 资源未修改（If-None-Match 命中 ETag） */
+            304: {
+                headers: {
+                    /** @description 缓存控制策略 */
+                    "Cache-Control"?: string;
+                    /** @description 当前资源版本标签（If-None-Match 命中时返回 304） */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    guides_tarkov_trader_restock_api_guides_tarkov_traders_restock_get: {
+        parameters: {
+            query?: {
+                /** @description PVP（regular）或 PVE */
+                game_mode?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TarkovTraderRestockOut"];
                 };
             };
             /** @description Validation Error */
@@ -22340,6 +25804,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 请求过于频繁，已触发限流 */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -22364,6 +25835,20 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTradersSyncOut"];
                 };
             };
+            /** @description 无权限或功能未启用 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 已有回源同步任务正在执行 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -22372,6 +25857,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -22382,6 +25874,7 @@ export interface operations {
                 q?: string | null;
                 page?: number;
                 page_size?: number;
+                all?: boolean;
                 /** @description PVP（regular）或 PVE */
                 game_mode?: string;
             };
@@ -22402,6 +25895,13 @@ export interface operations {
                     "application/json": components["schemas"]["TarkovTraderDetailOut"];
                 };
             };
+            /** @description 资源不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -22410,6 +25910,22 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description 上游或本地攻略数据暂不可用 */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 冷启动回源同步锁忙，请稍后重试 */
+            503: {
+                headers: {
+                    /** @description 建议重试等待秒数 */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -23867,7 +27383,10 @@ export interface operations {
     };
     remove_moyu_save_api_moyu_saves__game_id__delete: {
         parameters: {
-            query?: never;
+            query: {
+                /** @description 确认清空时的云存档版本 */
+                expected_revision: number;
+            };
             header?: never;
             path: {
                 game_id: string;
@@ -26669,7 +30188,7 @@ export interface operations {
             query: {
                 /** @description 起始日期 YYYY-MM-DD */
                 date: string;
-                /** @description 结束日期 YYYY-MM-DD；缺省则仅查询当日 */
+                /** @description 结束日期 YYYY-MM-DD；缺省则仅查询当日，按北京时间含首尾最多 31 天 */
                 end?: string | null;
                 /** @description 只返回该成员的时间轴；缺省为全部可见成员 */
                 member_id?: number | null;

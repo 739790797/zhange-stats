@@ -1,0 +1,242 @@
+.card {
+  border: 1px solid var(--hb-border);
+  background: var(--hb-panel);
+  padding: 18px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.headerLeft {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.titleBar {
+  width: 2px;
+  height: 14px;
+  background: var(--hb-orange);
+  flex: none;
+}
+
+.title {
+  margin: 0;
+  color: var(--hb-text);
+  font-family: var(--hb-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.statusTag {
+  padding: 1px 6px;
+  border: 1px solid var(--hb-orange-dim);
+  background: var(--zhange-color-accent-soft-subtle, rgba(200, 147, 42, 0.12));
+  color: var(--zhange-color-accent-hover, #e0b45a);
+  font-family: var(--hb-mono);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.statusError {
+  border-color: rgba(255, 180, 168, 0.45);
+  background: rgba(212, 74, 74, 0.14);
+  color: var(--zhange-color-danger, #ffb4a8);
+}
+
+.metricRow {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.currentValue {
+  color: var(--hb-orange);
+  font-family: var(--zhange-font-accent, var(--hb-mono));
+  font-size: 36px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.meta {
+  margin: 0;
+  color: var(--hb-muted);
+  font-family: var(--hb-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.rangeSwitch {
+  flex: none;
+  display: inline-flex;
+  border: 1px solid var(--hb-border);
+  background: var(--zhange-color-surface-strong, #1c1e16);
+}
+
+.rangeBtn {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--hb-muted);
+  font-family: var(--hb-mono);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.rangeBtn + .rangeBtn {
+  border-left: 1px solid var(--hb-border);
+}
+
+.rangeBtn:hover {
+  color: var(--hb-text);
+  background: var(--hb-panel-hover);
+}
+
+.rangeBtn:focus-visible {
+  outline: none;
+  box-shadow: inset var(--zhange-focus-ring);
+}
+
+.rangeBtnActive {
+  color: var(--hb-orange);
+  background: var(--zhange-color-accent-soft-subtle, rgba(200, 147, 42, 0.14));
+  font-weight: 600;
+}
+
+.chartWrap {
+  position: relative;
+  width: 100%;
+  min-height: 228px;
+  outline: none;
+  user-select: none;
+}
+
+.chartWrap:focus-visible {
+  box-shadow: var(--zhange-focus-ring);
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: 228px;
+}
+
+.axisText {
+  fill: var(--zhange-color-text-tertiary, #8a8878);
+  font-family: var(--hb-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.latestPulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: onlinePulse 2.4s ease-in-out infinite;
+}
+
+@keyframes onlinePulse {
+  0%,
+  100% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.28;
+    transform: scale(1.45);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rangeBtn,
+  .latestPulse {
+    transition: none;
+    animation: none;
+  }
+}
+
+.emptyOverlay {
+  position: absolute;
+  inset: 16px 18px 28px 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--hb-muted);
+  font-family: var(--hb-mono);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 10;
+  padding: 6px 10px;
+  box-sizing: border-box;
+  background: var(--zhange-color-control, #1a1b14);
+  border: 1px solid var(--hb-orange-dim);
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.tooltipTime {
+  color: var(--hb-muted);
+  font-family: var(--hb-mono);
+  font-size: 11px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.tooltipVal {
+  margin-top: 2px;
+  color: var(--hb-orange);
+  font-family: var(--hb-mono);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.tooltipVal span {
+  color: var(--hb-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+@media (max-width: 700px) {
+  .card {
+    padding: 14px 14px 12px;
+  }
+
+  .currentValue {
+    font-size: 30px;
+  }
+
+  .rangeBtn {
+    padding: 0 10px;
+  }
+}

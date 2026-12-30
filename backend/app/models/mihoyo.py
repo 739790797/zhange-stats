@@ -51,7 +51,8 @@ class MihoyoCheckinLog(Base):
             "checkin_date",
             "game_code",
             "role_uid",
-            name="uq_mihoyo_checkin_day_role",
+            "account_key",
+            name="uq_mihoyo_checkin_day_role_account",
         ),
     )
 
@@ -60,6 +61,8 @@ class MihoyoCheckinLog(Base):
     bind_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("mihoyo_binds.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # bind.id 在换绑时复用；哈希后的米游社账号 UID 用来隔离同日历史补奖。
+    account_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     game_code: Mapped[str] = mapped_column(String(32), nullable=False)
     game_name: Mapped[str] = mapped_column(String(64), nullable=False)
     role_uid: Mapped[str] = mapped_column(String(64), nullable=False)

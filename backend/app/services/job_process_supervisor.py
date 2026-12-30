@@ -19,6 +19,7 @@ from collections.abc import Callable
 from app.core.database import SessionLocal
 from app.core.timeutil import now_naive, to_naive
 from app.models.job_run import JobRun
+from app.services.job_shutdown import remaining, shutdown_group
 from app.services.job_run_logs import JobRunLogEvent, append_job_run_logs
 from app.services.job_run_progress import finish_manual_job_run, write_job_run
 
@@ -306,27 +307,29 @@ def launch_sync_job_process(
         "bufsize": 1,
     }
     options.update(_platform_process_options(os.name))
-    process = subprocess.Popen(**options)  # type: ignore[arg-type]
-    entry = ManagedSyncProcess(job_id, run_id, process, on_finish=on_finish)
-    monitor = threading.Thread(
-        target=_monitor_process,
-        args=(entry,),
-        name=f"sync-process-monitor-{run_id}",
-        daemon=True,
-    )
-    entry.monitor = monitor
     with _LOCK:
+        if _STOPPING.is_set():
+            raise RuntimeError("服务正在关闭，不能启动同步任务")
+        process = subprocess.Popen(**options)  # type: ignore[arg-type]
+        entry = ManagedSyncProcess(job_id, run_id, process, on_finish=on_finish)
+        monitor = threading.Thread(
+            target=_monitor_process,
+            args=(entry,),
+            name=f"sync-process-monitor-{run_id}",
+            daemon=True,
+        )
+        entry.monitor = monitor
         _PROCESSES[run_id] = entry
-    try:
-        monitor.start()
-    except Exception:
-        with _LOCK:
+        try:
+            monitor.start()
+        except Exception:
             _PROCESSES.pop(run_id, None)
-        _terminate_process(process, timeout=2)
-        raise
+            _terminate_process(process, timeout=2)
+            raise
 
 
 def _terminate_process(process: subprocess.Popen[str], *, timeout: float) -> None:
+    deadline = time.monotonic() + timeout
     if process.poll() is not None:
         return
     try:
@@ -337,7 +340,7 @@ def _terminate_process(process: subprocess.Popen[str], *, timeout: float) -> Non
     except (OSError, ValueError):
         process.terminate()
     try:
-        process.wait(timeout=timeout)
+        process.wait(timeout=remaining(deadline) / 2)
         return
     except subprocess.TimeoutExpired:
         pass
@@ -347,7 +350,7 @@ def _terminate_process(process: subprocess.Popen[str], *, timeout: float) -> Non
                 ["taskkill", "/PID", str(process.pid), "/T", "/F"],
                 check=False,
                 capture_output=True,
-                timeout=timeout,
+                timeout=remaining(deadline) / 2,
             )
         except (OSError, subprocess.SubprocessError):
             process.kill()
@@ -357,18 +360,31 @@ def _terminate_process(process: subprocess.Popen[str], *, timeout: float) -> Non
         except OSError:
             process.kill()
     try:
-        process.wait(timeout=timeout)
+        process.wait(timeout=remaining(deadline))
     except subprocess.TimeoutExpired:
         logger.error("sync child did not exit after force termination pid=%s", process.pid)
 
 
+def allow_sync_job_processes() -> None:
+    """A fresh ASGI lifespan may start in the same interpreter after shutdown."""
+    with _LOCK:
+        if _PROCESSES:
+            raise RuntimeError("上次同步任务仍在退出")
+        _STOPPING.clear()
+
+
 def stop_all_sync_job_processes(*, timeout: float = 5.0) -> None:
-    """Terminate managed child process groups during application shutdown."""
+    """Stop all managed groups concurrently, including monitor joins in the same budget."""
+    deadline = time.monotonic() + timeout
     _STOPPING.set()
     with _LOCK:
-        entries = list(_PROCESSES.values())
-    for entry in entries:
-        _terminate_process(entry.process, timeout=timeout)
-    for entry in entries:
+        entries = list(_PROCESSES.items())
+
+    def stop(entry: ManagedSyncProcess) -> None:
+        _terminate_process(entry.process, timeout=remaining(deadline))
         if entry.monitor is not None:
-            entry.monitor.join(timeout=timeout)
+            entry.monitor.join(timeout=remaining(deadline))
+            if entry.monitor.is_alive():
+                logger.warning("sync monitor still exiting run_id=%s", entry.run_id)
+
+    shutdown_group(deadline, {f"sync-{run_id}": lambda entry=entry: stop(entry) for run_id, entry in entries})

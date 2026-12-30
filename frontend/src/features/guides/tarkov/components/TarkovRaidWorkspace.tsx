@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -45,6 +46,13 @@ function readSideWidths(): { left: number; right: number } {
   }
 }
 
+function isTypingTargetOutsideDock(target: Element | null, dock: HTMLElement | null): boolean {
+  if (!target || dock?.contains(target)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return (target as HTMLElement).isContentEditable === true;
+}
+
 type Props = {
   dockOpen: boolean;
   onToggleDock?: () => void;
@@ -84,6 +92,8 @@ export function TarkovRaidWorkspace({
   children,
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const [leftPct, setLeftPct] = useState(() => readSideWidths().left);
   const [rightPct, setRightPct] = useState(() => readSideWidths().right);
   const leftPctRef = useRef(leftPct);
@@ -106,6 +116,50 @@ export function TarkovRaidWorkspace({
     [],
   );
   const dockShown = showDock && sidebarsOpen && (desktopDock || dockOpen);
+  const hasDock = showDock && Boolean(dock);
+
+  useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (!el) return;
+    if (dockShown) {
+      el.removeAttribute("inert");
+      (el as HTMLElement & { inert?: boolean }).inert = false;
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && el.contains(active)) {
+      if (toggleRef.current && toggleRef.current.isConnected) {
+        toggleRef.current.focus();
+      } else {
+        active.blur();
+      }
+    }
+    el.setAttribute("inert", "");
+    (el as HTMLElement & { inert?: boolean }).inert = true;
+  }, [dockShown, hasDock, desktopDock]);
+
+  useEffect(() => {
+    if (desktopDock || !dockShown || !onToggleDock) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const active = document.activeElement instanceof Element ? document.activeElement : null;
+      const overlaySelector =
+        ".ant-modal-wrap, .ant-drawer, .ant-popover, .ant-select-dropdown, [role='dialog']";
+      if (target?.closest(overlaySelector) || active?.closest(overlaySelector)) return;
+      if (document.querySelector(".ant-modal-wrap:not([style*='display: none'])")) return;
+      if (
+        !dockRef.current?.contains(active) &&
+        isTypingTargetOutsideDock(target, dockRef.current)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      onToggleDock();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [desktopDock, dockShown, onToggleDock]);
 
   const persistSideWidths = () => {
     try {
@@ -188,16 +242,17 @@ export function TarkovRaidWorkspace({
       <div className={styles.workspace} data-raid-workspace="">
         <div className={styles.mapPane}>
           {goonMapId ? <TarkovGoonRoomNotice mapId={goonMapId} /> : null}
-          {showDock && onToggleDock && !desktopDock ? (
+          {showDock && sidebarsOpen && onToggleDock && !desktopDock ? (
             <button
+              ref={toggleRef}
               type="button"
               className={styles.dockEdge}
-              aria-expanded={dockOpen}
+              aria-expanded={dockShown}
               aria-controls="tarkov-raid-dock"
               onClick={onToggleDock}
             >
-              <span className={styles.srOnly}>{dockOpen ? "收起任务栏" : "展开任务栏"}</span>
-              <span aria-hidden>{dockOpen ? "›" : "‹"}</span>
+              <span className={styles.srOnly}>{dockShown ? "收起任务栏" : "展开任务栏"}</span>
+              <span aria-hidden>{dockShown ? "›" : "‹"}</span>
             </button>
           ) : null}
           {mapToolbar}
@@ -212,11 +267,14 @@ export function TarkovRaidWorkspace({
             onPointerDown={(event) => startResize("left", event)}
           />
         ) : null}
-        {showDock && dock ? (
+        {hasDock ? (
           <aside
+            ref={dockRef}
             id="tarkov-raid-dock"
             className={`${floatStyles.panel} ${styles.dock}`}
             aria-label="任务列表"
+            aria-hidden={!dockShown}
+            data-inert={!dockShown ? "true" : undefined}
           >
             {dock}
           </aside>

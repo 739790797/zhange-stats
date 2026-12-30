@@ -559,27 +559,6 @@ def test_tarkov_places_rejects_nan_inf_and_bool() -> None:
 
 
 def test_tarkov_ammo_deduplicates_item_id() -> None:
-    graphql_payload = {
-        "data": {
-            "ammo": [
-                {
-                    "item": {"id": "ammo-1", "name": "M855A1"},
-                    "caliber": "Caliber556x45NATO",
-                    "damage": 45,
-                    "penetrationPower": 44,
-                },
-                {
-                    "item": {"id": "ammo-1", "name": "M855A1 dup"},
-                    "caliber": "Caliber556x45NATO",
-                    "damage": 45,
-                    "penetrationPower": 44,
-                },
-            ]
-        }
-    }
-    parsed_gql = tarkov_ammo.parse_graphql_ammo(graphql_payload)
-    assert len(parsed_gql) == 1
-
     json_payload = {
         "items": [
             {

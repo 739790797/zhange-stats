@@ -17,12 +17,9 @@ from sqlalchemy.orm import Session
 
 from app.core.url_safety import safe_http_url
 from app.services.tarkov import items as items_svc
-from app.services.tarkov import sync_lock
-from app.services.tarkov.ammo import SOURCE_GRAPHQL, SOURCE_JSON_API
-from app.services.tarkov.overlay import overlay_cache_token, parsed_cache_key
-from app.services.tarkov.items import GRAPHQL_SPLIT_FORMAT, TarkovItemsError
 from app.services.tarkov.item_sources import attach_item_sources
-from app.services.tarkov.parse_cache import ModeCache
+from app.services.tarkov.items import TarkovItemsError
+from app.services.tarkov.parse_cache import ModeCache, parsed_cache_key
 
 logger = logging.getLogger(__name__)
 
@@ -417,6 +414,58 @@ def _detail_catalogs(payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str,
     return item_cats, handbook_cats
 
 
+def readable_normalized_name(value: Any) -> str:
+    """将 normalizedName（如 ak-74n-545x39）转为可读英文检索词，避免退回 24 位 hex ID。"""
+    text = re.sub(r"[-_]+", " ", str(value or "").strip())
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _localize_stim_effects(props: dict[str, Any], locale: dict[str, Any]) -> dict[str, Any]:
+    if not locale:
+        return props
+    effects = props.get("stimEffects")
+    if not isinstance(effects, list):
+        return props
+    out: list[Any] = []
+    for entry in effects:
+        if not isinstance(entry, dict):
+            out.append(entry)
+            continue
+        copied = dict(entry)
+        eff_type = copied.get("type")
+        if isinstance(eff_type, str) and eff_type.strip():
+            copied["type"] = _locale_enum_label(locale, eff_type)
+        skill = copied.get("skill")
+        if isinstance(skill, str) and skill.strip():
+            copied["skill"] = _locale_enum_label(locale, skill)
+        skill_name = copied.get("skillName")
+        if isinstance(skill_name, str) and skill_name.strip():
+            copied["skillName"] = _locale_enum_label(locale, skill_name)
+        out.append(copied)
+    props["stimEffects"] = out
+    return props
+
+
+def _localize_slots(props: dict[str, Any], locale: dict[str, Any]) -> dict[str, Any]:
+    if not locale:
+        return props
+    slots = props.get("slots")
+    if not isinstance(slots, list):
+        return props
+    out: list[Any] = []
+    for slot in slots:
+        if not isinstance(slot, dict):
+            out.append(slot)
+            continue
+        copied = dict(slot)
+        name = copied.get("name")
+        if isinstance(name, str) and name.strip():
+            copied["name"] = _locale_enum_label(locale, name)
+        out.append(copied)
+    props["slots"] = out
+    return props
+
+
 def _hydrate_detail_refs(
     detail: dict[str, Any],
     items_by_id: Mapping[str, dict[str, Any]],
@@ -462,6 +511,10 @@ def _hydrate_detail_refs(
         item["conflictingCategories"] = _resolve_category_list(item.get("conflictingCategories"), locale, catalogs)
     detail["item"] = item
     _localize_armor_props(props, locale)
+    _localize_stim_effects(props, locale)
+    _localize_slots(props, locale)
+    if "fireModes" in props and locale:
+        props["fireModes"] = _localize_enum_list(props.get("fireModes"), locale)
     detail["properties"] = props
     return detail
 
@@ -549,9 +602,8 @@ def _localize_material(value: Any, locale: dict[str, Any]) -> Any:
 def _localize_armor_props(props: dict[str, Any], locale: dict[str, Any]) -> dict[str, Any]:
     if not locale:
         return props
-    for key in ("zones", "headZones"):
-        if key in props:
-            props[key] = _localize_enum_list(props[key], locale)
+    if "zones" in props:
+        props["zones"] = _localize_enum_list(props["zones"], locale)
     armor_type = props.get("armorType")
     if isinstance(armor_type, str) and armor_type.strip():
         props["armorType"] = _locale_enum_label(locale, armor_type)
@@ -565,6 +617,9 @@ def _localize_armor_props(props: dict[str, Any], locale: dict[str, Any]) -> dict
             name = slot.get("name")
             if isinstance(name, str) and name.strip():
                 slot["name"] = _locale_enum_label(locale, name)
+            slot_type = slot.get("armorType")
+            if isinstance(slot_type, str) and slot_type.strip():
+                slot["armorType"] = _locale_enum_label(locale, slot_type)
             if "zones" in slot:
                 slot["zones"] = _localize_enum_list(slot["zones"], locale)
             plates = slot.get("allowedPlates")
@@ -656,6 +711,8 @@ def _compact_properties(
         out["armored"] = True
     if locale:
         _localize_armor_props(out, locale)
+        if "fireModes" in out:
+            out["fireModes"] = _localize_enum_list(out.get("fireModes"), locale)
     return out
 
 
@@ -671,10 +728,12 @@ def _row_from_raw(
     types = raw.get("types") if isinstance(raw.get("types"), list) else []
     type_list = [str(t) for t in types if t is not None and str(t).strip()]
     handbook_ids = _id_list(raw.get("handbookCategories"))
+    normalized_name = str(raw.get("normalizedName") or "").strip()
     row = {
         "id": item_id,
         "name": name,
         "short_name": short_name,
+        "normalized_name": normalized_name,
         "icon_link": str(raw.get("baseImageLink") or raw.get("iconLink") or ""),
         "types": type_list,
         "handbook_ids": handbook_ids,
@@ -708,54 +767,16 @@ def _iter_json_items(
             yield ident, raw
 
 
-def _iter_graphql_split_items(
-    payload: dict[str, Any],
-) -> Iterable[tuple[str, dict[str, Any]]]:
-    ammo_payload = payload.get("ammo")
-    if isinstance(ammo_payload, dict):
-        data = ammo_payload.get("data") if isinstance(ammo_payload.get("data"), dict) else {}
-        rows = data.get("ammo") if isinstance(data, dict) else None
-        if isinstance(rows, list):
-            for raw in rows:
-                if not isinstance(raw, dict):
-                    continue
-                item = raw.get("item") if isinstance(raw.get("item"), dict) else {}
-                item_id = str(item.get("id") or "").strip()
-                if not item_id:
-                    continue
-                props = {k: v for k, v in raw.items() if k != "item" and v is not None}
-                merged = dict(item)
-                merged["properties"] = props
-                yield item_id, merged
-
-    guns_payload = payload.get("guns")
-    if isinstance(guns_payload, dict):
-        data = guns_payload.get("data") if isinstance(guns_payload.get("data"), dict) else {}
-        rows = data.get("items") if isinstance(data, dict) else None
-        if isinstance(rows, list):
-            for raw in rows:
-                if not isinstance(raw, dict):
-                    continue
-                item_id = str(raw.get("id") or "").strip()
-                if item_id:
-                    yield item_id, raw
-
-
 def iter_raw_items(
     source: str,
     payload: dict[str, Any],
 ) -> Iterable[tuple[str, dict[str, Any]]]:
-    src = (source or "").strip()
-    if src == SOURCE_GRAPHQL and payload.get("format") == GRAPHQL_SPLIT_FORMAT:
-        yield from _iter_graphql_split_items(payload)
-        return
+    _ = source
     yield from _iter_json_items(payload)
 
 
 def payload_has_full_items(source: str, payload: dict[str, Any]) -> bool:
-    src = (source or "").strip()
-    if src == SOURCE_GRAPHQL and payload.get("format") == GRAPHQL_SPLIT_FORMAT:
-        return False
+    _ = source
     return bool(items_svc._json_items_map(payload))
 
 
@@ -940,15 +961,23 @@ def search_catalog_items(
     rows: list[dict[str, Any]],
     q: str | None,
 ) -> list[dict[str, Any]]:
-    needle = (q or "").strip().lower()
+    needle = (q or "").strip()
     if not needle:
         return list(rows)
+    from app.services.tarkov.search import hit_rank_prepared, prepare_query
+
+    prepared = prepare_query(needle)
     out: list[dict[str, Any]] = []
     for row in rows:
-        name = str(row.get("name") or "").lower()
-        short_name = str(row.get("short_name") or "").lower()
-        item_id = str(row.get("id") or "").lower()
-        if needle in name or needle in short_name or needle in item_id:
+        rank = hit_rank_prepared(
+            *prepared,
+            str(row.get("name") or ""),
+            str(row.get("short_name") or ""),
+            str(row.get("normalized_name") or ""),
+            readable_normalized_name(row.get("normalized_name")),
+            str(row.get("id") or ""),
+        )
+        if rank is not None:
             out.append(row)
     return out
 
@@ -984,7 +1013,7 @@ def paginate_catalog_items(
 def load_parsed_catalog(
     db: Session,
 ) -> tuple[str, list[dict[str, Any]], str | None, str | None]:
-    """解析整包目录；表头键（synced_at + overlay）未变则直接复用进程缓存，翻页不读 raw_json。"""
+    """解析整包目录；表头键未变则直接复用进程缓存，翻页不读 raw_json。"""
     items_svc.ensure_items(db)
     _source, synced, _note = items_svc.items_raw_header(db)
     hit = _parsed_cache.get(parsed_cache_key(db, synced, resource="items"))
@@ -992,12 +1021,6 @@ def load_parsed_catalog(
         return hit
 
     source, payload, synced_at, note = _load_payload(db)
-    if not payload_has_full_items(source, payload):
-        try:
-            _upgrade_to_json_items(db)
-            source, payload, synced_at, note = _load_payload(db)
-        except TarkovItemsError as exc:
-            logger.warning("upgrade catalog to json failed, using split raw: %s", exc)
     parsed = (source, parse_catalog_items(source, payload), synced_at, note)
     _parsed_cache.put(parsed_cache_key(db, synced_at, resource="items"), parsed)
     return parsed
@@ -1019,7 +1042,7 @@ def peek_catalog_items(db: Session) -> list[dict[str, Any]]:
 
 
 class ItemsIndex(Mapping[str, dict[str, Any]]):
-    """items raw（含 overlay）按 id 的只读索引，连同表头与详情要用的 locale / 分类表。
+    """items raw 按 id 的只读索引，连同表头与详情要用的 locale / 分类表。
 
     每条只存紧凑 JSON 文本、取用时才解码：整份 dump 常驻成 Python 对象要大好几倍。
     """
@@ -1082,7 +1105,7 @@ def peek_items_index(db: Session) -> ItemsIndex | None:
 
 
 def item_detail_cache_parts(db: Session) -> tuple[str, ...]:
-    """物品详情 ETag 的表头部分：items / 地图门锁 / 任务与藏身处来源 / overlay，任一重新同步即失效。"""
+    """物品详情依赖物品、地图、任务和藏身处，地图与任务译文可独立同步。"""
     from app.services.tarkov import upstream as upstream_svc
     from app.services.tarkov.guides import guides_cache_token
 
@@ -1093,9 +1116,10 @@ def item_detail_cache_parts(db: Session) -> tuple[str, ...]:
     return (
         items_synced or "",
         maps_synced or "",
+        upstream_svc.locale_synced(db, "maps"),
         tasks_synced or "",
+        upstream_svc.locale_synced(db, "tasks"),
         guides_cache_token(db),
-        overlay_cache_token(db),
     )
 
 
@@ -1154,7 +1178,6 @@ def _load_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | N
 
 
 def _read_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | None]:
-    from app.services.tarkov import overlay as overlay_svc
     from app.services.tarkov import upstream as upstream_svc
 
     source, payload, synced, note = upstream_svc.load_main_payload(
@@ -1164,32 +1187,12 @@ def _read_payload(db: Session) -> tuple[str, dict[str, Any], str | None, str | N
         missing="无物品 raw",
         invalid="物品 raw_json 无效",
     )
-    return source, overlay_svc.apply_loaded_overlay(db, "items", payload), synced, note
-
-
-def _items_full(db: Session) -> bool:
-    source, _synced, _note = items_svc.items_raw_header(db)
-    if (source or "").strip() == SOURCE_JSON_API:
-        return True
-    return load_items_index(db).full
-
-
-def _upgrade_to_json_items(db: Session) -> None:
-    with sync_lock.cold_start():
-        # 等锁期间可能已有人升级：结束旧事务才看得到它提交的 raw（MariaDB 可重复读）。
-        db.commit()
-        if _items_full(db):
-            return
-        logger.info("tarkov catalog needs json items; upgrading raw from GraphQL split")
-        bundle = items_svc.download_json_api_items(lang="zh")
-        items_svc.persist_items_bundle(db, bundle)
+    return source, payload, synced, note
 
 
 def ensure_full_item_catalog(db: Session) -> None:
-    """目录需要整包 items；若当前是 GraphQL split 则回源 json 一次。json 源只看表头。"""
+    """目录需要整包 items dump；直接复用 items_svc.ensure_items。"""
     items_svc.ensure_items(db)
-    if not _items_full(db):
-        _upgrade_to_json_items(db)
 
 
 def list_catalog(
@@ -1239,6 +1242,43 @@ def _detail_is_key(detail: dict[str, Any]) -> bool:
     return _is_handbook_key(_id_list(item.get("handbookCategories")), types)
 
 
+def project_item_row(
+    item_id: str,
+    raw: dict[str, Any],
+    locale: dict[str, Any],
+) -> dict[str, Any] | None:
+    """公开的窄只读投影接口：把单条 items raw 投影为目录行。"""
+    return _row_from_raw(item_id, raw, locale)
+
+
+def lookup_peek_item_rows(db: Session, item_ids: set[str]) -> dict[str, dict[str, Any]] | None:
+    """只读查已有物品索引并投影指定 id（不回源、不升级派生表）。
+
+    返回语义：空集/无 raw 为 {}；索引或投影异常为 None，供调用方决定是否跳过缓存。
+    """
+    if not item_ids:
+        return {}
+    try:
+        index = peek_items_index(db)
+    except Exception:  # noqa: BLE001
+        return None
+    if index is None:
+        return {}
+    found: dict[str, dict[str, Any]] = {}
+    try:
+        for ident in item_ids:
+            raw = index.get(ident)
+            if raw is None:
+                continue
+            hit = project_item_row(ident, raw, index.locale)
+            if hit:
+                found[ident] = hit
+    except Exception:  # noqa: BLE001
+        logger.warning("item peek lookup unavailable", exc_info=True)
+        return None
+    return found
+
+
 def lookup_item_rows(db: Session, item_ids: set[str]) -> dict[str, dict[str, Any]]:
     """一批物品 id → 目录行（名字 / 图标 / types / price），供藏身处 / 商人 / BOSS 配装共用。
 
@@ -1255,7 +1295,7 @@ def lookup_item_rows(db: Session, item_ids: set[str]) -> dict[str, dict[str, Any
             raw = index.get(ident)
             if raw is None:
                 continue
-            row = _row_from_raw(ident, raw, index.locale)
+            row = project_item_row(ident, raw, index.locale)
             if row:
                 out[ident] = row
         return out
@@ -1284,13 +1324,6 @@ def get_item_detail(db: Session, item_id: str) -> dict[str, Any]:
 
     index = load_items_index(db)
     detail = _item_detail(item_id, index, index.catalogs, index.locale)
-    if detail is None and not index.full:
-        try:
-            _upgrade_to_json_items(db)
-            index = load_items_index(db)
-            detail = _item_detail(item_id, index, index.catalogs, index.locale)
-        except TarkovItemsError as exc:
-            logger.warning("upgrade catalog for detail failed: %s", exc)
     if detail is None:
         raise TarkovItemsError(f"未找到物品: {item_id}")
     detail["source"] = index.source

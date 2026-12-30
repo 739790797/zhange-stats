@@ -15,7 +15,6 @@ export function useRaidPrepObjectiveDone(scope: string, legacyScopes: readonly s
     const next = readRaidPrepObjectiveDoneWithLegacy(scope, legacyKey ? legacyKey.split("\0") : []);
     doneRef.current = next;
     setDone(next);
-    if (scope) writeRaidPrepObjectiveDone(scope, next);
   }, [legacyKey, scope]);
   const toggle = useCallback(
     (taskId: string, objectiveId: string) => {

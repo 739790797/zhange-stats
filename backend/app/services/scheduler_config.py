@@ -51,6 +51,7 @@ _RETIRED_SCHEDULER_KEYS = frozenset(
         "minecraft_presence",
         "minecraft_rcon_perf",
         RETIRED_ARKNIGHTS_CATALOG_JOB_ID,
+        "tarkov_overlay_repo_sync",
     }
 )
 

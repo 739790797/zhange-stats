@@ -420,17 +420,19 @@ def _action_outcomes_by_member(
     db: Session,
     log_model: Any,
     *,
+    platform: str,
     member_ids: list[int],
     checkin_date: Any,
 ) -> tuple[dict[int, set[RoleKey]], set[int]]:
     """今日 action：成功角色键，以及仍有失败 action 的成员。"""
     from app.services.checkin.common import LOG_SOURCE_ACTION, is_success_status
+    from app.services.checkin.registry import current_log_scope
 
     if not member_ids:
         return {}, set()
     rows = db.scalars(
         select(log_model).where(
-            log_model.member_id.in_(member_ids),
+            current_log_scope(db, platform, log_model, member_ids),
             log_model.checkin_date == checkin_date,
             log_model.source == LOG_SOURCE_ACTION,
         )
@@ -544,6 +546,7 @@ def collect_checkin_job_targets(
                 outcomes_by_date[day] = _action_outcomes_by_member(
                     db,
                     log_model,
+                    platform=platform,
                     member_ids=day_member_ids,
                     checkin_date=day,
                 )

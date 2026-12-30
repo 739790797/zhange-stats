@@ -488,7 +488,7 @@ export function jobRunDownloadProgress(
   const totalBytes = parseOptionalNumber(stats.total_bytes) ?? null;
   const filesDone = parseOptionalNumber(stats.files_done) ?? null;
   const filesTotal = parseOptionalNumber(stats.files_total) ?? null;
-  const downloadPhase = phase === "download" || phase === "overlay";
+  const downloadPhase = phase === "download";
   const has =
     downloadPhase || Boolean(file) || bytes != null || (filesTotal != null && filesTotal > 0);
   if (!has) return null;

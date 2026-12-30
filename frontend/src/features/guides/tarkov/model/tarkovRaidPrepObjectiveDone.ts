@@ -156,6 +156,40 @@ export function toggleRaidPrepObjectiveDone(
 
 export type StoredObjectiveDone = Record<string, Record<string, string[]>>;
 
+const LEGACY_MIGRATED_KEY = "__legacyMigrated__";
+
+function readRawObjectiveDoneStore(): Record<string, unknown> {
+  try {
+    const raw = localStorage.getItem(RAID_PREP_OBJ_DONE_STORAGE);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+function writeRawObjectiveDoneStore(data: Record<string, unknown>) {
+  try {
+    localStorage.setItem(RAID_PREP_OBJ_DONE_STORAGE, JSON.stringify(data));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+function getMigratedLegacyMap(raw: Record<string, unknown>): Record<string, string[]> {
+  const node = raw[LEGACY_MIGRATED_KEY];
+  if (!node || typeof node !== "object" || Array.isArray(node)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [scope, list] of Object.entries(node as Record<string, unknown>)) {
+    if (!scope || !Array.isArray(list)) continue;
+    const clean = [...new Set(list.map((item) => String(item || "").trim()).filter(Boolean))];
+    if (clean.length) out[scope] = clean;
+  }
+  return out;
+}
+
 export function parseRaidPrepObjectiveDoneStore(
   raw: string | null | undefined,
 ): StoredObjectiveDone {
@@ -163,7 +197,13 @@ export function parseRaidPrepObjectiveDoneStore(
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return parsed as StoredObjectiveDone;
+    const out: StoredObjectiveDone = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (key === LEGACY_MIGRATED_KEY) continue;
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      out[key] = value as Record<string, string[]>;
+    }
+    return out;
   } catch {
     return {};
   }
@@ -178,11 +218,12 @@ function readObjectiveDoneStore(): StoredObjectiveDone {
 }
 
 function writeObjectiveDoneStore(data: StoredObjectiveDone) {
-  try {
-    localStorage.setItem(RAID_PREP_OBJ_DONE_STORAGE, JSON.stringify(data));
-  } catch {
-    /* ignore quota / private mode */
+  const existingMeta = readRawObjectiveDoneStore()[LEGACY_MIGRATED_KEY];
+  const payload: Record<string, unknown> = { ...data };
+  if (existingMeta && typeof existingMeta === "object" && !Array.isArray(existingMeta)) {
+    payload[LEGACY_MIGRATED_KEY] = existingMeta;
   }
+  writeRawObjectiveDoneStore(payload);
 }
 
 export function parseRaidPrepObjectiveDone(
@@ -190,7 +231,7 @@ export function parseRaidPrepObjectiveDone(
 ): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   for (const [taskId, ids] of Object.entries(raw || {})) {
-    if (!taskId || !Array.isArray(ids)) continue;
+    if (!taskId || taskId === LEGACY_MIGRATED_KEY || !Array.isArray(ids)) continue;
     const bucket = new Set<string>();
     for (const id of ids) {
       const key = String(id || "").trim();
@@ -278,20 +319,52 @@ export function readRaidPrepObjectiveDoneWithLegacy(
   scope: string,
   legacyScopes: readonly string[] = [],
 ): Map<string, Set<string>> {
-  return mergeRaidPrepSkipMaps(
-    readRaidPrepObjectiveDone(scope),
-    ...legacyScopes.map((item) => readRaidPrepObjectiveDone(item)),
+  const key = (scope || "").trim();
+  const cleanLegacy = [...new Set(legacyScopes.map((item) => (item || "").trim()).filter(Boolean))];
+  if (!key) {
+    return mergeRaidPrepSkipMaps(...cleanLegacy.map((item) => readRaidPrepObjectiveDone(item)));
+  }
+  const raw = readRawObjectiveDoneStore();
+  const currentRaw =
+    raw[key] && typeof raw[key] === "object" && !Array.isArray(raw[key])
+      ? (raw[key] as Record<string, string[]>)
+      : undefined;
+  const current = parseRaidPrepObjectiveDone(currentRaw);
+  if (!cleanLegacy.length) return current;
+
+  const migratedMap = getMigratedLegacyMap(raw);
+  const migratedSet = new Set(migratedMap[key] || []);
+  const unmigrated = cleanLegacy.filter((item) => !migratedSet.has(item));
+  if (!unmigrated.length) return current;
+
+  const merged = mergeRaidPrepSkipMaps(
+    current,
+    ...unmigrated.map((item) => {
+      const legacyEntry =
+        raw[item] && typeof raw[item] === "object" && !Array.isArray(raw[item])
+          ? (raw[item] as Record<string, string[]>)
+          : undefined;
+      return parseRaidPrepObjectiveDone(legacyEntry);
+    }),
   );
+  const serialized = serializeRaidPrepObjectiveDone(merged);
+  if (Object.keys(serialized).length) raw[key] = serialized;
+  else delete raw[key];
+  for (const item of unmigrated) migratedSet.add(item);
+  migratedMap[key] = [...migratedSet].sort();
+  raw[LEGACY_MIGRATED_KEY] = migratedMap;
+  writeRawObjectiveDoneStore(raw);
+  return merged;
 }
 
 export function writeRaidPrepObjectiveDone(scope: string, skipped: RaidPrepSkipMap) {
   const key = (scope || "").trim();
   if (!key) return;
-  const all = readObjectiveDoneStore();
+  const all = readRawObjectiveDoneStore();
   const serialized = serializeRaidPrepObjectiveDone(skipped);
   if (Object.keys(serialized).length) all[key] = serialized;
   else delete all[key];
-  writeObjectiveDoneStore(all);
+  writeRawObjectiveDoneStore(all);
 }
 
 /** 个人步骤进度：账号 + 模式 + 地图。 */
@@ -329,6 +402,7 @@ export function mergeGuestRaidPrepObjectiveDone(
 ): StoredObjectiveDone {
   const out: StoredObjectiveDone = { ...current };
   for (const [scope, rows] of Object.entries(guest)) {
+    if (scope === LEGACY_MIGRATED_KEY) continue;
     let target = scope;
     if (scope.startsWith(GUEST_OBJ_DONE_SCOPE_PREFIX)) {
       target = `user:${userId}:${scope.slice(GUEST_OBJ_DONE_SCOPE_PREFIX.length)}`;

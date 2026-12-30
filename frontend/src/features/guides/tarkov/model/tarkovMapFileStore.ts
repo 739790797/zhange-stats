@@ -75,7 +75,8 @@ export async function loadAllMapFileEtags(): Promise<Map<string, string>> {
     (keys as IDBValidKey[]).forEach((key, index) => {
       if (typeof key !== "string") return;
       const rec = recs[index];
-      if (rec?.etag) out.set(key, rec.etag);
+      const etag = typeof rec?.etag === "string" ? rec.etag.trim() : undefined;
+      if (etag) out.set(key, etag);
     });
   } finally {
     db.close();
@@ -89,7 +90,7 @@ export async function loadMapFile(key: string): Promise<TarkovMapFileRecord | un
     const tx = db.transaction(STORE, "readonly");
     const rec = (await idbReq(tx.objectStore(STORE).get(key))) as TarkovMapFileRecord | undefined;
     await waitTx(tx);
-    if (rec && rec.etag) return rec;
+    if (typeof rec?.etag === "string" && rec.etag.trim()) return rec;
     return undefined;
   } finally {
     db.close();

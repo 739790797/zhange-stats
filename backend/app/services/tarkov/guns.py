@@ -15,13 +15,17 @@ from sqlalchemy.orm import Session
 
 from app.models.tarkov import TarkovGun
 from app.services.tarkov.ammo import (
-    SOURCE_GRAPHQL,
     SOURCE_JSON_API,
+    _parse_float_opt,
+    _parse_int_opt,
     normalize_caliber,
 )
 from app.services.tarkov.game_mode import raw_row_id
+from app.services.tarkov.parse_cache import ModeCache
 
 logger = logging.getLogger(__name__)
+
+_unknown_fields_cache: ModeCache[dict[str, list[str]]] = ModeCache()
 
 # BSG itemCategories.normalizedName under weapon
 _WEAPON_CLASS_IDS: dict[str, str] = {
@@ -180,13 +184,54 @@ def _overlay_default_preset(
     recoil_h = preset_props.get("recoilHorizontal")
     if recoil_h is None:
         recoil_h = props.get("defaultRecoilHorizontal")
-    if ergo is not None and ergo != "":
-        row["ergonomics"] = _as_float(ergo)
-    if recoil_v is not None and recoil_v != "":
-        row["recoil_vertical"] = _as_int(recoil_v)
-    if recoil_h is not None and recoil_h != "":
-        row["recoil_horizontal"] = _as_int(recoil_h)
+    unknown = list(row.get("unknown_fields") or [])
+
+    def _apply_stat(field: str, value: Any, *, is_float: bool = False) -> None:
+        if value is None or value == "":
+            return
+        parsed, ok = _parse_float_opt(value) if is_float else _parse_int_opt(value)
+        if ok:
+            row[field] = parsed
+            if field in unknown:
+                unknown.remove(field)
+        else:
+            row[field] = 0.0 if is_float else 0
+            if field not in unknown:
+                unknown.append(field)
+
+    _apply_stat("ergonomics", ergo, is_float=True)
+    _apply_stat("recoil_vertical", recoil_v, is_float=False)
+    _apply_stat("recoil_horizontal", recoil_h, is_float=False)
+    row["unknown_fields"] = unknown
     return row
+
+
+_FIRE_MODE_ZH: dict[str, str] = {
+    "single": "单发",
+    "fullauto": "全自动",
+    "burst": "点射",
+    "semiauto": "半自动",
+    "doublet": "两连发",
+    "doubleaction": "双动式",
+}
+
+
+def _localize_fire_modes(raw_modes: Any, locale: dict[str, Any]) -> list[str]:
+    if not isinstance(raw_modes, list):
+        return []
+    out: list[str] = []
+    for mode in raw_modes:
+        if mode is None:
+            continue
+        text = str(mode).strip()
+        if not text:
+            continue
+        loc = locale.get(text) if isinstance(locale, dict) else None
+        if isinstance(loc, str) and loc.strip() and loc.strip().lower() != text.lower():
+            out.append(loc.strip())
+            continue
+        out.append(_FIRE_MODE_ZH.get(text.lower(), text))
+    return out
 
 
 def _row_from_weapon_item(
@@ -220,8 +265,24 @@ def _row_from_weapon_item(
     else:
         default_ammo_id = str(default_ammo or "").strip()
 
-    fire_modes = props.get("fireModes") if isinstance(props.get("fireModes"), list) else []
-    fire_modes = [str(m) for m in fire_modes if m is not None]
+    fire_modes = _localize_fire_modes(props.get("fireModes"), locale)
+
+    unknown_fields: list[str] = []
+    fire_rate_v, fire_rate_ok = _parse_int_opt(props.get("fireRate"))
+    if not fire_rate_ok:
+        unknown_fields.append("fire_rate")
+    ergo_v, ergo_ok = _parse_float_opt(props.get("ergonomics"))
+    if not ergo_ok:
+        unknown_fields.append("ergonomics")
+    recoil_v, recoil_v_ok = _parse_int_opt(props.get("recoilVertical"))
+    if not recoil_v_ok:
+        unknown_fields.append("recoil_vertical")
+    recoil_h, recoil_h_ok = _parse_int_opt(props.get("recoilHorizontal"))
+    if not recoil_h_ok:
+        unknown_fields.append("recoil_horizontal")
+    eff_dist_v, eff_dist_ok = _parse_int_opt(props.get("effectiveDistance"))
+    if not eff_dist_ok:
+        unknown_fields.append("effective_distance")
 
     row = {
         "item_id": item_id[:64],
@@ -232,71 +293,29 @@ def _row_from_weapon_item(
             raw.get("categories"),
             category_index=category_index,
         )[:64],
-        "fire_rate": _as_int(props.get("fireRate")),
-        "ergonomics": _as_float(props.get("ergonomics")),
-        "recoil_vertical": _as_int(props.get("recoilVertical")),
-        "recoil_horizontal": _as_int(props.get("recoilHorizontal")),
-        "effective_distance": _as_int(props.get("effectiveDistance")),
+        "fire_rate": fire_rate_v,
+        "ergonomics": ergo_v,
+        "recoil_vertical": recoil_v,
+        "recoil_horizontal": recoil_h,
+        "effective_distance": eff_dist_v,
         "fire_modes": fire_modes,
         "default_ammo_id": default_ammo_id[:64],
         "allowed_ammo_ids": _item_id_list(props.get("allowedAmmo")),
         "icon_link": str(raw.get("baseImageLink") or raw.get("iconLink") or "")[:512],
+        "unknown_fields": unknown_fields,
     }
     return _overlay_default_preset(row, props, locale=locale, items_by_id=items_by_id)
 
 
 def _as_int(value: Any) -> int:
     """仅在上游给了可解析数值时写入；缺失保持 0（列非空约束），不臆造其它值。"""
-    if value is None or value == "":
-        return 0
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 0
+    parsed, _ok = _parse_int_opt(value)
+    return parsed
 
 
 def _as_float(value: Any) -> float:
-    if value is None or value == "":
-        return 0.0
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def parse_graphql_guns(payload: dict[str, Any]) -> list[dict[str, Any]]:
-    errors = payload.get("errors")
-    if errors:
-        raise TarkovGunError(f"历史 GraphQL guns 错误: {errors}")
-    data = payload.get("data") or {}
-    rows_raw = data.get("items")
-    if not isinstance(rows_raw, list):
-        raise TarkovGunError("tarkov.dev guns 响应无效")
-    items_by_id: dict[str, dict[str, Any]] = {}
-    for raw in rows_raw:
-        if not isinstance(raw, dict):
-            continue
-        iid = str(raw.get("id") or "").strip()
-        if iid:
-            items_by_id[iid] = raw
-    rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for raw in items_by_id.values():
-        props = raw.get("properties")
-        if not isinstance(props, dict):
-            continue
-        if props.get("__typename") not in (None, "ItemPropertiesWeapon"):
-            # some guns may omit typename in odd payloads; require weapon fields
-            if props.get("caliber") is None and props.get("fireRate") is None:
-                continue
-        row = _row_from_weapon_item(raw, items_by_id=items_by_id)
-        if not row:
-            continue
-        if row["item_id"] in seen:
-            continue
-        seen.add(row["item_id"])
-        rows.append(row)
-    return rows
+    parsed, _ok = _parse_float_opt(value)
+    return parsed
 
 
 def parse_json_api_guns(
@@ -359,8 +378,6 @@ def parse_json_api_guns(
 
 def parse_gun_raw(source: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
     src = (source or "").strip()
-    if src == SOURCE_GRAPHQL:
-        return parse_graphql_guns(payload)
     if src == SOURCE_JSON_API:
         items_payload = payload.get("items")
         if not isinstance(items_payload, dict):
@@ -377,6 +394,72 @@ def parse_gun_raw(source: str, payload: dict[str, Any]) -> list[dict[str, Any]]:
 
 def gun_count(db: Session) -> int:
     return int(db.scalar(select(func.count()).select_from(TarkovGun).where(TarkovGun.mode_id == raw_row_id())) or 0)
+
+
+def gun_unknown_fields_index(source: str, payload: dict[str, Any]) -> dict[str, list[str]]:
+    """从 raw 解析每把枪械的缺失/无效数值字段；不猜历史 0。"""
+    index: dict[str, list[str]] = {}
+    for row in parse_gun_raw(source, payload):
+        unknown = row.get("unknown_fields") or []
+        if unknown:
+            index[str(row["item_id"])] = list(unknown)
+    return index
+
+
+def list_gun_unknown_fields(db: Session) -> dict[str, list[str]]:
+    """读已缓存 raw 得到 unknown_fields；缺 raw 或解析失败时返回空 dict（不臆测 0 为缺失）。"""
+    from app.services.tarkov import items as items_svc
+    from app.services.tarkov import upstream as upstream_svc
+    from app.services.tarkov.parse_cache import parsed_cache_key
+
+    source, synced, _note = items_svc.items_raw_header(db)
+    if source is None:
+        return {}
+    key = parsed_cache_key(db, synced, resource="items")
+    hit = _unknown_fields_cache.get(key)
+    if hit is not None:
+        return hit
+    try:
+        raw_source, payload, synced_at, _note = upstream_svc.load_main_payload(
+            db,
+            "items",
+            error_cls=TarkovGunError,
+            missing="无物品 raw",
+            invalid="物品 raw_json 无效",
+        )
+        index = gun_unknown_fields_index(raw_source, payload)
+    except TarkovGunError as exc:
+        logger.debug("gun unknown_fields skipped: %s", exc)
+        return {}
+    _unknown_fields_cache.put(parsed_cache_key(db, synced_at, resource="items"), index)
+    return index
+
+
+def gun_catalog_rows(db: Session) -> list[dict[str, Any]]:
+    """枪械总表出参行：派生行 + raw-backed unknown_fields。"""
+    unknown_by_id = list_gun_unknown_fields(db)
+    rows: list[dict[str, Any]] = []
+    for row in list_guns(db):
+        rows.append(
+            {
+                "id": row.item_id,
+                "name": row.name,
+                "short_name": row.short_name,
+                "caliber": row.caliber,
+                "weapon_class": row.weapon_class,
+                "fire_rate": row.fire_rate,
+                "ergonomics": row.ergonomics,
+                "recoil_vertical": row.recoil_vertical,
+                "recoil_horizontal": row.recoil_horizontal,
+                "effective_distance": row.effective_distance,
+                "fire_modes": json.loads(row.fire_modes_json) if row.fire_modes_json else [],
+                "default_ammo_id": row.default_ammo_id,
+                "allowed_ammo_ids": json.loads(row.allowed_ammo_json) if row.allowed_ammo_json else [],
+                "icon_link": row.icon_link,
+                "unknown_fields": list(unknown_by_id.get(row.item_id) or []),
+            }
+        )
+    return rows
 
 
 def list_guns(db: Session) -> list[TarkovGun]:

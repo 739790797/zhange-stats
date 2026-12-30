@@ -54,6 +54,8 @@ import {
   questBoundaryFromServer,
 } from "@/features/guides/tarkov/model/tarkovQuestBoundary";
 import { mutexIndexFromTasks } from "@/features/guides/tarkov/model/tarkovTaskMutex";
+import { getTarkovProgressSession } from "@/features/guides/tarkov/model/tarkovProgressOwner";
+import { progressQueryFn } from "@/features/guides/tarkov/model/tarkovProgressQuery";
 import { useAuthStore } from "@/features/auth/model/authStore";
 
 export const TASK_DONES_QUERY_KEY = "guides-tarkov-task-dones";
@@ -145,6 +147,9 @@ export function useTarkovTaskAccountSync() {
 
   useEffect(() => {
     if (!token) return;
+    const session = getTarkovProgressSession();
+    const isCurrent = () => session.userId === userId && session.isCurrent();
+    if (!isCurrent()) return;
     let cancelled = false;
     const mode = gameMode;
     void (async () => {
@@ -152,14 +157,14 @@ export function useTarkovTaskAccountSync() {
       try {
         data = await queryClient.fetchQuery({
           queryKey: [TASK_DONES_QUERY_KEY, mode],
-          queryFn: () => fetchTarkovTaskDonesFor(mode),
+          queryFn: progressQueryFn(session, () => fetchTarkovTaskDonesFor(mode)),
           staleTime: refreshTick ? 0 : 60_000,
           retry: 1,
         });
       } catch {
         return;
       }
-      if (cancelled) return;
+      if (cancelled || !isCurrent()) return;
       // 缓存可能已被面板改写成不带边界字段的对象；没有 reset_epoch 就不是服务端原样，重新拉一次
       if (typeof data.reset_epoch !== "number") {
         try {
@@ -167,7 +172,7 @@ export function useTarkovTaskAccountSync() {
         } catch {
           return;
         }
-        if (cancelled) return;
+        if (cancelled || !isCurrent()) return;
       }
       reconcile(mode, data);
     })();
@@ -253,7 +258,10 @@ export function useTarkovTaskAccountSync() {
         });
       }
       hydratingRef.current = false;
-      if (!plan.upload) return;
+      if (!plan.upload || !isCurrent()) return;
+      const recoverLedger = (m: TarkovGameMode, fresh: TarkovTaskDones) => {
+        if (isCurrent()) adoptAccountTaskLedger(m, fresh);
+      };
       void writeTaskProgressLedger(
         {
           done: plan.done,
@@ -266,9 +274,11 @@ export function useTarkovTaskAccountSync() {
           started: data.started_ids || [],
           failed: data.failed_ids || [],
         },
-        { replace: pendingReset, gameMode: mode },
+        { replace: pendingReset, gameMode: mode, queryClient, onRecovery: recoverLedger },
       )
         .then((written) => {
+          // 切模式时原模式仍可接收确认，换登录代次时连补写和清理也要停下。
+          if (!isCurrent()) return;
           if (questLedgerEpochNow() !== epoch) {
             if (!loadQuestProfileResetPending(mode)) return;
             const healEpoch = questLedgerEpochNow();
@@ -284,10 +294,10 @@ export function useTarkovTaskAccountSync() {
                 started: written.started_ids,
                 failed: written.failed_ids,
               },
-              { replace: true, gameMode: mode },
+              { replace: true, gameMode: mode, queryClient, onRecovery: recoverLedger },
             )
               .then(() => {
-                if (questLedgerEpochNow() !== healEpoch) return;
+                if (!isCurrent() || questLedgerEpochNow() !== healEpoch) return;
                 clearQuestProfileResetPending(mode);
               })
               .catch(() => {});
@@ -307,7 +317,7 @@ export function useTarkovTaskAccountSync() {
             },
             plan,
           );
-          if (!extras.length) return;
+          if (!extras.length || !isCurrent()) return;
           return writeTaskProgressLedger(
             { done: plan.done, started: plan.started, failed: plan.failed, objectives },
             {
@@ -315,12 +325,12 @@ export function useTarkovTaskAccountSync() {
               started: written.started_ids,
               failed: written.failed_ids,
             },
-            { gameMode: mode },
+            { gameMode: mode, queryClient, onRecovery: recoverLedger },
           ).then(() => {});
         })
         .catch(() => {
-          hydrateKeyRef.current = "";
+          if (isCurrent()) hydrateKeyRef.current = "";
         });
     }
-  }, [gameMode, queryClient, refreshTick, token]);
+  }, [gameMode, queryClient, refreshTick, token, userId]);
 }

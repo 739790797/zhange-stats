@@ -62,19 +62,22 @@ def _load_user(token: str) -> User:
 def _snapshot(public_id: str, user: User) -> dict[str, Any]:
     db: Session = SessionLocal()
     try:
-        return rooms_svc.run_in_room_tx(
+        data = rooms_svc.run_in_room_tx(
             db,
             lambda: rooms_svc.get_room(
                 db,
                 public_id,
                 user,
                 online_user_ids=hub.online_user_ids(public_id),
-                # 座位回收走全进程节流，WS 重连也不会把回收变成写放大。
-                prune=rooms_svc.room_prune_due(),
+                # 座位回收按房间局部节流，避免热点单房挤占全局回收资格。
+                prune=rooms_svc.room_prune_due_for(public_id),
             ),
             key=public_id,
             snapshot_read=True,
         )
+        if isinstance(data, dict):
+            data.setdefault("server_epoch", hub.server_epoch)
+        return data
     finally:
         db.close()
 
@@ -88,12 +91,12 @@ def _session() -> Session | None:
         return None
 
 
-def _touch_ws_member(public_id: str, user: User) -> None:
+def _touch_ws_member(public_id: str, user: User, *, force: bool = False) -> None:
     db = _session()
     if db is None:
         return
     try:
-        rooms_svc.touch_member(db, public_id, user)
+        rooms_svc.touch_member(db, public_id, user, force=force)
     except Exception:  # noqa: BLE001
         db.rollback()
     finally:
@@ -205,12 +208,15 @@ class _SeatCheck:
         self.close_code = CLOSE_UNAUTHORIZED if verdict == "unauth" else CLOSE_FORBIDDEN
         return False
 
-    async def touch(self, *, force: bool = False) -> None:
+    async def touch(self, *, force: bool = False, db_force: bool = False) -> None:
         now = time.monotonic()
         if not force and now - self._touched_at < TOUCH_MIN_INTERVAL_SEC:
             return
         self._touched_at = now
-        await asyncio.to_thread(_touch_ws_member, self.public_id, self.user)
+        if db_force:
+            await asyncio.to_thread(_touch_ws_member, self.public_id, self.user, force=True)
+        else:
+            await asyncio.to_thread(_touch_ws_member, self.public_id, self.user)
 
 
 async def _drop_session(client: WebSocket, public_id: str, code: int) -> None:
@@ -328,7 +334,10 @@ def _handle_player_fix_event(public_id: str, user_id: int, raw: dict[str, Any]) 
     fix = rooms_svc.parse_player_fix(raw)
     if fix is None:
         return
+    # 兼容旧客户端传入的 file_name，但不写入 Hub、广播或后续快照。
+    fix.pop("file_name", None)
     stored = hub.set_player_fix(public_id, user_id, fix)
+    stored.pop("file_name", None)
     hub.publish(public_id, {"event": "player_fix", **stored})
 
 
@@ -337,7 +346,9 @@ async def _handle_log_phase_event(public_id: str, user_id: int, raw: dict[str, A
     if phase is None:
         return
     previous = hub.log_phase_of(public_id, user_id)
-    phases = hub.set_log_phase(public_id, user_id, phase)
+    accepted, phases = hub.try_set_log_phase(public_id, user_id, phase)
+    if not accepted:
+        return
     changed = rooms_svc.note_view_map_from_phase(public_id, user_id, phase, previous=previous)
     payload: dict[str, Any] = {
         "event": "log_phase",
@@ -385,6 +396,8 @@ async def run_room_session(client: WebSocket, public_id: str) -> None:
         {
             "event": "snapshot",
             "seq": 0,
+            "server_epoch": hub.server_epoch,
+            "is_handshake": True,
             "snapshot": snapshot,
             "online_user_ids": list(online),
             "online_clients": hub.online_clients(public_id),
@@ -443,7 +456,7 @@ async def run_room_session(client: WebSocket, public_id: str) -> None:
         logger.debug("raid room ws ended", exc_info=True)
         await close_quietly(client, 1011)
     finally:
-        await hub.leave(public_id, client)
-        if not revoked:
-            await seat.touch(force=True)
+        remaining = await hub.leave(public_id, client)
+        if not revoked and int(user.id) not in remaining:
+            await seat.touch(force=True, db_force=True)
         hub.publish(public_id, _presence(public_id))

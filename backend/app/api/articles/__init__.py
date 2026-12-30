@@ -16,6 +16,7 @@ from app.api.articles.schemas import (
     ArticleCategoryWriteIn,
     ArticleCommentCreateIn,
     ArticleCommentOut,
+    ArticleCommentPageOut,
     ArticleDetailOut,
     ArticleListOut,
     ArticleMathRecognizeOut,
@@ -425,6 +426,15 @@ def get_article(slug: str, db: Session = Depends(get_db)) -> dict:
     except ArticleError as exc:
         _raise(exc)
     return articles_svc.article_to_detail(db, row)
+
+
+@router.get("/{slug}/comments/page", response_model=ArticleCommentPageOut)
+def get_comment_page(slug: str, cursor: str | None = Query(None, max_length=48), db: Session = Depends(get_db)) -> dict:
+    """每页最多 20 条根评论，附带它们的全部回复。下一页原样传回 next_cursor。"""
+    try:
+        return articles_svc.list_comment_page(db, slug, cursor=cursor)
+    except ArticleError as exc:
+        _raise(exc)
 
 
 @router.get("/{slug}/comments", response_model=list[ArticleCommentOut])

@@ -9,7 +9,10 @@ import {
 } from "@/features/platforms/steam/api/steamApi";
 import { startSteamOpenIdBind } from "@/features/profile/api/usersApi";
 import { DayTimeline } from "@/features/platforms/steam/components/DayTimeline";
-import { DAY_SECONDS, type Granularity } from "@/features/platforms/steam/components/constants";
+import {
+  DAY_SECONDS,
+  type TimelineGranularity,
+} from "@/features/platforms/steam/components/constants";
 import { NowPlayingPanel } from "@/features/platforms/steam/components/NowPlayingPanel";
 import { SteamBindEntry } from "@/features/platforms/steam/components/SteamBindEntry";
 import { TimelineControls } from "@/features/platforms/steam/components/TimelineControls";
@@ -32,7 +35,7 @@ export default function SteamCalendarPage() {
   const isAdmin = isAdminUser(user);
   const steamBound = Boolean(useAuthStore((s) => s.user?.steam_id));
   const integrationsStatus = useIntegrationsStatus(!steamBound);
-  const [granularity, setGranularity] = useState<Granularity>("day");
+  const [granularity, setGranularity] = useState<TimelineGranularity>("day");
   const [anchor, setAnchor] = useState(() => nowBeijing().startOf("day"));
   /** 日视图：0=自然日 00:00–24:00；12=跨夜窗 12:00–次日 12:00 */
   const [dayStartHour, setDayStartHour] = useState<0 | 12>(0);
@@ -45,7 +48,6 @@ export default function SteamCalendarPage() {
     granularity === "day" && dayStartHour === 12
       ? anchor.add(1, "day").format("YYYY-MM-DD")
       : undefined;
-  const isPendingGranularity = false;
 
   const timelineRange =
     granularity === "week"
@@ -53,11 +55,9 @@ export default function SteamCalendarPage() {
           start: weekRangeStart.format("YYYY-MM-DD"),
           end: weekRangeEnd.format("YYYY-MM-DD"),
         }
-      : granularity === "day"
-        ? { start: dayQueryDate, end: dayQueryEnd }
-        : null;
+      : { start: dayQueryDate, end: dayQueryEnd };
 
-  const timelineEnabled = steamBound && Boolean(timelineRange?.start);
+  const timelineEnabled = steamBound && Boolean(timelineRange.start);
 
   const {
     data: timelineRaw,
@@ -69,11 +69,11 @@ export default function SteamCalendarPage() {
   } = useQuery({
     queryKey: [
       "steam-timeline",
-      timelineRange?.start,
-      timelineRange?.end,
+      timelineRange.start,
+      timelineRange.end,
       granularity === "day" ? dayStartHour : 0,
     ],
-    queryFn: () => fetchSteamDay(timelineRange!.start, timelineRange!.end),
+    queryFn: () => fetchSteamDay(timelineRange.start, timelineRange.end),
     enabled: timelineEnabled,
     staleTime: 60_000,
   });
@@ -151,7 +151,6 @@ export default function SteamCalendarPage() {
       setAnchor((d) => d.add(dir, "week"));
       return;
     }
-    if (granularity !== "day") return;
     // ±12 小时：在 00:00 窗与 12:00 窗之间切换，必要时挪日历日
     if (dir === 1) {
       if (dayStartHour === 0) setDayStartHour(12);
@@ -214,7 +213,6 @@ export default function SteamCalendarPage() {
             granularity={granularity}
             dayStartHour={dayStartHour}
             anchor={anchor}
-            isPendingGranularity={isPendingGranularity}
             onGranularityChange={(value) => {
               setGranularity(value);
               setDayStartHour(0);
@@ -239,7 +237,7 @@ export default function SteamCalendarPage() {
             />
           ) : null}
 
-          {(!timelineError || timelineRaw) && (granularity === "day" || granularity === "week") && (
+          {(!timelineError || timelineRaw) && (
             <DayTimeline
               rows={timelineData?.timeline ?? []}
               gamesLegend={timelineData?.games_legend ?? []}

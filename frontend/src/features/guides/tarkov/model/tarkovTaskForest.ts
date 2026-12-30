@@ -14,6 +14,7 @@ export type TaskForestItem = Pick<
 export type TaskForestNode<T extends TaskForestItem = TaskForestItem> = {
   task: T;
   extraPrereqIds: string[];
+  missingPrereqIds?: string[];
   matched: boolean;
   children: TaskForestChild<T>[];
 };
@@ -329,12 +330,18 @@ export function buildTraderTaskForest<T extends TaskForestItem>(
   catalog: ReadonlyMap<string, T>,
 ): TaskForestChild<T>[] {
   const nativeIds = nativeTaskIds(native);
-  const forest = buildTaskForest(collectPrereqClosure(native, catalog));
+  const knownIds = new Set<string>(nativeIds);
+  for (const key of catalog.keys()) {
+    const ident = String(key || "").trim();
+    if (ident) knownIds.add(ident);
+  }
+  const forest = buildTaskForest(collectPrereqClosure(native, catalog), knownIds);
   return pruneForestToNativeLines(forest, nativeIds);
 }
 
 export function buildTaskForest<T extends TaskForestItem>(
   items: readonly T[],
+  knownIds?: ReadonlySet<string>,
 ): TaskForestChild<T>[] {
   const byId = new Map<string, T>();
   for (const item of items) {
@@ -363,18 +370,23 @@ export function buildTaskForest<T extends TaskForestItem>(
   const visiting = new Set<string>();
   const toNode = (task: T): TaskForestNode<T> => {
     if (visiting.has(task.id)) {
-      return { task, extraPrereqIds: [], matched: true, children: [] };
+      return { task, extraPrereqIds: [], missingPrereqIds: [], matched: true, children: [] };
     }
     visiting.add(task.id);
     const primary = parentOf.get(task.id) || null;
-    const extraPrereqIds = asIds(task.prereq_ids).filter(
+    const otherPrereqs = asIds(task.prereq_ids).filter(
       (ident) => ident !== primary && ident !== task.id,
     );
+    const extraPrereqIds = knownIds
+      ? otherPrereqs.filter((ident) => knownIds.has(ident))
+      : otherPrereqs;
+    const missingPrereqIds = knownIds ? otherPrereqs.filter((ident) => !knownIds.has(ident)) : [];
     const childNodes = (kids.get(task.id) || []).map(toNode);
     visiting.delete(task.id);
     return {
       task,
       extraPrereqIds,
+      ...(missingPrereqIds.length ? { missingPrereqIds } : {}),
       matched: true,
       children: groupMutexSiblings(childNodes),
     };

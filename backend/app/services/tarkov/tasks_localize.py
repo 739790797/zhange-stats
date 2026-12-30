@@ -39,6 +39,8 @@ MAP_BY_ID: dict[str, tuple[str, str]] = {
     "69af492a4819ea4ba10a69c5": ("icebreaker", "破冰船"),
     "65cc8f81a9aac3e77d0cfd3e": ("terminal", "码头"),
     "68236e8153654e8c1200798a": ("ground-zero", "中心区"),
+    "6abfb97d7cf98258c40ebf11": ("end-of-the-line", "末路"),
+    "6a294a5b5eb5f9a1700417b7": ("the-lab-dark", "暗室"),
 }
 
 # 首页短 id / json.tarkov.dev normalizedName / 任务 map_slug 互认
@@ -354,11 +356,31 @@ def _localize_body_part(token: str, locale: dict[str, Any]) -> str:
     return _BODY_PART_FALLBACK.get(tail.lower(), raw)
 
 
-def _localize_effect(token: str, locale: dict[str, Any]) -> str:
+_EFFECT_FALLBACK = {
+    "dehydration": "脱水",
+    "tremor": "震颤",
+    "intoxication": "中毒",
+    "chronicstaminafatigue": "疲劳",
+    "pain": "疼痛",
+    "fracture": "骨折",
+    "contusion": "震荡",
+    "lightbleeding": "轻微出血",
+    "heavybleeding": "严重出血",
+}
+
+
+def _localize_effect(token: str, locale: dict[str, Any], extra_locale: dict[str, Any] | None = None) -> str:
     raw = (token or "").strip()
     if not raw:
         return ""
-    return _locale_phrase(locale, raw, f"{raw} Name", f"{raw} name") or raw
+    found = _locale_phrase(locale, raw, f"{raw} Name", f"{raw} name")
+    if found:
+        return found
+    if extra_locale:
+        found = _locale_phrase(extra_locale, raw, f"{raw} Name", f"{raw} name")
+        if found:
+            return found
+    return _EFFECT_FALLBACK.get(raw.lower(), raw)
 
 
 def _localize_skill(name: str, locale: dict[str, Any]) -> str:

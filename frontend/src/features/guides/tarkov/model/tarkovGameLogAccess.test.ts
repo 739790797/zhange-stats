@@ -3,13 +3,17 @@ import {
   createTarkovLogReadCache,
   peekSessionFingerprint,
   pollLatestScreenshot,
+  queryLogsDirPermission,
   readLogsIndex,
   readScreenshotByName,
   readSessionApplicationLogs,
   readSessionLogs,
   readStattedSessionLogs,
   removeScreenshotFiles,
+  requestLogsDirPermission,
+  requestScreenshotsDirPermission,
   retainTarkovLogFolders,
+  screenshotsDirCanWrite,
   statSessionLogs,
   type ReadableDir,
   type ReadableEntry,
@@ -53,9 +57,9 @@ function snapshot(name: string, node: FileNode, counters: Counters): File {
       counters.wholeReads += 1;
       return file.arrayBuffer();
     },
-    slice: (start?: number) => {
+    slice: (start?: number, end?: number) => {
       counters.slicedFrom.push(start ?? 0);
-      return file.slice(start);
+      return file.slice(start, end);
     },
   } as unknown as File;
 }
@@ -136,8 +140,10 @@ describe("cached live log reads", () => {
     const second = await liveRead(picked, SESSION, cache);
     expect(counters.lists).toBe(2);
     expect(counters.wholeReads).toBe(0);
-    expect(counters.slicedFrom).toHaveLength(1);
-    expect(counters.slicedFrom[0]).toBeGreaterThan(0);
+    // RF-116: bounded head probe (at 0) + incremental tail read (> 0).
+    expect(counters.slicedFrom).toHaveLength(2);
+    expect(counters.slicedFrom[0]).toBe(0);
+    expect(counters.slicedFrom[1]).toBeGreaterThan(0);
     const fresh = await readSessionLogs(picked, SESSION);
     expect(second.read).toEqual(fresh);
     expect(second.stat.fingerprint).toBe(fresh.fingerprint);
@@ -339,11 +345,75 @@ describe("browser directory access", () => {
       dir,
       [
         "2026-08-30_photo.png",
+        "2026-08-30[21-35]_vacation.png",
+        "2026-08-30[21-35]_19.91_extra.png",
+        "2026-02-30[21-35]_19.91 (0).png",
         "../2026-08-30[21-35]_19.91 (0).png",
         "2026-08-30[21-35]_19.91 (0).png",
       ],
       () => true,
     );
     expect(removed).toEqual(["2026-08-30[21-35]_19.91 (0).png"]);
+  });
+
+  it("RF-114: requires explicit granted readwrite permission and disables write when API is missing", async () => {
+    const noPermApi = {
+      name: "Screenshots",
+      getDirectoryHandle: async () => {
+        throw new Error("unused");
+      },
+      getFileHandle: async () => {
+        throw new Error("unused");
+      },
+    } as unknown as ReadableDir;
+
+    expect(await screenshotsDirCanWrite(noPermApi)).toBe(false);
+    expect(await requestScreenshotsDirPermission(noPermApi, "readwrite")).toBe("denied");
+    // Read fallback remains intact for read-only compatibility.
+    expect(await queryLogsDirPermission(noPermApi)).toBe("granted");
+    expect(await requestLogsDirPermission(noPermApi)).toBe("granted");
+
+    const promptDir: ReadableDir = {
+      ...noPermApi,
+      queryPermission: async () => "prompt",
+      requestPermission: async () => "denied",
+    };
+    expect(await screenshotsDirCanWrite(promptDir)).toBe(false);
+    expect(await requestScreenshotsDirPermission(promptDir, "readwrite")).toBe("prompt");
+
+    const grantedDir: ReadableDir = {
+      ...noPermApi,
+      queryPermission: async (opts) => (opts?.mode === "readwrite" ? "granted" : "granted"),
+      requestPermission: async () => "granted",
+    };
+    expect(await screenshotsDirCanWrite(grantedDir)).toBe(true);
+  });
+
+  it("RF-116: re-reads a replaced file with identical size and lastModified on revalidate", async () => {
+    const counters: Counters = { lists: 0, wholeReads: 0, slicedFrom: [] };
+    const initial = `${appLines(0, 12)}`;
+    const app = fileNode(initial, 500);
+    const dir = memoryDir(
+      "Logs",
+      dirNode({ [SESSION]: dirNode({ "application.log": app }) }),
+      counters,
+    );
+    const cache = createTarkovLogReadCache();
+    const first = await liveRead(dir, SESSION, cache);
+    expect(first.read.files[0]?.text).toBe(initial);
+
+    const replaced = initial.replace("LocationLoaded:1.00", "LocationLoaded:9.99");
+    expect(encoder.encode(replaced).length).toBe(encoder.encode(initial).length);
+    app.bytes = encoder.encode(replaced);
+    // Same lastModified and same byte length!
+    const stat = await statSessionLogs(dir, SESSION, cache);
+    const revalidated = await (
+      readStattedSessionLogs as (
+        s: typeof stat,
+        c: typeof cache,
+        opts?: { revalidate?: boolean },
+      ) => ReturnType<typeof readStattedSessionLogs>
+    )(stat, cache, { revalidate: true });
+    expect(revalidated.files[0]?.text).toBe(replaced);
   });
 });

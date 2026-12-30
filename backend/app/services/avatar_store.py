@@ -10,6 +10,7 @@ from PIL import Image
 from sqlalchemy.orm import Session
 
 from app.core.images import ImageDecodeError, ImageTooLarge, open_bounded_image
+from app.services.job_execution_lock import JobExecutionBusy
 from app.services.user_files.store import (
     NS_AVATARS,
     UserFileError,
@@ -43,7 +44,7 @@ def avatar_rel_path(member_id: int) -> str:
 
 def public_avatar_url(member_id: int) -> str:
     # 带版本查询，避免浏览器缓存旧图；流水号不进路径
-    return f"{public_file_url(avatar_rel_path(member_id))}?v={int(time.time())}"
+    return f"{public_file_url(avatar_rel_path(member_id))}?v={time.time_ns()}"
 
 
 def encode_avatar_jpeg(raw: bytes) -> bytes:
@@ -99,6 +100,8 @@ def save_avatar_bytes(
             owner_user_id=owner_user_id,
             commit=False,
         )
+    except JobExecutionBusy as exc:
+        raise HTTPException(status_code=409, detail="头像正在更新，请稍后重试") from exc
     except UserFileError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return public_avatar_url(member_id)
@@ -115,7 +118,10 @@ def delete_avatar_file(
         rel = avatar_rel_path(member_id)
     except UserFileError:
         return
-    mark_deleted(db, rel, unlink=unlink, commit=commit)
+    try:
+        mark_deleted(db, rel, unlink=unlink, commit=commit)
+    except JobExecutionBusy as exc:
+        raise HTTPException(status_code=409, detail="头像正在更新，请稍后重试") from exc
 
 
 def unlink_avatar_file(member_id: int) -> None:

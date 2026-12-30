@@ -24,9 +24,13 @@ export async function fetchMoyuSave(gameId: string): Promise<MoyuGameSave> {
   return data;
 }
 
-export async function deleteMoyuSave(gameId: string): Promise<MoyuGameSaveDeleteResult> {
+export async function deleteMoyuSave(
+  gameId: string,
+  expectedRevision: number,
+): Promise<MoyuGameSaveDeleteResult> {
   const { data } = await client.delete<MoyuGameSaveDeleteResult>(
     `/moyu/saves/${encodeURIComponent(gameId)}`,
+    { params: { expected_revision: expectedRevision } },
   );
   return data;
 }

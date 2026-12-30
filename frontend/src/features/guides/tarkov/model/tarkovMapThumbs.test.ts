@@ -22,4 +22,9 @@ describe("tarkovMapThumbUrl", () => {
       "https://assets.tarkov.dev/maps/svg/Factory.svg",
     );
   });
+
+  it("returns empty string for maps without assets to prevent 404 thumbs", () => {
+    expect(tarkovMapThumbUrl("end-of-the-line")).toBe("");
+    expect(tarkovMapThumbUrl("the-lab-dark")).toContain("labs_v4");
+  });
 });

@@ -122,3 +122,69 @@ export function formatCommunityEvoDelta(value: number | null | undefined): strin
   const text = n.toFixed(1);
   return n >= 0 ? `+${text}` : text;
 }
+
+export type ImportDiffLike = {
+  raw_pair_count?: number;
+  kept_pair_count?: number;
+  truncated_pair_count?: number;
+  malformed_pair_count?: number;
+  dropped_pair_count?: number;
+  duplicate_slots?: string[];
+  unknown_slot_ids?: string[];
+  unknown_item_ids?: string[];
+  incompatible_slot_ids?: string[];
+  unreachable_slot_ids?: string[];
+  cycle_slot_ids?: string[];
+  conflict_ids?: string[];
+  missing_required_slots?: string[];
+  requested_ammo_id?: string | null;
+  ammo_id?: string | null;
+  ammo_substituted?: boolean;
+};
+
+export function summarizeCommunityImportDiff(
+  build: TarkovWorkbenchCommunityBuild & { import_diff?: ImportDiffLike | null },
+): string[] {
+  const diff = build.import_diff;
+  if (!diff) {
+    return build.dropped_pair_count ? [`省略 ${build.dropped_pair_count} 件本站没有的配件`] : [];
+  }
+  const bits: string[] = [];
+  if (diff.truncated_pair_count) {
+    bits.push(`超过 200 条上限已截断 ${diff.truncated_pair_count} 条`);
+  }
+  if (diff.malformed_pair_count) {
+    bits.push(`忽略格式异常 ${diff.malformed_pair_count} 条`);
+  }
+  if (diff.duplicate_slots?.length) {
+    bits.push(`重复槽位 ${diff.duplicate_slots.length} 处`);
+  }
+  if (diff.unknown_slot_ids?.length) {
+    bits.push(`未知槽位 ${diff.unknown_slot_ids.length} 处`);
+  }
+  if (diff.unknown_item_ids?.length) {
+    bits.push(`未知配件 ${diff.unknown_item_ids.length} 件`);
+  }
+  if (diff.incompatible_slot_ids?.length) {
+    bits.push(`不兼容 ${diff.incompatible_slot_ids.length} 处`);
+  }
+  if (diff.unreachable_slot_ids?.length) {
+    bits.push(`不可达 ${diff.unreachable_slot_ids.length} 处`);
+  }
+  if (diff.cycle_slot_ids?.length) {
+    bits.push(`成环裁剪 ${diff.cycle_slot_ids.length} 处`);
+  }
+  if (diff.conflict_ids?.length) {
+    bits.push(`存在冲突 ${diff.conflict_ids.length} 件`);
+  }
+  if (diff.missing_required_slots?.length) {
+    bits.push(`缺必装槽 ${diff.missing_required_slots.length} 处`);
+  }
+  if (diff.ammo_substituted) {
+    bits.push(`弹药已按本站可用项替换`);
+  }
+  if (!bits.length && build.dropped_pair_count) {
+    bits.push(`省略 ${build.dropped_pair_count} 件本站没有的配件`);
+  }
+  return bits;
+}

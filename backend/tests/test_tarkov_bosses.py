@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+
+import pytest
+
 from app.services.tarkov import bosses as bosses
+from app.services.tarkov import sync as full_sync
+from app.services.tarkov import upstream
+from app.services.tarkov.game_mode import game_mode_scope
 
 
 def _envelope() -> dict:
@@ -192,7 +199,6 @@ def test_parse_goons_escorts():
     slugs = {e["slug"] for e in knight["escorts"]}
     assert slugs == {"big-pipe", "birdeye"}
     assert all("nickname" not in e for e in knight["escorts"])
-    assert knight["escorts_label"] == "×2"
     by_id = {r["id"]: r for r in rows}
     pipe = by_id["followerBigPipe"]
     bird = by_id["followerBirdEye"]
@@ -453,7 +459,6 @@ def test_fold_black_division_and_rogues_and_keep_wedge_as_boss():
     by_id = {row["id"]: row for row in rows}
     assert set(by_id) == {
         "blackDivision",
-        "followerBullyBlackDiv",
         "bossWedge",
         "exUsecFree",
     }
@@ -472,7 +477,9 @@ def test_fold_black_division_and_rogues_and_keep_wedge_as_boss():
     assert ("icebreaker", "Deck") in locations
     assert ("icebreaker", "Hold") in locations
     assert bosses.resolve_boss_slug("boss-bully-black-div") == "black-division"
+    assert bosses.resolve_boss_slug("follower-bully-black-div") == "black-division"
     assert bosses.resolve_boss_slug("pmc-bot-black-div") == "black-division"
+    assert "山地别墅" in by_id["exUsecFree"]["description"]
     wedge = by_id["bossWedge"]
     assert wedge["kind"] == "boss"
     assert wedge["parent_ids"] == []
@@ -489,7 +496,7 @@ def test_fold_black_division_and_rogues_and_keep_wedge_as_boss():
     }
     assert ("lighthouse", "Chalet") in rogue_locations
     assert ("icebreaker", "Stern") in rogue_locations
-    assert by_id["followerBullyBlackDiv"]["parent_ids"] == ["bossBullyBlackDiv"]
+    assert "followerBullyBlackDiv" not in by_id
 
 
 def test_exusec_free_is_elite_rogue_not_named_boss():
@@ -1189,3 +1196,547 @@ def test_mob_loot_item_ids_includes_items_and_contains() -> None:
     )
     assert ids == {"gun", "helmet", "armor", "plate", "extra"}
     assert bosses.mob_loot_item_ids(None) == set()
+
+
+@pytest.fixture
+def map_db(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'maps.db'}")
+    for model in upstream.RAW_MODELS.values():
+        model.__table__.create(engine)
+    with game_mode_scope("pvp"), Session(engine, autoflush=False) as session:
+        yield session
+    engine.dispose()
+
+
+def _maps_file(**maps):
+    return {"data": {"maps": maps, "mobs": _envelope()["mobs"]}}
+
+
+def _sync_maps(db, monkeypatch, payload, path):
+    if path == "bosses":
+        bundle = bosses.BossesUpstreamBundle("json", payload, "maps")
+        monkeypatch.setattr(bosses, "download_json_api_maps", lambda **_: bundle)
+        return bosses.sync_from_upstream(db, game_mode="pvp")
+    stamp = "2026-12-29T00:00:00+00:00"
+    site = upstream.SiteDump(files={"maps": payload}, upstream_times={"maps": stamp})
+    monkeypatch.setattr(upstream, "download_site_json", lambda **_: site)
+    out = full_sync.sync_all_from_upstream(db, game_mode="pvp")
+    return {row["id"]: row for row in out["domains"]}
+
+
+@pytest.mark.parametrize("path", ["bosses", "full"])
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"locks": []},
+        {"accessKeys": []},
+        {"locks": [], "accessKeys": []},
+        {"accessKeys": ["new-card"]},
+        {"locks": [{"key": "new-key"}], "accessKeys": []},
+    ],
+)
+def test_map_lock_sync_distinguishes_missing_empty_and_supplied(map_db, monkeypatch, path, fields):
+    old = {"locks": [{"key": "old-key"}], "accessKeys": ["old-card"]}
+    previous = _maps_file(customs={"normalizedName": "customs", **old})
+    upstream.persist_raw(map_db, "maps", previous, source="json", note="old")
+    fresh = {**_envelope()["maps"]["customs"], **fields}
+    payload = _maps_file(customs=fresh)
+    original = deepcopy(payload)
+    result = _sync_maps(map_db, monkeypatch, payload, path)
+    stored = upstream.load_raw(map_db, "maps")
+    assert stored["data"]["maps"]["customs"] == {**original["data"]["maps"]["customs"], **(fields or old)}
+    assert payload == original
+    note = bosses.list_bosses(map_db, ensure=False)["note"]
+    assert ("沿用旧门锁" in note) == (not fields)
+    if path == "full":
+        assert result["dump:maps"]["ok"] and result["maps"]["ok"] and result["locks"]["ok"]
+        assert upstream.stored_dump_validators(map_db)["maps"] == "2026-12-29T00:00:00+00:00"
+    else:
+        assert result["note"] == note
+
+
+@pytest.mark.parametrize("path", ["bosses", "full"])
+def test_map_lock_sync_respects_variants_and_changed_ids(map_db, monkeypatch, path):
+    previous = _maps_file(
+        day={"normalizedName": "factory", "locks": [{"key": "day"}]},
+        night={"normalizedName": "night-factory", "accessKeys": ["night"]},
+        base={"normalizedName": "ground-zero", "accessKeys": ["base"]},
+    )
+    upstream.persist_raw(map_db, "maps", previous, source="json", note="old")
+    payload = _maps_file(
+        new={"normalizedName": " NIGHT-FACTORY "},
+        day={"normalizedName": "factory"},
+        higher={"normalizedName": "ground-zero-21"},
+        customs=_envelope()["maps"]["customs"],
+    )
+    result = _sync_maps(map_db, monkeypatch, payload, path)
+    rows = upstream.load_raw(map_db, "maps")["data"]["maps"]
+    assert rows["new"] == {"normalizedName": " NIGHT-FACTORY ", "accessKeys": ["night"]}
+    assert rows["day"]["locks"] == [{"key": "day"}]
+    assert rows["higher"] == {"normalizedName": "ground-zero-21"}
+    if path == "full":
+        assert result["locks"]["ok"]
+
+
+def test_map_lock_sync_does_not_guess_ambiguous_or_conflicting_id():
+    old = {
+        "a": {"normalizedName": "factory", "accessKeys": ["a"]},
+        "b": {"normalizedName": "factory", "accessKeys": ["b"]},
+    }
+    new = {"c": {"normalizedName": "factory"}, "a": {"normalizedName": "night-factory"}}
+    assert bosses.copy_missing_map_locks(new, old) == 0
+    assert new == {"c": {"normalizedName": "factory"}, "a": {"normalizedName": "night-factory"}}
+
+
+def test_map_lock_sync_does_not_project_rejected_map(map_db, monkeypatch):
+    previous = _maps_file(customs={"normalizedName": "customs", "accessKeys": ["old"]})
+    upstream.persist_raw(map_db, "maps", previous, source="json", note="old")
+    payload = _maps_file(customs={**_envelope()["maps"]["customs"], "accessKeys": ["oversize"]})
+    pack = upstream._pack_raw_json
+
+    def limited(text):
+        if "oversize" in text:
+            raise upstream.TarkovUpstreamError("单包上限")
+        return pack(text)
+
+    monkeypatch.setattr(upstream, "_pack_raw_json", limited)
+    with pytest.raises(full_sync.TarkovFullSyncError) as exc_info:
+        _sync_maps(map_db, monkeypatch, payload, "full")
+    result = {row["id"]: row for row in exc_info.value.domains}
+    assert "单包上限" in result["dump:maps"]["error"]
+    assert not result["maps"]["ok"] and not result["locks"]["ok"]
+    assert upstream.load_raw(map_db, "maps") == previous
+
+
+@pytest.mark.parametrize("path", ["bosses", "full"])
+def test_map_lock_sync_updates_token_only_when_provenance_changes(map_db, monkeypatch, path):
+    from app.services.tarkov.maps import maps_cache_token
+
+    fresh = _envelope()["maps"]["customs"]
+    explicit = _maps_file(customs={**fresh, "accessKeys": ["card"]})
+    missing = _maps_file(customs=fresh)
+    tokens = []
+    for payload in (explicit, missing, missing, explicit):
+        _sync_maps(map_db, monkeypatch, payload, path)
+        assert upstream.load_raw(map_db, "maps") == explicit
+        tokens.append(maps_cache_token(map_db))
+    assert tokens[0] != tokens[1] == tokens[2] != tokens[3]
+
+
+# --- RF-099: missing / invalid / explicit 0 / explicit -1 ---
+
+
+def test_rf099_distinguishes_missing_invalid_zero_and_explicit_minus_one():
+    payload = {
+        "maps": {
+            "customs": {
+                "id": "customs",
+                "normalizedName": "customs",
+                "name": "Customs",
+                "bosses": [
+                    {
+                        # 全部缺失
+                        "mob": "bossMissing",
+                        "spawnLocations": [{"name": "LocMissing"}],
+                        "escorts": [{"mob": "guardA"}],
+                    },
+                    {
+                        # 显式 null / 空串 / 非法文本 / 越界 / 布尔
+                        "mob": "bossInvalid",
+                        "spawnChance": "not-a-number",
+                        "spawnTime": "bad-time",
+                        "spawnLocations": [
+                            {"name": "LocInvalid", "chance": 1.5},
+                            {"name": "LocBool", "chance": True},
+                            {"name": "LocOne", "chance": 1},
+                        ],
+                        "escorts": [
+                            {"mob": "guardA", "amount": [{"chance": "bad", "count": -2}]},
+                        ],
+                    },
+                    {
+                        # 显式 0 与显式 -1
+                        "mob": "bossZero",
+                        "spawnChance": 0,
+                        "spawnTime": -1,
+                        "spawnLocations": [
+                            {"name": "LocZero", "chance": 0},
+                            {"name": "LocWave", "chance": 1},
+                        ],
+                        "escorts": [
+                            {"mob": "guardA", "amount": [{"chance": 0, "count": 0}]},
+                        ],
+                    },
+                    {
+                        # 显式 spawnTime=0 与波次概率 0.4，地点显式 0 不得回退 0.4
+                        "mob": "bossTimeZero",
+                        "spawnChance": 0.4,
+                        "spawnTime": 0,
+                        "spawnLocations": [
+                            {"name": "LocExplicitZero", "chance": 0},
+                            {"name": "LocInherit", "chance": 1},
+                        ],
+                        "escorts": [],
+                    },
+                ],
+            }
+        },
+        "mobs": {
+            mob_id: {"id": mob_id, "name": mob_id, "normalizedName": mob_id.lower(), "health": []}
+            for mob_id in ("bossMissing", "bossInvalid", "bossZero", "bossTimeZero", "guardA")
+        },
+        "locale": {"customs Name": "海关"},
+    }
+    rows = bosses.parse_boss_rows(payload)
+    by_id = {r["id"]: r for r in rows}
+
+    missing = by_id["bossMissing"]
+    mg = missing["spawn_groups"][0]
+    assert mg["spawn_chance_known"] is False
+    assert mg["spawn_chance_status"] == "missing"
+    assert mg["maps"][0]["spawn_chance"] == ""
+    assert mg["spawn_time"] is None
+    assert mg["spawn_time_known"] is False
+    assert mg["spawn_time_status"] == "missing"
+    assert mg["land_label"] == "时间未知"
+    assert "未知（海关）" in missing["spawn_label"]
+    assert mg["locations"][0]["chance_known"] is False
+    assert mg["locations"][0]["chance_status"] == "missing"
+    assert mg["locations"][0]["chance_value"] is None
+    assert mg["escorts"][0]["count_known"] is False
+    assert mg["escorts"][0]["count_status"] == "missing"
+    assert mg["escorts"][0]["count_value"] is None
+    assert mg["escorts"][0]["chance_known"] is False
+    assert mg["escorts"][0]["chance_status"] == "missing"
+
+    invalid = by_id["bossInvalid"]
+    ig = invalid["spawn_groups"][0]
+    assert ig["spawn_chance_known"] is False
+    assert ig["spawn_chance_status"] == "invalid"
+    assert ig["spawn_time"] is None
+    assert ig["spawn_time_known"] is False
+    assert ig["spawn_time_status"] == "invalid"
+    assert ig["land_label"] == "时间无效"
+    assert "无效（海关）" in invalid["spawn_label"]
+    loc_by_name = {loc["name"]: loc for loc in ig["locations"]}
+    assert loc_by_name["LocInvalid"]["chance_status"] == "invalid"
+    assert loc_by_name["LocBool"]["chance_status"] == "invalid"
+    # 地点 1.0 但波次概率无效时，不得伪造 100%
+    assert loc_by_name["LocOne"]["chance_known"] is False
+    assert loc_by_name["LocOne"]["chance_status"] == "invalid"
+    assert loc_by_name["LocOne"]["chance_inherited"] is True
+    assert loc_by_name["LocOne"]["chance_value"] is None
+    assert ig["escorts"][0]["count_status"] == "invalid"
+    assert ig["escorts"][0]["chance_status"] == "invalid"
+
+    zero = by_id["bossZero"]
+    zg = zero["spawn_groups"][0]
+    assert zg["spawn_chance_known"] is True
+    assert zg["spawn_chance_status"] == "known"
+    assert zg["maps"][0]["spawn_chance"] == "0%"
+    assert zg["spawn_time"] == -1
+    assert zg["spawn_time_known"] is True
+    assert zg["land_label"] == "开局"
+    assert "0%（海关）" in zero["spawn_label"]
+    assert zg["escorts"][0]["count_known"] is True
+    assert zg["escorts"][0]["count_value"] == 0
+    assert zg["escorts"][0]["chance_known"] is True
+    assert zg["escorts"][0]["chance_value"] == 0.0
+
+    tz = by_id["bossTimeZero"]
+    tg = tz["spawn_groups"][0]
+    assert tg["spawn_time"] == 0
+    assert tg["spawn_time_known"] is True
+    assert tg["land_label"] == "0秒"
+    tlocs = {loc["name"]: loc for loc in tg["locations"]}
+    # 地点显式 0 保留为 0，不再回退波次 0.4
+    assert tlocs["LocExplicitZero"]["chance_known"] is True
+    assert tlocs["LocExplicitZero"]["chance_value"] == 0.0
+    assert tlocs["LocExplicitZero"]["chance_inherited"] is False
+    # 地点 1.0 继承波次 0.4
+    assert tlocs["LocInherit"]["chance_known"] is True
+    assert tlocs["LocInherit"]["chance_value"] == 0.4
+    assert tlocs["LocInherit"]["chance_inherited"] is True
+
+
+def test_rf099_land_label_random_trigger_and_unknown():
+    assert bosses.land_label(None) == "时间未知"
+    assert bosses.land_label(None, spawn_time_status="missing") == "时间未知"
+    assert bosses.land_label(None, spawn_time_status="invalid") == "时间无效"
+    assert bosses.land_label(None, random=True) == "开局"
+    assert bosses.land_label(None, trigger="Switch") == "触发后落地"
+    assert bosses.land_label(None, random=True, trigger="Switch") == "触发后落地"
+    assert bosses.land_label(9999, random=True) == "与战局时间无关"
+    assert bosses.land_label(0) == "0秒"
+
+
+# --- RF-100: preserve distinct wave probabilities on the same map ---
+
+
+def test_rf100_keeps_distinct_wave_chances_on_same_map_and_never_flattens_to_100():
+    payload = {
+        "maps": {
+            "customs": {
+                "id": "customs",
+                "normalizedName": "customs",
+                "name": "Customs",
+                "bosses": [
+                    {
+                        "mob": "bossWave",
+                        "spawnChance": 0.2,
+                        "spawnTime": -1,
+                        "spawnLocations": [{"name": "Dorms", "chance": 1}],
+                        "escorts": [],
+                    },
+                    {
+                        "mob": "bossWave",
+                        "spawnChance": 1.0,
+                        "spawnTime": -1,
+                        "spawnLocations": [{"name": "Gas", "chance": 1}],
+                        "escorts": [],
+                    },
+                    {
+                        "mob": "bossPartial",
+                        "spawnChance": 0.3,
+                        "spawnTime": -1,
+                        "spawnLocations": [{"name": "BigRed", "chance": 1}],
+                        "escorts": [],
+                    },
+                    {
+                        "mob": "bossPartial",
+                        "spawnTime": -1,
+                        "spawnLocations": [{"name": "OldGas", "chance": 1}],
+                        "escorts": [],
+                    },
+                ],
+            }
+        },
+        "mobs": {
+            "bossWave": {"id": "bossWave", "name": "bossWave", "normalizedName": "boss-wave", "health": []},
+            "bossPartial": {"id": "bossPartial", "name": "bossPartial", "normalizedName": "boss-partial", "health": []},
+        },
+        "locale": {"customs Name": "海关"},
+    }
+    by_id = {r["id"]: r for r in bosses.parse_boss_rows(payload)}
+
+    wave = by_id["bossWave"]
+    assert "20–100%（海关）" in wave["spawn_label"]
+    groups = wave["spawn_groups"]
+    assert len(groups) == 2
+    by_pct = {g["maps"][0]["spawn_chance"]: [loc["name"] for loc in g["locations"]] for g in groups}
+    assert by_pct == {"20%": ["Dorms"], "100%": ["Gas"]}
+
+    partial = by_id["bossPartial"]
+    assert "30%·含未知（海关）" in partial["spawn_label"]
+    assert len(partial["spawn_groups"]) == 2
+    statuses = {g["spawn_chance_status"] for g in partial["spawn_groups"]}
+    assert statuses == {"known", "missing"}
+    assert bosses._map_detail_summary(partial["maps"][0])["spawn_chance_status"] == "partial"
+    assert bosses._map_detail_summary(partial["maps"][0])["spawn_chance_known"] is False
+    assert bosses._spawn_percent([0.2, 1.0]) == "20–100%"
+
+
+def test_rf100_folded_boss_keeps_distinct_icebreaker_probabilities():
+    payload = {
+        "maps": {
+            "icebreaker": {
+                "id": "icebreaker",
+                "normalizedName": "icebreaker",
+                "name": "Icebreaker",
+                "bosses": [
+                    {
+                        "mob": "blackDivision",
+                        "spawnChance": 1.0,
+                        "spawnTime": 9999,
+                        "spawnLocations": [{"name": "Deck", "chance": 1}],
+                        "escorts": [],
+                    },
+                    {
+                        "mob": "pmcBotBlackDiv",
+                        "spawnChance": 0.3,
+                        "spawnTime": 9999,
+                        "spawnLocations": [{"name": "Hold", "chance": 1}],
+                        "escorts": [],
+                    },
+                ],
+            }
+        },
+        "mobs": {
+            "blackDivision": {"id": "blackDivision", "normalizedName": "black-division", "health": []},
+            "pmcBotBlackDiv": {"id": "pmcBotBlackDiv", "normalizedName": "pmc-bot-black-div", "health": []},
+        },
+        "locale": {"icebreaker Name": "破冰船", "blackDivision": "黑色军团", "pmcBotBlackDiv": "黑色军团"},
+    }
+    rows = bosses.parse_boss_rows(payload)
+    assert len(rows) == 1
+    black = rows[0]
+    assert "30–100%（破冰船）" in black["spawn_label"]
+    by_pct = {g["maps"][0]["spawn_chance"]: [loc["name"] for loc in g["locations"]] for g in black["spawn_groups"]}
+    assert by_pct == {"100%": ["Deck"], "30%": ["Hold"]}
+
+
+# --- RF-101: escort inherits parent wave timing, trigger, locations & traceability ---
+
+
+def test_rf101_escort_inherits_delay_trigger_locations_and_multi_parent():
+    payload = {
+        "maps": {
+            "reserve": {
+                "id": "reserve",
+                "normalizedName": "reserve",
+                "name": "Reserve",
+                "raidDuration": 40,
+                "bosses": [
+                    {
+                        "mob": "bossA",
+                        "spawnChance": 0.3,
+                        "spawnTime": 900,
+                        "spawnLocations": [{"name": "Depot", "chance": 1}],
+                        "escorts": [
+                            {
+                                "mob": "guardShared",
+                                "amount": [
+                                    {"chance": 0.5, "count": 2},
+                                    {"chance": 0.5, "count": 3},
+                                ],
+                            }
+                        ],
+                    },
+                    {
+                        "mob": "bossB",
+                        "spawnChance": 0.5,
+                        "spawnTime": -1,
+                        "spawnTrigger": "Switch",
+                        "spawnLocations": [{"name": "Bunker", "chance": 1}],
+                        "escorts": [
+                            {
+                                "mob": "guardShared",
+                                "amount": [{"chance": 1.0, "count": 1}],
+                            }
+                        ],
+                    },
+                    {
+                        # 双重身份：既可独立刷新，又作为 bossA 的护卫
+                        "mob": "dualUnit",
+                        "spawnChance": 0.4,
+                        "spawnTime": -1,
+                        "spawnLocations": [{"name": "Yard", "chance": 1}],
+                        "escorts": [{"mob": "dualUnit", "amount": [{"chance": 1, "count": 1}]}],
+                    },
+                    {
+                        "mob": "bossC",
+                        "spawnChance": 0.15,
+                        "spawnTime": 1200,
+                        "spawnLocations": [{"name": "Tower", "chance": 1}],
+                        "escorts": [{"mob": "dualUnit", "amount": [{"chance": 0.5, "count": 2}]}],
+                    },
+                ],
+            }
+        },
+        "mobs": {
+            mob_id: {"id": mob_id, "name": mob_id, "normalizedName": mob_id.lower(), "health": []}
+            for mob_id in ("bossA", "bossB", "bossC", "guardShared", "dualUnit")
+        },
+        "locale": {"reserve Name": "储备站"},
+    }
+    by_id = {r["id"]: r for r in bosses.parse_boss_rows(payload)}
+
+    guard = by_id["guardShared"]
+    assert guard["parent_ids"] == ["bossA", "bossB"]
+    assert len(guard["spawn_groups"]) == 2
+    by_parent = {g["parent_mob_id"]: g for g in guard["spawn_groups"]}
+
+    ga = by_parent["bossA"]
+    assert ga["is_escort_wave"] is True
+    assert ga["land_label"] == "15分钟"
+    assert ga["spawn_time"] == 900
+    assert ga["parent_spawn_chance"] == "30%"
+    assert ga["maps"][0]["spawn_chance"] == "30%"  # 不得与护卫数量概率 0.5 相乘成 15%
+    assert [loc["name"] for loc in ga["locations"]] == ["Depot"]
+    assert [(a["count_value"], a["chance_value"]) for a in ga["escort_amounts"]] == [(2, 0.5), (3, 0.5)]
+    assert ga["parent_wave_key"] == "reserve:bossA:0"
+
+    gb = by_parent["bossB"]
+    assert gb["is_escort_wave"] is True
+    assert gb["land_label"] == "触发后落地"
+    assert gb["spawn_trigger"] == "Switch"
+    assert gb["parent_spawn_chance"] == "50%"
+    assert [loc["name"] for loc in gb["locations"]] == ["Bunker"]
+
+    dual = by_id["dualUnit"]
+    assert dual["parent_ids"] == ["bossC"]  # 不含自护卫 dualUnit
+    independent_groups = [g for g in dual["spawn_groups"] if not g["is_escort_wave"]]
+    escort_groups = [g for g in dual["spawn_groups"] if g["is_escort_wave"]]
+    assert len(independent_groups) == 1
+    assert independent_groups[0]["land_label"] == "开局"
+    assert independent_groups[0]["maps"][0]["spawn_chance"] == "40%"
+    assert len(escort_groups) == 1
+    assert escort_groups[0]["land_label"] == "20分钟"
+    assert escort_groups[0]["parent_mob_id"] == "bossC"
+    assert escort_groups[0]["parent_spawn_chance"] == "15%"
+    assert escort_groups[0]["escort_amounts"][0]["count_value"] == 2
+    assert escort_groups[0]["escort_amounts"][0]["chance_value"] == 0.5
+
+
+def test_rf101_folded_parent_updates_escort_parent_slug_and_keeps_raw_parent_id():
+    payload = {
+        "maps": {
+            "icebreaker": {
+                "id": "icebreaker",
+                "normalizedName": "icebreaker",
+                "name": "Icebreaker",
+                "bosses": [
+                    {
+                        "mob": "blackDivision",
+                        "spawnChance": 1.0,
+                        "spawnTime": 9999,
+                        "spawnLocations": [{"name": "Port", "chance": 1}],
+                        "escorts": [],
+                    },
+                    {
+                        "mob": "bossBullyBlackDiv",
+                        "spawnChance": 0.6,
+                        "spawnTime": 900,
+                        "spawnLocations": [{"name": "Deck", "chance": 1}],
+                        "escorts": [{"mob": "followerUnfoldedGuard", "amount": [{"chance": 1, "count": 3}]}],
+                    },
+                ],
+            }
+        },
+        "mobs": {
+            "blackDivision": {"id": "blackDivision", "normalizedName": "black-division", "health": []},
+            "bossBullyBlackDiv": {"id": "bossBullyBlackDiv", "normalizedName": "boss-bully-black-div", "health": []},
+            "followerUnfoldedGuard": {"id": "followerUnfoldedGuard", "normalizedName": "unfolded-guard", "health": []},
+        },
+        "locale": {"icebreaker Name": "破冰船"},
+    }
+    by_id = {r["id"]: r for r in bosses.parse_boss_rows(payload)}
+    guard = by_id["followerUnfoldedGuard"]
+    assert guard["parent_ids"] == ["bossBullyBlackDiv"]
+    eg = guard["spawn_groups"][0]
+    assert eg["is_escort_wave"] is True
+    assert eg["parent_mob_id"] == "bossBullyBlackDiv"
+    assert eg["parent_slug"] == "black-division"
+    assert eg["land_label"] == "15分钟"
+    assert eg["parent_spawn_chance"] == "60%"
+    assert [loc["name"] for loc in eg["locations"]] == ["Deck"]
+
+
+def test_rf101_goons_escorts_inherit_parent_wave_conditions():
+    env = _envelope()
+    env["maps"]["customs"]["bosses"][0]["spawnTime"] = 600
+    rows = bosses.parse_boss_rows(env)
+    by_id = {r["id"]: r for r in rows}
+    pipe = by_id["followerBigPipe"]
+    assert pipe["parent_ids"] == ["bossKnight"]
+    pg = pipe["spawn_groups"][0]
+    assert pg["is_escort_wave"] is True
+    assert pg["parent_mob_id"] == "bossKnight"
+    assert pg["parent_slug"] == "knight"
+    assert pg["land_label"] == "10分钟"
+    assert pg["parent_spawn_chance"] == "15%"
+    assert [loc["name"] for loc in pg["locations"]] == ["Dorms"]

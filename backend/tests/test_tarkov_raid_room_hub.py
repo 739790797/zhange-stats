@@ -343,3 +343,74 @@ def test_hub_normalizes_mixed_case_public_id() -> None:
         assert hub.online_user_ids("AB12CD34") == set()
 
     asyncio.run(run())
+
+
+def test_rf108_hub_exposes_server_epoch_and_stamps_publish() -> None:
+    """RF-108: 不同 hub 实例拥有不同 server_epoch，并在 publish 帧上携带。"""
+    h1 = RaidRoomHub()
+    h2 = RaidRoomHub()
+    assert isinstance(h1.server_epoch, str) and h1.server_epoch
+    assert h1.server_epoch != h2.server_epoch
+    ws = _FakeSocket()
+
+    async def run() -> None:
+        await h1.join("room", ws, 7)  # type: ignore[arg-type]
+        h1.publish("room", {"event": "presence"})
+        await _drain(h1)
+        assert ws.sent[-1]["server_epoch"] == h1.server_epoch
+
+    asyncio.run(run())
+
+
+def test_rf110_last_connection_leave_drops_member_log_phase_preserving_view_map() -> None:
+    """RF-110: 成员最后一条连接断开且他人仍在线时，清除该成员瞬态相位与定位，保留查看图。"""
+    hub = RaidRoomHub()
+    web = _FakeSocket()
+    desktop = _FakeSocket()
+    other = _FakeSocket()
+
+    async def run() -> None:
+        await hub.join("room", web, 7, "web")  # type: ignore[arg-type]
+        await hub.join("room", desktop, 7, "desktop")  # type: ignore[arg-type]
+        await hub.join("room", other, 8, "web")  # type: ignore[arg-type]
+        hub.set_view_map("room", 7, "customs")
+        hub.set_log_phase("room", 7, {"kind": "raid_started", "map_id": "customs", "raid_id": "R1"})
+        hub.set_player_fix("room", 7, {"x": 1, "y": 2, "z": 3, "map_id": "customs"})
+        hub.set_log_phase("room", 8, {"kind": "matching", "map_id": "woods", "raid_id": "R2"})
+
+        # 断开第一条连接：还有 desktop 在线，不得清相位
+        await hub.leave("room", web)  # type: ignore[arg-type]
+        assert hub.log_phase_of("room", 7) is not None
+        assert hub.view_map_of("room", 7) == "customs"
+
+        # 断开最后一条连接（8 仍在线）：清 7 的相位与定位，保留查看图与 8 的相位
+        await hub.leave("room", desktop)  # type: ignore[arg-type]
+        assert hub.log_phase_of("room", 7) is None
+        assert hub.player_fixes("room") == []
+        assert hub.view_map_of("room", 7) == "customs"
+        assert hub.log_phase_of("room", 8) is not None
+
+    asyncio.run(run())
+
+
+def test_rf110_slow_consumer_drop_clears_member_log_phase(monkeypatch) -> None:
+    """RF-110: 慢消费者被剔除且为该账号最后一条连接时同样清理瞬态相位。"""
+    monkeypatch.setattr(
+        hub_mod,
+        "send_json_timeout",
+        functools.partial(ws_limits.send_json_timeout, timeout=0.05),
+    )
+    hub = RaidRoomHub()
+    fast = _FakeSocket()
+    slow = _FakeSocket(stall=True)
+
+    async def run() -> None:
+        await hub.join("room", fast, 7)  # type: ignore[arg-type]
+        await hub.join("room", slow, 8)  # type: ignore[arg-type]
+        hub.set_log_phase("room", 8, {"kind": "raid_started", "map_id": "customs"})
+        hub.set_view_map("room", 8, "customs")
+        await asyncio.wait_for(hub.broadcast("room", {"event": "presence"}), timeout=2)
+        assert hub.log_phase_of("room", 8) is None
+        assert hub.view_map_of("room", 8) == "customs"
+
+    asyncio.run(run())

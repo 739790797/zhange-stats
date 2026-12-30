@@ -78,13 +78,37 @@ export type TarkovLoyaltyLevelReq = {
   level?: number;
   required_player_level?: number;
   required_reputation?: number;
+  required_reputation_known?: boolean;
+  required_commerce?: number;
+  required_commerce_known?: boolean;
+  unknown_fields?: string[];
 };
 
 export type LoyaltyReqPart = {
-  key: "level" | "standing";
+  key: "level" | "standing" | "commerce";
   text: string;
   met: boolean | null;
 };
+
+const TRADER_CURRENCY_SYMBOL: Record<string, string> = {
+  RUB: "₽",
+  "₽": "₽",
+  USD: "$",
+  $: "$",
+  EUR: "€",
+  "€": "€",
+};
+
+export function formatTraderCommerce(value: number, currency?: string): string {
+  const safe = Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+  const formatted = safe.toLocaleString("en-US");
+  const code = String(currency || "RUB")
+    .trim()
+    .toUpperCase();
+  const symbol = TRADER_CURRENCY_SYMBOL[code];
+  if (symbol) return `${symbol}${formatted}`;
+  return `${formatted} ${code}`;
+}
 
 export function formatTraderStanding(value: number): string {
   if (!Number.isFinite(value) || value === 0) return "0";
@@ -104,6 +128,19 @@ export function indexTraderLoyaltyBySlug(
       (a, b) => Number(a.level || 0) - Number(b.level || 0),
     );
     out.set(slug, levels);
+  }
+  return out;
+}
+
+export function indexTraderCurrencyBySlug(
+  traders: Array<{ slug?: string; currency?: string }> | undefined,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const row of traders || []) {
+    const slug = (row.slug || "").trim().toLowerCase();
+    if (!slug) continue;
+    const currency = String(row.currency || "RUB").trim();
+    if (currency) out.set(slug, currency);
   }
   return out;
 }
@@ -134,10 +171,11 @@ export function nextTraderLoyaltySpec(
 export function traderLoyaltyReqParts(
   spec: TarkovLoyaltyLevelReq | undefined,
   playerLevel: number,
-  opts?: { includeBaseline?: boolean },
+  opts?: { includeBaseline?: boolean; currency?: string },
 ): LoyaltyReqPart[] {
   if (!spec) return [];
   const includeBaseline = Boolean(opts?.includeBaseline);
+  const unknownFields = spec.unknown_fields || [];
   const parts: LoyaltyReqPart[] = [];
   const needLevel = Number(spec.required_player_level || 0);
   if (includeBaseline || needLevel > 1) {
@@ -148,22 +186,57 @@ export function traderLoyaltyReqParts(
       met: playerLevel >= level,
     });
   }
-  const standing = Number(spec.required_reputation || 0);
-  if (includeBaseline || standing > 0) {
-    parts.push({
-      key: "standing",
-      text: `好感度 ${formatTraderStanding(standing)}`,
-      met: null,
-    });
+  const standingExplicitUnknown =
+    spec.required_reputation_known === false || unknownFields.includes("required_reputation");
+  if (standingExplicitUnknown) {
+    if (includeBaseline) {
+      parts.push({
+        key: "standing",
+        text: "好感度 未知",
+        met: null,
+      });
+    }
+  } else {
+    const standing = Number(spec.required_reputation || 0);
+    if (includeBaseline || standing > 0) {
+      parts.push({
+        key: "standing",
+        text: `好感度 ${formatTraderStanding(standing)}`,
+        met: null,
+      });
+    }
+  }
+  const commerceExplicitUnknown =
+    spec.required_commerce_known === false || unknownFields.includes("required_commerce");
+  if (commerceExplicitUnknown) {
+    if (includeBaseline) {
+      parts.push({
+        key: "commerce",
+        text: "消费 未知",
+        met: null,
+      });
+    }
+  } else if (spec.required_commerce != null && Number.isFinite(Number(spec.required_commerce))) {
+    const commerce = Number(spec.required_commerce);
+    if (includeBaseline || commerce > 0) {
+      parts.push({
+        key: "commerce",
+        text: `消费 ${formatTraderCommerce(commerce, opts?.currency)}`,
+        met: null,
+      });
+    }
   }
   return parts;
 }
 
-export function traderLoyaltyReqTitle(spec: TarkovLoyaltyLevelReq | undefined): string {
+export function traderLoyaltyReqTitle(
+  spec: TarkovLoyaltyLevelReq | undefined,
+  currency?: string,
+): string {
   if (!spec) return "";
   const level = Number(spec.level || 0);
   const prefix = level ? `LL${level}` : "";
-  const parts = traderLoyaltyReqParts(spec, TARKOV_PLAYER_LEVEL_MAX);
+  const parts = traderLoyaltyReqParts(spec, TARKOV_PLAYER_LEVEL_MAX, { currency });
   if (!parts.length) {
     return prefix ? `${prefix}：无额外等级/好感度要求` : "无额外等级/好感度要求";
   }

@@ -77,10 +77,12 @@ def run_post_database_startup(
 
 
 def start_background_services() -> None:
-    """TexTeller 权重补齐（后台线程，进程内只起一次）与三狗出没轮询（幂等）。"""
+    """TexTeller 权重补齐（后台线程，进程内只起一次）与塔科夫实时轮询服务（幂等）。"""
     global _texteller_started
     from app.services.articles.texteller import ensure_texteller_models
     from app.services.tarkov import goon_tracker as goon_tracker_svc
+    from app.services.tarkov import online_players as online_players_svc
+    from app.services.tarkov import trader_restock as trader_restock_svc
 
     with _texteller_lock:
         if not _texteller_started:
@@ -98,3 +100,5 @@ def start_background_services() -> None:
                 daemon=True,
             ).start()
     goon_tracker_svc.start_poller()
+    online_players_svc.start_poller()
+    trader_restock_svc.start_poller()

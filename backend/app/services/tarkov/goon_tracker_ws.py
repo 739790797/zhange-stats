@@ -132,7 +132,9 @@ async def run_goon_session(client: WebSocket) -> None:
                     else:
                         await close_quietly(client, CLOSE_UNAUTHORIZED if verdict == "unauth" else CLOSE_FORBIDDEN)
                         return
-                await send_json_timeout(client, {"event": "pong"})
+                if not await send_json_timeout(client, {"event": "pong"}):
+                    await close_quietly(client, CLOSE_SLOW_CONSUMER)
+                    return
     except WebSocketDisconnect:
         pass
     except FrameTooLarge:

@@ -6,7 +6,7 @@ import html
 from mimetypes import guess_type
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
@@ -36,6 +36,7 @@ from app.services.moyu.catalog import (
     resolve_game_asset,
 )
 from app.services.moyu.saves import (
+    MAX_BASELINE,
     MoyuSaveError,
     delete_game_save,
     get_game_save,
@@ -227,7 +228,7 @@ def get_moyu_game(
         spec = get_game_spec(game_id)
     except MoyuGameNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    summaries = get_user_save_summaries(db, user.id)
+    summaries = get_user_save_summaries(db, user.id, game_id=spec.id)
     return build_game_item(spec, save_summary=summaries.get(spec.id))
 
 
@@ -272,13 +273,18 @@ def write_moyu_save(
 @router.delete("/saves/{game_id}", response_model=MoyuGameSaveDeleteOut)
 def remove_moyu_save(
     game_id: str,
+    request: Request,
+    expected_revision: int = Query(ge=0, le=MAX_BASELINE, description="确认清空时的云存档版本"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> dict[str, object]:
+    _hit_save_limit(request, user)
     try:
-        return delete_game_save(db, user.id, game_id)
+        return delete_game_save(db, user.id, game_id, expected_revision=expected_revision)
     except MoyuGameNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except MoyuSaveError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
 def _redirect_to_play_entry(spec, query: str) -> RedirectResponse:

@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     QQ_APP_ID: str = ""
     QQ_APP_KEY: str = ""
 
-    # 工作台第三方出图默认关；工作台中间叠配件图标。仅排障才 true
+    # 工作台第三方自定义出图代理默认关；裸枪/工厂 dump 静图不受此开关影响。仅排障才 true
     TARKOV_WORKBENCH_IMAGE_GEN: bool = False
     # 工作台社区方案：按枪按需 GET EFTForge 公开列表，不落库
     TARKOV_WORKBENCH_COMMUNITY: bool = True

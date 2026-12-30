@@ -1,18 +1,24 @@
-import { useCallback, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { message } from "antd";
+import { apiError } from "@/shared/api/apiError";
+import { adoptAccountTaskLedger } from "./useTarkovTaskAccountSync";
+import { isCancelledError, useQueryClient } from "@tanstack/react-query";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import type { TarkovRaidPrepTask } from "@/features/guides/tarkov/api/guidesApi";
 import {
   addTarkovTaskObjectiveDone,
-  removeTarkovTaskDone,
   removeTarkovTaskObjectiveDone,
+  reopenTarkovTaskAndRemoveObjective,
   writeTaskProgressLedger,
 } from "@/features/guides/tarkov/api/guidesApi";
-import type { TarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { getTarkovProgressSession } from "../model/tarkovProgressOwner";
+import {
+  getTarkovGameMode,
+  type TarkovGameMode,
+} from "@/features/guides/tarkov/model/tarkovGameMode";
 import {
   commitTaskObjective,
   commitTaskStatus,
-  ledgerIdsToClear,
   loadTaskDoneIds,
   loadTaskFailedIds,
   loadTaskStartedIds,
@@ -92,12 +98,33 @@ export function useTarkovRaidTaskActions({
   const locateIndexRef = useRef<Record<string, number>>({});
   const focusSeqRef = useRef(0);
   const objToggleSeqRef = useRef(0);
-  /** 这一页上用户亲手勾过的步骤。之后的并集不能把取消的步骤加回来。 */
-  const objectivePinsRef = useRef(new Map<string, boolean>());
+  // 房间切图、切模式不会重挂会话。手工覆盖分开保留，迟到的操作则随本次显示失效。
+  const [session] = useState(getTarkovProgressSession);
+  const pinsByScope = useRef(new Map<string, Map<string, boolean>>());
+  const scope = useMemo(() => {
+    const key = JSON.stringify([session.generation, gameMode, mapId]);
+    const pins = pinsByScope.current.get(key) ?? new Map<string, boolean>();
+    return { key, pins, active: false };
+  }, [session, gameMode, mapId]);
+  useLayoutEffect(() => {
+    pinsByScope.current.set(scope.key, scope.pins);
+    scope.active = true;
+    return () => {
+      scope.active = false;
+    };
+  }, [scope]);
+  const isCurrent = useCallback(
+    () =>
+      scope.active &&
+      session.isCurrent() &&
+      session.userId === (useAuthStore.getState().user?.id ?? null) &&
+      getTarkovGameMode() === gameMode,
+    [gameMode, scope, session],
+  );
   const adoptObjectiveSkip = useCallback(
     (current: RaidPrepSkipMap | null | undefined, merged: RaidPrepSkipMap | null | undefined) =>
-      adoptMergedObjectiveSkip(current, merged, objectivePinsRef.current),
-    [],
+      adoptMergedObjectiveSkip(current, merged, scope.pins),
+    [scope],
   );
   const locateResetRef = useRef(locateResetKey);
   if (locateResetRef.current !== locateResetKey) {
@@ -121,7 +148,7 @@ export function useTarkovRaidTaskActions({
 
   const toggleObjDone = useCallback(
     (taskId: string, objectiveId: string) => {
-      if (!enabled) return;
+      if (!enabled || !isCurrent()) return;
       const seq = ++objToggleSeqRef.current;
       const plan = planRaidPrepObjectiveToggle({
         localHas: raidPrepSkippedIds(objDone, taskId).has(objectiveId),
@@ -129,7 +156,7 @@ export function useTarkovRaidTaskActions({
         taskDone: doneSet.has(taskId),
       });
       const pin = objectivePinKey(taskId, objectiveId);
-      if (pin) objectivePinsRef.current.set(pin, plan.nextChecked);
+      if (pin) scope.pins.set(pin, plan.nextChecked);
       if (plan.toggleLocal) toggleObjDoneLocal(taskId, objectiveId);
       const pairs = commitTaskObjective(gameMode, taskId, objectiveId, plan.nextChecked);
       const progress = plan.reopenTask
@@ -165,7 +192,7 @@ export function useTarkovRaidTaskActions({
           reset_epoch?: number | null;
         } | null,
       ) => {
-        if (!data || seq !== objToggleSeqRef.current) return;
+        if (!data || !isCurrent() || seq !== objToggleSeqRef.current) return;
         queryClient.setQueryData(["guides-tarkov-task-dones", gameMode], (prev) =>
           overlayTaskProgressCache(
             prev,
@@ -180,22 +207,37 @@ export function useTarkovRaidTaskActions({
         );
       };
       if (!useAuthStore.getState().user) return;
+      const writeScope = {
+        gameMode,
+        queryClient,
+        onRecovery: (m: TarkovGameMode, fresh: Parameters<typeof adoptAccountTaskLedger>[1]) => {
+          if (pin) scope.pins.delete(pin);
+          adoptAccountTaskLedger(m, fresh);
+        },
+      };
       void (
-        plan.reopenTask
-          ? removeTarkovTaskDone(taskId, gameMode)
-              .catch(() => null)
-              .then(() => removeTarkovTaskObjectiveDone(taskId, objectiveId, gameMode))
-              .then(applyServer)
-          : (plan.nextChecked
-              ? addTarkovTaskObjectiveDone(taskId, objectiveId, gameMode)
-              : removeTarkovTaskObjectiveDone(taskId, objectiveId, gameMode)
-            ).then(applyServer)
-      ).catch(() => {});
+        plan.nextChecked
+          ? addTarkovTaskObjectiveDone(taskId, objectiveId, writeScope)
+          : plan.reopenTask
+            ? reopenTarkovTaskAndRemoveObjective(taskId, objectiveId, writeScope)
+            : removeTarkovTaskObjectiveDone(taskId, objectiveId, writeScope)
+      )
+        .then(applyServer)
+        .catch((error) => {
+          if (isCurrent()) {
+            if (pin && seq === objToggleSeqRef.current) scope.pins.delete(pin);
+            if (!isCancelledError(error)) {
+              message.error(apiError(error, "任务步骤未确认，请刷新核对后重试"));
+            }
+          }
+        });
     },
     [
       catalog,
       doneSet,
       enabled,
+      isCurrent,
+      scope,
       gameMode,
       objDone,
       objDoneView,
@@ -207,6 +249,7 @@ export function useTarkovRaidTaskActions({
 
   const changeTaskStatus = useCallback(
     (taskId: string, status: RaidPrepTaskProgressStatus) => {
+      if (!enabled || !isCurrent()) return;
       if (raidPrepTaskProgressStatus(taskId, doneSet, startedSet) === status) {
         return;
       }
@@ -215,7 +258,7 @@ export function useTarkovRaidTaskActions({
       if (status === "done" && fillIds?.length) {
         for (const objectiveId of fillIds) {
           const pin = objectivePinKey(taskId, objectiveId);
-          if (pin) objectivePinsRef.current.delete(pin);
+          if (pin) scope.pins.delete(pin);
         }
       }
       const prev = {
@@ -247,48 +290,27 @@ export function useTarkovRaidTaskActions({
           objectives: next.objectives,
         },
         prev,
-        { gameMode },
+        { gameMode, queryClient, onRecovery: adoptAccountTaskLedger },
       )
         .then((data) => {
-          // 账号那份是权威：合并 PUT 只加不删，先按回包对账再补 DELETE。
-          const objectives = data.objective_dones || next.objectives;
-          queryClient.setQueryData(["guides-tarkov-task-dones", gameMode], (prev) =>
-            overlayTaskProgressCache(
-              prev,
-              taskProgressQueryData(next.done, next.started, objectives, next.failed),
-              data,
-            ),
-          );
-          const extras = ledgerIdsToClear(
-            {
-              done: data.task_ids,
-              started: data.started_ids,
-              failed: data.failed_ids,
-            },
-            next,
-          );
-          if (extras.length) {
-            if (!useAuthStore.getState().user) return;
-            void writeTaskProgressLedger(
-              {
-                done: next.done,
-                started: next.started,
-                failed: next.failed,
-                objectives,
-              },
-              {
-                done: data.task_ids,
-                started: data.started_ids,
-                failed: data.failed_ids,
-              },
-              { gameMode },
-            ).catch(() => {});
-          }
-          applyObjectiveDones(objectives);
+          if (isCurrent()) applyObjectiveDones(data.objective_dones ?? next.objectives);
         })
-        .catch(() => {});
+        .catch((error) => {
+          if (isCurrent() && !isCancelledError(error))
+            message.error(apiError(error, "任务进度未确认，请刷新核对后重试"));
+        });
     },
-    [applyObjectiveDones, catalog, doneSet, gameMode, queryClient, startedSet],
+    [
+      applyObjectiveDones,
+      catalog,
+      doneSet,
+      enabled,
+      gameMode,
+      isCurrent,
+      queryClient,
+      scope,
+      startedSet,
+    ],
   );
 
   const locateTask = useCallback(

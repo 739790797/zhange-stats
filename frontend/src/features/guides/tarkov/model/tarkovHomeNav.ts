@@ -159,6 +159,7 @@ export type TarkovMeTabId = (typeof TARKOV_ME_TAB_IDS)[number];
 
 export function resolveTarkovMeTab(raw: string | null | undefined): TarkovMeTabId {
   const key = (raw || "").trim();
+  if (key === "prestige") return "profile";
   if (
     key === "profile" ||
     key === "logs" ||
@@ -274,9 +275,92 @@ export function tarkovMapMaintainHref(id: string, mode?: TarkovMaintainMode | ""
   return `${href}?maintain=${TARKOV_MAINTAIN_MODE}`;
 }
 
-export function isTarkovAdminPath(pathname: string, search = ""): boolean {
+/** 仅开发环境注册测试房间演示路由与管理员菜单入口。 */
+export const TARKOV_DEV_DEMO_ENABLED: boolean = import.meta.env.DEV;
+
+export const TARKOV_HOME_SEARCH_PRESERVED_PARAMS = [] as const;
+
+export function isTarkovHomePathname(pathname: string): boolean {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === tarkovRaidPulseDemoHref()) return true;
+  return path === TARKOV_HOME_PATH;
+}
+
+export type TarkovSiteSearchTarget = {
+  to: string;
+  replace: boolean;
+};
+
+/**
+ * 统一两个全站搜索入口（顶栏与首页 Hero）的地址生成与历史策略：
+ * - 跨页跳转（非首页进首页）：push，不携带来源页参数；
+ * - 同页更新 / 清空（已在首页）：replace，仅保留白名单参数。
+ */
+export function resolveTarkovSiteSearchTarget(
+  rawQuery: string,
+  pathname: string,
+  currentSearch: string | URLSearchParams = "",
+): TarkovSiteSearchTarget {
+  const nextQuery = rawQuery.trim();
+  const onHome = isTarkovHomePathname(pathname);
+  const incoming =
+    currentSearch instanceof URLSearchParams
+      ? currentSearch
+      : new URLSearchParams(currentSearch.startsWith("?") ? currentSearch.slice(1) : currentSearch);
+  const params = new URLSearchParams();
+  if (onHome) {
+    for (const key of TARKOV_HOME_SEARCH_PRESERVED_PARAMS) {
+      for (const value of incoming.getAll(key)) {
+        params.append(key, value);
+      }
+    }
+  }
+  if (nextQuery) {
+    params.set("q", nextQuery);
+  }
+  const qs = params.toString();
+  return {
+    to: qs ? `${TARKOV_HOME_PATH}?${qs}` : TARKOV_HOME_PATH,
+    replace: onHome,
+  };
+}
+
+/**
+ * 判断元素当前是否可见且可接受键盘焦点（用于 `/` 搜索快捷键目标筛选）。
+ * 侧栏收起时 `.app-main--sider-collapsed` 会隐藏顶栏，直接排除隐藏顶栏内的输入框。
+ */
+export function isElementVisibleForFocus(el: HTMLElement | null): boolean {
+  if (!el || !el.isConnected) return false;
+  if (el instanceof HTMLInputElement && el.disabled) return false;
+  if (el instanceof HTMLButtonElement && el.disabled) return false;
+  if (el.closest(".app-main--sider-collapsed") && el.closest("header")) return false;
+  let cur: HTMLElement | null = el;
+  while (cur) {
+    if (cur.hidden || cur.getAttribute("aria-hidden") === "true") return false;
+    const style = window.getComputedStyle(cur);
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse"
+    ) {
+      return false;
+    }
+    cur = cur.parentElement;
+  }
+  const bodyRect = document.body.getBoundingClientRect();
+  if (bodyRect.width > 0 || bodyRect.height > 0) {
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  return true;
+}
+
+export function isTarkovAdminPath(
+  pathname: string,
+  search = "",
+  isDev: boolean = TARKOV_DEV_DEMO_ENABLED,
+): boolean {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === tarkovRaidPulseDemoHref()) return isDev;
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   if (!parseTarkovMaintainMode(params.get("maintain"))) return false;
   return path === MAPS_HREF || path.startsWith(`${MAPS_HREF}/`);
@@ -918,32 +1002,40 @@ export type TarkovTopNavItem = {
   groups?: TarkovHomeGroup[];
 };
 
-/** 顶栏管理员下拉；不进公开搜索、不进 TARKOV_TOP_NAV。 */
-export const TARKOV_ADMIN_NAV: TarkovTopNavItem = {
-  id: "admin",
-  label: "管理",
-  href: tarkovMapsMaintainHref(),
-  groups: [
+/** 构造顶栏管理员下拉；演示入口仅在开发环境注入。 */
+export function buildTarkovAdminNav(isDev: boolean = TARKOV_DEV_DEMO_ENABLED): TarkovTopNavItem {
+  const items: TarkovHomeLink[] = [
     {
-      id: "admin",
-      label: "维护",
-      items: [
-        {
-          id: "info",
-          label: "地图信息",
-          href: tarkovMapsMaintainHref(),
-          status: "ready",
-        },
-        {
-          id: "pulse-demo",
-          label: "测试房间",
-          href: tarkovRaidPulseDemoHref(),
-          status: "ready",
-        },
-      ],
+      id: "info",
+      label: "地图信息",
+      href: tarkovMapsMaintainHref(),
+      status: "ready",
     },
-  ],
-};
+  ];
+  if (isDev) {
+    items.push({
+      id: "pulse-demo",
+      label: "测试房间",
+      href: tarkovRaidPulseDemoHref(),
+      status: "ready",
+    });
+  }
+  return {
+    id: "admin",
+    label: "管理",
+    href: tarkovMapsMaintainHref(),
+    groups: [
+      {
+        id: "admin",
+        label: "维护",
+        items,
+      },
+    ],
+  };
+}
+
+/** 顶栏管理员下拉；不进公开搜索、不进 TARKOV_TOP_NAV。 */
+export const TARKOV_ADMIN_NAV: TarkovTopNavItem = buildTarkovAdminNav(TARKOV_DEV_DEMO_ENABLED);
 
 export const TARKOV_TOP_NAV: TarkovTopNavItem[] = [
   {
@@ -1097,6 +1189,8 @@ export type TarkovSiteSearchHit = {
   slug?: string;
 };
 
+export type TarkovResourceStatus = "available" | "unsynced" | "error" | "partial";
+
 export type TarkovSiteSearchResult = {
   q?: string;
   items?: TarkovSiteSearchHit[];
@@ -1107,6 +1201,7 @@ export type TarkovSiteSearchResult = {
   task_count?: number;
   trader_count?: number;
   boss_count?: number;
+  resource_status?: Record<string, string>;
 };
 
 export type TarkovSiteSearchRow = {

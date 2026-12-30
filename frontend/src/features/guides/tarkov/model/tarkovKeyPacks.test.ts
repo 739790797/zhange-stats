@@ -451,3 +451,64 @@ describe("readOwnedFilter", () => {
     expect(readOwnedFilter("nope")).toBe("all");
   });
 });
+
+describe("multi-map key aggregation (RF-158)", () => {
+  const customsPack = {
+    slug: "customs",
+    name: "海关",
+    keys: [
+      {
+        id: "shared-k",
+        name: "共用钥匙",
+        lock_count: 1,
+        access: false,
+        needs_power: true,
+        lock_types: ["door"],
+        used_in_tasks: [{ id: "t1", name: "海关任务", notes: ["打开锅炉房"] }],
+      },
+    ],
+  };
+  const labPack = {
+    slug: "the-lab",
+    name: "实验室",
+    keys: [
+      {
+        id: "shared-k",
+        name: "共用钥匙",
+        lock_count: 2,
+        access: true,
+        needs_power: false,
+        lock_types: ["container"],
+        used_in_tasks: [{ id: "t2", name: "实验室任务", notes: ["开启容器"] }],
+      },
+    ],
+  };
+
+  it("preserves per-map usages and stays invariant when map order is swapped", () => {
+    const ab = collectPackKeys([customsPack, labPack]);
+    const ba = collectPackKeys([labPack, customsPack]);
+    expect(ab).toHaveLength(1);
+    expect(ab).toEqual(ba);
+
+    const key = ab[0]!;
+    expect(key.lock_count).toBe(3);
+    expect(key.access).toBe(false);
+    expect(key.needs_power).toBe(false);
+    expect(formatKeyLockTypes(key)).toEqual(["门", "容器"]);
+    expect(formatKeyUsageMarks(key)).toEqual(["海关：需供电", "实验室：入场"]);
+    expect(keyMatchesQuery(key, "供电")).toBe(true);
+    expect(keyMatchesQuery(key, "入场")).toBe(true);
+    expect(keyMatchesQuery(key, "容器")).toBe(true);
+    expect(keyMatchesQuery(key, "门")).toBe(true);
+    expect(keyMatchesQuery(key, "海关任务")).toBe(true);
+    expect(keyMatchesQuery(key, "实验室任务")).toBe(true);
+    expect(keyMatchesQuery(key, "打开锅炉房")).toBe(true);
+    expect(keyMatchesQuery(key, "开启容器")).toBe(true);
+
+    // 单图原始对象不得互相污染
+    expect(customsPack.keys[0]!.access).toBe(false);
+    expect(customsPack.keys[0]!.needs_power).toBe(true);
+    expect(labPack.keys[0]!.access).toBe(true);
+    expect(labPack.keys[0]!.needs_power).toBe(false);
+  });
+});

@@ -48,6 +48,7 @@ import {
 } from "@/features/guides/tarkov/model/tarkovItemTypes";
 import {
   catalogSortQuery,
+  clampPageNumber,
   readAllowedInt,
   readCatalogSort,
   readPositiveInt,
@@ -180,12 +181,20 @@ export function TarkovItemCatalogPanel({ page }: Props) {
   const types = activeChild ? [] : page.types || [];
   const canFetch = categoryIds.some(Boolean) || types.some(Boolean);
   const presetSlug = catalogPresetSlug(page, activeChild);
-  const columnIds = catalogColumnsForSlug(presetSlug);
+  const columnIds = useMemo(() => catalogColumnsForSlug(presetSlug), [presetSlug]);
   const clientSort = CATALOG_CLIENT_SORT_SLUGS.has(presetSlug);
-  const sortableIds = catalogSortableColumnIds(presetSlug, columnIds);
-  const sortState = clientSort
-    ? readCatalogSort(searchParams.get("sort"), searchParams.get("dir"), sortableIds)
-    : null;
+  const sortableIds = useMemo(
+    () => catalogSortableColumnIds(presetSlug, columnIds),
+    [columnIds, presetSlug],
+  );
+  const sortParam = searchParams.get("sort");
+  const dirParam = searchParams.get("dir");
+  const sortState = useMemo(
+    () => (clientSort ? readCatalogSort(sortParam, dirParam, sortableIds) : null),
+    [clientSort, dirParam, sortParam, sortableIds],
+  );
+  const sortKey = sortState?.key ?? null;
+  const sortOrder = sortState?.order ?? null;
   const showRigKind = presetSlug === "rigs";
   const rigKind = showRigKind ? readRigKindFilter(searchParams.get("rig")) : "all";
 
@@ -255,7 +264,7 @@ export function TarkovItemCatalogPanel({ page }: Props) {
   const columns = useMemo<ColumnsType<CatalogRow>>(() => {
     return columnIds.map((id) => {
       const sortable = sortableIds.includes(id);
-      const sortOrder = sortState?.key === id ? sortState.order : undefined;
+      const colSortOrder = sortKey === id ? (sortOrder ?? undefined) : undefined;
       if (id === "name") {
         return {
           title: catalogColumnLabel(presetSlug, "name"),
@@ -325,11 +334,11 @@ export function TarkovItemCatalogPanel({ page }: Props) {
                 : 88,
         align: numeric.has(id) ? "right" : "left",
         sorter: sortable,
-        sortOrder: sortable ? sortOrder : undefined,
+        sortOrder: sortable ? colSortOrder : undefined,
         render: (_: unknown, row: CatalogRow) => cellFor(id, row),
       };
     });
-  }, [columnIds, presetSlug, sortState, sortableIds]);
+  }, [columnIds, presetSlug, sortKey, sortOrder, sortableIds]);
 
   const meta = catalogQuery.data;
   const loadedRows = (meta?.items as CatalogRow[] | undefined) ?? EMPTY_ROWS;
@@ -338,26 +347,48 @@ export function TarkovItemCatalogPanel({ page }: Props) {
     return loadedRows.filter((row) => matchRigKindFilter(row, rigKind));
   }, [loadedRows, rigKind, showRigKind]);
   const sortedRows = useMemo(() => {
-    if (!clientSort || !sortState) return filteredRows;
+    if (!clientSort || !sortKey || !sortOrder) return filteredRows;
     return [...filteredRows].sort((left, right) =>
-      compareCatalogRows(left, right, sortState.key as CatalogColumnId, sortState.order),
+      compareCatalogRows(left, right, sortKey as CatalogColumnId, sortOrder),
     );
-  }, [clientSort, filteredRows, sortState]);
+  }, [clientSort, filteredRows, sortKey, sortOrder]);
   const total =
     clientSort || showRigKind
       ? sortedRows.length
       : typeof meta?.item_count === "number"
         ? meta.item_count
         : 0;
+  const querySettled =
+    Boolean(meta) &&
+    !catalogQuery.isPlaceholderData &&
+    !catalogQuery.isFetching &&
+    !catalogQuery.isError;
+  const effectivePage =
+    !meta || catalogQuery.isPlaceholderData
+      ? pageNo
+      : clientSort || showRigKind
+        ? clampPageNumber(pageNo, total, pageSize)
+        : typeof meta.page === "number"
+          ? clampPageNumber(meta.page, total, pageSize)
+          : clampPageNumber(pageNo, total, pageSize);
+  useEffect(() => {
+    if (!querySettled || effectivePage === pageNo) return;
+    const params = new URLSearchParams(searchParams);
+    if (effectivePage <= 1) params.delete("page");
+    else params.set("page", String(effectivePage));
+    setSearchParams(params, { replace: true });
+  }, [effectivePage, pageNo, querySettled, searchParams, setSearchParams]);
   const pagedRows = useMemo(() => {
     if (!clientSort) return sortedRows;
-    const start = (pageNo - 1) * pageSize;
+    const start = (effectivePage - 1) * pageSize;
     return sortedRows.slice(start, start + pageSize);
-  }, [clientSort, pageNo, pageSize, sortedRows]);
+  }, [clientSort, effectivePage, pageSize, sortedRows]);
   const onTableChange: TableProps<CatalogRow>["onChange"] = (pagination, _filters, sorter) => {
     const params = new URLSearchParams(searchParams);
-    const nextPage = pagination.current ?? 1;
     const nextSize = pagination.pageSize ?? pageSize;
+    const rawNextPage = pagination.current ?? 1;
+    const nextPage =
+      nextSize !== pageSize ? clampPageNumber(rawNextPage, total, nextSize) : rawNextPage;
     if (nextPage <= 1) params.delete("page");
     else params.set("page", String(nextPage));
     if (nextSize === PAGE_SIZE_DEFAULT) params.delete("pageSize");
@@ -407,7 +438,7 @@ export function TarkovItemCatalogPanel({ page }: Props) {
           loading={catalogQuery.isFetching}
           onChange={onTableChange}
           pagination={{
-            current: pageNo,
+            current: effectivePage,
             pageSize,
             total,
             showSizeChanger: true,

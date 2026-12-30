@@ -44,6 +44,7 @@ export type RaidPrepLocationRef = {
 
 export type RaidPrepZoneLike = RaidPrepLocationRef & {
   id?: string | null;
+  name?: string | null;
   x?: number | null;
   y?: number | null;
   z?: number | null;
@@ -228,7 +229,107 @@ function bandNearestDist(
   return hit ? best : null;
 }
 
-/** 无高度的点只在地面层；有高度则与楼层 extents 相交才显示。带 bounds 的层要落在框内。 */
+export type OverlayFloorMatchKind = "exact" | "nearest" | "unknown";
+
+export type OverlayFloorDecisionReason =
+  | "no-bands"
+  | "missing-height"
+  | "contained-named"
+  | "overlap"
+  | "gap-nearest"
+  | "out-of-range-nearest"
+  | "no-candidate";
+
+export type OverlayFloorDecision = {
+  floor: string;
+  match: OverlayFloorMatchKind;
+  reason: OverlayFloorDecisionReason;
+  distance?: number;
+};
+
+function bandBoundsDistanceSummary(
+  bands: readonly RaidPrepFloorBand[],
+  span: RaidPrepHeightSpan,
+  at?: RaidPrepFloorAt | null,
+): {
+  best: string;
+  bestDist: number;
+  hasBelow: boolean;
+  hasAbove: boolean;
+  hasCandidate: boolean;
+} {
+  const mid = (span.min + span.max) / 2;
+  let best = "";
+  let bestDist = Number.POSITIVE_INFINITY;
+  let hasBelow = false;
+  let hasAbove = false;
+  let hasCandidate = false;
+  for (const band of bands) {
+    for (const extent of bandExtents(band)) {
+      if (!extentBoundsOk(extent, at)) continue;
+      hasCandidate = true;
+      if (extent.max < span.min) hasBelow = true;
+      if (extent.min > span.max) hasAbove = true;
+      const clamped = Math.min(extent.max, Math.max(extent.min, mid));
+      const dist = Math.abs(mid - clamped);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = band.name;
+      }
+    }
+  }
+  return { best, bestDist, hasBelow, hasAbove, hasCandidate };
+}
+
+/** 共用判层结果：精确命中、高度间隙最近层、越界最近层或未知及依据。 */
+export function resolveOverlayFloorForSpan(
+  span: RaidPrepHeightSpan | null | undefined,
+  bands: readonly RaidPrepFloorBand[],
+  at?: RaidPrepFloorAt | null,
+): OverlayFloorDecision {
+  if (!bands.length) {
+    return { floor: "", match: "unknown", reason: "no-bands" };
+  }
+  if (!span) {
+    return { floor: "", match: "unknown", reason: "missing-height" };
+  }
+  const mid = (span.min + span.max) / 2;
+  const containedNamed = bands.filter((band) => band.name && bandContainsSpan(band, span, at));
+  const pool = containedNamed.length
+    ? containedNamed
+    : bands.filter((band) => bandOverlapLen(band, span, at) != null);
+  if (pool.length) {
+    let best = pool[0]!;
+    let bestOverlap = bandOverlapLen(best, span, at) ?? 0;
+    let bestDist = bandNearestDist(best, mid, at) ?? Number.POSITIVE_INFINITY;
+    for (const band of pool.slice(1)) {
+      const overlap = bandOverlapLen(band, span, at) ?? 0;
+      const dist = bandNearestDist(band, mid, at) ?? Number.POSITIVE_INFINITY;
+      if (overlap < bestOverlap) continue;
+      if (overlap === bestOverlap && dist >= bestDist) continue;
+      best = band;
+      bestOverlap = overlap;
+      bestDist = dist;
+    }
+    return {
+      floor: best.name,
+      match: "exact",
+      reason: containedNamed.length ? "contained-named" : "overlap",
+    };
+  }
+  const nearest = bandBoundsDistanceSummary(bands, span, at);
+  if (!nearest.hasCandidate) {
+    return { floor: "", match: "unknown", reason: "no-candidate" };
+  }
+  return {
+    floor: nearest.best,
+    match: "nearest",
+    reason: nearest.hasBelow && nearest.hasAbove ? "gap-nearest" : "out-of-range-nearest",
+    distance: nearest.bestDist,
+  };
+}
+
+/** 无高度的点只在地面层；有高度则与楼层 extents 相交才显示。夹在层间高度间隙时与自动选层保持一致。 */
 export function overlayVisibleOnFloor(
   span: RaidPrepHeightSpan | null | undefined,
   floorName: string,
@@ -250,12 +351,16 @@ export function overlayVisibleOnFloor(
       return false;
     }
     if (!ground) return true;
-    return bandMatchesFloor(ground, span, at);
+    if (bandMatchesFloor(ground, span, at)) return true;
+    const decision = resolveOverlayFloorForSpan(span, bands, at);
+    return decision.reason === "gap-nearest" && decision.floor === "";
   }
   if (!span) return false;
   const named = bands.find((band) => band.name === floorName);
   if (!named) return true;
-  return bandMatchesFloor(named, span, at);
+  if (bandMatchesFloor(named, span, at)) return true;
+  const decision = resolveOverlayFloorForSpan(span, bands, at);
+  return decision.reason === "gap-nearest" && decision.floor === floorName;
 }
 
 /** 点位应对齐的楼层名；空字符串是地面。 */
@@ -264,37 +369,7 @@ export function overlayFloorForSpan(
   bands: readonly RaidPrepFloorBand[],
   at?: RaidPrepFloorAt | null,
 ): string {
-  if (!bands.length) return "";
-  if (!span) return "";
-  const mid = (span.min + span.max) / 2;
-  const containedNamed = bands.filter((band) => band.name && bandContainsSpan(band, span, at));
-  const pool = containedNamed.length
-    ? containedNamed
-    : bands.filter((band) => bandOverlapLen(band, span, at) != null);
-  if (pool.length) {
-    let best = pool[0]!;
-    let bestOverlap = bandOverlapLen(best, span, at) ?? 0;
-    let bestDist = bandNearestDist(best, mid, at) ?? Number.POSITIVE_INFINITY;
-    for (const band of pool.slice(1)) {
-      const overlap = bandOverlapLen(band, span, at) ?? 0;
-      const dist = bandNearestDist(band, mid, at) ?? Number.POSITIVE_INFINITY;
-      if (overlap < bestOverlap) continue;
-      if (overlap === bestOverlap && dist >= bestDist) continue;
-      best = band;
-      bestOverlap = overlap;
-      bestDist = dist;
-    }
-    return best.name;
-  }
-  let best = "";
-  let bestDist = Number.POSITIVE_INFINITY;
-  for (const band of bands) {
-    const dist = bandNearestDist(band, mid, at);
-    if (dist == null || dist >= bestDist) continue;
-    bestDist = dist;
-    best = band.name;
-  }
-  return best;
+  return resolveOverlayFloorForSpan(span, bands, at).floor;
 }
 
 export function overlayFloorForPoint(

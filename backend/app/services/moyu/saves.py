@@ -6,7 +6,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import null, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,9 @@ from app.services.moyu.catalog import get_game_spec
 
 MAX_SAVE_BYTES = 4 * 1024 * 1024  # 4 MiB per game save snapshot
 MAX_STORAGE_KEYS = 2000
+# SQLite 和 MariaDB 都只接受能在有符号 INT 内递增的基线。
+MAX_BASELINE = 2**31 - 2
+_CONFLICT = "存档已更新或已重置，请重新检查云存档后再操作"
 
 
 class MoyuSaveError(Exception):
@@ -89,14 +92,14 @@ def get_game_save(db: Session, user_id: int, game_id: str) -> dict[str, Any]:
             MoyuGameSave.game_id == spec.id,
         )
     )
-    if row is None:
+    if row is None or row.is_deleted:
         return {
             "game_id": spec.id,
             "exists": False,
             "storage": {},
             "indexeddb": None,
             "save_bytes": 0,
-            "revision": 0,
+            "revision": row.revision if row is not None else 0,
             "updated_at": None,
         }
     return {
@@ -110,16 +113,24 @@ def get_game_save(db: Session, user_id: int, game_id: str) -> dict[str, Any]:
     }
 
 
-def get_user_save_summaries(db: Session, user_id: int) -> dict[str, dict[str, Any]]:
-    rows = db.scalars(select(MoyuGameSave).where(MoyuGameSave.user_id == user_id)).all()
+def get_user_save_summaries(db: Session, user_id: int, *, game_id: str | None = None) -> dict[str, dict[str, Any]]:
+    stmt = select(
+        MoyuGameSave.game_id,
+        MoyuGameSave.is_deleted,
+        MoyuGameSave.save_bytes,
+        MoyuGameSave.revision,
+        MoyuGameSave.updated_at,
+    ).where(MoyuGameSave.user_id == user_id)
+    if game_id is not None:
+        stmt = stmt.where(MoyuGameSave.game_id == game_id)
     return {
         str(row.game_id): {
-            "has_save": True,
+            "has_save": not row.is_deleted,
             "save_bytes": int(row.save_bytes or 0),
             "save_revision": int(row.revision or 1),
-            "save_updated_at": _format_dt(row.updated_at),
+            "save_updated_at": None if row.is_deleted else _format_dt(row.updated_at),
         }
-        for row in rows
+        for row in db.execute(stmt)
     }
 
 
@@ -142,68 +153,74 @@ def upsert_game_save(
             f"存档体积超出上限（当前 {size_bytes // 1024} KB，上限 {MAX_SAVE_BYTES // 1024} KB）",
         )
 
-    def _apply() -> MoyuGameSave:
-        row = db.scalar(
-            select(MoyuGameSave)
-            .where(MoyuGameSave.user_id == user_id, MoyuGameSave.game_id == spec.id)
-            .with_for_update()
-        )
-        now = now_naive()
-        if row is None:
-            if expected_revision not in (None, 0):
-                raise MoyuSaveError(409, "存档已被重置或在其他标签页变更，请刷新游戏后重试")
-            row = MoyuGameSave(
-                user_id=user_id,
-                game_id=spec.id,
-                storage_json=cleaned_storage,
-                indexeddb_json=cleaned_idb,
-                save_bytes=size_bytes,
-                revision=1,
-                created_at=now,
-                updated_at=now,
-            )
-            db.add(row)
-            db.flush()
-            return row
-
-        if expected_revision is not None and int(row.revision) != int(expected_revision):
-            raise MoyuSaveError(409, "其他标签页或设备已更新该存档，请刷新游戏后再保存")
-
-        row.storage_json = cleaned_storage
-        row.indexeddb_json = cleaned_idb
-        row.save_bytes = size_bytes
-        row.revision = int(row.revision) + 1
-        row.updated_at = now
-        db.flush()
-        return row
-
+    # 未携带版本的旧请求至多能创建，绝不能把读取到的当前版本当作客户端的写入基线。
+    baseline = expected_revision if expected_revision is not None else 0
+    identity = (MoyuGameSave.user_id == user_id, MoyuGameSave.game_id == spec.id)
+    now = now_naive()
+    values = {
+        "is_deleted": False,
+        "storage_json": cleaned_storage,
+        "indexeddb_json": cleaned_idb,
+        "save_bytes": size_bytes,
+        "revision": baseline + 1,
+        "updated_at": now,
+    }
     try:
-        saved = _apply()
+        if baseline == 0:
+            db.add(MoyuGameSave(user_id=user_id, game_id=spec.id, created_at=now, **values))
+        else:
+            # SQLite 忽略 FOR UPDATE。把版本比较放进同一条 UPDATE，两个方言都只接受一个写者。
+            result = db.execute(
+                update(MoyuGameSave).where(*identity, MoyuGameSave.revision == baseline).values(**values)
+            )
+            if result.rowcount != 1:
+                raise MoyuSaveError(409, _CONFLICT)
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        saved = _apply()
-        db.commit()
+        # 首次创建竞争由唯一约束裁决。失败者不能转成对获胜者的更新。
+        if baseline == 0 and db.scalar(select(MoyuGameSave.id).where(*identity)) is not None:
+            raise MoyuSaveError(409, _CONFLICT) from exc
+        raise
     except Exception:
         db.rollback()
         raise
 
+    # 不在提交后重新读行；后来者可能已经写入下一版本。
     return {
         "game_id": spec.id,
         "exists": True,
-        "save_bytes": int(saved.save_bytes),
-        "revision": int(saved.revision),
-        "updated_at": _format_dt(saved.updated_at),
+        "save_bytes": size_bytes,
+        "revision": baseline + 1,
+        "updated_at": _format_dt(now),
     }
 
 
-def delete_game_save(db: Session, user_id: int, game_id: str) -> dict[str, Any]:
+def delete_game_save(db: Session, user_id: int, game_id: str, *, expected_revision: int) -> dict[str, Any]:
     spec = get_game_spec(game_id)
-    result = db.execute(
-        delete(MoyuGameSave).where(
-            MoyuGameSave.user_id == user_id,
-            MoyuGameSave.game_id == spec.id,
+    # 重置和保存竞争同一个版本；保留唯一键，防止旧标签页在重建后再次命中 v1。
+    try:
+        result = db.execute(
+            update(MoyuGameSave)
+            .where(
+                MoyuGameSave.user_id == user_id,
+                MoyuGameSave.game_id == spec.id,
+                MoyuGameSave.revision == expected_revision,
+                MoyuGameSave.is_deleted.is_(False),
+            )
+            .values(
+                is_deleted=True,
+                storage_json={},
+                indexeddb_json=null(),
+                save_bytes=0,
+                revision=expected_revision + 1,
+                updated_at=now_naive(),
+            )
         )
-    )
-    db.commit()
-    return {"ok": True, "deleted": bool(result.rowcount)}
+        if result.rowcount != 1:
+            raise MoyuSaveError(409, _CONFLICT)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"ok": True, "deleted": True, "revision": expected_revision + 1}

@@ -1,0 +1,569 @@
+{
+  "gun": {
+    "id": "gun1",
+    "name": "测试步枪",
+    "short_name": "TR",
+    "icon_link": "https://x/gun.png",
+    "image_link": "https://x/gun-512.png",
+    "preset_image_link": "https://x/preset-512.png",
+    "caliber": "Caliber545x39",
+    "slots": [
+      {
+        "id": "slot-grip",
+        "name": "Pistol Grip",
+        "name_id": "mod_pistol_grip",
+        "required": false,
+        "parent_item_id": "gun1",
+        "installed": {
+          "id": "grip1",
+          "name": "握把甲",
+          "short_name": "",
+          "icon_link": "",
+          "ergonomics": 8.0,
+          "recoil_modifier": -0.02,
+          "weight": 0.1
+        },
+        "children": [
+          {
+            "id": "slot-rail",
+            "name": "Rail",
+            "name_id": "mod_tactical",
+            "required": false,
+            "parent_item_id": "grip1",
+            "installed": {
+              "id": "rail1",
+              "name": "导轨",
+              "short_name": "",
+              "icon_link": "",
+              "ergonomics": 1.0,
+              "recoil_modifier": 0.0,
+              "weight": 0.05
+            },
+            "children": []
+          }
+        ]
+      },
+      {
+        "id": "slot-stock",
+        "name": "Stock",
+        "name_id": "mod_stock",
+        "required": false,
+        "parent_item_id": "gun1",
+        "installed": {
+          "id": "stock1",
+          "name": "枪托",
+          "short_name": "",
+          "icon_link": "",
+          "ergonomics": 4.0,
+          "recoil_modifier": -0.08,
+          "weight": 0.4
+        },
+        "children": []
+      }
+    ],
+    "factory_pairs": [
+      { "slot_id": "slot-grip", "item_id": "grip1" },
+      { "slot_id": "slot-rail", "item_id": "rail1" },
+      { "slot_id": "slot-stock", "item_id": "stock1" }
+    ],
+    "ammo": [
+      {
+        "id": "ammo1",
+        "name": "测试弹",
+        "short_name": "",
+        "icon_link": "",
+        "ergonomics": 0.0,
+        "recoil_modifier": 0.0,
+        "weight": 0.01
+      },
+      {
+        "id": "ammo2",
+        "name": "备选弹",
+        "short_name": "",
+        "icon_link": "",
+        "ergonomics": 0.0,
+        "recoil_modifier": 0.0,
+        "weight": 0.01
+      }
+    ],
+    "default_ammo_id": "ammo1",
+    "stats": {
+      "ergonomics": 53.0,
+      "recoil_vertical": 90,
+      "recoil_horizontal": 180,
+      "weight": 1.55,
+      "conflicts": [],
+      "overswing": false,
+      "ammo_id": "ammo1",
+      "muzzle_velocity": 900,
+      "evo_ergo_delta": 74.08
+    },
+    "source": "fixture"
+  },
+  "allowed": {
+    "slots": {
+      "slot-grip": [
+        {
+          "id": "grip1",
+          "name": "握把甲",
+          "short_name": "",
+          "icon_link": "",
+          "ergonomics": 8.0,
+          "recoil_modifier": -0.02,
+          "weight": 0.1
+        },
+        {
+          "id": "grip2",
+          "name": "握把乙",
+          "short_name": "",
+          "icon_link": "",
+          "ergonomics": 5.0,
+          "recoil_modifier": 0.0,
+          "weight": 0.12,
+          "conflicting_ids": ["stock1"]
+        }
+      ],
+      "slot-rail": [
+        {
+          "id": "rail1",
+          "name": "导轨",
+          "short_name": "",
+          "icon_link": "",
+          "ergonomics": 1.0,
+          "recoil_modifier": 0.0,
+          "weight": 0.05
+        }
+      ],
+      "slot-stock": [
+        {
+          "id": "stock1",
+          "name": "枪托",
+          "short_name": "",
+          "icon_link": "",
+          "ergonomics": 4.0,
+          "recoil_modifier": -0.08,
+          "weight": 0.4
+        }
+      ]
+    }
+  },
+  "community": {
+    "source": "EFTForge",
+    "source_url": "https://eftforge.com/",
+    "gun_id": "gun1",
+    "builds": [
+      {
+        "id": "partial",
+        "name": "轻装",
+        "author": "匿名",
+        "featured": false,
+        "load_count": 0,
+        "ammo_id": "ammo2",
+        "pairs": [{ "slot_id": "slot-grip", "item_id": "grip2" }],
+        "loadable": true,
+        "dropped_pair_count": 1,
+        "preview": { "ergonomics": 99.0, "weight": 7.0, "overswing": false }
+      },
+      {
+        "id": "orphan",
+        "name": "孤件",
+        "author": "匿名",
+        "featured": false,
+        "load_count": 0,
+        "pairs": [],
+        "loadable": false,
+        "dropped_pair_count": 1
+      }
+    ]
+  },
+  "tasks": {
+    "items": [
+      {
+        "id": "gs:bare",
+        "task_id": "gs",
+        "objective_id": "bare",
+        "task_name": "Gunsmith - Part 1",
+        "trader_slug": "prapor",
+        "trader_name": "Prapor",
+        "faction_name": "Any",
+        "weapon_id": "gun1",
+        "weapon_name": "测试步枪",
+        "weapon_image": "https://x/preset-512.png",
+        "constraints": { "max_weight": 1.0, "min_ergonomics": 40, "min_durability": 60 },
+        "loadable": true
+      },
+      {
+        "id": "gs:grip",
+        "task_id": "gs",
+        "objective_id": "grip",
+        "task_name": "Gunsmith - Part 1",
+        "trader_slug": "prapor",
+        "trader_name": "Prapor",
+        "faction_name": "Any",
+        "weapon_id": "gun1",
+        "weapon_name": "测试步枪",
+        "weapon_image": "https://x/preset-512.png",
+        "constraints": { "max_weight": 1.2, "min_ergonomics": 45, "min_durability": 60 },
+        "required_items": [{ "id": "grip2", "name": "握把乙" }],
+        "loadable": true
+      },
+      {
+        "id": "gs:short",
+        "task_id": "gs",
+        "objective_id": "short",
+        "task_name": "Gunsmith - Part 1",
+        "trader_slug": "prapor",
+        "trader_name": "Prapor",
+        "faction_name": "Any",
+        "weapon_id": "gun1",
+        "weapon_name": "测试步枪",
+        "weapon_image": "https://x/preset-512.png",
+        "constraints": { "max_weight": 1.2, "min_ergonomics": 90, "min_durability": 60 },
+        "required_items": [{ "id": "grip2", "name": "握把乙" }],
+        "loadable": true
+      }
+    ],
+    "task_count": 3,
+    "source": "fixture"
+  },
+  "solutions": {
+    "bare": {
+      "status": "optimal",
+      "reason": "",
+      "task_id": "gs",
+      "objective_id": "bare",
+      "weapon_id": "gun1",
+      "ammo_id": "ammo1",
+      "pairs": [],
+      "stats": {
+        "ergonomics": 40.0,
+        "recoil_vertical": 100,
+        "recoil_horizontal": 200,
+        "weight": 1.0,
+        "conflicts": [],
+        "overswing": false,
+        "ammo_id": "ammo1",
+        "muzzle_velocity": 900,
+        "evo_ergo_delta": 63.29
+      },
+      "checklist": { "ok": true, "unmet_constraints": [], "conflicts": [], "recoil_sum": 300 }
+    },
+    "grip": {
+      "status": "optimal",
+      "reason": "",
+      "task_id": "gs",
+      "objective_id": "grip",
+      "weapon_id": "gun1",
+      "ammo_id": "ammo1",
+      "pairs": [{ "slot_id": "slot-grip", "item_id": "grip2" }],
+      "stats": {
+        "ergonomics": 45.0,
+        "recoil_vertical": 100,
+        "recoil_horizontal": 200,
+        "weight": 1.12,
+        "conflicts": [],
+        "overswing": false,
+        "ammo_id": "ammo1",
+        "muzzle_velocity": 900,
+        "evo_ergo_delta": 68.36
+      },
+      "checklist": { "ok": true, "unmet_constraints": [], "conflicts": [], "recoil_sum": 300 }
+    },
+    "short": {
+      "status": "infeasible",
+      "reason": "属性未达标",
+      "task_id": "gs",
+      "objective_id": "short",
+      "weapon_id": "gun1",
+      "ammo_id": "ammo1",
+      "pairs": [{ "slot_id": "slot-grip", "item_id": "grip2" }],
+      "stats": {
+        "ergonomics": 45.0,
+        "recoil_vertical": 100,
+        "recoil_horizontal": 200,
+        "weight": 1.12,
+        "conflicts": [],
+        "overswing": false,
+        "ammo_id": "ammo1",
+        "muzzle_velocity": 900,
+        "evo_ergo_delta": 68.36
+      },
+      "checklist": {
+        "ok": false,
+        "unmet_constraints": ["min_ergonomics"],
+        "conflicts": [],
+        "recoil_sum": 300
+      }
+    }
+  },
+  "calc": {
+    "unloaded": {
+      "slots": [
+        {
+          "id": "slot-grip",
+          "name": "Pistol Grip",
+          "name_id": "mod_pistol_grip",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": {
+            "id": "grip1",
+            "name": "握把甲",
+            "short_name": "",
+            "icon_link": "",
+            "ergonomics": 8.0,
+            "recoil_modifier": -0.02,
+            "weight": 0.1
+          },
+          "children": [
+            {
+              "id": "slot-rail",
+              "name": "Rail",
+              "name_id": "mod_tactical",
+              "required": false,
+              "parent_item_id": "grip1",
+              "installed": {
+                "id": "rail1",
+                "name": "导轨",
+                "short_name": "",
+                "icon_link": "",
+                "ergonomics": 1.0,
+                "recoil_modifier": 0.0,
+                "weight": 0.05
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "slot-stock",
+          "name": "Stock",
+          "name_id": "mod_stock",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": null,
+          "children": []
+        }
+      ],
+      "stats": {
+        "ergonomics": 49.0,
+        "recoil_vertical": 98,
+        "recoil_horizontal": 196,
+        "weight": 1.15,
+        "conflicts": [],
+        "overswing": false,
+        "ammo_id": "ammo1",
+        "muzzle_velocity": 900,
+        "evo_ergo_delta": 73.81
+      }
+    },
+    "replaced": {
+      "slots": [
+        {
+          "id": "slot-grip",
+          "name": "Pistol Grip",
+          "name_id": "mod_pistol_grip",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": {
+            "id": "grip2",
+            "name": "握把乙",
+            "short_name": "",
+            "icon_link": "",
+            "ergonomics": 5.0,
+            "recoil_modifier": 0.0,
+            "weight": 0.12,
+            "conflicting_ids": ["stock1"]
+          },
+          "children": []
+        },
+        {
+          "id": "slot-stock",
+          "name": "Stock",
+          "name_id": "mod_stock",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": null,
+          "children": []
+        }
+      ],
+      "stats": {
+        "ergonomics": 45.0,
+        "recoil_vertical": 100,
+        "recoil_horizontal": 200,
+        "weight": 1.12,
+        "conflicts": [],
+        "overswing": false,
+        "ammo_id": "ammo1",
+        "muzzle_velocity": 900,
+        "evo_ergo_delta": 68.36
+      }
+    },
+    "imported": {
+      "slots": [
+        {
+          "id": "slot-grip",
+          "name": "Pistol Grip",
+          "name_id": "mod_pistol_grip",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": {
+            "id": "grip2",
+            "name": "握把乙",
+            "short_name": "",
+            "icon_link": "",
+            "ergonomics": 5.0,
+            "recoil_modifier": 0.0,
+            "weight": 0.12,
+            "conflicting_ids": ["stock1"]
+          },
+          "children": []
+        },
+        {
+          "id": "slot-stock",
+          "name": "Stock",
+          "name_id": "mod_stock",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": null,
+          "children": []
+        }
+      ],
+      "stats": {
+        "ergonomics": 45.0,
+        "recoil_vertical": 100,
+        "recoil_horizontal": 200,
+        "weight": 1.12,
+        "conflicts": [],
+        "overswing": false,
+        "ammo_id": "ammo2",
+        "muzzle_velocity": 700,
+        "evo_ergo_delta": 68.36
+      }
+    },
+    "clear": {
+      "slots": [
+        {
+          "id": "slot-grip",
+          "name": "Pistol Grip",
+          "name_id": "mod_pistol_grip",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": null,
+          "children": []
+        },
+        {
+          "id": "slot-stock",
+          "name": "Stock",
+          "name_id": "mod_stock",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": null,
+          "children": []
+        }
+      ],
+      "stats": {
+        "ergonomics": 40.0,
+        "recoil_vertical": 100,
+        "recoil_horizontal": 200,
+        "weight": 1.0,
+        "conflicts": [],
+        "overswing": false,
+        "ammo_id": "ammo1",
+        "muzzle_velocity": 900,
+        "evo_ergo_delta": 63.29
+      }
+    },
+    "clearAlt": {
+      "slots": [
+        {
+          "id": "slot-grip",
+          "name": "Pistol Grip",
+          "name_id": "mod_pistol_grip",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": null,
+          "children": []
+        },
+        {
+          "id": "slot-stock",
+          "name": "Stock",
+          "name_id": "mod_stock",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": null,
+          "children": []
+        }
+      ],
+      "stats": {
+        "ergonomics": 40.0,
+        "recoil_vertical": 100,
+        "recoil_horizontal": 200,
+        "weight": 1.0,
+        "conflicts": [],
+        "overswing": false,
+        "ammo_id": "ammo2",
+        "muzzle_velocity": 700,
+        "evo_ergo_delta": 63.29
+      }
+    },
+    "unloadedAlt": {
+      "slots": [
+        {
+          "id": "slot-grip",
+          "name": "Pistol Grip",
+          "name_id": "mod_pistol_grip",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": {
+            "id": "grip1",
+            "name": "握把甲",
+            "short_name": "",
+            "icon_link": "",
+            "ergonomics": 8.0,
+            "recoil_modifier": -0.02,
+            "weight": 0.1
+          },
+          "children": [
+            {
+              "id": "slot-rail",
+              "name": "Rail",
+              "name_id": "mod_tactical",
+              "required": false,
+              "parent_item_id": "grip1",
+              "installed": {
+                "id": "rail1",
+                "name": "导轨",
+                "short_name": "",
+                "icon_link": "",
+                "ergonomics": 1.0,
+                "recoil_modifier": 0.0,
+                "weight": 0.05
+              },
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "slot-stock",
+          "name": "Stock",
+          "name_id": "mod_stock",
+          "required": false,
+          "parent_item_id": "gun1",
+          "installed": null,
+          "children": []
+        }
+      ],
+      "stats": {
+        "ergonomics": 49.0,
+        "recoil_vertical": 98,
+        "recoil_horizontal": 196,
+        "weight": 1.15,
+        "conflicts": [],
+        "overswing": false,
+        "ammo_id": "ammo2",
+        "muzzle_velocity": 700,
+        "evo_ergo_delta": 73.81
+      }
+    }
+  }
+}

@@ -7,6 +7,8 @@ type Props = {
   onKeyword: (value: string) => void;
   /** 搜索框上方插槽（如「更换地图」「同步日志」） */
   leading?: ReactNode;
+  /** 搜索框下方插槽（如「显示全部转生任务」） */
+  trailing?: ReactNode;
 };
 
 export function TarkovShotDirButton() {
@@ -37,7 +39,7 @@ export function TarkovShotDirButton() {
   );
 }
 
-export function TarkovRaidPrepFilters({ keyword, onKeyword, leading }: Props) {
+export function TarkovRaidPrepFilters({ keyword, onKeyword, leading, trailing }: Props) {
   return (
     <>
       {leading}
@@ -50,6 +52,7 @@ export function TarkovRaidPrepFilters({ keyword, onKeyword, leading }: Props) {
         placeholder="搜索任务"
         aria-label="搜索任务"
       />
+      {trailing}
     </>
   );
 }

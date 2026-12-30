@@ -1,5 +1,13 @@
 export type GunsmithNamed = { id: string; name?: string };
 
+export type GunsmithConstraintRule = {
+  field: string;
+  name: string;
+  compare_method?: string;
+  value: number;
+  source?: string;
+};
+
 export type GunsmithStatsSlice = {
   ergonomics?: number | null;
   recoil_vertical?: number | null;
@@ -7,6 +15,7 @@ export type GunsmithStatsSlice = {
   weight?: number | null;
   mag_capacity?: number | null;
   sighting_range?: number | null;
+  unknown_fields?: readonly string[] | null;
 };
 
 export type GunsmithSpec = {
@@ -20,16 +29,24 @@ export type GunsmithSpec = {
   trader_name?: string;
   trader_slug?: string;
   constraints?: Record<string, number> | null;
+  constraint_rules?: readonly GunsmithConstraintRule[] | null;
+  constraint_conflicts?: readonly string[] | null;
   required_items?: GunsmithNamed[] | null;
   required_category_groups?: GunsmithNamed[][] | null;
   loadable?: boolean;
 };
 
+export type GunsmithVerificationStatus = "verified" | "partial" | "failed";
+
 export type GunsmithLiveCheck = {
   ok: boolean;
   missingItemIds: string[];
   missingCategoryGroups: GunsmithNamed[][];
+  satisfiedConstraints: string[];
   unmetConstraints: string[];
+  unverifiedConstraints: string[];
+  constraintConflicts: string[];
+  verificationStatus: GunsmithVerificationStatus;
   recoilSum: number;
 };
 
@@ -141,9 +158,22 @@ export function findGunsmithSpec(
   if (!tid) return null;
   const rows = (items || []).filter((row) => row.task_id === tid);
   if (!rows.length) return null;
-  if (oid) return rows.find((row) => row.objective_id === oid) || rows[0];
+  // 仅在省略目标时默认取首项；明确指定目标但已失效时返回 null，避免静默切换到其他目标。
+  if (oid) return rows.find((row) => row.objective_id === oid) || null;
   return rows[0];
 }
+
+function addUnique(list: string[], value: string) {
+  if (!list.includes(value)) list.push(value);
+}
+
+const SUPPORTED_RULE_FIELDS = new Set([
+  "ergonomics",
+  "recoil_sum",
+  "weight",
+  "mag_capacity",
+  "sighting_range",
+]);
 
 export function gunsmithLiveCheck(
   spec: GunsmithSpec | null | undefined,
@@ -162,41 +192,97 @@ export function gunsmithLiveCheck(
     return ids.length > 0 && !ids.some((id) => cats.has(id));
   });
   const recoilSum = (stats?.recoil_vertical || 0) + (stats?.recoil_horizontal || 0);
+  const valuesByField: Record<string, number> = {
+    ergonomics: stats?.ergonomics || 0,
+    recoil_sum: recoilSum,
+    weight: stats?.weight || 0,
+    mag_capacity: stats?.mag_capacity || 0,
+    sighting_range: stats?.sighting_range || 0,
+  };
+  const unknownFields = new Set(stats?.unknown_fields || []);
+  const satisfiedConstraints: string[] = [];
   const unmetConstraints: string[] = [];
+  const unverifiedConstraints: string[] = [];
+  const constraintConflicts = [...(spec.constraint_conflicts || [])];
   const constraints = spec.constraints || {};
-  const minErgo = constraints.min_ergonomics;
-  if (minErgo != null && (stats?.ergonomics || 0) < minErgo) {
-    unmetConstraints.push("min_ergonomics");
-  }
-  const maxRecoil = constraints.max_recoil_sum;
-  if (maxRecoil != null && recoilSum > maxRecoil) {
-    unmetConstraints.push("max_recoil_sum");
-  }
-  const maxWeight = constraints.max_weight;
-  if (maxWeight != null && (stats?.weight || 0) > maxWeight) {
-    unmetConstraints.push("max_weight");
-  }
-  const minMag = constraints.min_mag_capacity;
-  if (minMag != null && (stats?.mag_capacity || 0) < minMag) {
-    unmetConstraints.push("min_mag_capacity");
-  }
+
+  const checkMin = (key: string, field: string, actual: number) => {
+    const need = constraints[key];
+    if (need == null) return;
+    if (unknownFields.has(field) && field !== "mag_capacity" && field !== "sighting_range") {
+      addUnique(unverifiedConstraints, key);
+      return;
+    }
+    if (actual < need) addUnique(unmetConstraints, key);
+    else addUnique(satisfiedConstraints, key);
+  };
+  const checkMax = (key: string, field: string, actual: number) => {
+    const need = constraints[key];
+    if (need == null) return;
+    if (unknownFields.has(field) && field !== "mag_capacity") {
+      addUnique(unverifiedConstraints, key);
+      return;
+    }
+    if (actual > need) addUnique(unmetConstraints, key);
+    else addUnique(satisfiedConstraints, key);
+  };
+
+  checkMin("min_ergonomics", "ergonomics", valuesByField.ergonomics);
+  checkMax("max_recoil_sum", "recoil_sum", recoilSum);
+  checkMax("max_weight", "weight", valuesByField.weight);
+  checkMin("min_mag_capacity", "mag_capacity", valuesByField.mag_capacity);
   const maxMag = constraints.max_mag_capacity;
   if (maxMag != null) {
-    const mag = stats?.mag_capacity || 0;
-    if (mag <= 0 || mag > maxMag) unmetConstraints.push("max_mag_capacity");
+    const mag = valuesByField.mag_capacity;
+    if (mag <= 0 || mag > maxMag) addUnique(unmetConstraints, "max_mag_capacity");
+    else addUnique(satisfiedConstraints, "max_mag_capacity");
   }
-  const minSight = constraints.min_sighting_range;
-  if (minSight != null && (stats?.sighting_range || 0) < minSight) {
-    unmetConstraints.push("min_sighting_range");
+  checkMin("min_sighting_range", "sighting_range", valuesByField.sighting_range);
+
+  for (const [key, val] of Object.entries(constraints)) {
+    if (val != null && !LIVE_CONSTRAINTS.has(key)) {
+      addUnique(unverifiedConstraints, key);
+    }
   }
+
+  for (const rule of spec.constraint_rules || []) {
+    if (!rule || rule.value == null) continue;
+    const field = rule.field;
+    const cmp = (rule.compare_method || "").trim();
+    if (!SUPPORTED_RULE_FIELDS.has(field)) {
+      if (field) addUnique(unverifiedConstraints, cmp ? `${field}(${cmp})` : field);
+      continue;
+    }
+    const actual = valuesByField[field] ?? 0;
+    if (cmp === ">" && !(actual > rule.value)) addUnique(unmetConstraints, `min_${field}`);
+    else if (cmp === "<" && !(actual < rule.value)) addUnique(unmetConstraints, `max_${field}`);
+    else if ((cmp === "==" || cmp === "=") && actual !== rule.value) {
+      addUnique(unmetConstraints, actual < rule.value ? `min_${field}` : `max_${field}`);
+    } else if ((cmp === "!=" || cmp === "<>") && actual === rule.value) {
+      addUnique(unmetConstraints, `neq_${field}`);
+    }
+  }
+
+  const finalSatisfied = satisfiedConstraints.filter((key) => !unmetConstraints.includes(key));
+  const ok =
+    missingItemIds.length === 0 &&
+    missingCategoryGroups.length === 0 &&
+    unmetConstraints.length === 0 &&
+    constraintConflicts.length === 0;
+  const verificationStatus: GunsmithVerificationStatus = !ok
+    ? "failed"
+    : unverifiedConstraints.length > 0
+      ? "partial"
+      : "verified";
   return {
-    ok:
-      missingItemIds.length === 0 &&
-      missingCategoryGroups.length === 0 &&
-      unmetConstraints.length === 0,
+    ok,
     missingItemIds,
     missingCategoryGroups,
+    satisfiedConstraints: finalSatisfied,
     unmetConstraints,
+    unverifiedConstraints,
+    constraintConflicts,
+    verificationStatus,
     recoilSum,
   };
 }

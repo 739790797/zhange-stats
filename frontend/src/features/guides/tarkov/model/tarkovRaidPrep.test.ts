@@ -52,6 +52,7 @@ import {
   RAID_PREP_QUEST_HELP_COLOR,
   RAID_PREP_TASK_COLORS,
   raidPrepQuestPaintColor,
+  buildRaidPrepOverlays,
 } from "./tarkovRaidPrep";
 
 describe("raid prep map keys", () => {
@@ -364,6 +365,22 @@ describe("filterRaidPrepRows", () => {
     ];
     expect(filterRaidPrepRows(rows, { faction: "usec" }).map((r) => r.id)).toEqual(["a", "u"]);
     expect(filterRaidPrepRows(rows, { faction: "BEAR" }).map((r) => r.id)).toEqual(["a", "b"]);
+  });
+
+  it("filters prestige-cycled tasks by current prestige unless showAllPrestige or keepIds", () => {
+    const rows = [
+      { id: "n", name: "Normal", prestige_cycle: 0 },
+      { id: "p1", name: "NB1", prestige_cycle: 1 },
+      { id: "p2", name: "NB2", prestige_cycle: 2 },
+    ];
+    expect(filterRaidPrepRows(rows, { prestigeLevel: 0 }).map((r) => r.id)).toEqual(["n", "p1"]);
+    expect(
+      filterRaidPrepRows(rows, { prestigeLevel: 0, keepIds: new Set(["p2"]) }).map((r) => r.id),
+    ).toEqual(["n", "p1", "p2"]);
+    expect(
+      filterRaidPrepRows(rows, { prestigeLevel: 0, showAllPrestige: true }).map((r) => r.id),
+    ).toEqual(["n", "p1", "p2"]);
+    expect(filterRaidPrepRows(rows, { prestigeLevel: 6 }).map((r) => r.id)).toEqual(["n"]);
   });
 });
 
@@ -769,5 +786,42 @@ describe("raid prep packing and settle", () => {
   it("shows overlay key names on the map label", () => {
     expect(formatRaidPrepOverlayKeyLabel(["宿舍 114", "Dorm 105"])).toBe("宿舍 114、Dorm 105");
     expect(formatRaidPrepOverlayKeyLabel([], true)).toBe("不需要钥匙");
+  });
+
+  it("rf070: keeps distinct outlines, height bands, and y=0 vs null when building overlays", () => {
+    const square = [
+      { x: 0, y: 1, z: 0 },
+      { x: 4, y: 1, z: 0 },
+      { x: 4, y: 1, z: 4 },
+      { x: 0, y: 1, z: 4 },
+    ];
+    const squareRotRev = [square[2]!, square[1]!, square[0]!, square[3]!];
+    const diamond = [
+      { x: 2, y: 1, z: -1 },
+      { x: 5, y: 1, z: 2 },
+      { x: 2, y: 1, z: 5 },
+      { x: -1, y: 1, z: 2 },
+    ];
+    const task: RaidPrepTaskLike = {
+      id: "t1",
+      name: "Test",
+      objectives: [
+        {
+          id: "o1",
+          description: "Visit",
+          zones: [
+            { id: "z1", map_slug: "factory", outline: square, bottom: 0, top: 3 },
+            { id: "z1", map_slug: "factory", outline: squareRotRev, bottom: 0, top: 3 },
+            { id: "z2", map_slug: "factory", outline: diamond, bottom: 0, top: 3 },
+            { id: "z3", map_slug: "factory", outline: square, bottom: 4, top: 7 },
+            { id: "z4", map_slug: "factory", x: 10.1, y: 0, z: 20 },
+            { id: "z5", map_slug: "factory", x: 10.2, y: 0, z: 20 },
+            { id: "z6", map_slug: "factory", x: 10.1, y: null, z: 20 },
+          ],
+        },
+      ],
+    };
+    const overlays = buildRaidPrepOverlays([task], "factory");
+    expect(overlays).toHaveLength(6);
   });
 });

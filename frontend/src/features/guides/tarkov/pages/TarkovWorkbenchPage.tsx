@@ -128,8 +128,14 @@ export default function TarkovWorkbenchPage() {
             <Alert
               type="warning"
               showIcon
-              message="未找到对应的可加载枪匠任务"
-              description="该任务可能未包含工作台支持的改枪目标，你可以手动选择其他枪匠任务或枪械。"
+              message={
+                objectiveId && !spec ? "指定的枪匠目标不存在或已失效" : "未找到对应的可加载枪匠任务"
+              }
+              description={
+                objectiveId && !spec
+                  ? `任务 ${taskId} 下的目标 ${objectiveId} 在当前模式不可用，已保留当前入口，请重新选择枪匠任务或枪械。`
+                  : "该任务可能未包含工作台支持的改枪目标，你可以手动选择其他枪匠任务或枪械。"
+              }
               action={
                 <Space>
                   <Button size="small" onClick={() => setGunsmithOpen(true)}>

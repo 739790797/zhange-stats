@@ -41,12 +41,18 @@ type Perm = "unknown" | "none" | "prompt" | "granted";
 type BindField = "shots" | "logs";
 type Action = "" | "replace-shots" | "verify-shots" | "replace-logs" | "verify-logs";
 
+function isPermissionDeniedError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("name" in error)) return false;
+  const name = String((error as { name?: unknown }).name || "");
+  return name === "NotAllowedError" || name === "SecurityError";
+}
+
 function friendlyError(error: unknown, fallback: string): string {
-  if (error instanceof DOMException) {
-    if (error.name === "NotFoundError") return "找不到本机目录，请点「更换」重新选择。";
-    if (error.name === "NotAllowedError" || error.name === "SecurityError") {
-      return "浏览器无法读取此目录，请继续授权或重新选择目录。";
-    }
+  if (isPermissionDeniedError(error)) {
+    return "浏览器无法读取此目录，请继续授权或重新选择目录。";
+  }
+  if (error instanceof DOMException && error.name === "NotFoundError") {
+    return "找不到本机目录，请点「更换」重新选择。";
   }
   if (error instanceof Error && error.message) return error.message;
   return fallback;
@@ -200,6 +206,14 @@ export function TarkovGameLogsPanel() {
     try {
       if ((await work()) && nextAction === "verify-logs") message.success("日志目录校验通过");
     } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        if (nextAction === "verify-shots") {
+          setShotPerm("prompt");
+          setShotCanWrite(false);
+        } else if (nextAction === "verify-logs") {
+          setPerm("prompt");
+        }
+      }
       if (!isPickerAbort(err)) {
         setError(friendlyError(err, "授权目录失败，请重新选择目录。"));
       }
@@ -356,15 +370,16 @@ export function TarkovGameLogsPanel() {
           </Button>
           <Button
             className={styles.sideBtn}
+            type={perm === "prompt" ? "primary" : "default"}
             disabled={busy || perm === "none" || perm === "unknown"}
             loading={action === "verify-logs"}
-            title="重新授权并读取最新一条日志"
+            title={perm === "prompt" ? "继续读取已保存的日志目录" : "重新授权并读取最新一条日志"}
             onClick={() => {
               setActive("logs");
               void runBind("verify-logs", () => bindLogs(true));
             }}
           >
-            校验
+            {perm === "prompt" ? "继续授权" : "校验"}
           </Button>
         </div>
         {restoreErrors.logs ? <Alert type="warning" showIcon message={restoreErrors.logs} /> : null}
@@ -373,7 +388,10 @@ export function TarkovGameLogsPanel() {
             正在恢复日志目录授权…
           </p>
         ) : null}
-        <p className={styles.hint}>常见位置：{TARKOV_LOGS_PATH_HINT}</p>
+        <p className={styles.hint}>
+          常见位置：{TARKOV_LOGS_PATH_HINT}
+          {perm === "prompt" ? " 目录已保存，点「继续授权」即可，不用重新选文件夹。" : ""}
+        </p>
       </div>
       <div className={styles.row}>
         <label className={styles.label} htmlFor="tarkov-offline-map">

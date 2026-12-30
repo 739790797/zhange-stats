@@ -1,22 +1,36 @@
 import { Alert, Modal, Spin, message } from "antd";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  isCancelledError,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   clearTarkovTaskProgress,
   fetchTarkovTaskDonesFor,
   fetchTarkovTasks,
   writeTaskProgressLedger,
+  type TarkovTaskDones,
   type TarkovTaskListItem,
 } from "@/features/guides/tarkov/api/guidesApi";
 import { TarkovTraderThumb } from "@/features/guides/tarkov/components/TarkovTraderThumb";
 import { TarkovTaskFlowBoard } from "@/features/guides/tarkov/components/TarkovTaskFlowBoard";
 import { apiError } from "@/shared/api/apiError";
-import { type TarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { getTarkovGameMode } from "@/features/guides/tarkov/model/tarkovGameMode";
+import { progressQueryFn } from "../model/tarkovProgressQuery";
+import { adoptAccountTaskLedger } from "../hooks/useTarkovTaskAccountSync";
+import { getTarkovProgressSession } from "../model/tarkovProgressOwner";
 import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import { filterTasksByFaction } from "@/features/guides/tarkov/model/tarkovPmcFaction";
 import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
+import {
+  filterTasksByPrestige,
+  resolveTaskPrestigeCycle,
+} from "@/features/guides/tarkov/model/tarkovPrestige";
+import { useTarkovPrestigeLevel } from "@/features/guides/tarkov/hooks/useTarkovPrestigeLevel";
 import { tarkovTaskHref, traderDisplayName } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import {
   orderObjectiveTypes,
@@ -53,7 +67,6 @@ import {
   loadTaskStartedIds,
   loadTaskSyncAt,
   collectClosedTaskIds,
-  ledgerIdsToClear,
   resolveAccountTaskProgress,
   resolveTaskStatus,
   saveTaskProgress,
@@ -68,6 +81,7 @@ import {
   overlayTaskProgressCache,
   TASK_STATUS_KINDS,
   TASK_STATUS_LABELS,
+  TARKOV_TASK_DONES_STORAGE_KEY,
   type TaskProgressSummary,
   type TaskStatusKind,
   type TraderTaskGroup,
@@ -85,6 +99,14 @@ import {
 import trade from "./TarkovGuideTrade.module.css";
 import taskStyles from "./TarkovTasksPanel.module.css";
 import styles from "./TarkovTaskManagerPanel.module.css";
+
+function readTaskDraft() {
+  try {
+    return localStorage.getItem(TARKOV_TASK_DONES_STORAGE_KEY);
+  } catch {
+    return undefined;
+  }
+}
 
 function requestStatus(error: unknown): number | undefined {
   if (!error || typeof error !== "object") return undefined;
@@ -289,6 +311,8 @@ export function TarkovTaskManagerPanel() {
   const gameMode = useTarkovGameMode();
   const loggedIn = Boolean(useAuthStore((s) => s.user));
   const { faction } = useTarkovPmcFaction();
+  const { prestigeLevel } = useTarkovPrestigeLevel({ fetchProfile: false });
+  const [showAllPrestige, setShowAllPrestige] = useState(false);
   const logSync = useTarkovLogSyncDialog();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -377,127 +401,40 @@ export function TarkovTaskManagerPanel() {
     return () => window.removeEventListener(TARKOV_TASK_PROGRESS_EVENT, onProgress);
   }, [applyProgress, gameMode]);
 
-  const applyServerProgress = useCallback(
-    (data: {
-      task_ids?: string[];
-      started_ids?: string[];
-      failed_ids?: string[];
-      objective_dones?: Array<{ task_id: string; objective_id: string }>;
-    }) => {
-      applyProgress(
-        data.task_ids || [],
-        data.started_ids || [],
-        true,
-        true,
-        data.objective_dones,
-        data.failed_ids,
-      );
-    },
-    [applyProgress],
-  );
-
+  const session = getTarkovProgressSession();
   const donesQuery = useQuery({
     queryKey: ["guides-tarkov-task-dones", gameMode],
-    queryFn: () => fetchTarkovTaskDonesFor(gameMode),
+    queryFn: progressQueryFn(session, () => fetchTarkovTaskDonesFor(gameMode)),
     staleTime: 60_000,
     retry: 1,
     enabled: loggedIn,
   });
 
-  const writeMut = useMutation({
-    mutationFn: (payload: {
-      gameMode: TarkovGameMode;
-      done: string[];
-      started: string[];
-      failed: string[];
-      prevDone: string[];
-      prevStarted: string[];
-      prevFailed: string[];
-    }) =>
-      writeTaskProgressLedger(
-        {
-          done: payload.done,
-          started: payload.started,
-          failed: payload.failed,
-          objectives: loadTaskObjectivePairs(payload.gameMode),
-        },
-        {
-          done: payload.prevDone,
-          started: payload.prevStarted,
-          failed: payload.prevFailed,
-        },
-        { gameMode: payload.gameMode },
-      ),
-    onSuccess: (data, payload) => {
-      if (payload.gameMode === gameMode) {
-        applyProgress(
-          payload.done,
-          payload.started,
-          true,
-          true,
-          data.objective_dones,
-          payload.failed,
-        );
-      } else {
-        saveTaskProgress(
-          payload.gameMode,
-          payload.done,
-          payload.started,
-          true,
-          true,
-          data.objective_dones,
-          payload.failed,
-        );
-      }
-      if (Array.isArray(data.cleared)) {
-        queryClient.setQueryData(["guides-tarkov-task-dones", payload.gameMode], (prev) =>
-          overlayTaskProgressCache(
-            prev,
-            taskProgressQueryData(
-              payload.done,
-              payload.started,
-              data.objective_dones ?? loadTaskObjectivePairs(payload.gameMode),
-              payload.failed,
-            ),
-            data,
-          ),
-        );
-      }
-      const extras = ledgerIdsToClear(
-        {
-          done: data.task_ids,
-          started: data.started_ids,
-          failed: data.failed_ids,
-        },
-        {
-          done: payload.done,
-          started: payload.started,
-          failed: payload.failed,
-        },
-      );
-      if (!extras.length) return;
+  const writeProgress = useCallback(
+    (
+      next: { done: string[]; started: string[]; failed: string[] },
+      prev: { done: string[]; started: string[]; failed: string[] },
+    ) => {
+      if (!session.isCurrent() || session.userId !== useAuthStore.getState().user?.id) return;
+      // 在点击时入队。旧面板只允许完成原模式的请求，不得用它的 state 覆盖新面板。
       void writeTaskProgressLedger(
-        {
-          done: payload.done,
-          started: payload.started,
-          failed: payload.failed,
-          objectives: data.objective_dones,
-        },
-        {
-          done: data.task_ids,
-          started: data.started_ids,
-          failed: data.failed_ids,
-        },
-        { gameMode: payload.gameMode },
-      ).catch(() => {});
+        { ...next, objectives: loadTaskObjectivePairs(gameMode) },
+        prev,
+        { gameMode, queryClient, onRecovery: adoptAccountTaskLedger },
+      )
+        .then((data) => {
+          if (!session.isCurrent()) return;
+          const objectives = data.objective_dones ?? loadTaskObjectivePairs(gameMode);
+          saveTaskProgress(gameMode, next.done, next.started, true, true, objectives, next.failed);
+        })
+        .catch((error) => {
+          if (!session.isCurrent() || isCancelledError(error) || requestStatus(error) === 401)
+            return;
+          message.error(apiError(error, "任务进度未确认，请刷新核对后重试"));
+        });
     },
-    onError: async (error) => {
-      if (requestStatus(error) === 401) return;
-      message.error(apiError(error, "保存任务进度失败"));
-      const result = await donesQuery.refetch();
-      if (result.data) applyServerProgress(result.data);
-    },
-  });
+    [gameMode, queryClient, session],
+  );
 
   useEffect(() => {
     if (!donesQuery.isSuccess || donesQuery.data == null) return;
@@ -566,15 +503,7 @@ export function TarkovTaskManagerPanel() {
       source: "user",
     });
     if (!loggedIn) return;
-    writeMut.mutate({
-      gameMode,
-      done: next.done,
-      started: next.started,
-      failed: next.failed,
-      prevDone: prev.done,
-      prevStarted: prev.started,
-      prevFailed: prev.failed,
-    });
+    writeProgress(next, prev);
   }, [
     applyProgress,
     doneIds,
@@ -584,9 +513,21 @@ export function TarkovTaskManagerPanel() {
     loggedIn,
     lineIndex,
     startedIds,
-    writeMut,
+    writeProgress,
   ]);
-  const items = useMemo(() => filterTasksByFaction(catalogItems, faction), [catalogItems, faction]);
+  const hasPrestigeTasks = useMemo(
+    () => catalogItems.some((row) => resolveTaskPrestigeCycle(row) > 0),
+    [catalogItems],
+  );
+  const items = useMemo(
+    () =>
+      filterTasksByPrestige(
+        filterTasksByFaction(catalogItems, faction),
+        prestigeLevel,
+        showAllPrestige,
+      ),
+    [catalogItems, faction, prestigeLevel, showAllPrestige],
+  );
   const traders = useMemo(() => catalogQuery.data?.traders ?? [], [catalogQuery.data]);
   const traderChips = useMemo(
     () => traders.map((item) => ({ slug: item.slug, name: item.name })),
@@ -607,8 +548,8 @@ export function TarkovTaskManagerPanel() {
   const started = useMemo(() => new Set(visibleProgress.started), [visibleProgress]);
   const failed = useMemo(() => new Set(visibleProgress.failed), [visibleProgress]);
   const closed = useMemo(
-    () => collectClosedTaskIds(items, done, started, failed),
-    [items, done, started, failed],
+    () => collectClosedTaskIds(catalogItems, done, started, failed),
+    [catalogItems, done, started, failed],
   );
 
   const itemsByTrader = useMemo(() => {
@@ -629,8 +570,14 @@ export function TarkovTaskManagerPanel() {
 
   const summary = useMemo(
     () =>
-      summarizeTaskProgress(progressView === "tree" ? items : scopedItems, done, started, failed),
-    [done, failed, items, progressView, scopedItems, started],
+      summarizeTaskProgress(
+        progressView === "tree" ? items : scopedItems,
+        done,
+        started,
+        failed,
+        closed,
+      ),
+    [closed, done, failed, items, progressView, scopedItems, started],
   );
   const itemById = useMemo(() => {
     const map = new Map<string, TarkovTaskListItem>();
@@ -639,14 +586,14 @@ export function TarkovTaskManagerPanel() {
   }, [items]);
   const groups = useMemo(
     () =>
-      groupTasksByTrader(items, traderChips, done, {
-        q,
-      }).filter((group) => !trader || group.traderSlug === trader),
-    [done, items, q, trader, traderChips],
+      groupTasksByTrader(items, traderChips, done, { q }, started, failed, closed).filter(
+        (group) => !trader || group.traderSlug === trader,
+      ),
+    [closed, done, failed, items, q, started, trader, traderChips],
   );
   const treeBoards = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    return groupTasksByTrader(items, traderChips, done, {})
+    return groupTasksByTrader(items, traderChips, done, {}, started, failed, closed)
       .map((group) => {
         const native = group.items as TarkovTaskListItem[];
         const built = buildTraderTaskForest(native, itemById);
@@ -657,12 +604,12 @@ export function TarkovTaskManagerPanel() {
           traderSlug: group.traderSlug,
           traderName: group.traderName,
           forest,
-          count: summarizeTaskProgress(native, done, started, failed),
+          count: summarizeTaskProgress(native, done, started, failed, closed),
           visible: countForestTasks(forest),
         };
       })
       .filter((row) => row.visible > 0);
-  }, [done, failed, itemById, items, q, started, traderChips]);
+  }, [closed, done, failed, itemById, items, q, started, traderChips]);
   const typeColumns = useMemo(() => collectTypeColumns(scopedItems), [scopedItems]);
   const traderNav = useMemo(
     () =>
@@ -672,11 +619,11 @@ export function TarkovTaskManagerPanel() {
           return {
             item,
             labels: { english: traderDisplayName(item.slug, item.name) },
-            count: summarizeTaskProgress(rows, done, started, failed),
+            count: summarizeTaskProgress(rows, done, started, failed, closed),
           };
         })
         .filter((row) => row.count.total > 0),
-    [done, failed, itemsByTrader, started, traders],
+    [closed, done, failed, itemsByTrader, started, traders],
   );
 
   const setTraderFilter = (nextTrader: string | null) => {
@@ -760,15 +707,21 @@ export function TarkovTaskManagerPanel() {
     ) {
       return;
     }
-    const next = setTaskStatus(
-      prev.done,
-      prev.started,
-      taskId,
-      status,
-      prev.failed,
-      task?.mutex_ids,
-      catalogItems,
-    );
+    let next: { done: string[]; started: string[]; failed: string[] };
+    try {
+      next = setTaskStatus(
+        prev.done,
+        prev.started,
+        taskId,
+        status,
+        prev.failed,
+        task?.mutex_ids,
+        catalogItems,
+      );
+    } catch (error) {
+      message.error(apiError(error, "任务依赖图遍历失败，已拒绝部分提交"));
+      return;
+    }
     touchedRef.current = true;
     applyProgress(next.done, next.started, true, false, undefined, next.failed);
     notifyTarkovTaskProgress({
@@ -780,14 +733,118 @@ export function TarkovTaskManagerPanel() {
       source: "user",
     });
     if (!loggedIn) return;
-    writeMut.mutate({
-      gameMode,
-      done: next.done,
-      started: next.started,
-      failed: next.failed,
-      prevDone: prev.done,
-      prevStarted: prev.started,
-      prevFailed: prev.failed,
+    writeProgress(next, prev);
+  };
+
+  // 清空只认打开弹窗时从服务端读到的账。共享 Query 可能已经叠加本机草稿。
+  const clearSequence = useRef(0);
+  useLayoutEffect(() => {
+    const sequence = clearSequence;
+    return () => {
+      sequence.current++;
+    };
+  }, [gameMode]);
+
+  const openClearConfirmation = async (conflict = false) => {
+    const session = getTarkovProgressSession();
+    const sequence = ++clearSequence.current;
+    const current = () =>
+      sequence === clearSequence.current &&
+      session.isCurrent() &&
+      session.userId === (useAuthStore.getState().user?.id ?? null) &&
+      getTarkovGameMode() === gameMode;
+    if (!current()) return;
+
+    let version: Pick<TarkovTaskDones, "reset_epoch" | "ledger_revision"> | undefined;
+    let summary = "仅清空本机访客进度。";
+    if (session.userId != null) {
+      try {
+        const data = await fetchTarkovTaskDonesFor(gameMode);
+        if (!current()) return;
+        const { reset_epoch, ledger_revision } = data;
+        if (!Number.isSafeInteger(reset_epoch) || reset_epoch < 0 || !ledger_revision) {
+          message.error("无法获取任务进度版本，请刷新页面后重新确认。");
+          return;
+        }
+        version = { reset_epoch, ledger_revision };
+        summary = `账号已完成 ${data.task_ids?.length ?? 0}、进行中 ${data.started_ids?.length ?? 0}、失败 ${data.failed_ids?.length ?? 0}、小步骤 ${data.objective_dones?.length ?? 0}。`;
+      } catch (error) {
+        if (current()) message.error(apiError(error, "读取任务进度失败，请刷新后重新确认"));
+        return;
+      }
+    }
+    const key = ["guides-tarkov-task-dones", gameMode];
+    const draft = readTaskDraft();
+    if (draft === undefined) {
+      message.error("无法核对本机任务进度，请检查浏览器存储后重试。");
+      return;
+    }
+    let used = false;
+    Modal.confirm({
+      title: conflict ? "任务进度已变化，请重新确认清空" : "清空任务进度",
+      content: `${gameMode.toUpperCase()} · ${summary}会清掉当前模式下的已完成、进行中、失败、小步骤和逐条取消记录。游戏日志里没有转生记录。之后同步会按日志把任务补回来；若要转生，在同步日历里对某一局点「转生归档」，从那一局结束之后重新解析。`,
+      okText: "清空",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: async () => {
+        if (used || !current()) return;
+        used = true;
+        if (readTaskDraft() !== draft) {
+          message.warning("本机进度已变化，请重新确认清空。");
+          return;
+        }
+        let data: TarkovTaskDones | undefined;
+        if (version) {
+          const cached = queryClient.getQueryData(key);
+          try {
+            data = await clearTarkovTaskProgress(gameMode, version);
+          } catch (error) {
+            if (!current()) return;
+            if (requestStatus(error) === 409) {
+              await openClearConfirmation(true);
+            } else {
+              message.error(apiError(error, "清空任务进度失败"));
+            }
+            return;
+          }
+          if (!current()) return;
+          if (readTaskDraft() !== draft || queryClient.getQueryData(key) !== cached) {
+            message.warning("账号已清空，本机进度有更新，请刷新核对。");
+            return;
+          }
+          // 阻止清空前的在途读取重新覆盖成功回包。
+          void queryClient.cancelQueries({ queryKey: key, exact: true });
+        }
+        clearTaskProgressForResync(gameMode);
+        const progress = {
+          done: data?.task_ids ?? [],
+          started: data?.started_ids ?? [],
+          failed: data?.failed_ids ?? [],
+          objectives: data?.objective_dones ?? [],
+        };
+        if (data) {
+          adoptServerTaskLedger(gameMode, {
+            ...progress,
+            cleared: clearedMapFromServer(data.cleared),
+            boundary: questBoundaryFromServer(data),
+          });
+          queryClient.setQueryData(key, data);
+        }
+        notifyTarkovTaskProgress({ mode: gameMode, ...progress, changed: true, source: "user" });
+        setTimeout(() => {
+          if (!current()) return;
+          Modal.confirm({
+            title: "同步任务",
+            content:
+              "进度已清空。要现在打开同步日历吗？不对某一局点「转生归档」的话，同步会按日志把任务补回来，不会把刚才的点击时刻当成起点。",
+            okText: "去选启动",
+            cancelText: "稍后",
+            onOk: () => {
+              if (current()) void logSync.openDialog();
+            },
+          });
+        }, 0);
+      },
     });
   };
 
@@ -934,64 +991,7 @@ export function TarkovTaskManagerPanel() {
                       type="button"
                       className={styles.clearBtn}
                       disabled={logSync.busy || logSync.listing}
-                      onClick={() => {
-                        Modal.confirm({
-                          title: "清空任务进度",
-                          content:
-                            "会清掉当前模式下的已完成、进行中、失败、小步骤和逐条取消记录。游戏日志里没有转生记录。之后同步会按日志把任务补回来；若要转生，在同步日历里对某一局点「转生归档」，从那一局结束之后重新解析。",
-                          okText: "清空",
-                          okButtonProps: { danger: true },
-                          cancelText: "取消",
-                          onOk: async () => {
-                            if (loggedIn) {
-                              // 先清账号：失败就不动本机，免得只清了本机、下次又从账号并回来
-                              let data;
-                              try {
-                                data = await clearTarkovTaskProgress(gameMode);
-                              } catch (error) {
-                                message.error(apiError(error, "清空任务进度失败"));
-                                return;
-                              }
-                              clearTaskProgressForResync(gameMode);
-                              adoptServerTaskLedger(gameMode, {
-                                done: data.task_ids || [],
-                                started: data.started_ids || [],
-                                failed: data.failed_ids || [],
-                                objectives: data.objective_dones || [],
-                                cleared: clearedMapFromServer(data.cleared),
-                                boundary: questBoundaryFromServer(data),
-                              });
-                              queryClient.setQueryData(
-                                ["guides-tarkov-task-dones", gameMode],
-                                data,
-                              );
-                            } else {
-                              clearTaskProgressForResync(gameMode);
-                            }
-                            notifyTarkovTaskProgress({
-                              mode: gameMode,
-                              done: [],
-                              started: [],
-                              failed: [],
-                              objectives: [],
-                              changed: true,
-                              source: "user",
-                            });
-                            setTimeout(() => {
-                              Modal.confirm({
-                                title: "同步任务",
-                                content:
-                                  "进度已清空。要现在打开同步日历吗？不对某一局点「转生归档」的话，同步会按日志把任务补回来，不会把刚才的点击时刻当成起点。",
-                                okText: "去选启动",
-                                cancelText: "稍后",
-                                onOk: () => {
-                                  void logSync.openDialog();
-                                },
-                              });
-                            }, 0);
-                          },
-                        });
-                      }}
+                      onClick={() => void openClearConfirmation()}
                     >
                       清空进度
                     </button>
@@ -1010,6 +1010,24 @@ export function TarkovTaskManagerPanel() {
                     </button>
                   </td>
                 </tr>
+                {hasPrestigeTasks ? (
+                  <tr>
+                    <td colSpan={2}>
+                      <button
+                        type="button"
+                        className={`${styles.viewBtn}${showAllPrestige ? ` ${styles.viewOn}` : ""}`}
+                        style={{ width: "100%" }}
+                        aria-pressed={showAllPrestige}
+                        title={`当前 ${prestigeLevel} 转，默认仅显示普通任务与下一转（${Math.min(prestigeLevel + 1, 6)} 转）`}
+                        onClick={() => setShowAllPrestige((v) => !v)}
+                      >
+                        {showAllPrestige
+                          ? "已显示全部转生任务"
+                          : `显示全部转生任务（${prestigeLevel}转）`}
+                      </button>
+                    </td>
+                  </tr>
+                ) : null}
               </tbody>
             </table>
             <span className={styles.syncHint}>
@@ -1097,6 +1115,7 @@ export function TarkovTaskManagerPanel() {
                   done,
                   started,
                   failed,
+                  closed,
                 )}
                 done={done}
                 started={started}

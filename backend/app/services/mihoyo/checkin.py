@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from typing import Any
@@ -82,6 +83,15 @@ def _load_creds(bind: MihoyoBind) -> MihoyoCredentials:
 
 def _creds_columns(creds: MihoyoCredentials) -> dict[str, Any]:
     return {"phone_mask": mask_account(creds.stuid or creds.ltuid) or creds.nickname}
+
+
+def _account_key_from_creds(creds: MihoyoCredentials) -> str | None:
+    """用稳定 UID 区分米游社账号，不把可轮换的 Cookie 写进签到日志。"""
+    ids = {value.strip() for value in (creds.stuid, creds.ltuid, creds.account_id) if value and value.strip()}
+    if len(ids) != 1 or "-" in ids:
+        return None
+    uid = ids.pop()
+    return hashlib.sha256(f"mihoyo:{uid}".encode("utf-8")).hexdigest()
 
 
 def _save_creds(bind: MihoyoBind, creds: MihoyoCredentials) -> None:
@@ -337,6 +347,16 @@ class MihoyoCheckinAdapter(CheckinAdapterBase):
     def load_session(self, db: Session, bind: MihoyoBind) -> StoredCreds[MihoyoCredentials]:
         return _session_for_bind(db, bind)
 
+    def account_key_from_bind(self, db: Session, bind: MihoyoBind) -> str | None:
+        _ = db
+        try:
+            return _account_key_from_creds(_load_creds(bind))
+        except MihoyoApiError:
+            return None
+
+    def account_key_from_session(self, session: StoredCreds[MihoyoCredentials]) -> str | None:
+        return _account_key_from_creds(session.creds)
+
     def save_session(self, db: Session, bind: MihoyoBind, session: StoredCreds[MihoyoCredentials]) -> None:
         _store_creds(db, bind, session)
 
@@ -443,13 +463,17 @@ def invalidate_mihoyo_attendance_raws(
     db.execute(stmt.execution_options(synchronize_session=False))
 
 
-def _mihoyo_today_log_hint(db: Session, *, member_id: int, game_code: str, role_uid: str) -> bool:
+def _mihoyo_today_log_hint(db: Session, *, bind: MihoyoBind, game_code: str, role_uid: str) -> bool:
     from app.core.timeutil import today as beijing_today
 
+    account_key = mihoyo_adapter.account_key_from_bind(db, bind)
+    if not account_key:
+        return False
     day = beijing_today()
     row = db.scalars(
         select(MihoyoCheckinLog).where(
-            MihoyoCheckinLog.member_id == member_id,
+            MihoyoCheckinLog.member_id == bind.member_id,
+            MihoyoCheckinLog.account_key == account_key,
             MihoyoCheckinLog.checkin_date == day,
             MihoyoCheckinLog.game_code == game_code,
             MihoyoCheckinLog.role_uid == role_uid,
@@ -598,7 +622,7 @@ def get_mihoyo_attendance_calendar_for_member(
     if not isinstance(resp, dict):
         raise MihoyoApiError("签到日历数据格式异常，请刷新重试")
 
-    log_today = _mihoyo_today_log_hint(db, member_id=member.id, game_code=game_code, role_uid=role.role_uid)
+    log_today = _mihoyo_today_log_hint(db, bind=bind, game_code=game_code, role_uid=role.role_uid)
     parsed = parse_mihoyo_attendance_calendar(
         resp,
         fallback_has_today=True if log_today else None,

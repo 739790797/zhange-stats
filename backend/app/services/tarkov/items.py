@@ -20,13 +20,10 @@ from app.services.tarkov import ammo as ammo_svc
 from app.services.tarkov import guns as gun_svc
 from app.services.tarkov import sync_lock
 from app.services.tarkov import upstream as upstream_svc
-from app.services.tarkov.ammo import SOURCE_GRAPHQL, SOURCE_JSON_API
+from app.services.tarkov.ammo import SOURCE_JSON_API
 from app.services.tarkov.game_mode import parse_game_mode, raw_row_id, run_for_modes
 
 logger = logging.getLogger(__name__)
-
-# GraphQL split 信封标记（ammo/guns 各自一份 GraphQL 响应）
-GRAPHQL_SPLIT_FORMAT = "graphql_split"
 
 # mode → 已核对过派生表的 items raw synced_at；同一份 raw 不再每个请求数一遍弹药 / 枪械表。
 _verified_raw: dict[str, str] = {}
@@ -54,9 +51,7 @@ def items_raw_header(db: Session) -> tuple[str | None, str | None, str | None]:
 
 
 def _items_parse_payload(source: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """dump 文件或域信封 → parse 用的 {items, locale} / GraphQL split。"""
-    if payload.get("format") == GRAPHQL_SPLIT_FORMAT:
-        return payload
+    """dump 文件或域信封 → parse 用的 {items, locale}。"""
     if isinstance(payload.get("items"), dict):
         return payload
     src = (source or "").strip()
@@ -67,9 +62,7 @@ def _items_parse_payload(source: str, payload: dict[str, Any]) -> dict[str, Any]
 
 
 def _items_store_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """主文件只落 dump / GraphQL split，locale 另写 lang=zh。"""
-    if payload.get("format") == GRAPHQL_SPLIT_FORMAT:
-        return payload
+    """主文件只落 dump，locale 另写 lang=zh。"""
     nested = payload.get("items")
     if isinstance(nested, dict):
         return nested
@@ -80,28 +73,7 @@ def parse_items_payload(source: str, payload: dict[str, Any]) -> tuple[list[dict
     """从共享 raw 解析弹药行与枪械行。"""
     payload = _items_parse_payload(source, payload)
     src = (source or "").strip()
-    if src == SOURCE_GRAPHQL and payload.get("format") == GRAPHQL_SPLIT_FORMAT:
-        ammo_payload = payload.get("ammo")
-        guns_payload = payload.get("guns")
-        if not isinstance(ammo_payload, dict) or not isinstance(guns_payload, dict):
-            raise TarkovItemsError("GraphQL split 信封缺少 ammo/guns")
-        try:
-            ammo_rows = ammo_svc.parse_ammo_raw(SOURCE_GRAPHQL, ammo_payload)
-            gun_rows = gun_svc.parse_gun_raw(SOURCE_GRAPHQL, guns_payload)
-        except (ammo_svc.TarkovAmmoError, gun_svc.TarkovGunError) as exc:
-            raise TarkovItemsError(str(exc)) from exc
-        return ammo_rows, gun_rows
-
-    if src == SOURCE_JSON_API:
-        try:
-            ammo_rows = ammo_svc.parse_ammo_raw(SOURCE_JSON_API, payload)
-            gun_rows = gun_svc.parse_gun_raw(SOURCE_JSON_API, payload)
-        except (ammo_svc.TarkovAmmoError, gun_svc.TarkovGunError) as exc:
-            raise TarkovItemsError(str(exc)) from exc
-        return ammo_rows, gun_rows
-
-    # 兼容迁移：旧 gun/ammo json 信封可能仍标 graphql 但实际是 json
-    if isinstance(payload.get("items"), dict):
+    if src == SOURCE_JSON_API or isinstance(payload.get("items"), dict):
         try:
             ammo_rows = ammo_svc.parse_ammo_raw(SOURCE_JSON_API, payload)
             gun_rows = gun_svc.parse_gun_raw(SOURCE_JSON_API, payload)
@@ -127,14 +99,46 @@ def download_json_api_items(*, lang: str = "zh") -> ItemsUpstreamBundle:
     )
 
 
-def persist_items_bundle(db: Session, bundle: ItemsUpstreamBundle) -> dict[str, Any]:
-    ammo_rows, gun_rows = parse_items_payload(bundle.source, bundle.payload)
+def project_items(source: str, payload: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """发布和旧 raw 重建共用判据，任一派生为空均不切换。"""
+    ammo_rows, gun_rows = parse_items_payload(source, payload)
     if not ammo_rows:
         raise TarkovItemsError("未解析到弹药数据")
     if not gun_rows:
         raise TarkovItemsError("未解析到枪械数据")
 
+    return ammo_rows, gun_rows
+
+
+def replace_derived_items(
+    db: Session, ammo_rows: list[dict[str, Any]], gun_rows: list[dict[str, Any]], *, source: str, note: str
+) -> dict[str, Any]:
+    """由调用者和对应 raw 一起提交。"""
     now = now_naive()
+    ammo_svc.replace_derived_ammo_rows(
+        db,
+        ammo_rows,
+        source=source,
+        note=note,
+        synced_at=now,
+    )
+    gun_svc.replace_derived_gun_rows(
+        db,
+        gun_rows,
+        source=source,
+        note=note,
+        synced_at=now,
+    )
+    return {
+        "ammo_count": len(ammo_rows),
+        "gun_count": len(gun_rows),
+        "source": source,
+        "synced_at": now.isoformat() if now else None,
+    }
+
+
+def persist_items_bundle(db: Session, bundle: ItemsUpstreamBundle) -> dict[str, Any]:
+    ammo_rows, gun_rows = project_items(bundle.source, bundle.payload)
     parse_payload = _items_parse_payload(bundle.source, bundle.payload)
     upstream_svc.persist_raw(
         db,
@@ -151,20 +155,7 @@ def persist_items_bundle(db: Session, bundle: ItemsUpstreamBundle) -> dict[str, 
         source=bundle.source,
         note=bundle.note,
     )
-    ammo_svc.replace_derived_ammo_rows(
-        db,
-        ammo_rows,
-        source=bundle.source,
-        note=bundle.note,
-        synced_at=now,
-    )
-    gun_svc.replace_derived_gun_rows(
-        db,
-        gun_rows,
-        source=bundle.source,
-        note=bundle.note,
-        synced_at=now,
-    )
+    result = replace_derived_items(db, ammo_rows, gun_rows, source=bundle.source, note=bundle.note)
     db.commit()
     logger.info(
         "tarkov items synced: ammo=%s guns=%s via %s",
@@ -172,12 +163,7 @@ def persist_items_bundle(db: Session, bundle: ItemsUpstreamBundle) -> dict[str, 
         len(gun_rows),
         bundle.source,
     )
-    return {
-        "ammo_count": len(ammo_rows),
-        "gun_count": len(gun_rows),
-        "source": bundle.source,
-        "synced_at": now.isoformat() if now else None,
-    }
+    return result
 
 
 def rebuild_from_raw(db: Session) -> dict[str, Any]:
@@ -188,35 +174,10 @@ def rebuild_from_raw(db: Session) -> dict[str, Any]:
         missing="无物品 raw，无法重算",
         invalid="物品 raw_json 无效",
     )
-    ammo_rows, gun_rows = parse_items_payload(source, payload)
-    if not ammo_rows:
-        raise TarkovItemsError("未解析到弹药数据")
-    if not gun_rows:
-        raise TarkovItemsError("未解析到枪械数据")
-
-    now = now_naive()
-    note = note or f"rebuild from raw ({source})"
-    ammo_svc.replace_derived_ammo_rows(
-        db,
-        ammo_rows,
-        source=source,
-        note=note,
-        synced_at=now,
-    )
-    gun_svc.replace_derived_gun_rows(
-        db,
-        gun_rows,
-        source=source,
-        note=note,
-        synced_at=now,
-    )
+    ammo_rows, gun_rows = project_items(source, payload)
+    result = replace_derived_items(db, ammo_rows, gun_rows, source=source, note=note or f"rebuild from raw ({source})")
     db.commit()
-    return {
-        "ammo_count": len(ammo_rows),
-        "gun_count": len(gun_rows),
-        "source": source,
-        "synced_at": now.isoformat() if now else None,
-    }
+    return result
 
 
 def _sync_current_mode(db: Session) -> dict[str, Any]:
@@ -256,7 +217,7 @@ def _derived_gaps(db: Session, raw) -> tuple[bool, bool]:
     if with_icon == 0:
         return False, True
     json_raw = raw is not None and (getattr(raw, "source", "") or "").strip() == SOURCE_JSON_API
-    return False, json_raw and ammo_svc.ammo_tracer_unpopulated(db)
+    return False, json_raw and (ammo_svc.ammo_tracer_unpopulated(db) or ammo_svc.ammo_projectile_count_unpopulated(db))
 
 
 def ensure_items(db: Session) -> None:
@@ -298,46 +259,6 @@ def ensure_items(db: Session) -> None:
             _verified_raw[mode] = _raw_token(raw)
 
 
-def get_ammo_item_detail(db: Session, item_id: str) -> dict[str, Any]:
-    """从 items raw 取出单条弹药的完整 item + properties（读库优先）。"""
-    from app.services.tarkov import catalog as catalog_svc
-
-    item_id = (item_id or "").strip()
-    if not item_id:
-        raise TarkovItemsError("弹药 id 无效")
-
-    ensure_items(db)
-    if (
-        db.scalar(
-            select(TarkovAmmo.item_id).where(
-                TarkovAmmo.mode_id == raw_row_id(),
-                TarkovAmmo.item_id == item_id,
-            )
-        )
-        is None
-    ):
-        raise TarkovItemsError(f"未找到弹药: {item_id}")
-
-    index = catalog_svc.load_items_index(db)
-    if index.full:
-        source = index.source
-        raw = index.get(item_id)
-        detail = _ammo_detail_from_json(item_id, raw, index.locale) if raw else None
-    else:
-        source, payload, _synced, _note = upstream_svc.load_main_payload(
-            db,
-            "items",
-            error_cls=TarkovItemsError,
-            missing="无物品 raw",
-            invalid="物品 raw_json 无效",
-        )
-        detail = _extract_ammo_item_detail(source, payload, item_id)
-    if detail is None:
-        raise TarkovItemsError(f"未找到弹药: {item_id}")
-    detail["source"] = source
-    return detail
-
-
 def _locale_map(payload: dict[str, Any]) -> dict[str, Any]:
     locale = payload.get("locale")
     if isinstance(locale, dict):
@@ -371,80 +292,3 @@ def items_container(payload: dict[str, Any]) -> dict[str, Any]:
 def _json_items_map(payload: dict[str, Any]) -> dict[str, Any]:
     """物品 id → raw；取不到时返回空 dict（调用方多数只关心能否继续）。"""
     return items_container(payload)
-
-
-def _extract_ammo_item_detail(
-    source: str,
-    payload: dict[str, Any],
-    item_id: str,
-) -> dict[str, Any] | None:
-    src = (source or "").strip()
-    if src == SOURCE_GRAPHQL and payload.get("format") == GRAPHQL_SPLIT_FORMAT:
-        ammo_payload = payload.get("ammo")
-        if not isinstance(ammo_payload, dict):
-            return None
-        data = ammo_payload.get("data") if isinstance(ammo_payload.get("data"), dict) else {}
-        rows = data.get("ammo") if isinstance(data, dict) else None
-        if not isinstance(rows, list):
-            return None
-        for raw in rows:
-            if not isinstance(raw, dict):
-                continue
-            item = raw.get("item") if isinstance(raw.get("item"), dict) else {}
-            if str(item.get("id") or "").strip() != item_id:
-                continue
-            props = {k: v for k, v in raw.items() if k != "item" and v is not None}
-            item_out = {k: v for k, v in item.items() if v is not None}
-            return {
-                "id": item_id,
-                "name": str(item_out.get("name") or item_id),
-                "short_name": str(item_out.get("shortName") or ""),
-                "description": str(item_out.get("description") or ""),
-                "item": item_out,
-                "properties": props,
-            }
-        return None
-
-    # json.tarkov.dev 信封（含兼容旧 raw）
-    items = _json_items_map(payload)
-    raw = items.get(item_id)
-    if not isinstance(raw, dict):
-        return None
-    return _ammo_detail_from_json(item_id, raw, _locale_map(payload))
-
-
-def _ammo_detail_from_json(
-    item_id: str,
-    raw: dict[str, Any],
-    locale: dict[str, Any],
-) -> dict[str, Any]:
-    props = raw.get("properties") if isinstance(raw.get("properties"), dict) else {}
-    if props.get("propertiesType") not in (None, "ItemPropertiesAmmo"):
-        # 仍允许返回：只要 id 在弹药派生表会先校验；这里宽松
-        pass
-    name = str(
-        locale.get(f"{item_id} Name")
-        or raw.get("name")
-        or locale.get(f"{item_id} ShortName")
-        or raw.get("shortName")
-        or item_id
-    )
-    short_name = str(locale.get(f"{item_id} ShortName") or raw.get("shortName") or "")
-    description = str(locale.get(f"{item_id} Description") or raw.get("description") or "")
-    if description.endswith(" Description") and item_id in description:
-        description = ""
-    item_out = {k: v for k, v in raw.items() if k != "properties"}
-    item_out["name"] = name
-    item_out["shortName"] = short_name
-    if description:
-        item_out["description"] = description
-    elif "description" in item_out and str(item_out["description"]).endswith(" Description"):
-        item_out.pop("description", None)
-    return {
-        "id": item_id,
-        "name": name,
-        "short_name": short_name,
-        "description": description,
-        "item": item_out,
-        "properties": dict(props) if isinstance(props, dict) else {},
-    }

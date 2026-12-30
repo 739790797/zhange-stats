@@ -7,6 +7,8 @@ import {
 import { lookupEscortPortrait } from "@/features/guides/tarkov/model/tarkovBossHeatmap";
 import {
   escortQtyLabel,
+  formatLocationChanceValue,
+  formatSpawnChanceLabel,
   isSameMobCountVariants,
   locationChipLabel,
   type BossSpawnEscortChip,
@@ -15,11 +17,6 @@ import {
 } from "@/features/guides/tarkov/model/tarkovBossSpawnGroups";
 import { tarkovMapLabel } from "@/features/guides/tarkov/model/tarkovMapLabelsZh";
 import styles from "./TarkovBossPanel.module.css";
-
-function formatChance(chance: number | undefined): string {
-  if (chance == null || !Number.isFinite(chance)) return "—";
-  return `${Math.round(chance * 100)}%`;
-}
 
 export function TarkovBossMapChip({ row, chance }: { row: BossSpawnMapChip; chance?: string }) {
   const mark = tarkovMapMarkByName(row.name) || (row.slug ? tarkovMapMarkByName(row.slug) : null);
@@ -48,13 +45,14 @@ export function TarkovBossMapChips({ group }: { group: BossSpawnGroup }) {
   if (!group.maps.length) return <span className={styles.spawnEmpty}>—</span>;
   return (
     <span className={styles.spawnMaps}>
-      {group.maps.map((row) => (
-        <TarkovBossMapChip
-          key={row.slug || row.name}
-          row={row}
-          chance={row.spawnChance || group.sharedSpawnChance || undefined}
-        />
-      ))}
+      {group.maps.map((row) => {
+        const rawChance = row.spawnChance || group.sharedSpawnChance || "";
+        const status = row.spawnChanceStatus ?? group.spawnChanceStatus;
+        const known =
+          row.spawnChanceKnown !== undefined ? row.spawnChanceKnown : group.spawnChanceKnown;
+        const chance = formatSpawnChanceLabel(rawChance, known, status) || undefined;
+        return <TarkovBossMapChip key={row.slug || row.name} row={row} chance={chance} />;
+      })}
     </span>
   );
 }
@@ -66,7 +64,7 @@ export function TarkovBossLocationChips({ group }: { group: BossSpawnGroup }) {
       {group.locations.map((row, index) => (
         <span key={`${row.mapSlug}-${row.name}-${index}`} className={styles.locChip}>
           {locationChipLabel(row, group, tarkovMapLabel)}
-          {group.showLocationChance ? ` ${formatChance(row.chance)}` : ""}
+          {group.showLocationChance ? ` ${formatLocationChanceValue(row)}` : ""}
         </span>
       ))}
     </span>
@@ -119,17 +117,20 @@ function EscortPerson({
 export function TarkovBossEscortChips({
   group,
   portraits,
+  escorts,
 }: {
   group: BossSpawnGroup;
   portraits?: ReadonlyMap<string, string>;
+  escorts?: readonly BossSpawnEscortChip[];
 }) {
-  if (!group.escorts.length) return <span className={styles.spawnEmpty}>—</span>;
-  const variants = isSameMobCountVariants(group.escorts);
+  const list = escorts ?? group.escorts;
+  if (!list.length) return <span className={styles.spawnEmpty}>—</span>;
+  const variants = isSameMobCountVariants(list);
   return (
     <div className={styles.escortList}>
-      {group.escorts.map((row, index) => (
+      {list.map((row, index) => (
         <EscortPerson
-          key={`${row.slug}-${row.count}-${index}`}
+          key={`${row.slug}-${row.count}-${row.countStatus ?? "known"}-${index}`}
           row={row}
           portraits={portraits}
           combo={variants ? index + 1 : undefined}

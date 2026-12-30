@@ -5,9 +5,11 @@ from __future__ import annotations
 from datetime import date, datetime
 
 import pytest
-from sqlalchemy import create_engine
+from fastapi import HTTPException
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.api.steam import steam_day
 from app.core.database import Base
 from app.models.member import Member
 from app.models.play_session import PlaySession
@@ -93,6 +95,27 @@ def _cache_app(db: Session, app_id: str, name: str) -> None:
             fetched_at=_wall(2026, 9, 1),
         )
     )
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "days"),
+    [("2024-02-29", None, 1), ("2024-02-01", "2024-03-02", 31), ("2025-12-16", "2026-01-15", 31)],
+)
+def test_timeline_counts_both_beijing_dates(start, end, days) -> None:
+    with _session() as db:
+        result = steam_day(start, end, None, db, _user(db, "alice"))
+        assert result["span_seconds"] == days * 86400
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "reason"),
+    [("2026-08-31", "2026-10-01", "31"), ("2026-09-01", "2026-08-31", "不能早于")],
+)
+def test_timeline_rejects_invalid_date_range(start, end, reason) -> None:
+    with _session() as db, pytest.raises(HTTPException) as caught:
+        steam_day(start, end, None, db, _user(db, "alice"))
+    assert caught.value.status_code == 400
+    assert reason in caught.value.detail
 
 
 def test_day_timeline_member_filter() -> None:
@@ -265,3 +288,112 @@ def test_steam_calendar_api_returns_valid_visibility_meta(granularity: str) -> N
         assert active_day["total_seconds"] > 0
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("intervals", "expected"),
+    [
+        ([(600, 615), (620, 635), (700, 700)], [(1800, 2), (0, 0)]),
+        ([(1425, 1440)], [(900, 1), (0, 0)]),
+        ([(1425, 1455)], [(900, 1), (900, 1)]),
+    ],
+)
+def test_calendar_member_and_total_count_only_positive_daily_intersections(intervals, expected) -> None:
+    from datetime import timedelta
+
+    with _session() as db:
+        viewer = _user(db, "alice")
+        alice = _member(db, viewer, steam_id="76561198000000001", persona="Alice")
+        start = _wall(2026, 9, 1)
+        for lo, hi in intervals:
+            _play(db, alice, "730", "CS", start + timedelta(minutes=lo), start + timedelta(minutes=hi))
+        db.commit()
+        result = stats.build_calendar(db, "month", start.date(), viewer)
+        for row in (result, result["members"][0]):
+            assert [(cell["total_seconds"], cell["session_count"]) for cell in row["cells"][:2]] == expected
+
+
+def test_timeline_fallback_is_per_member_and_respects_offline_segments() -> None:
+    with _session() as db:
+        day = date(2026, 9, 1)
+        viewer = _user(db, "alice")
+        alice = _member(db, viewer, steam_id="1", persona="Alice")
+        bob = _member(db, _user(db, "bob"), steam_id="2", persona="Bob")
+        for minute in (0, 30):
+            _play(db, alice, "730", "CS2", _wall(2026, 9, 1, 8, minute), _wall(2026, 9, 1, 8, minute + 15))
+        db.add(
+            PresenceSegment(
+                member_id=bob.id,
+                status="offline",
+                started_at=_wall(2026, 9, 1, 8),
+                ended_at=_wall(2026, 9, 1, 9),
+                last_seen_at=_wall(2026, 9, 1, 9),
+            )
+        )
+        db.commit()
+        solo = stats.build_range_detail(db, day, day, viewer, member_id=alice.id)
+        group = stats.build_range_detail(db, day, day, viewer)
+        assert group["total_seconds"] == solo["total_seconds"] == 1800
+        assert len(solo["timeline"][0]["segments"]) == 2
+        assert group["timeline"][0] == solo["timeline"][0]
+        assert group["games_legend"] == solo["games_legend"]
+
+        _play(db, bob, "10", "other", _wall(2026, 9, 1, 8), _wall(2026, 9, 1, 9))
+        db.commit()
+        group = stats.build_range_detail(db, day, day, viewer)
+        assert [s["status"] for s in group["timeline"][1]["segments"]] == ["offline"]
+        assert [g["steam_app_id"] for g in group["games_legend"]] == ["730"]
+
+
+def test_presence_ending_at_midnight_does_not_suppress_unbound_history() -> None:
+    with _session() as db:
+        day = date(2026, 9, 1)
+        viewer = _user(db, "alice")
+        alice = _member(db, viewer, steam_id="1", persona="Alice")
+        db.add(
+            PresenceSegment(
+                member_id=alice.id,
+                status="online",
+                started_at=_wall(2026, 8, 31, 23),
+                ended_at=_wall(2026, 9, 1),
+                last_seen_at=_wall(2026, 9, 1),
+            )
+        )
+        _play(db, alice, "730", "CS2", _wall(2026, 8, 31, 23, 50), _wall(2026, 9, 1, 0, 10))
+        alice.steam_id = None
+        db.commit()
+        detail = stats.build_range_detail(db, day, day, viewer)
+        (row,) = detail["timeline"]
+        assert row["steam_id"] is None
+        assert [(s["start_sec"], s["end_sec"]) for s in row["segments"]] == [(0, 600)]
+
+
+def test_range_detail_select_count_is_constant_across_members() -> None:
+    def selects(count: int) -> int:
+        with _session() as db:
+            engine = db.get_bind()
+            for i in range(count):
+                user = _user(db, f"user-{i}")
+                member = _member(db, user, steam_id=str(i + 1), persona=f"p-{i}")
+                _play(db, member, "730", "CS2", _wall(2026, 9, 1, 8), _wall(2026, 9, 1, 9))
+            db.commit()
+        seen = []
+
+        def record(_conn, _cursor, statement, *_args):
+            if statement.lstrip().upper().startswith("SELECT"):
+                seen.append(statement)
+
+        with Session(engine, autoflush=False) as db:
+            viewer = db.get(User, 1)
+            event.listen(engine, "before_cursor_execute", record)
+            try:
+                detail = stats.build_range_detail(db, date(2026, 9, 1), date(2026, 9, 1), viewer)
+                assert len(detail["timeline"]) == len(detail["sessions"]) == count
+                assert detail["sessions"][0]["member_nickname"].startswith("p-")
+            finally:
+                event.remove(engine, "before_cursor_execute", record)
+        engine.dispose()
+        return len(seen)
+
+    counts = [selects(n) for n in (1, 10, 50)]
+    assert len(set(counts)) == 1, counts

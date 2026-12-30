@@ -90,6 +90,7 @@ const MATERIAL_LABELS: Record<string, string> = {
 const ARMOR_TYPE_LABELS: Record<string, string> = {
   light: "轻型",
   heavy: "重型",
+  none: "无",
 };
 
 function lookup(map: Record<string, string>, raw: string): string | undefined {

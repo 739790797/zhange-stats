@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatTraderCommerce,
   formatTraderStanding,
+  indexTraderCurrencyBySlug,
   indexTraderLoyaltyBySlug,
   nextTraderLoyaltySpec,
   remainingTraderLoyaltySpecs,
@@ -67,5 +69,89 @@ describe("tarkovProfile", () => {
     ]);
     expect(traderLoyaltyReqTitle(traderLoyaltySpec(levels, 1))).toBe("LL1：无额外等级/好感度要求");
     expect(traderLoyaltyReqTitle(levels[1])).toBe("LL2：等级 15 · 好感度 0.20");
+  });
+
+  it("formats required_commerce in trader currency with met=null and distinguishes unknown vs explicit 0", () => {
+    expect(formatTraderCommerce(0, "RUB")).toBe("₽0");
+    expect(formatTraderCommerce(1_000_000, "RUB")).toBe("₽1,000,000");
+    expect(formatTraderCommerce(6000, "USD")).toBe("$6,000");
+    expect(formatTraderCommerce(12000, "EUR")).toBe("€12,000");
+    expect(formatTraderCommerce(10, "GP")).toBe("10 GP");
+
+    const currencyMap = indexTraderCurrencyBySlug([
+      { slug: "prapor", currency: "RUB" },
+      { slug: "peacekeeper", currency: "USD" },
+      { slug: "skier", currency: "EUR" },
+    ]);
+    expect(currencyMap.get("peacekeeper")).toBe("USD");
+    expect(currencyMap.get("skier")).toBe("EUR");
+
+    expect(
+      traderLoyaltyReqParts(
+        {
+          level: 2,
+          required_player_level: 15,
+          required_reputation: 0.2,
+          required_commerce: 1_000_000,
+          required_commerce_known: true,
+        },
+        10,
+        { currency: "RUB" },
+      ),
+    ).toEqual([
+      { key: "level", text: "等级 15", met: false },
+      { key: "standing", text: "好感度 0.20", met: null },
+      { key: "commerce", text: "消费 ₽1,000,000", met: null },
+    ]);
+
+    expect(
+      traderLoyaltyReqParts(
+        {
+          level: 1,
+          required_player_level: 1,
+          required_reputation: 0,
+          required_commerce: 0,
+          required_commerce_known: true,
+        },
+        1,
+        { includeBaseline: true, currency: "USD" },
+      ),
+    ).toEqual([
+      { key: "level", text: "等级 1", met: true },
+      { key: "standing", text: "好感度 0", met: null },
+      { key: "commerce", text: "消费 $0", met: null },
+    ]);
+
+    expect(
+      traderLoyaltyReqParts(
+        {
+          level: 2,
+          required_player_level: 15,
+          required_reputation: 0.2,
+          required_commerce: 0,
+          required_commerce_known: false,
+          unknown_fields: ["required_commerce"],
+        },
+        20,
+        { includeBaseline: true, currency: "EUR" },
+      ),
+    ).toEqual([
+      { key: "level", text: "等级 15", met: true },
+      { key: "standing", text: "好感度 0.20", met: null },
+      { key: "commerce", text: "消费 未知", met: null },
+    ]);
+
+    expect(
+      traderLoyaltyReqTitle(
+        {
+          level: 2,
+          required_player_level: 14,
+          required_reputation: 0.2,
+          required_commerce: 11_000,
+          required_commerce_known: true,
+        },
+        "USD",
+      ),
+    ).toBe("LL2：等级 14 · 好感度 0.20 · 消费 $11,000");
   });
 });

@@ -274,13 +274,6 @@ FEATURE_TREE: list[dict[str, Any]] = [
                 "kind": "game",
                 "children": [
                     {
-                        "id": "guides.tarkov.overlay_repo_sync",
-                        "name": "外部仓库更新",
-                        "kind": "job",
-                        "job_id": "tarkov_overlay_repo_sync",
-                        "schedule": "cron",
-                    },
-                    {
                         "id": "guides.tarkov.svg_repo_sync",
                         "name": "外部仓库更新",
                         "kind": "job",
@@ -334,7 +327,6 @@ JOB_FEATURE_IDS: dict[str, str] = {
     "exilium_checkin": "exilium.checkin",
     "kujiequ_checkin": "kujiequ.checkin",
     "mihoyo_checkin": "mihoyo.checkin",
-    "tarkov_overlay_repo_sync": "guides.tarkov.overlay_repo_sync",
     "tarkov_svg_repo_sync": "guides.tarkov.svg_repo_sync",
     "tarkov_full_sync": "guides.tarkov.full_sync",
     "moyu_repos_sync": "guides.moyu.repos_sync",
@@ -368,7 +360,6 @@ PLATFORM_SHORT_NAMES: dict[str, str] = {
     "moyu_repos": "摸鱼合集外部仓库",
     "endfield_repo": "终末地外部仓库",
     "arknights_repo": "明日方舟外部仓库",
-    "tarkov_overlay_repo": "塔科夫 overlay 仓库",
     "tarkov_svg_repo": "塔科夫 SVG 仓库",
     "tarkov_full": "攻略数据全量更新",
 }
@@ -404,6 +395,7 @@ _RETIRED_FEATURE_FLAGS = frozenset(
         "guides.ror2.lang_sync",
         "guides.minecraft",
         "guides.minecraft.presence",
+        "guides.tarkov.overlay_repo_sync",
     }
 )
 
@@ -429,7 +421,6 @@ def _apply_legacy_feature_flags(base: dict[str, bool], flags: dict[str, Any]) ->
             "skland.arknights.repo_sync",
             "skland.arknights.assets_repo_sync",
             "skland.endfield.repo_sync",
-            "guides.tarkov.overlay_repo_sync",
             "guides.tarkov.svg_repo_sync",
         ):
             if feature_id not in flags:

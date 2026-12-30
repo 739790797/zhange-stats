@@ -55,7 +55,7 @@ export const AMMO_COLUMN_HINTS = {
   caliber: "弹药口径。点击可查看可用该口径的枪械。",
   name: "弹药名称。右上角 S 为亚音速弹，T 为曳光弹。",
   pack: "对应的盒装弹药外观。",
-  damage: "击中未护甲部位的肉体伤害。",
+  damage: "击中未护甲部位的肉体伤害。霰弹/鹿弹按「弹丸数×单丸伤害」展示总伤。",
   penetration: "穿透力，决定打穿护甲的难度。",
   armorDamage: "每次命中护甲的耐久损耗。",
   fragmentation: "击中后破片的概率。破片通常额外造成约 50% 肉体伤害。",

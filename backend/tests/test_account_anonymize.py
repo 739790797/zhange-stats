@@ -17,6 +17,7 @@ from app.models.arknights_gacha import (
 )
 from app.models.job_run import JobRun
 from app.models.member import Member
+from app.models.moyu import MoyuGameSave
 from app.models.register_challenge import RegisterChallenge
 from app.models.tarkov import TarkovRaidRoom, TarkovRaidRoomMember
 from app.models.user import User, UserRole
@@ -88,6 +89,23 @@ def test_anonymize_clears_identity_and_keeps_id() -> None:
     assert kept.author_user_id == uid
     assert db.query(Member).filter(Member.user_id == uid).first() is None
     assert db.query(JobRun).filter(JobRun.job_key == "account_anonymize").count() == 1
+
+
+def test_anonymize_physically_removes_active_and_reset_moyu_saves() -> None:
+    with _session() as db:
+        user = _user(db, "alice")
+        bob = _user(db, "bob")
+        db.add_all(
+            [
+                MoyuGameSave(user_id=user.id, game_id="evolve", storage_json={"k": "private"}),
+                MoyuGameSave(user_id=user.id, game_id="kittens", is_deleted=True, revision=2),
+                MoyuGameSave(user_id=bob.id, game_id="kittens"),
+            ]
+        )
+        db.commit()
+        anonymize_user_account(db, user, actor_id=user.id)
+        db.commit()
+        assert db.query(MoyuGameSave).one().user_id == bob.id
 
 
 def test_anonymize_deletes_email_challenges() -> None:

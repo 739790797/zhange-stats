@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Popconfirm, Select, Space, Table, Tabs, Tag, Transfer, message } from "antd";
+import { Alert, App, Button, Popconfirm, Select, Space, Table, Tabs, Tag, Transfer } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   deleteArticle,
@@ -14,6 +14,7 @@ import { fetchUsers } from "@/features/profile/api/usersApi";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { TavernCategoryPanel } from "@/features/articles/components/TavernCategoryPanel";
 import { apiError } from "@/shared/api/apiError";
+import { authorSaveAction } from "@/features/articles/model/authorSelection";
 import { articleStatusColor, articleStatusLabel } from "@/features/articles/model/articleStatus";
 import { tavernArticlePath, tavernEditPath } from "@/features/articles/model/tavernNav";
 import { formatBeijing } from "@/shared/lib/time";
@@ -21,6 +22,7 @@ import { formatBeijing } from "@/shared/lib/time";
 export default function TavernAdminPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { message } = App.useApp();
   const [status, setStatus] = useState<string | undefined>();
   const listQuery = useQuery({
     queryKey: ["articles-admin", status],
@@ -136,6 +138,7 @@ export default function TavernAdminPage() {
 
 function AuthorPicker() {
   const queryClient = useQueryClient();
+  const { message } = App.useApp();
   const usersQuery = useQuery({
     queryKey: ["users"],
     queryFn: fetchUsers,
@@ -144,17 +147,11 @@ function AuthorPicker() {
     queryKey: ["article-authors"],
     queryFn: fetchArticleAuthors,
   });
-  const [targetKeys, setTargetKeys] = useState<string[]>([]);
-
-  useEffect(() => {
-    if (!authorsQuery.data) return;
-    setTargetKeys(
-      authorsQuery.data
-        .map((row) => row.user_id)
-        .filter((id): id is number => id != null)
-        .map(String),
-    );
-  }, [authorsQuery.data]);
+  // null 跟随查询结果，[] 表示管理员明确移除了全部作者。刷新不能覆盖正在编辑的名单。
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const saved = authorsQuery.data?.flatMap((row) =>
+    row.user_id == null ? [] : [String(row.user_id)],
+  );
 
   const dataSource = useMemo(
     () =>
@@ -167,22 +164,58 @@ function AuthorPicker() {
   );
 
   const saveMut = useMutation({
-    mutationFn: () => putArticleAuthors({ user_ids: targetKeys.map((key) => Number(key)) }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["article-authors"] });
+    mutationFn: putArticleAuthors,
+    onSuccess: (authors) => {
+      queryClient.setQueryData(["article-authors"], authors);
+      setDraft(null);
       queryClient.invalidateQueries({ queryKey: ["article-capabilities"] });
       message.success("已保存作者名单");
     },
     onError: (e) => message.error(apiError(e, "保存失败")),
   });
 
+  const ready =
+    usersQuery.isSuccess &&
+    authorsQuery.isSuccess &&
+    !usersQuery.isFetching &&
+    !authorsQuery.isFetching &&
+    !saveMut.isPending;
+  const action = authorSaveAction(saved, draft, ready);
+  const error = usersQuery.error ?? authorsQuery.error;
+  function submit(confirmedClear: boolean) {
+    if (!action || !draft || (action === "clear" && !confirmedClear)) return;
+    saveMut.mutate({ user_ids: draft.map(Number) });
+  }
+
   return (
     <div>
+      {error && (
+        <Alert
+          showIcon
+          type="error"
+          message={apiError(error, "无法加载用户或作者名单")}
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                void usersQuery.refetch();
+                void authorsQuery.refetch();
+              }}
+            >
+              重试
+            </Button>
+          }
+        />
+      )}
       <Transfer
+        disabled={!ready}
         dataSource={dataSource}
         titles={["本站用户", "酒馆作者"]}
-        targetKeys={targetKeys}
-        onChange={(next) => setTargetKeys(next.map(String))}
+        targetKeys={draft ?? saved ?? []}
+        onChange={(next) => {
+          const keys = next.map(String);
+          setDraft(authorSaveAction(saved, keys, ready) ? keys : null);
+        }}
         render={(item) => item.title}
         showSearch
         filterOption={(input, item) =>
@@ -190,14 +223,26 @@ function AuthorPicker() {
         }
         listStyle={{ width: 280, height: 420 }}
       />
-      <Button
-        type="primary"
-        style={{ marginTop: 16 }}
-        loading={saveMut.isPending}
-        onClick={() => saveMut.mutate()}
+      <Popconfirm
+        title="清空酒馆作者名单？"
+        description="所有非管理员作者将失去发文权限。"
+        disabled={action !== "clear"}
+        okText="确认清空"
+        okButtonProps={{ danger: true }}
+        cancelText="取消"
+        onConfirm={() => submit(true)}
       >
-        保存作者
-      </Button>
+        <Button
+          type="primary"
+          danger={action === "clear"}
+          disabled={!action}
+          style={{ marginTop: 16 }}
+          loading={saveMut.isPending}
+          onClick={() => submit(false)}
+        >
+          保存作者
+        </Button>
+      </Popconfirm>
     </div>
   );
 }

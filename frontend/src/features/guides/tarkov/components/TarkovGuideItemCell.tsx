@@ -49,6 +49,11 @@ export function TarkovGuideItemCell({
           {showQty ? `${countLabel}× ${label}` : label}
         </Link>
         {item.found_in_raid ? <span className={styles.fir}>战局内找到</span> : null}
+        {item.tool ? <span className={styles.fir}>工具（不消耗）</span> : null}
+        {item.functional ? <span className={styles.fir}>功能件</span> : null}
+        {item.min_level != null && item.min_level > 0 ? (
+          <span className={styles.fir}>≥Lv.{item.min_level}</span>
+        ) : null}
         {showPrice ? <span className={styles.price}>{formatMoney(item.flea_price)}</span> : null}
       </span>
     </span>

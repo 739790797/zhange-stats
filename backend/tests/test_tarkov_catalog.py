@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from app.services.tarkov import catalog as catalog
-from app.services.tarkov.ammo import SOURCE_GRAPHQL, SOURCE_JSON_API
-from app.services.tarkov.items import GRAPHQL_SPLIT_FORMAT, TarkovItemsError
+from app.services.tarkov.ammo import SOURCE_JSON_API
+from app.services.tarkov.items import TarkovItemsError
 
 
 HEADSET_CAT = "5b5f6f3c86f774094242ef87"
@@ -252,8 +252,7 @@ def test_parse_catalog_items_from_json_dump():
 
 def test_payload_has_full_items():
     assert catalog.payload_has_full_items(SOURCE_JSON_API, _json_envelope()) is True
-    split = {"format": GRAPHQL_SPLIT_FORMAT, "ammo": {}, "guns": {}}
-    assert catalog.payload_has_full_items(SOURCE_GRAPHQL, split) is False
+    assert catalog.payload_has_full_items(SOURCE_JSON_API, {}) is False
 
 
 def test_list_catalog_requires_filter():
@@ -479,3 +478,145 @@ def test_attach_item_key_locks_for_key(monkeypatch) -> None:
     catalog.attach_item_key_locks(object(), detail)
     assert called["key_id"] == "k1"
     assert detail["locks"][0]["slug"] == "factory"
+
+
+def test_bilingual_names_and_unified_catalog_search_preserves_order() -> None:
+    from app.api.guides.schemas import TarkovCatalogItemOut
+
+    env = {
+        "items": {
+            "data": {
+                "items": {
+                    "i_alpha": {
+                        "id": "i_alpha",
+                        "name": "i_alpha Name",
+                        "shortName": "i_alpha ShortName",
+                        "normalizedName": "health-care-privacy-kit",
+                        "types": ["barter"],
+                        "handbookCategories": {},
+                        "properties": {},
+                    },
+                    "i_beta": {
+                        "id": "i_beta",
+                        "name": "i_beta Name",
+                        "shortName": "i_beta ShortName",
+                        "normalizedName": "beta-kit",
+                        "types": ["barter"],
+                        "handbookCategories": {},
+                        "properties": {},
+                    },
+                    "i_exact": {
+                        "id": "i_exact",
+                        "name": "i_exact Name",
+                        "shortName": "i_exact ShortName",
+                        "normalizedName": "medical-kit",
+                        "types": ["meds"],
+                        "handbookCategories": {},
+                        "properties": {},
+                    },
+                }
+            }
+        },
+        "locale": {
+            "i_alpha Name": "医疗隐私包",
+            "i_alpha ShortName": "医疗包",
+            "i_beta Name": "医疗隐私-1",
+            "i_exact Name": "医疗隐私",
+        },
+    }
+    rows = catalog.parse_catalog_items(SOURCE_JSON_API, env)
+    by_id = {r["id"]: r for r in rows}
+    assert by_id["i_alpha"]["name"] == "医疗隐私包"
+    assert by_id["i_alpha"]["normalized_name"] == "health-care-privacy-kit"
+    assert "name_en" not in by_id["i_alpha"]
+    assert "short_name_en" not in by_id["i_alpha"]
+
+    validated = TarkovCatalogItemOut.model_validate(by_id["i_alpha"])
+    assert validated.name == "医疗隐私包"
+
+    # Matches readable normalized_name even when display name is localized Chinese and raw name is placeholder
+    assert [r["id"] for r in catalog.search_catalog_items(rows, "Health Care")] == ["i_alpha"]
+    assert [r["id"] for r in catalog.search_catalog_items(rows, "health-care-privacy")] == ["i_alpha"]
+    # Compact hyphen-insensitive matching works AND preserves catalog stable order (not relevance rank)
+    expected_order = [r["id"] for r in rows if r["id"] in {"i_beta", "i_exact"}]
+    assert [r["id"] for r in catalog.search_catalog_items(rows, "医疗隐私")] == [
+        r["id"] for r in rows if r["id"] in {"i_alpha", "i_beta", "i_exact"}
+    ]
+    assert [r["id"] for r in catalog.search_catalog_items(rows, "医疗隐私1")] == ["i_beta"]
+    assert len(expected_order) == 2
+
+
+def test_detail_localizes_stim_effects_armor_slot_type_slots_and_fire_modes() -> None:
+    env = {
+        "items": {
+            "data": {
+                "items": {
+                    "stim1": {
+                        "id": "stim1",
+                        "name": "stim1 Name",
+                        "shortName": "stim1 ShortName",
+                        "types": ["injectors"],
+                        "properties": {
+                            "stimEffects": [
+                                {
+                                    "type": "Skill",
+                                    "skill": "Intellect",
+                                    "value": 1,
+                                    "duration": 60,
+                                    "delay": 1,
+                                    "percent": False,
+                                    "chance": 1,
+                                }
+                            ]
+                        },
+                    },
+                    "armor1": {
+                        "id": "armor1",
+                        "name": "armor1 Name",
+                        "types": ["armor"],
+                        "properties": {
+                            "armorSlots": [
+                                {"name": "Front_plate", "armorType": "Heavy", "zones": ["RibcageUp"]},
+                            ]
+                        },
+                    },
+                    "gun1": {
+                        "id": "gun1",
+                        "name": "gun1 Name",
+                        "types": ["gun"],
+                        "properties": {
+                            "fireModes": ["single", "fullauto"],
+                            "slots": [{"name": "MOD_BARREL"}],
+                        },
+                    },
+                }
+            }
+        },
+        "locale": {
+            "stim1 Name": "智力针",
+            "Skill": "技能",
+            "Intellect": "智力",
+            "Heavy": "重型",
+            "Front_plate": "前胸插板",
+            "RibcageUp": "上胸",
+            "single": "单发",
+            "fullauto": "全自动",
+            "MOD_BARREL": "枪管",
+        },
+    }
+    stim_detail = catalog.extract_item_detail(SOURCE_JSON_API, env, "stim1")
+    assert stim_detail is not None
+    eff = stim_detail["properties"]["stimEffects"][0]
+    assert eff["type"] == "技能"
+    assert eff["skill"] == "智力"
+
+    armor_detail = catalog.extract_item_detail(SOURCE_JSON_API, env, "armor1")
+    assert armor_detail is not None
+    slot = armor_detail["properties"]["armorSlots"][0]
+    assert slot["armorType"] == "重型"
+    assert slot["name"] == "前胸插板"
+
+    gun_detail = catalog.extract_item_detail(SOURCE_JSON_API, env, "gun1")
+    assert gun_detail is not None
+    assert gun_detail["properties"]["fireModes"] == ["单发", "全自动"]
+    assert gun_detail["properties"]["slots"][0]["name"] == "枪管"

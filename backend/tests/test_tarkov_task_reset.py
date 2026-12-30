@@ -48,6 +48,17 @@ def _seed(db: Session, user: User, mode: str = "pvp") -> None:
 T_CLEAR = datetime(2026, 10, 13, 15, 0, 0)
 
 
+def _confirmed_clear(db: Session, user: User):
+    return dones.clear_progress(
+        db,
+        user,
+        game_mode="pvp",
+        now=T_CLEAR,
+        expect_epoch=dones.task_boundary(db, user.id, game_mode="pvp")["epoch"],
+        expect_revision=dones.ledger_snapshot(db, user.id, game_mode="pvp").revision,
+    )
+
+
 def test_boundary_defaults_to_nothing() -> None:
     db = _session()
     user = _user(db)
@@ -65,7 +76,7 @@ def test_clear_progress_wipes_mode_and_records_pending_clear() -> None:
     user = _user(db)
     _seed(db, user, "pvp")
     _seed(db, user, "pve")
-    out = dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
+    out = _confirmed_clear(db, user)
     assert out["pending_clear_at"] == "2026-10-13 15:00:00"
     assert out["reset_at"] is None
     assert out["epoch"] == 1
@@ -82,7 +93,7 @@ def test_clear_survives_as_server_state_not_client_state() -> None:
     db = _session()
     user = _user(db)
     _seed(db, user)
-    dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
+    _confirmed_clear(db, user)
     db.commit()
     fresh = sessionmaker(bind=db.get_bind(), autoflush=False)()
     assert dones.task_boundary(fresh, user.id, game_mode="pvp")["pending_clear_at"] == ("2026-10-13 15:00:00")
@@ -92,7 +103,7 @@ def test_reset_clear_floor_keeps_the_sync_time() -> None:
     """清空只表示账先空着。这次同步给出的下限可以早于点击时刻，用来按日志把任务补回来。"""
     db = _session()
     user = _user(db)
-    dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
+    _confirmed_clear(db, user)
     out = dones.apply_reset(
         db,
         user,
@@ -167,7 +178,7 @@ def test_reset_prestige_may_precede_the_clear() -> None:
     """玩家选定的启动可以早于清空点击：下限取那次启动，之后的任务保留。"""
     db = _session()
     user = _user(db)
-    dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
+    _confirmed_clear(db, user)
     out = dones.apply_reset(
         db,
         user,
@@ -225,7 +236,7 @@ def test_stale_epoch_is_rejected_for_bulk_writes() -> None:
     user = _user(db)
     _seed(db, user)
     before = dones.task_boundary(db, user.id, game_mode="pvp")["epoch"]
-    dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
+    _confirmed_clear(db, user)
     with pytest.raises(dones.TarkovTaskDonesError) as exc:
         dones.check_epoch(db, user.id, before, game_mode="pvp")
     assert exc.value.status_code == 409
@@ -239,7 +250,7 @@ def test_bulk_write_without_epoch_is_refused_once_the_account_has_a_boundary() -
     user = _user(db)
     # 从没清空过：不带 epoch 照旧放行（老客户端不受影响）
     dones.check_epoch(db, user.id, None, game_mode="pvp", required=True)
-    dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
+    _confirmed_clear(db, user)
     with pytest.raises(dones.TarkovTaskDonesError) as exc:
         dones.check_epoch(db, user.id, None, game_mode="pvp", required=True)
     assert exc.value.status_code == 409
@@ -251,7 +262,7 @@ def test_bulk_write_without_epoch_is_refused_once_the_account_has_a_boundary() -
 def test_reset_rejects_stale_epoch_and_bad_input() -> None:
     db = _session()
     user = _user(db)
-    dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
+    _confirmed_clear(db, user)
     kwargs = dict(
         profile_id="aa11",
         task_ids=[],
@@ -302,7 +313,7 @@ def test_reset_leaves_no_stale_cleared_marks() -> None:
     user = _user(db)
     _seed(db, user)
     dones.remove_done(db, user, "old-done", game_mode="pvp")
-    dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
+    _confirmed_clear(db, user)
     dones.write_progress(db, user, ["x"], [], replace=False, game_mode="pvp")
     dones.apply_reset(
         db,
@@ -326,7 +337,7 @@ def test_record_profile_does_not_move_the_boundary() -> None:
     user = _user(db)
     out = dones.record_profile(db, user, "aa11", game_mode="pvp")
     assert out == {"reset_at": None, "pending_clear_at": None, "profile_id": "aa11", "epoch": 0}
-    dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)
+    _confirmed_clear(db, user)
     out = dones.record_profile(db, user, "bb22", game_mode="pvp")
     assert out["epoch"] == 1
     assert out["pending_clear_at"] == "2026-10-13 15:00:00"
@@ -343,7 +354,7 @@ def test_users_do_not_share_boundaries() -> None:
     db = _session()
     a = _user(db, "a")
     b = _user(db, "b")
-    dones.clear_progress(db, a, game_mode="pvp", now=T_CLEAR)
+    _confirmed_clear(db, a)
     assert dones.task_boundary(db, b.id, game_mode="pvp")["pending_clear_at"] is None
 
 
@@ -426,7 +437,7 @@ def test_concurrent_first_boundary_insert_reuses_the_winner(monkeypatch) -> None
     """两笔首次写边界同时插行：输的那笔撞主键，吞掉后读到对方已提交的行，不冒成 500。"""
     db = _session()
     user = _user(db)
-    dones.clear_progress(db, user, game_mode="pvp", now=T_CLEAR)  # 对方先建好行（epoch 1）
+    _confirmed_clear(db, user)  # 对方先建好行（epoch 1）
     db.commit()
     # 本请求查存在时对方还没提交：看不到那一行，于是也去插
     monkeypatch.setattr(dones, "_reset_row_exists", lambda *_a: False)
@@ -435,3 +446,18 @@ def test_concurrent_first_boundary_insert_reuses_the_winner(monkeypatch) -> None
     assert out["epoch"] == 1  # 用的是对方那一行，不是新插的空行
     assert db.query(TarkovUserTaskReset).count() == 1
     db.commit()
+
+
+def test_record_profile_rejects_stale_epoch_and_keeps_compat() -> None:
+    db = _session()
+    user = _user(db)
+    out = dones.record_profile(db, user, "p1", game_mode="pvp", expect_epoch=0)
+    assert out["profile_id"] == "p1"
+    assert out["epoch"] == 0
+    _confirmed_clear(db, user)
+    with pytest.raises(dones.TarkovTaskDonesError) as exc:
+        dones.record_profile(db, user, "stale", game_mode="pvp", expect_epoch=0)
+    assert exc.value.status_code == 409
+    assert dones.task_boundary(db, user.id, game_mode="pvp")["profile_id"] == "p1"
+    assert dones.record_profile(db, user, "fresh", game_mode="pvp", expect_epoch=1)["profile_id"] == "fresh"
+    assert dones.record_profile(db, user, "compat", game_mode="pvp")["profile_id"] == "compat"

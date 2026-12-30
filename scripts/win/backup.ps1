@@ -20,14 +20,20 @@ $work = Join-Path $TmpDir ("zhange-backup-" + [guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
 try {
-  $archive = Join-Path $backupRoot "zhange-$stamp.tar.gz"
+  $prefix = "zhange"
+  $options = @()
+  if ($env:ZHANGE_BACKUP_FILES_ONLY -eq "1") {
+    $prefix = "files-zhange"
+    $options += "--files-only"
+  }
+  $archive = Join-Path $backupRoot "$prefix-$stamp.tar.gz"
   $util = Join-Path $RepoRoot "scripts\common\backup_util.py"
-  Invoke-Python (Get-ProvisionPython) @($util, "backup", "--root", "$RepoRoot", "--out", $archive, "--work", $work)
+  Invoke-Python (Get-ProvisionPython) (@($util, "backup", "--root", "$RepoRoot", "--out", $archive, "--work", $work) + $options)
 
   if ($keepDays -gt 0) {
     $archiveFull = [System.IO.Path]::GetFullPath($archive)
     $cutoff = (Get-Date).AddDays(-$keepDays)
-    Get-ChildItem $backupRoot -File -Filter "zhange-*.tar.gz" |
+    Get-ChildItem $backupRoot -File -Filter "$prefix-*.tar.gz" |
       Where-Object { $_.FullName -ne $archiveFull -and $_.LastWriteTime -lt $cutoff } |
       Remove-Item -Force
   }

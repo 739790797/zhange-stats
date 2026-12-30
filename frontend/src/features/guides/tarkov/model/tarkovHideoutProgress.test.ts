@@ -15,11 +15,13 @@ import {
   hideoutCatalogMinLevel,
   hideoutDefaultLevel,
   hideoutItemNeedsFleaBuy,
+  hideoutItemReqCount,
   hideoutLevelChoices,
   hideoutUpgradeFleaCost,
   hideoutUpgradeMaterialItems,
   indexHideoutStations,
   isHideoutMoneyItem,
+  longestValidHideoutPrefix,
   partitionHideoutStations,
   skillReqMet,
   traderReqMet,
@@ -555,5 +557,150 @@ describe("tarkovHideoutProgress", () => {
         { id: TARKOV_ROUBLE_ITEM_ID, name: "卢布", count: 25000, types: ["money"] },
       ]),
     ).toEqual([expect.objectContaining({ id: TARKOV_ROUBLE_ITEM_ID, count: 25000 })]);
+  });
+
+  it("preserves 0 and fractional item counts and matches range vs single-level cost (RF-068)", () => {
+    expect(hideoutItemReqCount(0)).toBe(0);
+    expect(hideoutItemReqCount(0.5)).toBe(0.5);
+    expect(hideoutItemReqCount(1.5)).toBe(1.5);
+    expect(hideoutItemReqCount(undefined)).toBe(1);
+    expect(hideoutItemReqCount(null)).toBe(1);
+
+    const stations: HideoutStationSpec[] = [
+      {
+        id: "lab",
+        slug: "lab",
+        name: "实验台",
+        levels: [
+          {
+            level: 1,
+            item_requirements: [
+              { id: "zero", name: "零项", count: 0, flea_price: 9000 },
+              { id: "chem", name: "试剂", count: 0.5, flea_price: 1000 },
+              { id: "fir", name: "战局内", count: 0.5, found_in_raid: true, flea_price: 99999 },
+              {
+                id: TARKOV_ROUBLE_ITEM_ID,
+                name: "卢布",
+                count: 5000,
+                types: ["money"],
+                flea_price: 1,
+              },
+            ],
+          },
+          {
+            level: 2,
+            item_requirements: [
+              { id: "chem", name: "试剂", count: 1.5, flea_price: 1000 },
+              { id: "missing", name: "缺省项", flea_price: 400 },
+            ],
+          },
+        ],
+      },
+    ];
+    const lv1Cost = hideoutUpgradeFleaCost(stations[0].levels?.[0].item_requirements);
+    const lv2Cost = hideoutUpgradeFleaCost(stations[0].levels?.[1].item_requirements);
+    const rangeNeeds = aggregateHideoutUpgradeRanges(stations, [
+      { stationId: "lab", from: 0, to: 2 },
+    ]);
+    expect(rangeNeeds.find((row) => row.id === "zero")?.count).toBe(0);
+    expect(rangeNeeds.find((row) => row.id === "chem")?.count).toBe(2);
+    expect(rangeNeeds.find((row) => row.id === "missing")?.count).toBe(1);
+    expect(lv1Cost).toBe(500);
+    expect(lv2Cost).toBe(1900);
+    expect(hideoutUpgradeFleaCost(rangeNeeds)).toBe((lv1Cost ?? 0) + (lv2Cost ?? 0));
+  });
+
+  it("enforces longest valid prefix on downgrade cascades without auto-downgrading reads (RF-069)", () => {
+    const nonMonotonic: HideoutStationSpec[] = [
+      {
+        id: "gen",
+        slug: "generator",
+        levels: [
+          { level: 1, station_requirements: [] },
+          { level: 2, station_requirements: [] },
+        ],
+      },
+      {
+        id: "bench",
+        slug: "workbench",
+        levels: [
+          { level: 1, station_requirements: [{ station_id: "gen", level: 2 }] },
+          { level: 2, station_requirements: [{ station_id: "gen", level: 1 }] },
+        ],
+      },
+      {
+        id: "intel",
+        slug: "intelligence-center",
+        levels: [
+          { level: 1, station_requirements: [{ station_id: "bench", level: 1 }] },
+          { level: 2, station_requirements: [{ station_id: "bench", level: 2 }] },
+        ],
+      },
+    ];
+    const byId = indexHideoutStations(nonMonotonic);
+    const hist = filledHideoutLevels(nonMonotonic, { gen: 1, bench: 1, intel: 0 });
+    expect(hist).toEqual({ gen: 1, bench: 1, intel: 0 });
+    expect(canSetHideoutLevel(byId.get("bench"), 2, hist, byId)).toBe(false);
+    expect(longestValidHideoutPrefix(byId.get("bench"), 2, { gen: 1, bench: 2 }, byId)).toBe(0);
+
+    const dropped = applyHideoutLevel(nonMonotonic, { gen: 2, bench: 2, intel: 2 }, "gen", 1);
+    expect(dropped).toEqual({ gen: 1, bench: 0, intel: 0 });
+
+    // Missing intermediate level stops prefix at 1
+    const gapped: HideoutStationSpec[] = [
+      { id: "a", slug: "generator", levels: [{ level: 1, station_requirements: [] }] },
+      {
+        id: "gap",
+        slug: "workbench",
+        levels: [
+          { level: 1, station_requirements: [] },
+          { level: 3, station_requirements: [] },
+        ],
+      },
+    ];
+    const byGap = indexHideoutStations(gapped);
+    expect(canSetHideoutLevel(byGap.get("gap"), 3, { a: 1, gap: 1 }, byGap)).toBe(false);
+    expect(applyHideoutLevel(gapped, { a: 1, gap: 3 }, "a", 0)).toEqual({ a: 0, gap: 1 });
+
+    // Multiple prereqs + cycles terminate cleanly
+    const cyclic: HideoutStationSpec[] = [
+      {
+        id: "x",
+        slug: "generator",
+        levels: [
+          { level: 1, station_requirements: [{ station_id: "y", level: 1 }] },
+          { level: 2, station_requirements: [{ station_id: "y", level: 1 }] },
+        ],
+      },
+      {
+        id: "y",
+        slug: "vents",
+        levels: [{ level: 1, station_requirements: [{ station_id: "x", level: 1 }] }],
+      },
+    ];
+    expect(applyHideoutLevel(cyclic, { x: 2, y: 1 }, "x", 1)).toEqual({ x: 1, y: 1 });
+    expect(applyHideoutLevel(cyclic, { x: 1, y: 1 }, "x", 0)).toEqual({ x: 0, y: 0 });
+
+    // EOD stash floor protects 1..4; level 5 checks only level 5 prereq
+    const eodStash: HideoutStationSpec[] = [
+      {
+        id: "stash",
+        slug: "stash",
+        levels: [
+          { level: 1, station_requirements: [] },
+          { level: 2, station_requirements: [{ station_id: "gen", level: 1 }] },
+          { level: 3, station_requirements: [{ station_id: "gen", level: 2 }] },
+          { level: 4, station_requirements: [{ station_id: "gen", level: 3 }] },
+          { level: 5, station_requirements: [{ station_id: "gen", level: 1 }] },
+        ],
+      },
+      { id: "gen", slug: "generator", levels: [{ level: 1, station_requirements: [] }] },
+    ];
+    const byEod = indexHideoutStations(eodStash);
+    expect(canSetHideoutLevel(byEod.get("stash"), 5, { stash: 4, gen: 1 }, byEod, 4)).toBe(true);
+    expect(applyHideoutLevel(eodStash, { stash: 5, gen: 1 }, "gen", 0, 4)).toEqual({
+      stash: 4,
+      gen: 0,
+    });
   });
 });

@@ -15,12 +15,11 @@ from app.core.database import Base, get_db
 from app.core.http_cache import CATALOG_CACHE_CONTROL
 from app.services.tarkov import catalog as catalog_svc
 from app.services.tarkov import items as items_svc
-from app.services.tarkov import overlay as overlay_svc
+from app.services.tarkov import parse_cache as parse_cache_svc
 from app.services.tarkov import tasks as tasks_svc
 from app.services.tarkov import upstream as upstream_svc
-from app.services.tarkov.ammo import SOURCE_GRAPHQL, SOURCE_JSON_API
+from app.services.tarkov.ammo import SOURCE_JSON_API
 from app.services.tarkov.game_mode import game_mode_scope
-from app.services.tarkov.items import GRAPHQL_SPLIT_FORMAT
 from app.services.tarkov.parse_cache import ModeCache, ModeKeyedCache
 
 PRAPOR = "54cb50c76803fa8b248b4571"
@@ -178,22 +177,23 @@ def test_header_query_leaves_raw_json_unloaded(engine, db, clock) -> None:
     assert payload["tasks"]["t1"]["id"] == "t1"
 
 
-def test_overlay_token_memo_lasts_one_transaction(engine, db, clock) -> None:
+def test_guides_token_memo_lasts_one_transaction(engine, db, clock) -> None:
+    from app.services.tarkov import guides as guides_svc
+
     other = sessionmaker(bind=engine, autoflush=False)()
     try:
         with game_mode_scope("pvp"):
-            overlay_svc.persist_overlay(db, {"tasks": {}})
-            first = overlay_svc.overlay_cache_token(db)
+            upstream_svc.persist_raw(db, "crafts", {"data": [{"id": "c1"}]}, source=SOURCE_JSON_API, note="n")
+            first = guides_svc.guides_cache_token(db)
             with _SqlLog(engine) as sql:
-                assert overlay_svc.overlay_cache_token(db) == first
+                assert guides_svc.guides_cache_token(db) == first
             assert sql == []
-            overlay_svc.persist_overlay(other, {"tasks": {"t1": {"disabled": True}}})
+            upstream_svc.persist_raw(other, "crafts", {"data": [{"id": "c2"}]}, source=SOURCE_JSON_API, note="n2")
             db.commit()
-            second = overlay_svc.overlay_cache_token(db)
+            second = guides_svc.guides_cache_token(db)
     finally:
         other.close()
-    assert first == "2026-01-01T12:00:01"
-    assert second == "2026-01-01T12:00:02"
+    assert first != second
 
 
 def test_parsed_tasks_hit_by_header_per_mode(db, clock, monkeypatch) -> None:
@@ -365,17 +365,6 @@ def test_items_index_detail_matches_full_payload_detail() -> None:
     assert index.get("missing") is None
 
 
-def test_items_index_marks_graphql_split_as_partial() -> None:
-    payload = {
-        "format": GRAPHQL_SPLIT_FORMAT,
-        "ammo": {"data": {"ammo": [{"item": {"id": "ammo1", "name": "BP"}, "damage": 40}]}},
-        "guns": {"data": {"items": []}},
-    }
-    index = catalog_svc.ItemsIndex(SOURCE_GRAPHQL, payload, None, None)
-    assert not index.full
-    assert index["ammo1"]["properties"] == {"damage": 40}
-
-
 def test_item_detail_etag_parts_follow_related_raws(db, clock, monkeypatch) -> None:
     monkeypatch.setattr(items_svc, "ensure_items", lambda _db: None)
     seen: list[tuple[str, ...]] = []
@@ -387,8 +376,6 @@ def test_item_detail_etag_parts_follow_related_raws(db, clock, monkeypatch) -> N
         upstream_svc.persist_raw(db, "tasks", {"tasks": {}}, source="test", note="n")
         seen.append(catalog_svc.item_detail_cache_parts(db))
         upstream_svc.persist_raw(db, "barters", {"data": []}, source=SOURCE_JSON_API, note="n")
-        seen.append(catalog_svc.item_detail_cache_parts(db))
-        overlay_svc.persist_overlay(db, {"tasks": {}})
         seen.append(catalog_svc.item_detail_cache_parts(db))
         assert catalog_svc.item_detail_cache_parts(db) == seen[-1]
     assert len(set(seen)) == len(seen)
@@ -434,26 +421,6 @@ def test_item_detail_304_until_related_raw_changes(client, monkeypatch) -> None:
     assert served == ["k1", "k2", "k1", "k1"]
 
 
-def test_ammo_detail_304_until_items_or_overlay_change(client, monkeypatch) -> None:
-    token = {"value": "o1"}
-    served: list[str] = []
-    monkeypatch.setattr(items_svc, "ensure_items", lambda _db: None)
-    monkeypatch.setattr(items_svc, "items_raw_header", lambda _db: (SOURCE_JSON_API, "s1", None))
-    monkeypatch.setattr(overlay_svc, "overlay_cache_token", lambda _db: token["value"])
-    monkeypatch.setattr(
-        items_svc,
-        "get_ammo_item_detail",
-        lambda _db, item_id: served.append(item_id) or {"id": item_id, "name": "BP", "item": {}, "properties": {}},
-    )
-    first = client.get("/tarkov/ammo/a1")
-    assert first.status_code == 200
-    etag = first.headers["etag"]
-    assert client.get("/tarkov/ammo/a1", headers={"If-None-Match": etag}).status_code == 304
-    token["value"] = "o2"
-    assert client.get("/tarkov/ammo/a1", headers={"If-None-Match": etag}).status_code == 200
-    assert served == ["a1", "a1"]
-
-
 def test_locale_only_update_invalidates_task_cache_and_etag(db, clock, monkeypatch) -> None:
     """只翻中文（主文件字节不变 → synced_at 不变）也要打穿解析缓存与 ETag。"""
     monkeypatch.setattr(items_svc, "ensure_items", lambda _db: None)
@@ -468,7 +435,7 @@ def test_locale_only_update_invalidates_task_cache_and_etag(db, clock, monkeypat
             note="n locale",
         )
         main_synced = upstream_svc.load_raw_row(db, "tasks").synced_at.isoformat()
-        key_v1 = overlay_svc.parsed_cache_key(db, main_synced, resource="tasks")
+        key_v1 = parse_cache_svc.parsed_cache_key(db, main_synced, resource="tasks")
         parts_v1 = tasks_svc.task_detail_cache_parts(db)
         assert upstream_svc.locale_synced(db, "tasks") == parts_v1[1]
 
@@ -482,7 +449,7 @@ def test_locale_only_update_invalidates_task_cache_and_etag(db, clock, monkeypat
             note="n locale v2",
         )
         assert upstream_svc.load_raw_row(db, "tasks").synced_at.isoformat() == main_synced
-        key_v2 = overlay_svc.parsed_cache_key(db, main_synced, resource="tasks")
+        key_v2 = parse_cache_svc.parsed_cache_key(db, main_synced, resource="tasks")
         parts_v2 = tasks_svc.task_detail_cache_parts(db)
     assert key_v1 != key_v2
     assert parts_v1 != parts_v2
@@ -546,8 +513,8 @@ def test_list_raid_prep_geometry_does_not_mutate_cached_rows(db, clock, monkeypa
         assert cached_rows[0]["objectives"][0]["items"][0]["name"] == before_name
 
 
-def test_guides_and_traders_cache_tokens_invalidate_on_related_raw_and_overlay(db, clock, monkeypatch) -> None:
-    """guides / traders 的缓存键和 ETag 令牌必须在 barters/crafts/items/locale/overlay 任一变更时失效。"""
+def test_guides_and_traders_cache_tokens_invalidate_on_related_raw(db, clock, monkeypatch) -> None:
+    """guides / traders 的缓存键和 ETag 令牌必须在 barters/crafts/items/locale 任一变更时失效。"""
     from app.services.tarkov import guides as guides_svc
     from app.services.tarkov import traders as traders_svc
 
@@ -571,8 +538,8 @@ def test_guides_and_traders_cache_tokens_invalidate_on_related_raw_and_overlay(d
         assert g_tok_2 != g_tok_1
         assert g_key_2 != g_key_1
 
-        # overlay 更新：guides 与 traders 令牌均须变化
-        overlay_svc.persist_overlay(db, {"craftsAdd": {"x1": {"id": "x1"}}})
+        # items 更新：guides 与 traders 令牌均须变化
+        upstream_svc.persist_raw(db, "items", _items_dump("a2"), source=SOURCE_JSON_API, note="n2")
         db.commit()
         assert guides_svc.guides_cache_token(db) != g_tok_2
         t_tok_2 = traders_svc.traders_cache_token(db)

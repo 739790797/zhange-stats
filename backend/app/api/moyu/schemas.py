@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.services.moyu.saves import MAX_BASELINE
+
 
 class MoyuGameItem(BaseModel):
     id: str
@@ -53,7 +55,13 @@ class MoyuGamesResponse(BaseModel):
 class MoyuGameSaveIn(BaseModel):
     storage: dict[str, Any] = Field(default_factory=dict)
     indexeddb: dict[str, Any] | None = None
-    expected_revision: int | None = None
+    expected_revision: int | None = Field(
+        default=None,
+        strict=True,
+        ge=0,
+        le=MAX_BASELINE,
+        description="首次创建为 0，缺省仅允许首次创建；重置后须使用读取到的最新版本。",
+    )
 
 
 class MoyuGameSaveMetaOut(BaseModel):
@@ -72,3 +80,4 @@ class MoyuGameSaveOut(MoyuGameSaveMetaOut):
 class MoyuGameSaveDeleteOut(BaseModel):
     ok: bool
     deleted: bool
+    revision: int

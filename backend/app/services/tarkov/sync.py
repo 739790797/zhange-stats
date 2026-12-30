@@ -1,4 +1,4 @@
-"""塔科夫攻略全量回源：整站 dump 按文件落 raw，再派生弹药/枪械并校验栏目。"""
+"""塔科夫攻略全量回源：整站 dump 按资源发布，物品与弹药/枪械派生一同提交。"""
 
 from __future__ import annotations
 
@@ -15,9 +15,7 @@ from app.core.biz_logging import log_context
 from app.core.timeutil import now_naive
 from app.services.tarkov import bosses as bosses_svc
 from app.services.tarkov import guides as guides_svc
-from app.services.tarkov import items as items_svc
 from app.services.tarkov import key_packs as key_packs_svc
-from app.services.tarkov import overlay as overlay_svc
 from app.services.tarkov import sync_lock
 from app.services.tarkov import tasks as tasks_svc
 from app.services.tarkov import traders as traders_svc
@@ -44,9 +42,10 @@ _full_sync_generation = 0
 
 
 class TarkovFullSyncError(Exception):
-    def __init__(self, message: str):
+    def __init__(self, message: str, *, domains: list[dict[str, Any]] | None = None):
         super().__init__(message)
         self.message = message
+        self.domains = domains or []
 
 
 def _domain_row(
@@ -91,13 +90,6 @@ def _dump_result(resource: str, **counts: Any) -> dict[str, Any]:
     return out
 
 
-def _apply_items(db: Session, dump: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    items = dump.get("items")
-    if not isinstance(items, dict) or not items:
-        raise items_svc.TarkovItemsError("dump 缺少 items")
-    return items_svc.rebuild_from_raw(db)
-
-
 def _apply_tasks(_db: Session, dump: dict[str, dict[str, Any]]) -> dict[str, Any]:
     payload = dump.get("tasks")
     if not isinstance(payload, dict) or not payload:
@@ -125,9 +117,9 @@ def _apply_guides(_db: Session, dump: dict[str, dict[str, Any]]) -> dict[str, An
     crafts_payload = dump.get("crafts")
     if not isinstance(hideout_payload, dict) or not hideout_payload:
         raise guides_svc.TarkovGuidesError("dump 缺少 hideout")
-    if not isinstance(barters_payload, dict):
+    if not isinstance(upstream_svc.unwrap_json_blob(barters_payload), list):
         raise guides_svc.TarkovGuidesError("dump barters 格式无效")
-    if not isinstance(crafts_payload, dict):
+    if not isinstance(upstream_svc.unwrap_json_blob(crafts_payload), list):
         raise guides_svc.TarkovGuidesError("dump crafts 格式无效")
     envelope = guides_svc.assemble_guides_envelope(
         hideout_payload,
@@ -165,9 +157,18 @@ def _check_locks(dump: dict[str, dict[str, Any]]) -> dict[str, Any]:
     payload = dump.get("maps")
     if not isinstance(payload, dict) or not payload:
         raise key_packs_svc.TarkovKeyPacksError("dump 缺少 maps，无法刷新门锁")
-    maps = key_packs_svc.parse_json_maps_locks(payload)
-    if not key_packs_svc.maps_have_lock_data(maps):
-        raise key_packs_svc.TarkovKeyPacksError("dump maps 没有门锁")
+    # 钥匙百科需要可展示的门锁。同步还允许上游明确清空全部门锁。
+    rows = [row for row in bosses_svc._maps_blob(payload).values() if isinstance(row, dict)]
+    if rows and all(
+        str(row.get("normalizedName") or row.get("nameId") or "").strip()
+        and ("locks" in row or "accessKeys" in row)
+        and row.get("locks", []) == []
+        and row.get("accessKeys", []) == []
+        for row in rows
+    ):
+        maps = rows
+    else:
+        maps = key_packs_svc.parse_json_maps_locks(payload)
     return {
         "source": key_packs_svc.SOURCE_JSON,
         "synced_at": now_naive().isoformat(),
@@ -176,7 +177,6 @@ def _check_locks(dump: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 _APPLY_STEPS: tuple[tuple[str, Any, type[Exception]], ...] = (
-    ("items", _apply_items, items_svc.TarkovItemsError),
     ("tasks", _apply_tasks, tasks_svc.TarkovTasksError),
     ("maps", _apply_maps, bosses_svc.TarkovBossesError),
     ("guides", _apply_guides, guides_svc.TarkovGuidesError),
@@ -185,14 +185,14 @@ _APPLY_STEPS: tuple[tuple[str, Any, type[Exception]], ...] = (
 )
 
 APPLY_DOMAIN_IDS: tuple[str, ...] = (
-    "overlay",
+    "items",
     *(step[0] for step in _APPLY_STEPS),
 )
 
 ProgressFn = Callable[[str, dict[str, Any]], None]
 
 _DONE_STATUSES = frozenset({"ok", "error", "skipped", "downloaded", "persisting"})
-_FLUSH_PHASES = frozenset({"start", "persist", "apply", "overlay", "done", "error"})
+_FLUSH_PHASES = frozenset({"start", "persist", "apply", "done", "error"})
 
 
 def format_full_sync_message(phase: str, **kwargs: Any) -> str:
@@ -205,8 +205,6 @@ def format_full_sync_message(phase: str, **kwargs: Any) -> str:
         return f"正在下载 {file or 'dump'}"
     if phase == "persist":
         return f"正在写入 {file or 'dump'}…"
-    if phase == "overlay":
-        return "正在下载 overlay…"
     if phase == "apply":
         return f"正在投影 {file or '栏目'}…"
     if phase == "done":
@@ -308,17 +306,6 @@ class _SyncProgress:
         self._emit(format_full_sync_message(phase, **kwargs), stats)
 
 
-def _download_overlay_once(
-    cache: dict[str, Any],
-    *,
-    on_bytes: Callable[[int, int | None], None] | None = None,
-) -> tuple[dict[str, Any], str | None]:
-    """overlay 与游戏模式无关：一轮全量同步里只下第一次，PVP / PVE 复用同一份。"""
-    if "payload" not in cache:
-        cache["payload"], cache["upstream_at"] = overlay_svc.download_overlay(on_bytes=on_bytes)
-    return cache["payload"], cache.get("upstream_at")
-
-
 def _make_dump_download_handler(
     tracker: _SyncProgress | None,
     dump_total: int,
@@ -388,7 +375,6 @@ def _sync_current_mode(
     *,
     lang: str = "zh",
     tracker: _SyncProgress | None = None,
-    overlay_cache: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     mode = parse_game_mode()
     logger.info("tarkov full site dump (%s)", mode)
@@ -416,7 +402,7 @@ def _sync_current_mode(
             on_progress=on_download,
             validators=upstream_svc.stored_dump_validators(db, lang=lang),
         )
-        dump = site.files
+        dump = dict(site.files)
         persist_rows = upstream_svc.persist_site_json(
             db,
             dump,
@@ -450,54 +436,20 @@ def _sync_current_mode(
     if site.unchanged:
         upstream_svc.hydrate_unchanged_dump(db, dump, site.unchanged, lang=lang)
 
-    try:
-        if tracker is not None:
-            tracker.patch("overlay", status="downloading", ok=False)
-            tracker.emit("overlay", file="overlay")
+    # 原文发布已包含两份派生。沿用原栏目顺序，不能再从库里重建一次或把拒收报成成功。
+    published = next(row for row in persist_rows if row["id"] == "dump:items")
+    item_row = _domain_row("items", ok=published["ok"], result=published, error=published.get("error"))
+    domains.append(item_row)
+    if tracker is not None:
+        tracker.patch("items", **{k: v for k, v in item_row.items() if k not in {"id", "mode"}})
+        tracker.emit("apply", file="items")
+    if not published["ok"]:
+        dump.pop("items", None)
 
-        def overlay_bytes(n: int, total: int | None) -> None:
-            if tracker is None:
-                return
-            tracker.patch(
-                "overlay",
-                status="downloading",
-                ok=False,
-                bytes=n,
-                total_bytes=total,
-            )
-            tracker.emit("overlay", file="overlay", bytes=n, total_bytes=total)
-
-        payload, upstream_at = _download_overlay_once(
-            overlay_cache if overlay_cache is not None else {},
-            on_bytes=overlay_bytes,
-        )
-        result = overlay_svc.persist_overlay(db, payload, upstream_at=upstream_at)
-        # overlay 源可能已经换地方 / 转私有：把这次用的 URL 与库里的年龄一并报出来。
-        status = overlay_svc.overlay_status(db)
-        domains.append(_domain_row("overlay", ok=True, result=result, extra={"overlay": status}))
-        if tracker is not None:
-            tracker.patch(
-                "overlay",
-                status="ok",
-                ok=True,
-                error=None,
-                source=result.get("source"),
-                synced_at=result.get("synced_at"),
-                upstream_at=result.get("upstream_at"),
-            )
-    except overlay_svc.TarkovOverlayError as exc:
-        logger.warning("tarkov overlay dump failed (%s): %s", mode, exc)
-        overlay_svc.record_overlay_failure(str(exc))
-        domains.append(
-            _domain_row(
-                "overlay",
-                ok=False,
-                error=str(exc),
-                extra={"overlay": overlay_svc.overlay_status(db)},
-            )
-        )
-        if tracker is not None:
-            tracker.patch("overlay", status="error", ok=False, error=str(exc))
+    # 被拒收的候选不能在后续栏目投影中被当作已发布的数据。
+    for row in persist_rows:
+        if not row["ok"] and row["id"] in {"dump:hideout", "dump:crafts", "dump:barters", "dump:maps"}:
+            dump.pop(row["id"].removeprefix("dump:"), None)
 
     for domain_id, fn, error_cls in _APPLY_STEPS:
         if tracker is not None:
@@ -525,6 +477,17 @@ def _sync_current_mode(
     return domains
 
 
+def _mode_outcomes(domains: list[dict[str, Any]]) -> dict[str, str]:
+    outcomes: dict[str, str] = {}
+    for row in domains:
+        mode = row["mode"]
+        status = "ok" if row["ok"] else "error"
+        if outcomes.setdefault(mode, status) != status:
+            outcomes[mode] = "partial"
+    return outcomes
+
+
+@sync_lock.exclusive()
 def sync_all_from_upstream(
     db: Session,
     *,
@@ -532,26 +495,27 @@ def sync_all_from_upstream(
     lang: str = "zh",
     progress: ProgressFn | None = None,
 ) -> dict[str, Any]:
-    """拉齐 json.tarkov.dev 全文件；raw 只写一次，再派生弹药/枪械。"""
+    """拉齐 json.tarkov.dev 全文件；物品 raw 与弹药/枪械一起发布。"""
     modes = sync_modes(game_mode)
     tracker = _SyncProgress(planned_full_sync_domains(modes, lang=lang), progress)
     tracker.emit("start")
     domains: list[dict[str, Any]] = []
-    overlay_cache: dict[str, Any] = {}
     for mode in modes:
         with game_mode_scope(mode):
-            domains.extend(_sync_current_mode(db, lang=lang, tracker=tracker, overlay_cache=overlay_cache))
+            rows = _sync_current_mode(db, lang=lang, tracker=tracker)
+            domains.extend({**row, "mode": mode} for row in rows)
 
     ok_count = sum(1 for row in domains if row["ok"])
     failed_count = len(domains) - ok_count
     if ok_count == 0:
-        detail = "；".join(f"{row['id']}: {row.get('error') or '失败'}" for row in domains)
-        raise TarkovFullSyncError(f"全量同步失败：{detail}")
+        detail = "；".join(f"{row['mode']} {row['id']}: {row.get('error') or '失败'}" for row in domains)
+        raise TarkovFullSyncError(f"全量同步失败：{detail}", domains=domains)
     tracker.emit("done")
     return {
         "ok_count": ok_count,
         "failed_count": failed_count,
         "domains": domains,
+        "modes": _mode_outcomes(domains),
         "message": "ok" if failed_count == 0 else "partial",
     }
 
@@ -571,6 +535,8 @@ def _write_job_run(
     try:
         row = db.get(JobRun, run_id)
         if row is None:
+            if finished:
+                raise RuntimeError("全量同步执行记录不存在")
             return
         if message is not None:
             row.message = message
@@ -588,15 +554,18 @@ def _write_job_run(
         if finished:
             row.finished_at = now_naive()
         db.commit()
-    except Exception:
+    except Exception as exc:
         logger.exception("tarkov full sync job_run write failed")
         db.rollback()
+        # 进度可丢，终态失败若被吞掉，外层任务会把仍在运行的记录补成成功。
+        if finished:
+            raise RuntimeError("全量同步结果写入失败") from exc
     finally:
         db.close()
 
 
 def _domain_payload(row: dict[str, Any]) -> dict[str, Any]:
-    payload = {
+    return {
         "id": row.get("id"),
         "ok": row.get("ok"),
         "status": row.get("status") or ("ok" if row.get("ok") else "error"),
@@ -606,9 +575,6 @@ def _domain_payload(row: dict[str, Any]) -> dict[str, Any]:
         "synced_at": row.get("synced_at"),
         "upstream_at": row.get("upstream_at"),
     }
-    if row.get("overlay"):
-        payload["overlay"] = row["overlay"]
-    return payload
 
 
 def _create_full_sync_run() -> int:
@@ -658,6 +624,27 @@ def _try_begin_full_sync_if_generation(expected_generation: int) -> bool:
         return True
 
 
+def _record_skip(reason: str, detail: str) -> None:
+    from app.services.job_run_progress import active_job_run_id
+
+    # 只收尾当前调度器或 CLI 的记录，不能覆盖占锁方，也不为裸调用另起一条。
+    run_id = active_job_run_id(FULL_SYNC_JOB_KEY)
+    if run_id is None:
+        return
+    message = f"跳过全量同步：{detail}"
+    _write_job_run(
+        run_id,
+        status="warning",
+        message=message,
+        stats={
+            "phase": "skip",
+            "modes": dict.fromkeys(sync_modes(), "skipped"),
+            "result": {"outcome": "skipped", "reason": reason, "summary": message},
+        },
+        finished=True,
+    )
+
+
 def full_sync_job_wrapper() -> None:
     """定时 / 任务管理入口：与管理端、单栏目回源和冷启动 ensure_* 共用单飞锁。
 
@@ -666,26 +653,37 @@ def full_sync_job_wrapper() -> None:
     active, observed_generation = _snapshot_full_sync_state()
     if active:
         logger.info("tarkov full sync skipped: another full sync is running")
+        _record_skip("active", "已有整站同步在运行")
         return
+    has_slot = False
     try:
-        with sync_lock.exclusive(wait=FULL_SYNC_LOCK_WAIT_SEC):
-            if not _try_begin_full_sync_if_generation(observed_generation):
-                logger.info("tarkov full sync skipped: another full sync ran meanwhile")
-                return
-            try:
-                _run_full_sync(_create_full_sync_run())
-            finally:
-                _end_full_sync()
+        with sync_lock.full_slot():
+            has_slot = True
+            with sync_lock.exclusive(wait=FULL_SYNC_LOCK_WAIT_SEC):
+                if not _try_begin_full_sync_if_generation(observed_generation):
+                    logger.info("tarkov full sync skipped: another full sync ran meanwhile")
+                    _record_skip("generation", "等待期间已执行过整站同步")
+                    return
+                try:
+                    _run_full_sync(_create_full_sync_run())
+                finally:
+                    _end_full_sync()
+    except sync_lock.TarkovSyncUnavailable:
+        raise
     except sync_lock.TarkovSyncBusy:
         logger.warning(
-            "tarkov full sync skipped: sync lock still busy after %ss",
+            "tarkov full sync skipped: sync lock still busy (wait limit %ss)",
             int(FULL_SYNC_LOCK_WAIT_SEC),
         )
+        if has_slot:
+            _record_skip("timeout", "等待同步写锁超时")
+        else:
+            _record_skip("slot", "整站同步名额已占用")
 
 
 def start_full_sync() -> int:
     """管理端：抢不到单飞锁抛 TarkovSyncBusy；抢到后建 JobRun、交给后台线程，立即返回 run id。"""
-    sync_lock.claim()
+    sync_lock.claim(full=True)
     _begin_full_sync()
     run_id: int | None = None
     try:
@@ -722,7 +720,7 @@ def _full_sync_thread(run_id: int) -> None:
 
 
 def _run_full_sync(run_id: int) -> None:
-    """调用方已持单飞锁；结果与进度写回 JobRun，异常不外抛。"""
+    """调用方已持单飞锁；业务失败写回 JobRun，无法记录终态时上抛。"""
     from app.core.database import SessionLocal
 
     last_at = 0.0
@@ -745,6 +743,7 @@ def _run_full_sync(run_id: int) -> None:
             "ok_count": result.get("ok_count"),
             "failed_count": failed,
             "domains": [_domain_payload(row) for row in result.get("domains") or []],
+            "modes": result.get("modes", {}),
         }
         _write_job_run(
             run_id,
@@ -754,7 +753,9 @@ def _run_full_sync(run_id: int) -> None:
                 "phase": "done" if failed == 0 else "error",
                 "percent": 100,
                 "domains": payload["domains"],
+                "modes": payload["modes"],
                 "result": {
+                    "outcome": result["message"],
                     "summary": f"栏目同步完成：成功 {int(result.get('ok_count') or 0)}，失败 {failed}",
                     "counts": {"ok": int(result.get("ok_count") or 0), "failed": failed},
                 },
@@ -763,11 +764,15 @@ def _run_full_sync(run_id: int) -> None:
         )
     except Exception as exc:  # noqa: BLE001
         logger.exception("tarkov full sync job failed")
+        stats: dict[str, Any] = {"phase": "error", "percent": 0, "result": {"outcome": "error"}}
+        if isinstance(exc, TarkovFullSyncError) and exc.domains:
+            stats["domains"] = [_domain_payload(row) for row in exc.domains]
+            stats["modes"] = _mode_outcomes(exc.domains)
         _write_job_run(
             run_id,
             status="error",
             message=str(exc),
-            stats={"phase": "error", "percent": 0},
+            stats=stats,
             finished=True,
         )
     finally:

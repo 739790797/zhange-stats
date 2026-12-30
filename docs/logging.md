@@ -59,7 +59,9 @@
 - 给用户看的签到「上次执行」叙事（那是库表，不是 logger）
 - `print()`（验证码本地调试除外，且不得进生产）
 
-高频探活（三狗轮询、Redis 调用失败）：用 `log_until_change`。同一 `key` + 同一格式化消息只打一次 WARNING，之后 DEBUG；恢复成功后 `clear_log_until_change(key)`，下次失败再 WARNING。
+高频探活（三狗轮询、塔科夫在线人数 `tarkov.online_players.fetch`、商人补货 `tarkov.trader_restock.{mode}`、Redis 调用失败）：用 `log_until_change`。同一 `key` + 同一格式化消息只打一次 WARNING，之后 DEBUG；恢复成功后 `clear_log_until_change(key)`，下次失败再 WARNING。外部 URL 与异常摘要日志使用 `app.core.biz_logging` 的 `safe_error_type`、`safe_url_label` 与 `format_safe_event` 脱敏，避免泄露原始 URL、主机名或堆栈敏感信息。
+
+有界停机时，超时或被中断的后台组件与调度工作线程统一记入 `zhange.scheduler` WARNING（残留的 `queued` / `running` 任务记录在下次启动时标记为中断）。
 
 ## 公开接口触发的 WARNING
 
