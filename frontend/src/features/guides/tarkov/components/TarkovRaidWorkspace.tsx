@@ -8,10 +8,6 @@ import {
   type ReactNode,
 } from "react";
 import { TarkovGoonRoomNotice } from "@/features/guides/tarkov/components/TarkovGoonTrackerBanner";
-import {
-  isTarkovRaidDockDesktop,
-  TARKOV_RAID_DOCK_DESKTOP_MQ,
-} from "@/features/guides/tarkov/model/tarkovRaidDockPrefs";
 import floatStyles from "./TarkovMapFloat.module.css";
 import styles from "./TarkovRaidPrepPanel.module.css";
 
@@ -46,16 +42,7 @@ function readSideWidths(): { left: number; right: number } {
   }
 }
 
-function isTypingTargetOutsideDock(target: Element | null, dock: HTMLElement | null): boolean {
-  if (!target || dock?.contains(target)) return false;
-  const tag = target.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  return (target as HTMLElement).isContentEditable === true;
-}
-
 type Props = {
-  dockOpen: boolean;
-  onToggleDock?: () => void;
   picking?: boolean;
   showDock?: boolean;
   /** 一键收起时隐藏左右侧栏。 */
@@ -74,8 +61,6 @@ type Props = {
 };
 
 export function TarkovRaidWorkspace({
-  dockOpen,
-  onToggleDock,
   picking = false,
   showDock = true,
   sidebarsOpen = true,
@@ -93,21 +78,12 @@ export function TarkovRaidWorkspace({
 }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLElement>(null);
-  const toggleRef = useRef<HTMLButtonElement>(null);
   const [leftPct, setLeftPct] = useState(() => readSideWidths().left);
   const [rightPct, setRightPct] = useState(() => readSideWidths().right);
   const leftPctRef = useRef(leftPct);
   const rightPctRef = useRef(rightPct);
   const dragCleanupRef = useRef<(() => void) | null>(null);
   const [dragging, setDragging] = useState<"left" | "right" | null>(null);
-  const [desktopDock, setDesktopDock] = useState(isTarkovRaidDockDesktop);
-  useEffect(() => {
-    const media = window.matchMedia(TARKOV_RAID_DOCK_DESKTOP_MQ);
-    const sync = () => setDesktopDock(media.matches);
-    sync();
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, []);
   useEffect(
     () => () => {
       dragCleanupRef.current?.();
@@ -115,7 +91,7 @@ export function TarkovRaidWorkspace({
     },
     [],
   );
-  const dockShown = showDock && sidebarsOpen && (desktopDock || dockOpen);
+  const dockShown = showDock && sidebarsOpen;
   const hasDock = showDock && Boolean(dock);
 
   useLayoutEffect(() => {
@@ -128,38 +104,11 @@ export function TarkovRaidWorkspace({
     }
     const active = document.activeElement;
     if (active instanceof HTMLElement && el.contains(active)) {
-      if (toggleRef.current && toggleRef.current.isConnected) {
-        toggleRef.current.focus();
-      } else {
-        active.blur();
-      }
+      active.blur();
     }
     el.setAttribute("inert", "");
     (el as HTMLElement & { inert?: boolean }).inert = true;
-  }, [dockShown, hasDock, desktopDock]);
-
-  useEffect(() => {
-    if (desktopDock || !dockShown || !onToggleDock) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target instanceof Element ? event.target : null;
-      const active = document.activeElement instanceof Element ? document.activeElement : null;
-      const overlaySelector =
-        ".ant-modal-wrap, .ant-drawer, .ant-popover, .ant-select-dropdown, [role='dialog']";
-      if (target?.closest(overlaySelector) || active?.closest(overlaySelector)) return;
-      if (document.querySelector(".ant-modal-wrap:not([style*='display: none'])")) return;
-      if (
-        !dockRef.current?.contains(active) &&
-        isTypingTargetOutsideDock(target, dockRef.current)
-      ) {
-        return;
-      }
-      event.preventDefault();
-      onToggleDock();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [desktopDock, dockShown, onToggleDock]);
+  }, [dockShown, hasDock]);
 
   const persistSideWidths = () => {
     try {
@@ -242,19 +191,6 @@ export function TarkovRaidWorkspace({
       <div className={styles.workspace} data-raid-workspace="">
         <div className={styles.mapPane}>
           {goonMapId ? <TarkovGoonRoomNotice mapId={goonMapId} /> : null}
-          {showDock && sidebarsOpen && onToggleDock && !desktopDock ? (
-            <button
-              ref={toggleRef}
-              type="button"
-              className={styles.dockEdge}
-              aria-expanded={dockShown}
-              aria-controls="tarkov-raid-dock"
-              onClick={onToggleDock}
-            >
-              <span className={styles.srOnly}>{dockShown ? "收起任务栏" : "展开任务栏"}</span>
-              <span aria-hidden>{dockShown ? "›" : "‹"}</span>
-            </button>
-          ) : null}
           {mapToolbar}
           <div className={styles.mapFill}>{map}</div>
         </div>

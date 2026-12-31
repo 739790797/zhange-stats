@@ -83,12 +83,13 @@ const RAID_PREP_FAIL_CHIP_ORDER: readonly string[] = [
   "traderStanding",
 ];
 
-/** 失败芯片标签；与步骤 type 文案分开，避免「击杀/撤离」看起来像目标。 */
+/** 失败芯片标签；与步骤 type 文案分开，避免「击杀/撤离」看起来像目标；未知上游类型兜底原样提示。 */
 export function tarkovFailConditionTypeLabel(type: string): string {
   const key = (type || "").trim();
+  if (!key) return "";
   return Object.prototype.hasOwnProperty.call(RAID_PREP_FAIL_CHIP_LABELS, key)
     ? RAID_PREP_FAIL_CHIP_LABELS[key]
-    : "";
+    : "失败条件";
 }
 
 function failChipRelatedTaskName(ref: RaidPrepNamedRef | null | undefined): string {
@@ -225,7 +226,7 @@ export function collectRaidPrepFailChips(
   const rest: RaidPrepFailChip[] = [];
   for (const obj of conditions || []) {
     const type = (obj.type || "").trim();
-    if (!type || !Object.prototype.hasOwnProperty.call(RAID_PREP_FAIL_CHIP_LABELS, type)) continue;
+    if (!type) continue;
     if (type === "taskStatus") {
       for (const task of obj.tasks || []) {
         const row = failChipRelatedTask(task);

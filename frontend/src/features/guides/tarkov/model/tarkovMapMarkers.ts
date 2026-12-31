@@ -1,13 +1,13 @@
 /** 对齐 tarkov.dev 地图门锁 / 危险区 / 开关 / 固定武器 / BTR / 战利品容器。 */
 
 import { escapeHtml } from "@/shared/lib/escapeHtml";
-import { inventoryThumbUrl } from "./tarkovItemImages";
+import { inventoryThumbUrl, transparentThumbUrl } from "./tarkovItemImages";
 import { itemHrefFromTypes } from "./tarkovItemTypes";
 import { lockTypeLabel } from "./tarkovKeyPacks";
 import {
   mapLayerFloorBands,
-  overlayVisibleOnFloor,
   type RaidPrepFloorBand,
+  type RaidPrepFloorExtent,
   type RaidPrepHeightSpan,
 } from "./tarkovRaidPrep";
 import {
@@ -47,10 +47,12 @@ export type TarkovMapSwitchLike = TarkovMapMarkerPoint & {
   name?: string | null;
   switch_type?: string | null;
   activated_by?: string | null;
+  activated_by_id?: string | null;
   activates?: ReadonlyArray<{
     operation?: string | null;
     name?: string | null;
     kind?: string | null;
+    target_id?: string | null;
   }> | null;
 };
 
@@ -91,6 +93,7 @@ const CONTAINER_ICON_FILES: Record<string, string> = {
   "ground-cache": "container_ground-cache",
   jacket: "container_jacket",
   "lab-technician-body": "container_dead-scav",
+  medbag: "container_medbag-smu06",
   "medbag-smu06": "container_medbag-smu06",
   medcase: "container_medcase",
   "medical-supply-crate": "container_crate",
@@ -111,9 +114,27 @@ const HAZARD_KIND_LABELS: Record<string, string> = {
   minefield: "雷区",
   sniper: "狙击",
   mortar: "迫击炮",
+  hazard: "危险区",
 };
 
-const HAZARD_KIND_ORDER = ["minefield", "sniper", "mortar"] as const;
+const HAZARD_KIND_ORDER = ["minefield", "sniper", "mortar", "hazard"] as const;
+
+const SWITCH_OPERATION_LABELS: Record<string, string> = {
+  unlock: "解锁",
+  lock: "锁定",
+  open: "开启",
+  close: "关闭",
+  activate: "激活",
+  enable: "启用",
+  deactivate: "关闭",
+  disable: "禁用",
+};
+
+export function tarkovSwitchOperationLabel(operation: string | null | undefined): string {
+  const raw = (operation || "").trim();
+  if (!raw) return "激活";
+  return SWITCH_OPERATION_LABELS[raw.toLowerCase()] || raw;
+}
 
 const HEX_ITEM_ID = /^[0-9a-f]{20,}$/i;
 
@@ -124,6 +145,7 @@ const CONTAINER_KIND_LABELS: Record<string, string> = {
   "bank-safe": "银行保险箱",
   "buried-barrel-cache": "埋藏桶",
   "cash-register": "收银机",
+  "civilian-body": "平民尸体",
   "dead-civilian": "平民尸体",
   "dead-scav": "Scav 尸体",
   drawer: "抽屉",
@@ -131,14 +153,19 @@ const CONTAINER_KIND_LABELS: Record<string, string> = {
   "grenade-box": "手雷箱",
   "ground-cache": "地面藏匿处",
   jacket: "夹克",
+  "lab-technician-body": "实验室技术员尸体",
+  medbag: "医疗包",
   "medbag-smu06": "医疗包",
   medcase: "医疗箱",
   "medical-supply-crate": "医疗补给箱",
   "pc-block": "机箱",
   "plastic-suitcase": "塑料手提箱",
+  "pmc-body": "PMC 尸体",
   "ration-supply-crate": "口粮补给箱",
   safe: "保险箱",
   "scav-body": "Scav 尸体",
+  "shturmans-stash": "施图尔曼的藏匿处",
+  "technical-supply-crate": "技术物资箱",
   toolbox: "工具箱",
   "weapon-box": "武器箱",
   "wooden-ammo-box": "木制弹药箱",
@@ -261,8 +288,11 @@ export function lootContainerKindLabel(
 ): string {
   const hit = rows.find((row) => lootContainerKindKey(row) === kind);
   const name = (hit?.name || "").trim();
-  if (name && !isLikelyTarkovItemId(name)) return name;
-  return CONTAINER_KIND_LABELS[kind] || kind;
+  const mapped = CONTAINER_KIND_LABELS[kind];
+  if (name && !isLikelyTarkovItemId(name) && (/[\u4e00-\u9fff]/.test(name) || !mapped)) {
+    return name;
+  }
+  return mapped || kind;
 }
 
 function lockDisplayName(value: string | null | undefined): string {
@@ -290,11 +320,33 @@ export function tarkovLockHref(keyId: string): string {
 }
 
 export function tarkovLockThumbUrl(row: TarkovMapLockLike): string {
+  return (
+    transparentThumbUrl(row.key_icon, row.key_id) || inventoryThumbUrl(row.key_icon, row.key_id)
+  );
+}
+
+export function tarkovLockThumbFallbackUrl(row: TarkovMapLockLike): string {
   return inventoryThumbUrl(row.key_icon, row.key_id);
 }
 
 export function tarkovLockIconUrl(): string {
   return "/tarkov/map-icons/lock.png";
+}
+
+/** 挂锁独立图标：琥珀色锁体 + 可破坏断口标识，与钥匙门锁明显区分。 */
+const PADLOCK_ICON_SVG =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+      '<circle cx="12" cy="12" r="11" fill="#181510" fill-opacity="0.92" stroke="#f59e0b" stroke-width="1.8"/>' +
+      '<path d="M8.5 11V8.6a3.5 3.5 0 0 1 7 0V11" fill="none" stroke="#fde68a" stroke-width="1.9" stroke-linecap="round"/>' +
+      '<rect x="7" y="10.8" width="10" height="7.4" rx="1.6" fill="#d97706" stroke="#fef3c7" stroke-width="1.1"/>' +
+      '<path d="M10.4 13.4l3.2 2.4M13.6 13.4l-3.2 2.4" stroke="#181510" stroke-width="1.6" stroke-linecap="round"/>' +
+      "</svg>",
+  );
+
+export function tarkovPadlockIconUrl(): string {
+  return PADLOCK_ICON_SVG;
 }
 
 export type TarkovLockKeyMode = "neutral" | "solo" | "party";
@@ -409,8 +461,11 @@ export function tarkovLockTooltipHtml(
 ): string {
   const name = tarkovLockLabel(row);
   const thumb = tarkovLockThumbUrl(row);
+  const fallback = tarkovLockThumbFallbackUrl(row);
+  const fallbackAttr =
+    fallback && fallback !== thumb ? ` data-fallback-src="${escapeHtml(fallback)}"` : "";
   const img = thumb
-    ? `<img class="${classes.icon}" src="${escapeHtml(thumb)}" alt="" width="32" height="32"/>`
+    ? `<img class="${classes.icon}" src="${escapeHtml(thumb)}"${fallbackAttr} alt="" width="32" height="32"/>`
     : "";
   const statusClass = classes.status || "";
   const status = tarkovLockKeyStatusLines(row.key_id, ctx)
@@ -420,7 +475,11 @@ export function tarkovLockTooltipHtml(
     })
     .join("");
   const chips = tarkovLockTypeChipsHtml(row, classes);
-  return `<div class="${classes.tip}">${chips}${img}<div class="${classes.text}"><strong>${escapeHtml(name)}</strong>${status}</div></div>`;
+  const keyId = (row.key_id || "").trim();
+  const titleHtml = keyId
+    ? `<a href="${escapeHtml(tarkovLockHref(keyId))}" data-tarkov-lock-key="${escapeHtml(keyId)}"><strong>${escapeHtml(name)}</strong></a>`
+    : `<strong>${escapeHtml(name)}</strong>`;
+  return `<div class="${classes.tip}">${chips}${img}<div class="${classes.text}">${titleHtml}${status}</div></div>`;
 }
 
 export function tarkovHazardIconUrl(kind: string): string {
@@ -457,69 +516,29 @@ function isFiniteHeight(value: number | null | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-/** 图标用落点 y 判层；top/bottom 是体积盒，街区炮区会跨整栋楼。 */
+/**
+ * 对齐 tarkov.dev markerIsOnLayer：
+ * 优先取 top / bottom（缺失端由 y 补齐），二者均缺失时使用 y。
+ */
 export function tarkovMarkerHeightSpan(row: TarkovMapMarkerPoint): RaidPrepHeightSpan | null {
-  const y = row.y;
-  if (isFiniteHeight(y)) return { min: y, max: y };
-  const top = row.top;
-  const bottom = row.bottom;
-  if (!isFiniteHeight(top) && !isFiniteHeight(bottom)) return null;
-  const lo = isFiniteHeight(bottom) ? bottom : top!;
-  const hi = isFiniteHeight(top) ? top : bottom!;
+  const top = isFiniteHeight(row.top) ? row.top : isFiniteHeight(row.y) ? row.y : null;
+  const bottom = isFiniteHeight(row.bottom) ? row.bottom : isFiniteHeight(row.y) ? row.y : null;
+  if (top == null && bottom == null) return null;
+  const hi = top ?? bottom!;
+  const lo = bottom ?? top!;
   return { min: Math.min(lo, hi), max: Math.max(lo, hi) };
 }
 
-const STREETS_MAP_KEYS = new Set(["streets-of-tarkov", "streets"]);
-
-/**
- * 街区 maps.json 地面带到 10、楼上从 10 起；门锁/容器实际多在 0–8。
- * 图标按楼层故事高度淡化，任务区仍走官方带。
- */
-export const STREETS_MARKER_STORY_HEIGHT: Readonly<Record<string, { min: number; max: number }>> = {
-  "": { min: -6, max: 2.5 },
-  "2nd Floor": { min: 2.5, max: 5.5 },
-  "3rd Floor": { min: 5.5, max: 8.5 },
-  "4th Floor": { min: 8.5, max: 12 },
-  "5th Floor": { min: 12, max: 10_000 },
-  Underground: { min: -10_000, max: -6 },
-};
-
+/** 严格沿用上游 maps.json（含各建筑精确 bounds）的楼层高度带，不再对街区等地图硬编码覆写。 */
 export function mapLayerMarkerFloorBands(
-  layer: Parameters<typeof mapLayerFloorBands>[0] & {
-    key?: string | null;
-    normalizedName?: string | null;
-  },
+  layer?:
+    | (Parameters<typeof mapLayerFloorBands>[0] & {
+        key?: string | null;
+        normalizedName?: string | null;
+      })
+    | null,
 ): ReturnType<typeof mapLayerFloorBands> {
-  const bands = mapLayerFloorBands(layer);
-  const key = String(layer?.normalizedName || layer?.key || "")
-    .trim()
-    .toLowerCase();
-  if (!STREETS_MAP_KEYS.has(key)) return bands;
-  return bands.map((band) => {
-    const height = Object.prototype.hasOwnProperty.call(STREETS_MARKER_STORY_HEIGHT, band.name)
-      ? STREETS_MARKER_STORY_HEIGHT[band.name]
-      : undefined;
-    if (!height) return band;
-    return {
-      ...band,
-      min: height.min,
-      max: height.max,
-      extents: [{ min: height.min, max: height.max }],
-    };
-  });
-}
-
-/** 官方带过宽、楼上从地面带顶开始、又没有建筑框：街上二层会被算进地面。 */
-export function floorBandsNeedStoryRemap(bands: ReturnType<typeof mapLayerFloorBands>): boolean {
-  const ground = bands.find((band) => !band.name);
-  const named = bands.filter((band) => band.name);
-  if (!ground || !named.length) return false;
-  const namedHasBounds = named.some((band) =>
-    (band.extents || []).some((extent) => (extent.bounds?.length ?? 0) > 0),
-  );
-  if (namedHasBounds) return false;
-  if (ground.max - ground.min < 8) return false;
-  return named.some((band) => band.min >= 8 && Math.abs(band.min - ground.max) <= 0.05);
+  return mapLayerFloorBands(layer);
 }
 
 function markerFloorAt(row: TarkovMapMarkerPoint): { x: number; z: number } | undefined {
@@ -530,19 +549,108 @@ function markerFloorAt(row: TarkovMapMarkerPoint): { x: number; z: number } | un
   return { x, z };
 }
 
-/** 无高度的点各层都显示；有 top/bottom/y 则按楼层带判定是否「当前层」。 */
+function bandExtentsOf(band: RaidPrepFloorBand): readonly RaidPrepFloorExtent[] {
+  return band.extents?.length ? band.extents : [{ min: band.min, max: band.max }];
+}
+
+function pointInExtentBounds(
+  at: { x: number; z: number } | undefined,
+  extent: RaidPrepFloorExtent,
+): boolean {
+  if (!extent.bounds?.length) return true;
+  if (!at) return false;
+  return extent.bounds.some(
+    (box) => at.x >= box.minX && at.x <= box.maxX && at.z >= box.minZ && at.z <= box.maxZ,
+  );
+}
+
+export type TarkovMarkerLayerContainment = "full" | "partial" | false;
+
+/** 对齐 tarkov.dev markerIsOnLayer(marker, layer)：返回 "full" | "partial" | false。 */
+export function tarkovMarkerOnLayer(
+  row: TarkovMapMarkerPoint,
+  band: RaidPrepFloorBand,
+): TarkovMarkerLayerContainment {
+  const span = tarkovMarkerHeightSpan(row);
+  if (!span) return "full";
+  const at = markerFloorAt(row);
+  const top = span.max;
+  const bottom = span.min;
+  for (const extent of bandExtentsOf(band)) {
+    if (top >= extent.min && bottom < extent.max) {
+      const containedType: "full" | "partial" =
+        bottom >= extent.min && top <= extent.max ? "full" : "partial";
+      if (pointInExtentBounds(at, extent)) {
+        return containedType;
+      }
+    }
+  }
+  return false;
+}
+
+function bandHasBounds(band: RaidPrepFloorBand): boolean {
+  return bandExtentsOf(band).some((extent) => (extent.bounds?.length ?? 0) > 0);
+}
+
+function namedBandMatchesGroundHeight(band: RaidPrepFloorBand, ground: RaidPrepFloorBand): boolean {
+  if (!band.name || bandHasBounds(band)) return false;
+  return bandExtentsOf(band).every(
+    (extent) => extent.min === ground.min && extent.max === ground.max,
+  );
+}
+
+/**
+ * 严格对齐 tarkov.dev markerIsOnActiveLayer(marker)：
+ * 1) 若标点被任一未激活且带精确建筑 bounds 的楼层完全包含（"full"），返回 false；
+ * 2) 若当前选中命名楼层，返回 markerIsOnLayer(marker, activeBand)；
+ * 3) 若当前在地面层，返回 markerIsOnLayer(marker, groundBand)。
+ */
 export function tarkovMarkerVisibleOnFloor(
   row: TarkovMapMarkerPoint,
   floor: string,
   bands: readonly RaidPrepFloorBand[],
 ): boolean {
   const span = tarkovMarkerHeightSpan(row);
-  if (!span) return true;
-  return overlayVisibleOnFloor(span, floor, bands, markerFloorAt(row));
+  if (!span || !bands.length) return true;
+  const ground = bands.find((band) => !band.name);
+  for (const band of bands) {
+    if (!band.name || band.name === floor) continue;
+    if (ground && namedBandMatchesGroundHeight(band, ground)) continue;
+    if (bandHasBounds(band) && tarkovMarkerOnLayer(row, band) === "full") {
+      return false;
+    }
+  }
+  if (floor) {
+    const active = bands.find((band) => band.name === floor);
+    if (!active) return true;
+    return Boolean(tarkovMarkerOnLayer(row, active));
+  }
+  if (!ground) {
+    // 无 heightRange 时：若完全落在某个未激活命名层内，则不在地面层
+    return !bands.some((band) => band.name && tarkovMarkerOnLayer(row, band) === "full");
+  }
+  return Boolean(tarkovMarkerOnLayer(row, ground));
 }
 
-/** 非当前高度仍画出，略淡以便和当前层区分。 */
-export const MARKER_OTHER_FLOOR_OPACITY = 0.42;
+/** 点击非当前楼层标点时，解析应自动切换到的目标楼层（对齐 tarkov.dev activateMarkerLayer）。 */
+export function tarkovMarkerTargetFloor(
+  row: TarkovMapMarkerPoint,
+  bands: readonly RaidPrepFloorBand[],
+): string {
+  const span = tarkovMarkerHeightSpan(row);
+  if (!span || !bands.length) return "";
+  const named = bands.filter((band) => Boolean(band.name));
+  for (const band of named) {
+    if (tarkovMarkerOnLayer(row, band) === "full") return band.name;
+  }
+  for (const band of named) {
+    if (tarkovMarkerOnLayer(row, band) === "partial") return band.name;
+  }
+  return "";
+}
+
+/** 非当前高度淡化透明度，严格对齐 tarkov.dev `.off-level { opacity: 0.2 }`。 */
+export const MARKER_OTHER_FLOOR_OPACITY = 0.2;
 
 /** 当前层叠在淡化点之上，避免被挡住。 */
 export const MARKER_ON_FLOOR_Z_BOOST = 80;
@@ -553,17 +661,25 @@ export type TarkovMarkerFloorDisplay = {
   zBoost: number;
 };
 
-/** 无高度或落在当前层：不透明；其它高度：始终显示但降透明度。 */
+/** 无高度或落在当前层（或启用“始终显示”设置）：不透明；其它高度：降透明度与 z-index。 */
 export function tarkovMarkerFloorDisplay(
   row: TarkovMapMarkerPoint,
   floor: string,
   bands: readonly RaidPrepFloorBand[],
+  opts?: { alwaysVisible?: boolean },
 ): TarkovMarkerFloorDisplay {
   const onFloor = tarkovMarkerVisibleOnFloor(row, floor, bands);
+  if (onFloor || opts?.alwaysVisible) {
+    return {
+      onFloor,
+      opacity: 1,
+      zBoost: MARKER_ON_FLOOR_Z_BOOST,
+    };
+  }
   return {
-    onFloor,
-    opacity: onFloor ? 1 : MARKER_OTHER_FLOOR_OPACITY,
-    zBoost: onFloor ? MARKER_ON_FLOOR_Z_BOOST : 0,
+    onFloor: false,
+    opacity: MARKER_OTHER_FLOOR_OPACITY,
+    zBoost: 0,
   };
 }
 

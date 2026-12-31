@@ -564,3 +564,15 @@ def test_xdist_workers_get_isolated_install_roots_for_sync_lock() -> None:
                 proc.wait(timeout=5)
     for proc in procs:
         assert proc.returncode == 0, proc.stderr.read() if proc.stderr else ""
+
+
+def test_reimporting_tests_conftest_preserves_session_root_marker() -> None:
+    """同进程二次导入 tests.conftest（如用例直接 from tests.conftest import ...）不得覆写根标记。"""
+    before_root = os.environ["_ZHANGE_TEST_CONFTEST_ROOT"]
+    before_install = os.environ["APP_INSTALL_DIR"]
+    import tests.conftest as cf
+
+    assert os.environ["_ZHANGE_TEST_CONFTEST_ROOT"] == before_root
+    assert os.environ["APP_INSTALL_DIR"] == before_install
+    assert cf._SESSION_DATA_ROOT == before_root
+    assert cf._OWNS_SESSION_DATA_ROOT is False

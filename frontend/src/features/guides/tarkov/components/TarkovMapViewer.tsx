@@ -1,7 +1,15 @@
 import { apiError } from "@/shared/api/apiError";
 import { useAuthStore } from "@/features/auth/model/authStore";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { useQuery } from "@tanstack/react-query";
 import { FullscreenExitOutlined, FullscreenOutlined } from "@ant-design/icons";
 import { Spin } from "antd";
 import {
@@ -24,6 +32,7 @@ import {
   type TarkovMapLock,
   type TarkovMapLootContainer,
   type TarkovMapLootLoose,
+  type TarkovMapLootLooseCategory,
   type TarkovMapSpawn,
   type TarkovMapStationaryWeapon,
   type TarkovMapSwitch,
@@ -36,7 +45,9 @@ import {
   getCRS,
   getScaledBounds,
   pos,
+  positionIsInBounds,
 } from "@/features/guides/tarkov/components/mapViewer/tarkovMapCrs";
+import { tarkovBossHref } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import {
   isPlaceEditTool,
   placeVisibleOnFloor,
@@ -61,7 +72,7 @@ import {
   type RaidPrepPoint,
   type TarkovRaidPrepOverlay,
 } from "@/features/guides/tarkov/model/tarkovRaidPrep";
-import { itemHrefFromTypes } from "@/features/guides/tarkov/model/tarkovItemTypes";
+import { itemHrefFromTypesOrHandbook } from "@/features/guides/tarkov/model/tarkovItemTypes";
 import { attachFallbackImgErrors } from "@/features/guides/tarkov/model/tarkovMapImgFallback";
 import { setMarkerOutlineVisible } from "@/features/guides/tarkov/components/mapViewer/tarkovMapMarkerOutlineLayers";
 import {
@@ -79,6 +90,7 @@ import {
   mergeBoardMarks,
   normalizeMarkLabel,
   simplifyStroke,
+  strokeContentFingerprint,
   strokeFingerprint,
   type RaidRoomDraftStroke,
   type RaidRoomKeyBringLike,
@@ -91,6 +103,7 @@ import {
   mapBaseOffLevel,
 } from "@/features/guides/tarkov/model/tarkovMapFloors";
 import {
+  baseFloorLabel,
   findInteractiveMap,
   findRasterMap,
   type TarkovDevMapLayer,
@@ -113,6 +126,10 @@ import {
   resolveMapFloor,
   resolveMapStyle,
   saveTarkovMapViewerPrefs,
+  withBossKind,
+  withExtractKind,
+  withLootContainerKind,
+  withLootLooseKind,
   withMapFloor,
   type TarkovMapOverlayMode,
   type TarkovMapViewerPrefs,
@@ -120,18 +137,30 @@ import {
 import {
   anyPresentExtractKindOn,
   extractKindsPresent,
+  tarkovExtractKind,
 } from "@/features/guides/tarkov/model/tarkovMapExtracts";
 import {
   isHazardKindOn,
   isLootContainerKindOn,
+  lootContainerKindsPresent,
   tarkovLockHref,
+  tarkovMarkerTargetFloor,
   mapLayerMarkerFloorBands,
   type TarkovLockKeyMode,
 } from "@/features/guides/tarkov/model/tarkovMapMarkers";
-import { lootLooseRowVisible } from "@/features/guides/tarkov/model/tarkovMapLootLoose";
+import {
+  buildLootLooseCategoryIndex,
+  lootLooseKindsPresent,
+  lootLooseRowVisible,
+} from "@/features/guides/tarkov/model/tarkovMapLootLoose";
 import { useTarkovScreenshotPosition } from "@/features/guides/tarkov/hooks/useTarkovScreenshotPosition";
 import styles from "./TarkovMapViewer.module.css";
 import { TarkovMapFilterPanel } from "./mapViewer/TarkovMapFilterPanel";
+import { TarkovMapQuickTools } from "./mapViewer/TarkovMapQuickTools";
+import {
+  collectSearchHighlightCanvasIds,
+  type TarkovMapQuickHit,
+} from "@/features/guides/tarkov/model/tarkovMapQuickSearch";
 import { type MapRuntime, BOARD_PANE, PLAYER_PULSE_PANE, SVG_BASE_PANE } from "./mapViewer/runtime";
 import {
   applyBasemapZoomCap,
@@ -139,6 +168,7 @@ import {
   attachInteractiveTiles,
   attachPanPerfGuards,
   attachZoomControl,
+  floorLayerSupportsStyle,
   resolveEffectiveFloorForStyle,
   resolveTempStyleForFloor,
   setSvgBakedTextHidden,
@@ -146,10 +176,13 @@ import {
 } from "./mapViewer/layers/base";
 import {
   addBoardMarks,
+  clearLinePreview,
   clearLocalDraft,
   createStrokeGestureController,
   lineAnchorCancelReason,
   parkLocalStroke,
+  renderLinePreviewRubberBand,
+  renderLinePreviewStart,
   renderLocalDraft,
   resolveLineAnchorClick,
   strokeToMark,
@@ -159,6 +192,8 @@ import {
   addBtrMarkers,
   addExtractMarkers,
   addHazardOutlines,
+  addLockOutlines,
+  addSwitchOutlines,
   collectBossMarkers,
   collectHazardMarkers,
   collectLockMarkers,
@@ -187,7 +222,7 @@ import {
   overlayBubbleHtml,
 } from "./mapViewer/layers/quests";
 
-export type TarkovMapFocusRequest = RaidPrepPoint & { seq: number };
+export type TarkovMapFocusRequest = RaidPrepPoint & { seq: number; floor?: string };
 
 type Props = {
   slug: string;
@@ -203,6 +238,7 @@ type Props = {
   btrStops?: TarkovMapBtrStop[];
   lootContainers?: TarkovMapLootContainer[];
   lootLoose?: TarkovMapLootLoose[];
+  lootLooseCategories?: TarkovMapLootLooseCategory[];
   questOverlays?: TarkovRaidPrepOverlay[];
   fill?: boolean;
   /** 左下角放大缩小。联机地图关掉，滚轮仍可缩放。 */
@@ -222,7 +258,15 @@ type Props = {
   onLine?: (mark: { floor: string; x: number; z: number; x2: number; z2: number }) => void;
   onText?: (mark: { floor: string; x: number; z: number; label: string }) => void;
   onTextMove?: (mark: { id: number; x: number; z: number }) => void;
-  /** 文字标记谁能拖；不给 = 都能拖。 */
+  onPinMove?: (mark: { id: number; x: number; z: number }) => void;
+  onMarkEdit?: (mark: {
+    id: number;
+    kind: "text" | "pin";
+    x: number;
+    z: number;
+    label: string;
+  }) => void;
+  /** 文字/钉点标记谁能拖和编辑；不给 = 都能。 */
   canDragTextMark?: (mark: { id: number; author_user_id: number }) => boolean;
   onDraftStroke?: (draft: { floor: string; points: StrokePoint[] } | null) => void;
   onEraseMark?: (markId: number) => void;
@@ -276,6 +320,9 @@ type MapTextDraft = {
   z: number;
   left: number;
   top: number;
+  editMarkId?: number;
+  editKind?: "text" | "pin";
+  initialValue?: string;
 };
 
 export function TarkovMapViewer({
@@ -292,6 +339,7 @@ export function TarkovMapViewer({
   btrStops = EMPTY_LIST,
   lootContainers: lootContainersProp = EMPTY_LIST,
   lootLoose: lootLooseProp = EMPTY_LIST,
+  lootLooseCategories: lootLooseCategoriesProp = EMPTY_LIST,
   questOverlays = EMPTY_LIST,
   fill = false,
   zoomControl = true,
@@ -310,6 +358,8 @@ export function TarkovMapViewer({
   onLine,
   onText,
   onTextMove,
+  onPinMove,
+  onMarkEdit,
   canDragTextMark,
   onDraftStroke,
   onEraseMark,
@@ -351,8 +401,14 @@ export function TarkovMapViewer({
   const onLineRef = useRef(onLine);
   const onTextRef = useRef(onText);
   const onTextMoveRef = useRef(onTextMove);
+  const onPinMoveRef = useRef(onPinMove);
+  const onMarkEditRef = useRef(onMarkEdit);
   const canDragTextMarkRef = useRef(canDragTextMark);
   const textDragGuardRef = useRef(false);
+  const textDraftBlurGuardRef = useRef(false);
+  const textDraftBlurTimerRef = useRef<number | null>(null);
+  const textDraftPointerDownRef = useRef(false);
+  const topLeftRef = useRef<HTMLDivElement | null>(null);
   const lineStartRef = useRef<LineStartAnchor | null>(null);
   const cancelStrokeRef = useRef<() => void>(() => {});
   const autoLocateFloorRef = useRef<(targetFloor: string) => void>(() => {});
@@ -419,6 +475,52 @@ export function TarkovMapViewer({
   const [ready, setReady] = useState(0);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [rightPanHeld, setRightPanHeld] = useState(false);
+  const [internalFocus, setInternalFocus] = useState<TarkovMapFocusRequest | null>(null);
+  const [quickSearchQuery, setQuickSearchQuery] = useState("");
+  const [debouncedQuickSearch, setDebouncedQuickSearch] = useState("");
+  const coordsElRef = useRef<HTMLDivElement | null>(null);
+  const pendingOpenCanvasIdRef = useRef<string | null>(null);
+  const pendingOpenExtractIdRef = useRef<string | null>(null);
+  const pendingOpenTimerRef = useRef<number | null>(null);
+  const clearPendingOpenTimer = useCallback(() => {
+    if (pendingOpenTimerRef.current !== null) {
+      window.clearTimeout(pendingOpenTimerRef.current);
+      pendingOpenTimerRef.current = null;
+    }
+  }, []);
+  const schedulePendingOpen = useCallback(
+    (fn: () => void, delayMs: number) => {
+      clearPendingOpenTimer();
+      pendingOpenTimerRef.current = window.setTimeout(() => {
+        pendingOpenTimerRef.current = null;
+        fn();
+      }, delayMs);
+    },
+    [clearPendingOpenTimer],
+  );
+  useEffect(() => () => clearPendingOpenTimer(), [clearPendingOpenTimer]);
+  useEffect(() => {
+    if (!quickSearchQuery.trim()) {
+      setDebouncedQuickSearch("");
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedQuickSearch(quickSearchQuery);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [quickSearchQuery]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || isTypingTarget(event.target)) return;
+      if (pendingOpenCanvasIdRef.current || pendingOpenExtractIdRef.current) {
+        pendingOpenCanvasIdRef.current = null;
+        pendingOpenExtractIdRef.current = null;
+        clearPendingOpenTimer();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [clearPendingOpenTimer]);
   const [optimisticMarks, setOptimisticMarks] = useState<RaidRoomMarkLike[]>([]);
   const prevVisibleKeysRef = useRef<Set<string>>(new Set());
   const prevBoardCountRef = useRef(0);
@@ -497,6 +599,19 @@ export function TarkovMapViewer({
     },
     [interactive?.key],
   );
+  const handleManualFloorSelectRef = useRef(handleManualFloorSelect);
+  handleManualFloorSelectRef.current = handleManualFloorSelect;
+  const supportedFloors = useMemo(
+    () => [
+      "",
+      ...floors
+        .filter((item) => floorLayerSupportsStyle(item, style, canSvg, canTile))
+        .map((item) => item.name),
+    ],
+    [floors, style, canSvg, canTile],
+  );
+  const supportedFloorsRef = useRef(supportedFloors);
+  supportedFloorsRef.current = supportedFloors;
   const floorBands = useMemo(() => mapLayerFloorBands(interactive), [interactive]);
   const markerFloorBands = useMemo(
     () => (interactive ? mapLayerMarkerFloorBands(interactive) : []),
@@ -552,6 +667,27 @@ export function TarkovMapViewer({
       authorUserId,
     ],
   );
+  const mapBounds = interactive?.bounds;
+  const clippedQuestOverlays = useMemo(() => {
+    if (!mapBounds) return displayedQuestOverlays;
+    const out: TarkovRaidPrepOverlay[] = [];
+    for (const row of displayedQuestOverlays) {
+      const pts = row.points.filter((pt) => positionIsInBounds(pt, mapBounds));
+      const keepOutline =
+        row.outline.length >= 3 && row.outline.some((pt) => positionIsInBounds(pt, mapBounds));
+      if (!pts.length && !keepOutline) continue;
+      if (pts.length === row.points.length && (keepOutline || row.outline.length < 3)) {
+        out.push(row);
+      } else {
+        out.push({
+          ...row,
+          points: pts,
+          outline: keepOutline ? row.outline : [],
+        });
+      }
+    }
+    return out;
+  }, [displayedQuestOverlays, mapBounds]);
   const displayedParticipantsByTask = useMemo(() => {
     if (!questParticipantsByTask || !selectedQuestKeys) {
       return questParticipantsByTask;
@@ -569,7 +705,7 @@ export function TarkovMapViewer({
   }, [questParticipantsByTask, selectedQuestKeys]);
   const overlaySig = useMemo(
     () =>
-      displayedQuestOverlays
+      clippedQuestOverlays
         .map((row) => {
           const people = row.neededBy
             ? raidPrepParticipants(row.neededBy)
@@ -578,7 +714,7 @@ export function TarkovMapViewer({
           return `${row.key}:${sig}:${row.done ? "1" : "0"}`;
         })
         .join("\0") + `\0${floor}\0${onQuestCompleteObjective ? "complete" : ""}`,
-    [displayedQuestOverlays, displayedParticipantsByTask, floor, onQuestCompleteObjective],
+    [clippedQuestOverlays, displayedParticipantsByTask, floor, onQuestCompleteObjective],
   );
   const highlightTaskIdRef = useRef(highlightTaskId);
   highlightTaskIdRef.current = highlightTaskId;
@@ -586,9 +722,11 @@ export function TarkovMapViewer({
   const {
     extractKinds,
     spawnKinds,
+    bossKinds,
     showLabels,
     showQuests,
     showLocks,
+    showPadlocks,
     showHazards,
     showSwitches,
     showStationary,
@@ -598,26 +736,118 @@ export function TarkovMapViewer({
     hazardKinds,
     lootContainerKinds,
     lootLooseKinds,
+    alwaysShowSnipers,
+    alwaysShowExtracts,
+    alwaysShowHazardBounds,
   } = overlay;
+  const alwaysShowHazardBoundsRef = useRef(alwaysShowHazardBounds);
+  alwaysShowHazardBoundsRef.current = alwaysShowHazardBounds;
   const gameMode = useTarkovGameMode();
+  // 进入地图后在后台静默加载散落物与容器索引，使左侧分组展开即见子分类可单勾且搜索立即可用（不自动开启图层）
   const lootQuery = useQuery({
-    queryKey: ["guides-tarkov-map", gameMode, slug, "loot", showLootLoose, showLootContainers],
+    queryKey: ["guides-tarkov-map", gameMode, slug, "loot"],
     queryFn: () =>
       fetchTarkovMapLoot(slug, {
-        lootLoose: showLootLoose,
-        lootContainers: showLootContainers,
+        lootLoose: true,
+        lootContainers: true,
       }),
-    enabled:
-      Boolean(slug) &&
-      overlayMode !== "boss-spawns" &&
-      overlayMode !== "locks" &&
-      (showLootLoose || showLootContainers),
-    staleTime: 60_000,
-    placeholderData: keepPreviousData,
+    enabled: Boolean(slug) && overlayMode === "all" && ready > 0,
+    staleTime: 5 * 60_000,
     retry: 1,
   });
   const lootContainers = lootQuery.data?.loot_containers ?? lootContainersProp;
   const lootLoose = lootQuery.data?.loot_loose ?? lootLooseProp;
+  const lootLooseCategories = lootQuery.data?.loot_loose_categories ?? lootLooseCategoriesProp;
+  const looseCategoryIndex = useMemo(
+    () => buildLootLooseCategoryIndex(lootLooseCategories),
+    [lootLooseCategories],
+  );
+  // 对齐 tarkov.dev positionIsInBounds：裁剪所有非撤离点/转图/BTR 的越界脏点
+  const clippedSpawns = useMemo(
+    () => (mapBounds ? spawns.filter((row) => positionIsInBounds(row, mapBounds)) : spawns),
+    [spawns, mapBounds],
+  );
+  const clippedBosses = useMemo(() => {
+    if (!mapBounds) return bosses;
+    return bosses.map((boss) => ({
+      ...boss,
+      locations: (boss.locations || []).map((loc) => ({
+        ...loc,
+        positions: (loc.positions || []).filter((pt) => positionIsInBounds(pt, mapBounds)),
+      })),
+    }));
+  }, [bosses, mapBounds]);
+  const clippedLocks = useMemo(
+    () => (mapBounds ? locks.filter((row) => positionIsInBounds(row, mapBounds)) : locks),
+    [locks, mapBounds],
+  );
+  const clippedPadlocks = useMemo(
+    () => (mapBounds ? padlocks.filter((row) => positionIsInBounds(row, mapBounds)) : padlocks),
+    [padlocks, mapBounds],
+  );
+  const clippedHazards = useMemo(
+    () => (mapBounds ? hazards.filter((row) => positionIsInBounds(row, mapBounds)) : hazards),
+    [hazards, mapBounds],
+  );
+  const clippedSwitches = useMemo(
+    () => (mapBounds ? switches.filter((row) => positionIsInBounds(row, mapBounds)) : switches),
+    [switches, mapBounds],
+  );
+  const clippedStationaryWeapons = useMemo(
+    () =>
+      mapBounds
+        ? stationaryWeapons.filter((row) => positionIsInBounds(row, mapBounds))
+        : stationaryWeapons,
+    [stationaryWeapons, mapBounds],
+  );
+  const clippedLootContainers = useMemo(
+    () =>
+      mapBounds
+        ? lootContainers.filter((row) => positionIsInBounds(row, mapBounds))
+        : lootContainers,
+    [lootContainers, mapBounds],
+  );
+  const clippedLootLoose = useMemo(
+    () => (mapBounds ? lootLoose.filter((row) => positionIsInBounds(row, mapBounds)) : lootLoose),
+    [lootLoose, mapBounds],
+  );
+  const looseKindOptions = useMemo(
+    () => lootLooseKindsPresent(clippedLootLoose, looseCategoryIndex),
+    [clippedLootLoose, looseCategoryIndex],
+  );
+  const looseKindOptionsRef = useRef<string[]>([]);
+  looseKindOptionsRef.current = looseKindOptions;
+  const lootContainerKindOptions = useMemo(
+    () => lootContainerKindsPresent(clippedLootContainers),
+    [clippedLootContainers],
+  );
+  const lootContainerKindOptionsRef = useRef<string[]>([]);
+  lootContainerKindOptionsRef.current = lootContainerKindOptions;
+  const looseCategoryIndexRef = useRef(looseCategoryIndex);
+  looseCategoryIndexRef.current = looseCategoryIndex;
+  const searchHighlightIds = useMemo(
+    () =>
+      debouncedQuickSearch.trim()
+        ? collectSearchHighlightCanvasIds(debouncedQuickSearch, {
+            locks: clippedLocks,
+            bosses: clippedBosses,
+            switches: clippedSwitches,
+            lootContainers: clippedLootContainers,
+            lootLoose: clippedLootLoose,
+            mapKey: interactive?.normalizedName || interactive?.key,
+          })
+        : null,
+    [
+      debouncedQuickSearch,
+      clippedLocks,
+      clippedBosses,
+      clippedSwitches,
+      clippedLootContainers,
+      clippedLootLoose,
+      interactive?.normalizedName,
+      interactive?.key,
+    ],
+  );
   const navigate = useNavigate();
   const onLockClickRef = useRef<(keyId: string) => void>(() => {});
   onLockClickRef.current = (keyId) => {
@@ -625,10 +855,76 @@ export function TarkovMapViewer({
     if (overlayMode === "locks") return;
     navigate(tarkovLockHref(keyId));
   };
-  const onLooseClickRef = useRef<(itemId: string, types: string[]) => void>(() => {});
-  onLooseClickRef.current = (itemId, types) => {
+  const onBossLinkClickRef = useRef<(bossSlug: string) => void>(() => {});
+  onBossLinkClickRef.current = (bossSlug) => {
     if (isMapDrawTool(drawModeRef.current)) return;
-    navigate(itemHrefFromTypes(itemId, types));
+    navigate(tarkovBossHref(bossSlug));
+  };
+  const onLooseClickRef = useRef<(itemId: string, types: string[], handbookIds: string[]) => void>(
+    () => {},
+  );
+  onLooseClickRef.current = (itemId, types, handbookIds) => {
+    if (isMapDrawTool(drawModeRef.current)) return;
+    navigate(itemHrefFromTypesOrHandbook(itemId, types, handbookIds));
+  };
+  const onPoiClickRef = useRef<(kind: "switch" | "extract", id: string) => void>(() => {});
+  onPoiClickRef.current = (kind, id) => {
+    if (isMapDrawTool(drawModeRef.current)) return;
+    runtimeRef.current?.map?.closePopup();
+    if (kind === "switch") {
+      const idx = clippedSwitches.findIndex((sw) => sw.id === id);
+      const sw = idx >= 0 ? clippedSwitches[idx] : undefined;
+      if (!sw || sw.x == null || sw.z == null) return;
+      if (!prefsRef.current.showSwitches) updatePrefsRef.current({ showSwitches: true });
+      const targetFloor = tarkovMarkerTargetFloor(sw, markerFloorBands);
+      if (interactiveKeyRef.current && targetFloor !== floorRef.current) {
+        autoLocateFloorRef.current(targetFloor);
+      }
+      const markerId = `switch:${sw.id || idx}`;
+      pendingOpenExtractIdRef.current = null;
+      pendingOpenCanvasIdRef.current = markerId;
+      setInternalFocus((prev) => ({
+        x: sw.x!,
+        ...(sw.y != null ? { y: sw.y } : {}),
+        z: sw.z!,
+        floor: targetFloor,
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+      schedulePendingOpen(() => {
+        if (pendingOpenCanvasIdRef.current !== markerId) return;
+        if (runtimeRef.current?.iconCanvas?.openMarkerById(markerId)) {
+          pendingOpenCanvasIdRef.current = null;
+        }
+      }, 380);
+      return;
+    }
+    const ext = extracts.find((row) => row.id === id);
+    if (!ext || ext.x == null || ext.z == null) return;
+    const extKind = tarkovExtractKind(ext.faction);
+    if (!prefsRef.current.extractKinds[extKind]) {
+      updatePrefsRef.current((prev) => withExtractKind(prev, extKind, true));
+    }
+    const targetFloor = tarkovMarkerTargetFloor(ext, markerFloorBands);
+    if (interactiveKeyRef.current && targetFloor !== floorRef.current) {
+      autoLocateFloorRef.current(targetFloor);
+    }
+    pendingOpenCanvasIdRef.current = null;
+    pendingOpenExtractIdRef.current = id;
+    setInternalFocus((prev) => ({
+      x: ext.x!,
+      ...(ext.y != null ? { y: ext.y } : {}),
+      z: ext.z!,
+      floor: targetFloor,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+    schedulePendingOpen(() => {
+      if (pendingOpenExtractIdRef.current !== id) return;
+      const m = runtimeRef.current?.extractMarkerById.get(id);
+      if (m) {
+        m.openPopup();
+        pendingOpenExtractIdRef.current = null;
+      }
+    }, 380);
   };
   const extractKindOptions = useMemo(() => extractKindsPresent(extracts), [extracts]);
   const hasQuestFilters = questOverlays.length > 0;
@@ -638,8 +934,54 @@ export function TarkovMapViewer({
   onLineRef.current = onLine;
   onTextRef.current = onText;
   onTextMoveRef.current = onTextMove;
+  onPinMoveRef.current = onPinMove;
+  onMarkEditRef.current = onMarkEdit;
   canDragTextMarkRef.current = canDragTextMark;
   onDraftStrokeRef.current = onDraftStroke;
+  const openMarkEditDraft = useCallback((mark: RaidRoomMarkLike) => {
+    const map = runtimeRef.current?.map;
+    if (!map || (mark.kind !== "text" && mark.kind !== "pin")) return;
+    const point = map.latLngToContainerPoint(pos({ x: mark.x, z: mark.z }));
+    const gen = textDraftGen.current + 1;
+    textDraftGen.current = gen;
+    const next: MapTextDraft = {
+      gen,
+      floor: mark.floor || "",
+      x: mark.x,
+      z: mark.z,
+      left: point.x,
+      top: point.y,
+      editMarkId: mark.id,
+      editKind: mark.kind === "pin" ? "pin" : "text",
+      initialValue: mark.label || "",
+    };
+    textDraftRef.current = next;
+    setTextDraft(next);
+  }, []);
+  const scheduleClearTextDraftBlurGuard = useCallback(() => {
+    if (textDraftBlurTimerRef.current !== null) {
+      window.clearTimeout(textDraftBlurTimerRef.current);
+    }
+    textDraftBlurTimerRef.current = window.setTimeout(() => {
+      textDraftBlurTimerRef.current = null;
+      textDraftBlurGuardRef.current = false;
+    }, 0);
+  }, []);
+  const armTextDraftBlurGuard = useCallback(() => {
+    textDraftBlurGuardRef.current = true;
+    if (!textDraftPointerDownRef.current) {
+      scheduleClearTextDraftBlurGuard();
+    }
+  }, [scheduleClearTextDraftBlurGuard]);
+  useEffect(
+    () => () => {
+      if (textDraftBlurTimerRef.current !== null) {
+        window.clearTimeout(textDraftBlurTimerRef.current);
+        textDraftBlurTimerRef.current = null;
+      }
+    },
+    [],
+  );
   const commitTextDraft = () => {
     const draft = textDraftRef.current;
     if (!draft) return;
@@ -647,6 +989,19 @@ export function TarkovMapViewer({
     textDraftGen.current += 1;
     textDraftRef.current = null;
     setTextDraft(null);
+    armTextDraftBlurGuard();
+    if (draft.editMarkId != null) {
+      const kind = draft.editKind ?? "text";
+      if (kind === "text" && !label) return;
+      onMarkEditRef.current?.({
+        id: draft.editMarkId,
+        kind,
+        x: draft.x,
+        z: draft.z,
+        label,
+      });
+      return;
+    }
     if (!label) return;
     onTextRef.current?.({ floor: draft.floor, x: draft.x, z: draft.z, label });
   };
@@ -656,6 +1011,7 @@ export function TarkovMapViewer({
     textDraftGen.current += 1;
     textDraftRef.current = null;
     setTextDraft(null);
+    armTextDraftBlurGuard();
   };
   onEraseMarkRef.current = onEraseMark;
   onQuestLabelClickRef.current = onQuestLabelClick;
@@ -671,7 +1027,10 @@ export function TarkovMapViewer({
   floorBandsRef.current = floorBands;
   interactiveKeyRef.current = interactive?.key || "";
   commitStrokeRef.current = (stroke) => {
-    setOptimisticMarks((current) => [...current, strokeToMark(stroke, authorUserIdRef.current)]);
+    setOptimisticMarks((current) => [
+      ...current,
+      strokeToMark(stroke, authorUserIdRef.current, drawColorRef.current),
+    ]);
     onStrokeRef.current?.(stroke);
   };
   const visibleMarks = useMemo(
@@ -772,8 +1131,12 @@ export function TarkovMapViewer({
       map: null as unknown as L.Map,
       floorTiles: new Map(),
       extracts: L.layerGroup(),
+      extractMarkerById: new Map(),
+      extractOutlines: L.layerGroup(),
+      forcedExtractOutlines: new Set(),
       outlines: L.layerGroup(),
       outlineById: new Map(),
+      forcedOutlineIds: new Set(),
       hoveredOutlineId: null,
       btrStops: L.layerGroup(),
       labels: L.layerGroup(),
@@ -839,8 +1202,7 @@ export function TarkovMapViewer({
       const restoreMapDrag = () => {
         const lockDrag =
           (isMapDrawTool(drawModeRef.current) || isPlaceEditTool(placeEditRef.current?.mode)) &&
-          !spaceHeldRef.current &&
-          !rightPanHeldRef.current;
+          !spaceHeldRef.current;
         if (lockDrag) map.dragging.disable();
         else map.dragging.enable();
       };
@@ -1006,16 +1368,52 @@ export function TarkovMapViewer({
         detachDraw();
         return;
       }
+      const shouldOutlineStayVisible = (current: MapRuntime, outlineId: string) =>
+        current.forcedOutlineIds.has(outlineId) ||
+        (alwaysShowHazardBoundsRef.current && outlineId.startsWith("hazard:"));
       runtime.iconCanvas = new TarkovMapCanvasMarkerLayer({
         tooltipClassName: styles.spawnTooltip,
-        onLootItemClick: (itemId, types) => {
-          onLooseClickRef.current(itemId, [...types]);
+        onLootItemClick: (itemId, types, handbookIds) => {
+          onLooseClickRef.current(itemId, [...types], [...handbookIds]);
+        },
+        onPoiClick: (kind, id) => {
+          onPoiClickRef.current(kind, id);
+        },
+        onBossLinkClick: (bossSlug) => {
+          onBossLinkClickRef.current(bossSlug);
+        },
+        onLockLinkClick: (keyId) => {
+          onLockClickRef.current(keyId);
+        },
+        onOffFloorClick: (marker) => {
+          if (marker.targetFloor !== undefined) {
+            autoLocateFloorRef.current(marker.targetFloor);
+          }
+        },
+        onToggleOutline: (markerId) => {
+          const current = runtimeRef.current;
+          if (!current) return;
+          const poly = current.outlineById.get(markerId);
+          if (!poly) return;
+          if (current.forcedOutlineIds.has(markerId)) {
+            current.forcedOutlineIds.delete(markerId);
+          } else {
+            current.forcedOutlineIds.add(markerId);
+          }
+          setMarkerOutlineVisible(
+            poly,
+            current.hoveredOutlineId === markerId || shouldOutlineStayVisible(current, markerId),
+          );
         },
         onHoverId: (id) => {
           const current = runtimeRef.current;
           if (!current) return;
-          if (current.hoveredOutlineId) {
-            setMarkerOutlineVisible(current.outlineById.get(current.hoveredOutlineId), false);
+          const prevId = current.hoveredOutlineId;
+          if (prevId) {
+            setMarkerOutlineVisible(
+              current.outlineById.get(prevId),
+              shouldOutlineStayVisible(current, prevId),
+            );
           }
           const next = id && current.outlineById.has(id) ? id : null;
           current.hoveredOutlineId = next;
@@ -1025,6 +1423,7 @@ export function TarkovMapViewer({
         },
       });
       runtime.iconCanvas.addTo(map);
+      runtime.extractOutlines.addTo(map);
       runtime.outlines.addTo(map);
       runtime.extracts.addTo(map);
       runtime.btrStops.addTo(map);
@@ -1096,6 +1495,7 @@ export function TarkovMapViewer({
       detachDraw();
       detachImgFallback();
       clearLocalDraft(runtime);
+      clearLinePreview(runtime);
       runtime.live.clearLayers();
       runtime.svgRoot?.replaceChildren();
       runtime.svgRoot = undefined;
@@ -1212,9 +1612,7 @@ export function TarkovMapViewer({
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!ready || !runtime?.map || !interactive) return;
-    runtime.outlines.clearLayers();
-    runtime.outlineById.clear();
-    runtime.hoveredOutlineId = null;
+    runtime.extractOutlines.clearLayers();
     if (anyPresentExtractKindOn(extractKinds, extractKindOptions)) {
       addExtractMarkers(
         runtime.extracts,
@@ -1222,23 +1620,74 @@ export function TarkovMapViewer({
         extractKinds,
         floor,
         markerFloorBands,
-        runtime.outlines,
+        runtime.extractOutlines,
+        {
+          alwaysShowExtracts,
+          forcedOutlines: runtime.forcedExtractOutlines,
+          extractMarkerById: runtime.extractMarkerById,
+          onPoiClick: (kind, id) => onPoiClickRef.current(kind, id),
+          onOffFloorClick: (targetFloor) => autoLocateFloorRef.current(targetFloor),
+        },
       );
-    } else runtime.extracts.clearLayers();
-    if (showHazards) {
-      addHazardOutlines(runtime.outlines, runtime.outlineById, hazards, (kind) =>
-        isHazardKindOn(hazardKinds, kind),
-      );
+      if (pendingOpenExtractIdRef.current) {
+        const pendingId = pendingOpenExtractIdRef.current;
+        const m = runtime.extractMarkerById.get(pendingId);
+        if (m) {
+          pendingOpenExtractIdRef.current = null;
+          clearPendingOpenTimer();
+          window.requestAnimationFrame(() => m.openPopup());
+        }
+      }
+    } else {
+      runtime.extracts.clearLayers();
+      runtime.extractMarkerById.clear();
+      runtime.forcedExtractOutlines.clear();
     }
   }, [
     extracts,
     extractKinds,
     extractKindOptions,
-    hazards,
-    hazardKinds,
-    showHazards,
     floor,
     markerFloorBands,
+    alwaysShowExtracts,
+    interactive,
+    ready,
+    clearPendingOpenTimer,
+  ]);
+
+  useEffect(() => {
+    const runtime = runtimeRef.current;
+    if (!ready || !runtime?.map || !interactive) return;
+    runtime.outlines.clearLayers();
+    runtime.outlineById.clear();
+    runtime.hoveredOutlineId = null;
+    if (showHazards) {
+      addHazardOutlines(
+        runtime.outlines,
+        runtime.outlineById,
+        clippedHazards,
+        (kind) => isHazardKindOn(hazardKinds, kind),
+        {
+          alwaysShowHazardBounds,
+          forcedIds: runtime.forcedOutlineIds,
+        },
+      );
+    }
+    if (showSwitches) {
+      addSwitchOutlines(runtime.outlines, runtime.outlineById, clippedSwitches);
+    }
+    if (showLocks) {
+      addLockOutlines(runtime.outlines, runtime.outlineById, clippedLocks);
+    }
+  }, [
+    clippedHazards,
+    hazardKinds,
+    showHazards,
+    alwaysShowHazardBounds,
+    clippedSwitches,
+    showSwitches,
+    clippedLocks,
+    showLocks,
     interactive,
     ready,
   ]);
@@ -1246,27 +1695,33 @@ export function TarkovMapViewer({
   const spawnCanvasMarkers = useMemo(
     () =>
       spawnKinds.pmc || spawnKinds.scav || spawnKinds.sniper
-        ? collectPlayerSpawnMarkers(spawns, spawnKinds, floor, markerFloorBands)
+        ? collectPlayerSpawnMarkers(clippedSpawns, spawnKinds, floor, markerFloorBands, {
+            alwaysShowSnipers,
+          })
         : EMPTY_LIST,
-    [spawns, spawnKinds, floor, markerFloorBands],
+    [clippedSpawns, spawnKinds, floor, markerFloorBands, alwaysShowSnipers],
   );
   const bossCanvasMarkers = useMemo(
     () =>
       spawnKinds.boss && interactive
         ? collectBossMarkers(
-            bosses,
+            clippedBosses,
             floor,
             markerFloorBands,
             interactive.normalizedName || interactive.key,
+            bossKinds,
+            {
+              showAiPmcDefaultOn: overlayMode === "boss-spawns",
+            },
           )
         : EMPTY_LIST,
-    [bosses, spawnKinds.boss, floor, markerFloorBands, interactive],
+    [clippedBosses, spawnKinds.boss, bossKinds, floor, markerFloorBands, interactive, overlayMode],
   );
   const lockCanvasMarkers = useMemo(
     () =>
       showLocks
         ? collectLockMarkers(
-            locks,
+            clippedLocks,
             floor,
             markerFloorBands,
             (keyId) => onLockClickRef.current(keyId),
@@ -1280,7 +1735,7 @@ export function TarkovMapViewer({
           )
         : EMPTY_LIST,
     [
-      locks,
+      clippedLocks,
       showLocks,
       floor,
       markerFloorBands,
@@ -1291,64 +1746,71 @@ export function TarkovMapViewer({
       overlayMode,
     ],
   );
-  const [showPadlocks, setShowPadlocks] = useState(false);
   const hazardCanvasMarkers = useMemo(
     () =>
       showHazards
         ? collectHazardMarkers(
-            hazards,
+            clippedHazards,
             (kind) => isHazardKindOn(hazardKinds, kind),
             floor,
             markerFloorBands,
           )
         : EMPTY_LIST,
-    [hazards, hazardKinds, showHazards, floor, markerFloorBands],
+    [clippedHazards, hazardKinds, showHazards, floor, markerFloorBands],
   );
   const switchCanvasMarkers = useMemo(
-    () => (showSwitches ? collectSwitchMarkers(switches, floor, markerFloorBands) : EMPTY_LIST),
-    [switches, showSwitches, floor, markerFloorBands],
+    () =>
+      showSwitches
+        ? collectSwitchMarkers(clippedSwitches, floor, markerFloorBands, {
+            extracts,
+          })
+        : EMPTY_LIST,
+    [clippedSwitches, extracts, showSwitches, floor, markerFloorBands],
   );
   const stationaryCanvasMarkers = useMemo(
     () =>
       showStationary
-        ? collectStationaryMarkers(stationaryWeapons, floor, markerFloorBands)
+        ? collectStationaryMarkers(clippedStationaryWeapons, floor, markerFloorBands)
         : EMPTY_LIST,
-    [stationaryWeapons, showStationary, floor, markerFloorBands],
+    [clippedStationaryWeapons, showStationary, floor, markerFloorBands],
   );
   const lootContainerCanvasMarkers = useMemo(
     () =>
       showLootContainers
         ? collectLootContainerMarkers(
-            lootContainers,
+            clippedLootContainers,
             (kind) => isLootContainerKindOn(lootContainerKinds, kind),
             floor,
             markerFloorBands,
           )
         : EMPTY_LIST,
-    [lootContainers, lootContainerKinds, showLootContainers, floor, markerFloorBands],
+    [clippedLootContainers, lootContainerKinds, showLootContainers, floor, markerFloorBands],
   );
   const lootLooseCanvasMarkers = useMemo(
     () =>
       showLootLoose
         ? collectLootLooseMarkers(
-            lootLoose,
+            clippedLootLoose,
             floor,
             markerFloorBands,
-            (row) => lootLooseRowVisible(row, lootLooseKinds),
-            (itemId, types) => onLooseClickRef.current(itemId, types),
+            (row) => lootLooseRowVisible(row, lootLooseKinds, looseCategoryIndex),
+            (itemId, types, handbookIds) => onLooseClickRef.current(itemId, types, handbookIds),
+            {
+              categoryIndex: looseCategoryIndex,
+              activeFlags: lootLooseKinds,
+            },
           )
         : EMPTY_LIST,
-    [lootLoose, lootLooseKinds, showLootLoose, floor, markerFloorBands],
+    [clippedLootLoose, lootLooseKinds, looseCategoryIndex, showLootLoose, floor, markerFloorBands],
   );
 
   const padlockCanvasMarkers = useMemo(
-    () => (showPadlocks ? collectPadlockMarkers(padlocks, floor, markerFloorBands) : EMPTY_LIST),
-    [padlocks, showPadlocks, floor, markerFloorBands],
+    () =>
+      showPadlocks ? collectPadlockMarkers(clippedPadlocks, floor, markerFloorBands) : EMPTY_LIST,
+    [clippedPadlocks, showPadlocks, floor, markerFloorBands],
   );
-  useEffect(() => {
-    const runtime = runtimeRef.current;
-    if (!ready || !runtime?.map || !interactive) return;
-    runtime.iconCanvas?.setMarkers([
+  const allCanvasMarkers = useMemo(
+    () => [
       ...spawnCanvasMarkers,
       ...bossCanvasMarkers,
       ...lockCanvasMarkers,
@@ -1358,26 +1820,52 @@ export function TarkovMapViewer({
       ...stationaryCanvasMarkers,
       ...lootContainerCanvasMarkers,
       ...lootLooseCanvasMarkers,
-    ]);
-  }, [
-    spawnCanvasMarkers,
-    bossCanvasMarkers,
-    lockCanvasMarkers,
-    padlockCanvasMarkers,
-    hazardCanvasMarkers,
-    switchCanvasMarkers,
-    stationaryCanvasMarkers,
-    lootContainerCanvasMarkers,
-    lootLooseCanvasMarkers,
-    interactive,
-    ready,
-  ]);
+    ],
+    [
+      spawnCanvasMarkers,
+      bossCanvasMarkers,
+      lockCanvasMarkers,
+      padlockCanvasMarkers,
+      hazardCanvasMarkers,
+      switchCanvasMarkers,
+      stationaryCanvasMarkers,
+      lootContainerCanvasMarkers,
+      lootLooseCanvasMarkers,
+    ],
+  );
+  const visibleHighlightCount = useMemo(() => {
+    if (!searchHighlightIds?.size) return 0;
+    let count = 0;
+    for (const marker of allCanvasMarkers) {
+      if (searchHighlightIds.has(marker.id)) count += 1;
+    }
+    return count;
+  }, [allCanvasMarkers, searchHighlightIds]);
+  useEffect(() => {
+    const runtime = runtimeRef.current;
+    if (!ready || !runtime?.map || !interactive) return;
+    runtime.iconCanvas?.setMarkers(allCanvasMarkers);
+    if (pendingOpenCanvasIdRef.current) {
+      const targetId = pendingOpenCanvasIdRef.current;
+      if (runtime.iconCanvas?.openMarkerById(targetId)) {
+        pendingOpenCanvasIdRef.current = null;
+        clearPendingOpenTimer();
+      }
+    }
+  }, [allCanvasMarkers, interactive, ready, clearPendingOpenTimer]);
+  useEffect(() => {
+    const runtime = runtimeRef.current;
+    if (!ready || !runtime?.iconCanvas) return;
+    runtime.iconCanvas.setHighlightIds(searchHighlightIds);
+  }, [searchHighlightIds, ready]);
 
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!ready || !runtime?.map || !interactive) return;
     if (showBtrStops) {
-      addBtrMarkers(runtime.btrStops, btrStops, floor, markerFloorBands);
+      addBtrMarkers(runtime.btrStops, btrStops, floor, markerFloorBands, {
+        onOffFloorClick: (targetFloor) => autoLocateFloorRef.current(targetFloor),
+      });
     } else runtime.btrStops.clearLayers();
   }, [btrStops, showBtrStops, floor, markerFloorBands, interactive, ready]);
 
@@ -1429,7 +1917,7 @@ export function TarkovMapViewer({
     overlaySigRef.current = overlaySig;
     addQuestOverlays(
       runtime.quests,
-      displayedQuestOverlays,
+      clippedQuestOverlays,
       displayedParticipantsByTask,
       handleQuestClick,
       floor,
@@ -1438,7 +1926,7 @@ export function TarkovMapViewer({
     );
   }, [
     overlaySig,
-    displayedQuestOverlays,
+    clippedQuestOverlays,
     displayedParticipantsByTask,
     floor,
     floorBands,
@@ -1463,7 +1951,7 @@ export function TarkovMapViewer({
       if (!isLeafletViewReady(map)) return false;
       addQuestLabels(
         runtime.questLabels,
-        displayedQuestOverlays,
+        clippedQuestOverlays,
         map,
         handleQuestClick,
         displayedParticipantsByTask,
@@ -1493,7 +1981,7 @@ export function TarkovMapViewer({
     };
   }, [
     overlaySig,
-    displayedQuestOverlays,
+    clippedQuestOverlays,
     displayedParticipantsByTask,
     floor,
     floorBands,
@@ -1509,6 +1997,7 @@ export function TarkovMapViewer({
     applyQuestLabelHighlight(map.getContainer(), highlightTaskId);
   }, [highlightTaskId, ready]);
 
+  const hasMarkEdit = Boolean(onMarkEdit);
   useEffect(() => {
     const runtime = runtimeRef.current;
     if (!ready || !runtime) return;
@@ -1522,15 +2011,63 @@ export function TarkovMapViewer({
       (mark) => onTextMoveRef.current?.(mark),
       textDragGuardRef,
       (mark) => canDragTextMarkRef.current?.(mark) ?? true,
+      {
+        dragPin: drawMode === "pin",
+        onPinMove: (mark) => onPinMoveRef.current?.(mark),
+        onMarkEdit: hasMarkEdit ? openMarkEditDraft : undefined,
+      },
     );
     // canDragTextMark 变了（换房主）要重建可拖性：放进依赖
-  }, [visibleMarks, floor, drawMode, ready, canDragTextMark]);
+  }, [visibleMarks, floor, drawMode, ready, canDragTextMark, hasMarkEdit, openMarkEditDraft]);
 
   useEffect(() => {
     setOptimisticMarks([]);
+    setQuickSearchQuery("");
+    setDebouncedQuickSearch("");
+    setInternalFocus(null);
+    setTempStyleOverride(null);
+    pendingOpenCanvasIdRef.current = null;
+    pendingOpenExtractIdRef.current = null;
+    clearPendingOpenTimer();
     prevVisibleKeysRef.current = new Set();
     prevBoardCountRef.current = 0;
-  }, [slug]);
+  }, [slug, clearPendingOpenTimer]);
+
+  // 对齐 tarkov.dev：Ctrl + 滚轮快速切换楼层，并在右下角实时显示鼠标所在游戏坐标 x / z
+  useEffect(() => {
+    const map = runtimeRef.current?.map;
+    if (!ready || !map || !interactive) return undefined;
+    const container = map.getContainer();
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      const list = supportedFloorsRef.current;
+      if (list.length <= 1) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const curIdx = Math.max(0, list.indexOf(floorRef.current));
+      const step = event.deltaY < 0 ? 1 : -1;
+      const nextIdx = (curIdx + step + list.length) % list.length;
+      handleManualFloorSelectRef.current(list[nextIdx] ?? "");
+    };
+    const onMouseMove = (event: L.LeafletMouseEvent) => {
+      const node = coordsElRef.current;
+      if (!node) return;
+      node.textContent = `x: ${event.latlng.lng.toFixed(2)}  z: ${event.latlng.lat.toFixed(2)}`;
+      node.dataset.visible = "1";
+    };
+    const onMouseOut = () => {
+      const node = coordsElRef.current;
+      if (node) node.dataset.visible = "0";
+    };
+    container.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    map.on("mousemove", onMouseMove);
+    map.on("mouseout", onMouseOut);
+    return () => {
+      container.removeEventListener("wheel", onWheel, { capture: true });
+      map.off("mousemove", onMouseMove);
+      map.off("mouseout", onMouseOut);
+    };
+  }, [ready, interactive]);
 
   useEffect(() => {
     const count = boardMarks.length;
@@ -1541,9 +2078,9 @@ export function TarkovMapViewer({
     }
     prevBoardCountRef.current = count;
     if (!count) return;
-    const keys = new Set(boardMarks.map((mark) => strokeFingerprint(mark)));
+    const keys = new Set(boardMarks.map((mark) => strokeContentFingerprint(mark)));
     setOptimisticMarks((current) => {
-      const next = current.filter((row) => !keys.has(strokeFingerprint(row)));
+      const next = current.filter((row) => !keys.has(strokeContentFingerprint(row)));
       return next.length === current.length ? current : next;
     });
   }, [boardMarks]);
@@ -1615,30 +2152,141 @@ export function TarkovMapViewer({
     };
   }, [ready, fill]);
 
+  const visibleBossIdsRef = useRef<string[]>([]);
+  visibleBossIdsRef.current = clippedBosses
+    .filter((boss) =>
+      (boss.locations || []).some((loc) =>
+        (loc.positions || []).some((pt) => pt.x != null && pt.z != null),
+      ),
+    )
+    .map((boss) => (boss.id || "").trim())
+    .filter(Boolean);
+
+  const handleLocateQuickHit = useCallback(
+    (hit: TarkovMapQuickHit) => {
+      if (hit.kind === "place") {
+        if (!prefsRef.current.showLabels) updatePrefsRef.current({ showLabels: true });
+      } else if (hit.kind === "extract" && hit.extractKind) {
+        if (!prefsRef.current.extractKinds[hit.extractKind]) {
+          updatePrefsRef.current((prev) => withExtractKind(prev, hit.extractKind!, true));
+        }
+      } else if (hit.kind === "lock") {
+        if (!prefsRef.current.showLocks) updatePrefsRef.current({ showLocks: true });
+      } else if (hit.kind === "boss" && hit.bossId) {
+        updatePrefsRef.current((prev) =>
+          withBossKind(prev, hit.bossId!, true, visibleBossIdsRef.current),
+        );
+      } else if (hit.kind === "switch") {
+        if (!prefsRef.current.showSwitches) updatePrefsRef.current({ showSwitches: true });
+      } else if (hit.kind === "btr") {
+        if (!prefsRef.current.showBtrStops) updatePrefsRef.current({ showBtrStops: true });
+      } else if (hit.kind === "lootLoose" && hit.looseKind) {
+        updatePrefsRef.current((prev) =>
+          withLootLooseKind(prev, hit.looseKind!, true, {
+            presentKinds: looseKindOptionsRef.current,
+            categoryIndex: looseCategoryIndexRef.current,
+          }),
+        );
+      } else if (hit.kind === "container" && hit.containerKind) {
+        updatePrefsRef.current((prev) =>
+          withLootContainerKind(
+            prev,
+            hit.containerKind!,
+            true,
+            lootContainerKindOptionsRef.current,
+          ),
+        );
+      } else if (hit.kind === "quest") {
+        if (!prefsRef.current.showQuests) updatePrefsRef.current({ showQuests: true });
+      }
+      if (
+        hit.floorName !== undefined &&
+        interactiveKeyRef.current &&
+        hit.floorName !== floorRef.current
+      ) {
+        autoLocateFloorRef.current(hit.floorName);
+      }
+      if (hit.canvasMarkerId) {
+        const targetId = hit.canvasMarkerId;
+        pendingOpenExtractIdRef.current = null;
+        pendingOpenCanvasIdRef.current = targetId;
+        schedulePendingOpen(() => {
+          if (pendingOpenCanvasIdRef.current !== targetId) return;
+          if (runtimeRef.current?.iconCanvas?.openMarkerById(targetId)) {
+            pendingOpenCanvasIdRef.current = null;
+          }
+        }, 420);
+      } else if (hit.extractId) {
+        const extractId = hit.extractId;
+        pendingOpenCanvasIdRef.current = null;
+        pendingOpenExtractIdRef.current = extractId;
+        schedulePendingOpen(() => {
+          if (pendingOpenExtractIdRef.current !== extractId) return;
+          const marker = runtimeRef.current?.extractMarkerById.get(extractId);
+          if (marker) {
+            marker.openPopup();
+            pendingOpenExtractIdRef.current = null;
+          }
+        }, 420);
+      } else {
+        pendingOpenCanvasIdRef.current = null;
+        pendingOpenExtractIdRef.current = null;
+        clearPendingOpenTimer();
+      }
+      setInternalFocus((prev) => ({
+        x: hit.x,
+        ...(hit.y !== undefined ? { y: hit.y } : {}),
+        z: hit.z,
+        ...(hit.floorName !== undefined ? { floor: hit.floorName } : {}),
+        seq: (prev?.seq ?? 0) + 1,
+      }));
+    },
+    [clearPendingOpenTimer, schedulePendingOpen],
+  );
+
+  const focusTarget = useMemo(
+    () => (focusRequest ? { kind: "ext" as const, req: focusRequest } : null),
+    [focusRequest],
+  );
+  const runFocusFly = useCallback(
+    (req: TarkovMapFocusRequest) => {
+      const map = runtimeRef.current?.map;
+      if (!map) return () => {};
+      if (interactive?.key) {
+        if (req.floor !== undefined) {
+          if (req.floor !== floorRef.current) autoLocateFloorRef.current(req.floor);
+        } else if (req.y !== undefined) {
+          const nextFloor = overlayFloorForPoint(req.y, markerFloorBands, req);
+          if (nextFloor !== floorRef.current) autoLocateFloorRef.current(nextFloor);
+        }
+      }
+      const latLng = L.latLng(pos(req));
+      const raf = window.requestAnimationFrame(() => {
+        const current = runtimeRef.current?.map;
+        if (!current) return;
+        current.invalidateSize({ animate: false });
+        const zoom = mapFocusZoom(
+          overlayMode,
+          current.getMinZoom(),
+          current.getMaxZoom(),
+          current.getZoom(),
+        );
+        current.flyTo(latLng, zoom, { animate: true, duration: 0.35 });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    },
+    [interactive?.key, markerFloorBands, overlayMode],
+  );
+
   useEffect(() => {
-    const map = runtimeRef.current?.map;
-    if (!ready || !map || !focusRequest) return;
-    const nextFloor = overlayFloorForPoint(focusRequest.y, floorBands, focusRequest);
-    if (interactive?.key && nextFloor !== floorRef.current) {
-      autoLocateFloorRef.current(nextFloor);
-    }
-    const latLng = L.latLng(pos(focusRequest));
-    const fly = () => {
-      const current = runtimeRef.current?.map;
-      if (!current) return;
-      current.invalidateSize({ animate: false });
-      const zoom = mapFocusZoom(
-        overlayMode,
-        current.getMinZoom(),
-        current.getMaxZoom(),
-        current.getZoom(),
-      );
-      current.flyTo(latLng, zoom, { animate: true, duration: 0.35 });
-    };
-    fly();
-    const timer = window.setTimeout(fly, 180);
-    return () => window.clearTimeout(timer);
-  }, [focusRequest, ready, floorBands, interactive?.key, overlayMode, updatePrefs]);
+    if (!ready || !focusTarget) return undefined;
+    return runFocusFly(focusTarget.req);
+  }, [focusTarget, ready, runFocusFly]);
+
+  useEffect(() => {
+    if (!ready || !internalFocus) return undefined;
+    return runFocusFly(internalFocus);
+  }, [internalFocus, ready, runFocusFly]);
 
   useEffect(() => {
     const runtime = runtimeRef.current;
@@ -1666,14 +2314,20 @@ export function TarkovMapViewer({
       playerFixSigRef.current = "";
       return;
     }
-    syncPlayerFixMarkers(runtime, marks, interactive?.coordinateRotation || 0, floor, floorBands);
+    syncPlayerFixMarkers(
+      runtime,
+      marks,
+      interactive?.coordinateRotation || 0,
+      floor,
+      markerFloorBands,
+    );
     const follow = playerFixCameraTarget(marks, authorUserId);
     if (!follow) return;
     const sig = playerFixFollowSig(follow);
     if (playerFixSigRef.current === sig) return;
     const hadFix = Boolean(playerFixSigRef.current);
     playerFixSigRef.current = sig;
-    const nextFloor = overlayFloorForPoint(follow.y, floorBands, follow);
+    const nextFloor = overlayFloorForPoint(follow.y, markerFloorBands, follow);
     if (interactive?.key && nextFloor !== floorRef.current) {
       autoLocateFloorRef.current(nextFloor);
     }
@@ -1692,13 +2346,12 @@ export function TarkovMapViewer({
     authorDisplayName,
     ready,
     floor,
-    floorBands,
+    markerFloorBands,
     interactive?.coordinateRotation,
     interactive?.key,
     interactive?.normalizedName,
     slug,
     parentSlug,
-    updatePrefs,
   ]);
 
   const pulseLinesRef = useRef(playerFixPulseLines);
@@ -1710,33 +2363,37 @@ export function TarkovMapViewer({
     const tick = () => {
       const now = Date.now();
       const lines = pulseLinesRef.current;
-      syncPlayerFixPulseLines(runtime, lines, now, floorBands);
+      syncPlayerFixPulseLines(runtime, lines, now, markerFloorBands);
       if (lines.some((line) => playerFixPulseOpacity(line.bornAt, now) > 0)) {
         raf = window.requestAnimationFrame(tick);
       }
     };
     tick();
     return () => window.cancelAnimationFrame(raf);
-  }, [floorBands, playerFixPulseLines, ready]);
+  }, [markerFloorBands, playerFixPulseLines, ready]);
 
   useEffect(() => {
     const map = runtimeRef.current?.map;
     const pane = runtimeRef.current?.boardPane;
+    const drawToolActive = isMapDrawTool(drawMode) || isPlaceEditTool(placeEdit?.mode);
+    if (!drawToolActive && spaceHeldRef.current) {
+      spaceHeldRef.current = false;
+      setSpaceHeld(false);
+    }
     if (!map) return;
-    const drawing =
-      (isMapDrawTool(drawMode) || isPlaceEditTool(placeEdit?.mode)) && !spaceHeld && !rightPanHeld;
-    if (drawing) {
-      map.dragging.disable();
+    if (drawToolActive) {
       map.doubleClickZoom.disable();
       map.boxZoom.disable();
+      if (spaceHeld) map.dragging.enable();
+      else map.dragging.disable();
     } else {
       map.dragging.enable();
       map.doubleClickZoom.enable();
       map.boxZoom.enable();
     }
     if (pane) pane.style.pointerEvents = drawMode === "erase" ? "auto" : "none";
-    runtimeRef.current?.iconCanvas?.setInteractive(!drawing);
-  }, [drawMode, placeEdit?.mode, spaceHeld, rightPanHeld, ready]);
+    runtimeRef.current?.iconCanvas?.setInteractive(!drawToolActive);
+  }, [drawMode, placeEdit?.mode, spaceHeld, ready]);
 
   const interactiveKey = interactive?.key || "";
   useEffect(() => {
@@ -1747,6 +2404,7 @@ export function TarkovMapViewer({
     const reason = lineAnchorCancelReason(lineStartRef.current, interactiveKey, floor);
     if (!reason) return;
     lineStartRef.current = null;
+    if (runtimeRef.current) clearLinePreview(runtimeRef.current);
     showLineNotice(
       reason === "map" ? "已切换地图，已取消当前直线起点" : "已切换楼层，已取消当前直线起点",
     );
@@ -1755,12 +2413,15 @@ export function TarkovMapViewer({
   useEffect(() => {
     if (drawMode !== "line") {
       lineStartRef.current = null;
+      if (runtimeRef.current) clearLinePreview(runtimeRef.current);
       return undefined;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !lineStartRef.current) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isTypingTarget(event.target)) return;
+      if (!lineStartRef.current) return;
       event.preventDefault();
       lineStartRef.current = null;
+      if (runtimeRef.current) clearLinePreview(runtimeRef.current);
       showLineNotice("已取消当前直线起点");
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1768,12 +2429,15 @@ export function TarkovMapViewer({
   }, [drawMode, showLineNotice]);
 
   useEffect(() => {
-    if (drawMode !== "line") lineStartRef.current = null;
+    if (drawMode !== "line") {
+      lineStartRef.current = null;
+      if (runtimeRef.current) clearLinePreview(runtimeRef.current);
+    }
     const map = runtimeRef.current?.map;
     if (!ready || !map) return undefined;
     const onClick = (event: L.LeafletMouseEvent) => {
       if (isCanvasMarkerEvent(event.originalEvent)) return;
-      if (textDragGuardRef.current) return;
+      if (textDragGuardRef.current || textDraftBlurGuardRef.current) return;
       if (isTypingTarget(event.originalEvent?.target ?? null)) return;
       const clickTarget = event.originalEvent?.target;
       if (clickTarget instanceof Element && clickTarget.closest(`.${styles.boardTextIcon}`)) {
@@ -1806,6 +2470,13 @@ export function TarkovMapViewer({
         z,
       });
       lineStartRef.current = outcome.next;
+      if (outcome.action === "start") {
+        if (runtimeRef.current) {
+          renderLinePreviewStart(runtimeRef.current, outcome.next, drawColorRef.current);
+        }
+        return;
+      }
+      if (runtimeRef.current) clearLinePreview(runtimeRef.current);
       if (outcome.action === "cancelled") {
         showLineNotice(
           outcome.reason === "map"
@@ -1818,18 +2489,58 @@ export function TarkovMapViewer({
         onLineRef.current?.(outcome.mark);
       }
     };
+    const onMouseMove = (event: L.LeafletMouseEvent) => {
+      if (drawModeRef.current !== "line" || !lineStartRef.current) return;
+      if (spaceHeldRef.current || rightPanHeldRef.current) return;
+      const rt = runtimeRef.current;
+      if (!rt) return;
+      renderLinePreviewRubberBand(
+        rt,
+        lineStartRef.current,
+        { x: event.latlng.lng, z: event.latlng.lat },
+        drawColorRef.current,
+      );
+    };
     map.on("click", onClick);
+    if (drawMode === "line") map.on("mousemove", onMouseMove);
     return () => {
       map.off("click", onClick);
+      if (drawMode === "line") map.off("mousemove", onMouseMove);
     };
   }, [drawMode, ready, showLineNotice]);
 
   useEffect(() => {
-    if (drawMode === "text") return;
     textDraftGen.current += 1;
     textDraftRef.current = null;
     setTextDraft(null);
   }, [drawMode]);
+
+  useEffect(() => {
+    const map = runtimeRef.current?.map;
+    if (!ready || !map) return undefined;
+    const container = map.getContainer();
+    const onDown = () => {
+      if (!textDraftRef.current) return;
+      textDraftPointerDownRef.current = true;
+      textDraftBlurGuardRef.current = true;
+    };
+    const onRelease = () => {
+      if (!textDraftPointerDownRef.current) return;
+      textDraftPointerDownRef.current = false;
+      scheduleClearTextDraftBlurGuard();
+    };
+    container.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointerup", onRelease, true);
+    window.addEventListener("pointercancel", onRelease, true);
+    window.addEventListener("blur", onRelease);
+    return () => {
+      textDraftPointerDownRef.current = false;
+      container.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointerup", onRelease, true);
+      window.removeEventListener("pointercancel", onRelease, true);
+      window.removeEventListener("blur", onRelease);
+    };
+  }, [ready, scheduleClearTextDraftBlurGuard]);
 
   const textAnchor = textDraft ? `${textDraft.gen}:${textDraft.x}:${textDraft.z}` : "";
   useEffect(() => {
@@ -1899,8 +2610,7 @@ export function TarkovMapViewer({
         start = null;
         const lockDrag =
           (isMapDrawTool(drawModeRef.current) || isPlaceEditTool(placeEditRef.current?.mode)) &&
-          !spaceHeldRef.current &&
-          !rightPanHeldRef.current;
+          !spaceHeldRef.current;
         if (lockDrag) map.dragging.disable();
         else map.dragging.enable();
       }
@@ -1983,12 +2693,26 @@ export function TarkovMapViewer({
 
   useEffect(() => {
     const clearSpace = () => {
+      if (!spaceHeldRef.current) return;
       spaceHeldRef.current = false;
       setSpaceHeld(false);
     };
     const onDown = (event: KeyboardEvent) => {
       if (event.code !== "Space" || event.repeat) return;
+      if (!(isMapDrawTool(drawModeRef.current) || isPlaceEditTool(placeEditRef.current?.mode))) {
+        return;
+      }
       if (isTypingTarget(event.target)) return;
+      if (
+        event.target instanceof Element &&
+        Boolean(
+          event.target.closest(
+            "button, a, summary, [role='button'], [role='tab'], [role='menuitem']",
+          ),
+        )
+      ) {
+        return;
+      }
       event.preventDefault();
       spaceHeldRef.current = true;
       setSpaceHeld(true);
@@ -2012,22 +2736,39 @@ export function TarkovMapViewer({
     if (!ready || !map) return undefined;
     const container = map.getContainer();
     let last: { x: number; y: number } | null = null;
+    let activePointerId: number | null = null;
     const allowsRightPan = () =>
       shouldRightButtonPanMap(drawModeRef.current) || isPlaceEditTool(placeEditRef.current?.mode);
     const endPan = () => {
+      const pointerId = activePointerId;
+      activePointerId = null;
+      if (pointerId !== null) {
+        try {
+          container.releasePointerCapture(pointerId);
+        } catch {
+          /* ignore */
+        }
+      }
+      last = null;
       if (!rightPanHeldRef.current) return;
       rightPanHeldRef.current = false;
       setRightPanHeld(false);
-      last = null;
     };
     const onDown = (event: PointerEvent) => {
-      if (event.pointerType === "mouse" && event.button !== 2) return;
-      if (event.pointerType !== "mouse") return;
+      if (event.pointerType !== "mouse" || event.button !== 2) return;
       if (!allowsRightPan()) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest(".leaflet-control")) return;
       event.preventDefault();
       event.stopPropagation();
+      if (activePointerId !== null && activePointerId !== event.pointerId) {
+        try {
+          container.releasePointerCapture(activePointerId);
+        } catch {
+          /* ignore */
+        }
+      }
+      activePointerId = event.pointerId;
       rightPanHeldRef.current = true;
       setRightPanHeld(true);
       last = { x: event.clientX, y: event.clientY };
@@ -2039,6 +2780,7 @@ export function TarkovMapViewer({
     };
     const onMove = (event: PointerEvent) => {
       if (!rightPanHeldRef.current || !last) return;
+      if (activePointerId !== null && event.pointerId !== activePointerId) return;
       if ((event.buttons & 2) === 0) {
         endPan();
         return;
@@ -2049,8 +2791,9 @@ export function TarkovMapViewer({
       map.panBy([-dx, -dy], { animate: false });
       event.preventDefault();
     };
-    const onUp = (event: PointerEvent) => {
+    const onEndPointer = (event: PointerEvent) => {
       if (!rightPanHeldRef.current) return;
+      if (activePointerId === null || event.pointerId !== activePointerId) return;
       if (event.type === "pointerup" && event.pointerType === "mouse" && event.button !== 2) {
         return;
       }
@@ -2062,22 +2805,39 @@ export function TarkovMapViewer({
     };
     container.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove, true);
-    window.addEventListener("pointerup", onUp, true);
-    window.addEventListener("pointercancel", onUp, true);
-    window.addEventListener("lostpointercapture", endPan, true);
+    window.addEventListener("pointerup", onEndPointer, true);
+    window.addEventListener("pointercancel", onEndPointer, true);
+    window.addEventListener("lostpointercapture", onEndPointer, true);
     window.addEventListener("blur", endPan);
     container.addEventListener("contextmenu", onContextMenu, true);
     return () => {
       endPan();
       container.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("pointermove", onMove, true);
-      window.removeEventListener("pointerup", onUp, true);
-      window.removeEventListener("pointercancel", onUp, true);
-      window.removeEventListener("lostpointercapture", endPan, true);
+      window.removeEventListener("pointerup", onEndPointer, true);
+      window.removeEventListener("pointercancel", onEndPointer, true);
+      window.removeEventListener("lostpointercapture", onEndPointer, true);
       window.removeEventListener("blur", endPan);
       container.removeEventListener("contextmenu", onContextMenu, true);
     };
   }, [ready]);
+
+  const hasTopLeftStack = Boolean(canSvg || canTile || floors.length || interactive || topLeft);
+  useLayoutEffect(() => {
+    const el = topLeftRef.current;
+    if (!el) return;
+    if (showSidebars) {
+      el.removeAttribute("inert");
+      (el as HTMLElement & { inert?: boolean }).inert = false;
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && el.contains(active)) {
+      active.blur();
+    }
+    el.setAttribute("inert", "");
+    (el as HTMLElement & { inert?: boolean }).inert = true;
+  }, [showSidebars, hasTopLeftStack]);
 
   const fullscreenCtxValue = useMemo(
     () => ({ root: overlayRoot, fullscreen: mapFullscreen, toggle: toggleMapFullscreen }),
@@ -2103,7 +2863,38 @@ export function TarkovMapViewer({
         }}
       >
         <div className={styles.map} ref={mapDivRef} />
-        {topRight ? <div className={styles.topRight}>{topRight}</div> : null}
+        {topRight || (interactive && layerChrome !== "floors" && overlayMode === "all") ? (
+          <div className={styles.topRight}>
+            {topRight}
+            {interactive && layerChrome !== "floors" && overlayMode === "all" ? (
+              <TarkovMapQuickTools
+                places={placeLabels}
+                extracts={extracts}
+                bosses={clippedBosses}
+                locks={clippedLocks}
+                switches={clippedSwitches}
+                btrStops={btrStops}
+                lootContainers={clippedLootContainers}
+                lootLoose={clippedLootLoose}
+                lootLooseCategoryIndex={looseCategoryIndex}
+                questOverlays={clippedQuestOverlays}
+                lootFetching={lootQuery.isFetching}
+                floorBands={markerFloorBands}
+                baseFloorName={baseFloorLabel(interactive)}
+                mapKey={interactive.normalizedName || interactive.key}
+                searchQuery={quickSearchQuery}
+                debouncedSearchQuery={debouncedQuickSearch}
+                onSearchQueryChange={setQuickSearchQuery}
+                highlightCount={visibleHighlightCount}
+                alwaysShowSnipers={alwaysShowSnipers}
+                alwaysShowExtracts={alwaysShowExtracts}
+                alwaysShowHazardBounds={alwaysShowHazardBounds}
+                onDisplaySettingChange={(patch) => updatePrefs(patch)}
+                onLocateHit={handleLocateQuickHit}
+              />
+            ) : null}
+          </div>
+        ) : null}
         {toolbar ? <div className={styles.toolbar}>{toolbar}</div> : null}
         {lineNotice ? (
           <div className={styles.note} role="status" aria-live="polite">
@@ -2124,11 +2915,12 @@ export function TarkovMapViewer({
               ref={textInputRef}
               key={textDraft.gen}
               className={styles.textDraftInput}
+              defaultValue={textDraft.initialValue ?? ""}
               // oxlint-disable-next-line jsx-a11y/no-autofocus -- 输入框就是用户刚在地图上点出来的文字位置
               autoFocus
               maxLength={MARK_TEXT_MAX}
-              placeholder="输入文字"
-              aria-label="地图文字"
+              placeholder={textDraft.editKind === "pin" ? "钉点备注（留空清除）" : "输入文字"}
+              aria-label={textDraft.editKind === "pin" ? "钉点备注" : "地图文字"}
               autoComplete="off"
               enterKeyHint="done"
               onKeyDown={(event) => {
@@ -2150,8 +2942,13 @@ export function TarkovMapViewer({
           </div>
         ) : null}
         {error ? <div className={`${styles.status} ${styles.overlay}`}>{error}</div> : null}
-        {canSvg || canTile || floors.length || interactive || topLeft ? (
-          <div className={styles.topLeftStack}>
+        {hasTopLeftStack ? (
+          <div
+            ref={topLeftRef}
+            className={styles.topLeftStack}
+            aria-hidden={!showSidebars}
+            data-inert={!showSidebars ? "true" : undefined}
+          >
             {topLeft ? <div className={styles.topLeftExtra}>{topLeft}</div> : null}
             {canSvg || canTile || floors.length || interactive ? (
               <TarkovMapFilterPanel
@@ -2169,19 +2966,18 @@ export function TarkovMapViewer({
                 onStyleSelect={handleManualStyleSelect}
                 onFloorSelect={handleManualFloorSelect}
                 extractKindOptions={extractKindOptions}
-                bosses={bosses}
-                spawns={spawns}
-                locks={locks}
-                padlocksCount={padlocks.length}
-                showPadlocks={showPadlocks}
-                onTogglePadlocks={() => setShowPadlocks((v) => !v)}
-                hazards={hazards}
-                switches={switches}
-                stationaryWeapons={stationaryWeapons}
+                bosses={clippedBosses}
+                spawns={clippedSpawns}
+                locks={clippedLocks}
+                padlocksCount={clippedPadlocks.length}
+                hazards={clippedHazards}
+                switches={clippedSwitches}
+                stationaryWeapons={clippedStationaryWeapons}
                 btrStops={btrStops}
                 placeLabelsCount={placeLabels.length}
-                lootContainers={lootContainers}
-                lootLoose={lootLoose}
+                lootContainers={clippedLootContainers}
+                lootLoose={clippedLootLoose}
+                lootLooseCategories={lootLooseCategories}
                 lootFetching={lootQuery.isFetching}
                 lootIsError={lootQuery.isError}
                 lootError={lootQuery.error}
@@ -2195,29 +2991,10 @@ export function TarkovMapViewer({
             ) : null}
             {loggedIn && filterSync.phase !== "idle" ? (
               <div
-                className={styles.topLeftExtra}
+                className={`${styles.topLeftExtra} ${styles.filterSyncBar} ${filterSync.phase === "error" ? styles.filterSyncBarError : ""}`}
                 data-sync-phase={filterSync.phase}
                 role={filterSync.phase === "error" ? "alert" : "status"}
                 aria-live="polite"
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  padding: "4px 8px",
-                  borderRadius: 4,
-                  fontSize: 12,
-                  lineHeight: 1.35,
-                  color: filterSync.phase === "error" ? "#ffd2cc" : "#d8d5c2",
-                  background:
-                    filterSync.phase === "error"
-                      ? "rgba(74, 24, 20, 0.9)"
-                      : "rgba(24, 24, 20, 0.85)",
-                  border:
-                    filterSync.phase === "error"
-                      ? "1px solid rgba(232, 106, 94, 0.65)"
-                      : "1px solid rgba(90, 92, 74, 0.55)",
-                }}
               >
                 <span title={filterSync.error ?? undefined}>
                   {filterSync.phase === "pending"
@@ -2231,17 +3008,8 @@ export function TarkovMapViewer({
                 {filterSync.phase === "error" ? (
                   <button
                     type="button"
+                    className={styles.filterSyncRetry}
                     onClick={() => void retryAccountMapFilters()}
-                    style={{
-                      flex: "none",
-                      border: "1px solid rgba(232, 106, 94, 0.75)",
-                      background: "transparent",
-                      color: "#ffe4e0",
-                      borderRadius: 3,
-                      padding: "1px 6px",
-                      fontSize: 12,
-                      cursor: "pointer",
-                    }}
                   >
                     重试
                   </button>
@@ -2250,22 +3018,32 @@ export function TarkovMapViewer({
             ) : null}
           </div>
         ) : null}
-        {mapFullscreenEnabled() && !hideCornerFullscreen ? (
+        {interactive || (mapFullscreenEnabled() && !hideCornerFullscreen) ? (
           <div className={styles.meta}>
-            <button
-              type="button"
-              className={styles.fullScreen}
-              aria-pressed={mapFullscreen}
-              aria-label={mapFullscreen ? "退出全屏" : "全屏"}
-              title={mapFullscreen ? "退出全屏" : "全屏"}
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                toggleMapFullscreen();
-              }}
-            >
-              {mapFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
-            </button>
+            {interactive ? (
+              <div
+                ref={coordsElRef}
+                className={styles.coordsBadge}
+                data-visible="0"
+                aria-hidden="true"
+              />
+            ) : null}
+            {mapFullscreenEnabled() && !hideCornerFullscreen ? (
+              <button
+                type="button"
+                className={styles.fullScreen}
+                aria-pressed={mapFullscreen}
+                aria-label={mapFullscreen ? "退出全屏" : "全屏"}
+                title={mapFullscreen ? "退出全屏" : "全屏"}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  toggleMapFullscreen();
+                }}
+              >
+                {mapFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+              </button>
+            ) : null}
           </div>
         ) : null}
         {!interactive && raster ? (

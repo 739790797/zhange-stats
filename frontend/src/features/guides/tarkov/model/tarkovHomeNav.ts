@@ -8,7 +8,10 @@ import {
   itemPageBySlug,
   type TarkovHandbookRoot,
 } from "@/features/guides/tarkov/model/tarkovItemTypes";
-import { TARKOV_MAP_ICON_PATHS } from "@/features/guides/tarkov/model/tarkovMapIcons";
+import {
+  DEFAULT_TARKOV_MAP_ICON_PATH,
+  TARKOV_MAP_ICON_PATHS,
+} from "@/features/guides/tarkov/model/tarkovMapIcons";
 import {
   selectOtherBosses,
   selectTopLevelNamedBosses,
@@ -448,6 +451,111 @@ export const TARKOV_MAPS: TarkovMapCard[] = MAP_DEFS.map((def) => {
     keywords: [def.english, ...(def.keywords || [])],
   };
 });
+
+export type MapNavRow = {
+  id?: string | null;
+  slug?: string | null;
+  name?: string | null;
+  english?: string | null;
+};
+
+/**
+ * 开放式地图导航构造：保留静态精选中文名与默认排序，接入接口数据时自动追加上游新增地图，
+ * 绝不因未写入 TARKOV_MAPS 而静默隐藏。
+ */
+export function buildTarkovMapCards(
+  apiMaps?: readonly MapNavRow[] | null,
+  opts?: { includeSoon?: boolean },
+): TarkovMapCard[] {
+  const includeSoon = opts?.includeSoon !== false;
+  const readyBase = TARKOV_MAPS.filter((item) => !item.comingSoon && item.status !== "soon");
+  const soonBase = TARKOV_MAPS.filter((item) => Boolean(item.comingSoon) || item.status === "soon");
+  if (!apiMaps?.length) {
+    return includeSoon ? [...readyBase, ...soonBase] : [...readyBase];
+  }
+  const seenKeys = new Set<string>();
+  for (const item of readyBase) {
+    seenKeys.add(item.id.toLowerCase());
+    seenKeys.add(tarkovMapSlug(item.id).toLowerCase());
+  }
+  const extras: TarkovMapCard[] = [];
+  const promotedSoonIds = new Set<string>();
+  for (const row of apiMaps) {
+    const rawSlug = String(row.slug || row.id || "")
+      .trim()
+      .toLowerCase();
+    if (!rawSlug) continue;
+    const navId = tarkovMapIdFromSlug(rawSlug);
+    const fullSlug = tarkovMapSlug(navId);
+    if (seenKeys.has(rawSlug) || seenKeys.has(navId) || seenKeys.has(fullSlug)) continue;
+    seenKeys.add(rawSlug);
+    seenKeys.add(navId);
+    seenKeys.add(fullSlug);
+    const soonMatch = soonBase.find(
+      (item) => item.id === navId || tarkovMapSlug(item.id) === fullSlug,
+    );
+    if (soonMatch) promotedSoonIds.add(soonMatch.id);
+    const label = String(row.name || soonMatch?.label || row.english || rawSlug).trim() || rawSlug;
+    const english =
+      String(row.english || soonMatch?.english || rawSlug.replace(/-/g, " ")).trim() || rawSlug;
+    extras.push({
+      id: navId,
+      label,
+      english,
+      href: tarkovMapHref(navId),
+      status: "ready",
+      icon: TARKOV_MAP_ICON_PATHS[navId] || soonMatch?.icon || DEFAULT_TARKOV_MAP_ICON_PATH,
+      keywords: [english, rawSlug, navId, ...(soonMatch?.keywords || [])].filter(Boolean),
+    });
+  }
+  if (!includeSoon) {
+    return [...readyBase, ...extras];
+  }
+  const remainingSoon = soonBase.filter((item) => !promotedSoonIds.has(item.id));
+  return [...readyBase, ...extras, ...remainingSoon];
+}
+
+export type TraderNavRow = {
+  id?: string | null;
+  slug?: string | null;
+  english?: string | null;
+  name?: string | null;
+};
+
+/**
+ * 开放式商人导航构造：保留静态精选顺序与特色描述，自动追加上游新增商人，
+ * 不因不在 TARKOV_TRADERS 静态表中而静默隐藏。
+ */
+export function buildTarkovTraderCards(
+  apiTraders?: readonly TraderNavRow[] | null,
+): TarkovTraderCard[] {
+  if (!apiTraders?.length) return [...TARKOV_TRADERS];
+  const seen = new Set(TARKOV_TRADERS.map((item) => item.id.toLowerCase()));
+  const extras: TarkovTraderCard[] = [];
+  for (const row of apiTraders) {
+    const rawSlug = String(row.slug || "").trim();
+    const rawId = String(row.id || "").trim();
+    const slug = (resolveTraderSlug(rawSlug) || resolveTraderSlug(rawId) || rawSlug || rawId)
+      .trim()
+      .toLowerCase();
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    const english = String(row.english || row.name || slug).trim() || slug;
+    const chinese = String(row.name || "").trim();
+    extras.push({
+      id: slug,
+      english,
+      chinese: chinese && chinese !== english ? chinese : "",
+      label: english,
+      href: tarkovTraderHref(slug),
+      status: "ready",
+      keywords: [english, slug, ...(chinese && chinese !== english ? [chinese] : [])],
+      specialty: "",
+      accent: GOLD,
+    });
+  }
+  return [...TARKOV_TRADERS, ...extras];
+}
 
 export type TarkovMapMark = {
   id: string;
@@ -924,6 +1032,7 @@ export const TARKOV_TOOLS: TarkovHomeLink[] = [
 ];
 
 const HANDBOOK_NAV_EXTRA_KEYWORDS: Record<string, string[]> = {
+  "battle-pass": ["战令文件", "赛季文件", "battle pass", "海报", "poster", "文档", "档案"],
   ammo: ["ammo", "ammobox", "ammo box", "弹药箱"],
   guns: ["melee", "knife", "grenade"],
   "weapon-mods": ["mods", "pistol grip", "suppressor", "silencer"],
@@ -1146,7 +1255,10 @@ export const TARKOV_HOME_ITEM_GROUPS: TarkovHomeItemGroup[] = [
   },
 ];
 
-export function buildHomeSearchIndex(): TarkovSearchHit[] {
+export function buildHomeSearchIndex(opts?: {
+  maps?: readonly MapNavRow[] | null;
+  traders?: readonly TraderNavRow[] | null;
+}): TarkovSearchHit[] {
   const hits: TarkovSearchHit[] = [];
   const push = (group: string, items: TarkovHomeLink[]) => {
     for (const item of items) {
@@ -1154,8 +1266,8 @@ export function buildHomeSearchIndex(): TarkovSearchHit[] {
     }
   };
   push("工具", [TARKOV_RAID_PREP_NAV, TARKOV_ME_NAV, ...TARKOV_TOOLS]);
-  push("地图", TARKOV_MAPS);
-  push("商人", TARKOV_TRADERS);
+  push("地图", buildTarkovMapCards(opts?.maps));
+  push("商人", buildTarkovTraderCards(opts?.traders));
   push("BOSS", TARKOV_BOSSES);
   push("非 Boss", TARKOV_OTHER_MOBS);
   push("进度", TARKOV_PROGRESSION);

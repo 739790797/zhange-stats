@@ -201,9 +201,21 @@ export type RaidRoomMarkLike = {
   z2?: number | null;
   points?: number[][] | null;
   label?: string;
+  color?: string;
   author_user_id: number;
   author_display_name?: string;
 };
+
+/** 画板常用战术画笔预设色（首位空串表示使用当前成员默认色）。 */
+export const TARKOV_BOARD_BRUSH_COLORS = [
+  "",
+  "#f59e0b",
+  "#ef4444",
+  "#22c55e",
+  "#38bdf8",
+  "#e879f9",
+  "#f8fafc",
+] as const;
 
 export type TarkovMapDrawMode = "pan" | "pen" | "pin" | "line" | "text" | "erase";
 
@@ -1219,9 +1231,15 @@ export function normalizeMarkLabel(raw: string): string {
   return Array.from(text).slice(0, MARK_TEXT_MAX).join("");
 }
 
-/** Leaflet 把字符串 tooltip 写进 innerHTML；昵称是用户自填，必须转义。 */
-export function markAuthorTooltipHtml(mark: Pick<RaidRoomMarkLike, "author_display_name">): string {
-  return escapeHtml((mark.author_display_name || "").trim());
+/** Leaflet 把字符串 tooltip 写进 innerHTML；昵称和备注均是用户自填，必须转义。 */
+export function markAuthorTooltipHtml(
+  mark: Partial<Pick<RaidRoomMarkLike, "author_display_name" | "kind" | "label">>,
+): string {
+  const author = (mark.author_display_name || "").trim();
+  const note = mark.kind === "pin" ? normalizeMarkLabel(mark.label || "") : "";
+  if (note && author) return `${escapeHtml(note)} · ${escapeHtml(author)}`;
+  if (note) return escapeHtml(note);
+  return escapeHtml(author);
 }
 
 export function markStrokePoints(mark: RaidRoomMarkLike): StrokePoint[] {
@@ -1254,7 +1272,8 @@ export function shouldRightButtonPanMap(mode: TarkovMapDrawMode): boolean {
   return isMapDrawTool(mode);
 }
 
-export function strokeFingerprint(mark: RaidRoomMarkLike): string {
+/** 仅按几何与文本内容生成的指纹（不含 id 与 author），供本地刚抬笔的笔迹交接给已落库层。 */
+export function strokeGeometryFingerprint(mark: RaidRoomMarkLike): string {
   if (mark.kind === "text") {
     const label = normalizeMarkLabel(mark.label || "");
     return `text:${mark.floor || ""}:${roundStrokeCoord(mark.x)},${roundStrokeCoord(mark.z)}:${label}`;
@@ -1264,7 +1283,21 @@ export function strokeFingerprint(mark: RaidRoomMarkLike): string {
   const body = pts
     .map((point) => `${roundStrokeCoord(point.x)},${roundStrokeCoord(point.z)}`)
     .join(";");
-  return `${mark.kind}:${mark.floor || ""}:${body}`;
+  const note = mark.kind === "pin" ? `:${normalizeMarkLabel(mark.label || "")}` : "";
+  return `${mark.kind}:${mark.floor || ""}:${body}${note}`;
+}
+
+/** 含作者的内容指纹（不含 id），用于乐观记号与服务端返回记号的对账去重。 */
+export function strokeContentFingerprint(mark: RaidRoomMarkLike): string {
+  return `u${mark.author_user_id || 0}:${strokeGeometryFingerprint(mark)}`;
+}
+
+/**
+ * 画板图层唯一键：纳入 id 与 author_user_id，防止多名队友或多次操作在同坐标放钉点/同名文字时互相覆盖。
+ */
+export function strokeFingerprint(mark: RaidRoomMarkLike): string {
+  const idPart = mark.id > 0 ? `id${mark.id}` : `tmp${mark.id}`;
+  return `${idPart}:${strokeContentFingerprint(mark)}`;
 }
 
 export type RaidRoomPlayerFix = {
@@ -1909,7 +1942,20 @@ export function mergeBoardMarks(
   optimistic: RaidRoomMarkLike[],
 ): RaidRoomMarkLike[] {
   if (!optimistic.length) return boardMarks;
-  const keys = new Set(boardMarks.map(strokeFingerprint));
-  const extras = optimistic.filter((row) => !keys.has(strokeFingerprint(row)));
+  const counts = new Map<string, number>();
+  for (const mark of boardMarks) {
+    const key = strokeContentFingerprint(mark);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const extras: RaidRoomMarkLike[] = [];
+  for (const row of optimistic) {
+    const key = strokeContentFingerprint(row);
+    const left = counts.get(key) || 0;
+    if (left > 0) {
+      counts.set(key, left - 1);
+      continue;
+    }
+    extras.push(row);
+  }
   return extras.length ? [...boardMarks, ...extras] : boardMarks;
 }

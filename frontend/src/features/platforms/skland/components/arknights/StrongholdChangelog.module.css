@@ -954,19 +954,3 @@
     border: 0;
   }
 }
-
-@container stronghold (max-width: 680px) {
-  .changelog {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "entries" "toc" "detail";
-  }
-
-  .changelog .entries {
-    grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
-    max-block-size: 190px;
-  }
-
-  .entries button {
-    padding-inline: 6px;
-  }
-}

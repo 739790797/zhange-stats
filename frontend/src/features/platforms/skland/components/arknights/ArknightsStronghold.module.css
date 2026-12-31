@@ -56,6 +56,11 @@
   font-weight: 720;
 }
 
+.protocolHeader {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
 .protocolHeader h2 {
   white-space: nowrap;
 }
@@ -224,41 +229,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-@media (pointer: fine) {
-  .dateRangePopup :global(.ant-picker-date-panel th) {
-    height: 30px;
-  }
-  .dateRangePopup :global(.ant-picker-date-panel td) {
-    padding-block: 3px;
-  }
+.dateRangePopup :global(.ant-picker-date-panel th) {
+  height: 30px;
 }
-@media (pointer: coarse) {
-  .diaryDate :global(.ant-picker-input > input) {
-    font-size: 16px;
-  }
-}
-@media (max-width: 620px) {
-  .dateRangePopup {
-    inline-size: min(372px, calc(100vw - 48px));
-  }
-  .dateRangePopup :global(.ant-picker-panel-container),
-  .dateRangePopup :global(.ant-picker-panel-layout > div) {
-    flex: 1;
-    min-inline-size: 0;
-  }
-  .dateRangePopup :global(.ant-picker-panels) {
-    display: flex;
-    flex-direction: column;
-  }
-  .dateRangePopup :global(.ant-picker-panels > .ant-picker-panel) {
-    flex: none;
-  }
-  .dateRangePopup :global(.ant-picker-panel > div) {
-    inline-size: 100%;
-  }
-  .dateRangePopup :global(.ant-picker-panels > .ant-picker-panel + .ant-picker-panel) {
-    border-block-start: 1px solid var(--ark-line);
-  }
+.dateRangePopup :global(.ant-picker-date-panel td) {
+  padding-block: 3px;
 }
 .searchFooter {
   display: flex;
@@ -676,53 +651,5 @@
   .historyWorkbench {
     --sh-history-stacked: 1;
     grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@container stronghold (max-width: 520px) {
-  .protocolHeader {
-    flex-wrap: wrap;
-    row-gap: 10px;
-  }
-  .headerTools {
-    flex: 0 0 100%;
-  }
-}
-
-@container stronghold (max-width: 680px) {
-  .feedRow {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .feedMembers {
-    grid-column: 1;
-  }
-  .feedAction {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
-}
-
-@container stronghold (max-width: 450px) {
-  .viewNav a,
-  .searchTrigger {
-    padding-inline: clamp(4px, 2cqi, 10px);
-    font-size: 13px;
-  }
-  .searchTrigger {
-    line-height: 1.3;
-    white-space: normal;
-  }
-  .pager button,
-  .field select {
-    min-height: 42px;
-  }
-  .recordStats > div {
-    padding-inline: 7px;
-  }
-  .recordStats dd {
-    font-size: 20px;
-  }
-  .recordStats dd small {
-    font-size: 11px;
   }
 }

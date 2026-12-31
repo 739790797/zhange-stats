@@ -48,6 +48,7 @@ import {
   raidRoomWsCloseReason,
   raidRoomWsRetryDelayMs,
   simplifyStroke,
+  strokeContentFingerprint,
   strokeFingerprint,
   userBroughtKey,
   withRaidRoomViewerFlags,
@@ -751,17 +752,24 @@ describe("raid room helpers", () => {
     expect(shouldRightButtonPanMap("erase")).toBe(true);
   });
 
-  it("escapes mark author names before Leaflet writes them as tooltip HTML", () => {
+  it("escapes mark author names and pin notes before Leaflet writes them as tooltip HTML", () => {
     expect(
       markAuthorTooltipHtml({
         author_display_name: `<img src=x onerror="import('//evil/x.js')">`,
       }),
     ).toBe("&lt;img src=x onerror=&quot;import(&#39;//evil/x.js&#39;)&quot;&gt;");
     expect(markAuthorTooltipHtml({ author_display_name: " 老王 " })).toBe("老王");
+    expect(
+      markAuthorTooltipHtml({
+        kind: "pin",
+        label: " 狙击位 ",
+        author_display_name: "老王",
+      }),
+    ).toBe("狙击位 · 老王");
     expect(markAuthorTooltipHtml({})).toBe("");
   });
 
-  it("normalizes map text and keeps two labels distinct", () => {
+  it("normalizes map text and keeps distinct ids and authors from colliding", () => {
     expect(normalizeMarkLabel("  集合\n点  ")).toBe("集合 点");
     expect(normalizeMarkLabel("   ")).toBe("");
     expect(normalizeMarkLabel(`${"甲".repeat(41)}`)).toHaveLength(40);
@@ -773,8 +781,14 @@ describe("raid room helpers", () => {
       z: 2,
       author_user_id: 1,
     };
-    expect(strokeFingerprint({ ...base, label: " 集合 " })).toBe(
+    expect(strokeContentFingerprint({ ...base, label: " 集合 " })).toBe(
+      strokeContentFingerprint({ ...base, id: 9, label: "集合" }),
+    );
+    expect(strokeFingerprint({ ...base, label: " 集合 " })).not.toBe(
       strokeFingerprint({ ...base, id: 9, label: "集合" }),
+    );
+    expect(strokeFingerprint({ ...base, label: "集合" })).not.toBe(
+      strokeFingerprint({ ...base, author_user_id: 2, label: "集合" }),
     );
     expect(strokeFingerprint({ ...base, label: "集合" })).not.toBe(
       strokeFingerprint({ ...base, label: "撤离" }),

@@ -194,7 +194,7 @@ export function LeaderboardModal({
       >
         {detailQuery.data ? (
           <Space direction="vertical" size={28} style={{ width: "100%" }}>
-            <Descriptions size="small" column={{ xs: 1, sm: 3 }} bordered>
+            <Descriptions size="small" column={3} bordered>
               <Descriptions.Item label="综合积分">{detailQuery.data.score}</Descriptions.Item>
               <Descriptions.Item label="到达回合">
                 R{detailQuery.data.round_reached}

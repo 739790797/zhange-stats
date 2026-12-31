@@ -22,7 +22,6 @@ from app.services.tarkov.items import TarkovItemsError
 from app.services.tarkov.maps import (
     HUB_SKIP,
     VARIANT_PARENT,
-    factory_exit_key_lock_allowed,
     resolve_map_slug,
 )
 from app.services.tarkov.parse_cache import ModeCache, parsed_cache_key
@@ -297,8 +296,6 @@ def group_key_packs(
                 continue
             ref = _item_ref(lock.get("key"))
             if not ref:
-                continue
-            if not factory_exit_key_lock_allowed(slug, ref["id"]):
                 continue
             bound_ids.add(ref["id"])
             entry = _ensure_entry(pack_keys, ref, catalog_by_id)

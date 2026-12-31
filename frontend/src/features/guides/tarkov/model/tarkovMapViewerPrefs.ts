@@ -10,6 +10,7 @@ import {
   parseKindFlags,
   type TarkovMapKindFlags,
 } from "./tarkovMapMarkers";
+import { withLootLooseKindFlags, type TarkovLootLooseCategoryIndex } from "./tarkovMapLootLoose";
 import {
   defaultSpawnKindFlags,
   TARKOV_SPAWN_KINDS,
@@ -36,6 +37,7 @@ const OVERLAY_SPAWNS_BOSS_ONLY: TarkovSpawnKindFlags = Object.freeze({
   boss: true,
 });
 const OVERLAY_SPAWNS_OFF: TarkovSpawnKindFlags = Object.freeze(defaultSpawnKindFlags(false));
+const OVERLAY_EMPTY_KINDS: TarkovMapKindFlags = Object.freeze({});
 
 export function overlayFlagsForMode(
   prefs: TarkovMapViewerPrefs,
@@ -44,9 +46,11 @@ export function overlayFlagsForMode(
   TarkovMapViewerPrefs,
   | "extractKinds"
   | "spawnKinds"
+  | "bossKinds"
   | "showLabels"
   | "showQuests"
   | "showLocks"
+  | "showPadlocks"
   | "showHazards"
   | "showSwitches"
   | "showStationary"
@@ -56,14 +60,19 @@ export function overlayFlagsForMode(
   | "hazardKinds"
   | "lootContainerKinds"
   | "lootLooseKinds"
+  | "alwaysShowSnipers"
+  | "alwaysShowExtracts"
+  | "alwaysShowHazardBounds"
 > {
   if (overlayMode === "boss-spawns") {
     return {
       extractKinds: OVERLAY_EXTRACTS_OFF,
       spawnKinds: OVERLAY_SPAWNS_BOSS_ONLY,
+      bossKinds: OVERLAY_EMPTY_KINDS,
       showLabels: false,
       showQuests: false,
       showLocks: false,
+      showPadlocks: false,
       showHazards: false,
       showSwitches: false,
       showStationary: false,
@@ -73,15 +82,20 @@ export function overlayFlagsForMode(
       hazardKinds: prefs.hazardKinds,
       lootContainerKinds: prefs.lootContainerKinds,
       lootLooseKinds: prefs.lootLooseKinds,
+      alwaysShowSnipers: prefs.alwaysShowSnipers,
+      alwaysShowExtracts: prefs.alwaysShowExtracts,
+      alwaysShowHazardBounds: prefs.alwaysShowHazardBounds,
     };
   }
   if (overlayMode === "locks") {
     return {
       extractKinds: OVERLAY_EXTRACTS_OFF,
       spawnKinds: OVERLAY_SPAWNS_OFF,
+      bossKinds: prefs.bossKinds,
       showLabels: true,
       showQuests: false,
       showLocks: true,
+      showPadlocks: false,
       showHazards: false,
       showSwitches: false,
       showStationary: false,
@@ -91,14 +105,19 @@ export function overlayFlagsForMode(
       hazardKinds: prefs.hazardKinds,
       lootContainerKinds: prefs.lootContainerKinds,
       lootLooseKinds: prefs.lootLooseKinds,
+      alwaysShowSnipers: prefs.alwaysShowSnipers,
+      alwaysShowExtracts: prefs.alwaysShowExtracts,
+      alwaysShowHazardBounds: prefs.alwaysShowHazardBounds,
     };
   }
   return {
     extractKinds: prefs.extractKinds,
     spawnKinds: prefs.spawnKinds,
+    bossKinds: prefs.bossKinds,
     showLabels: prefs.showLabels,
     showQuests: prefs.showQuests,
     showLocks: prefs.showLocks,
+    showPadlocks: prefs.showPadlocks,
     showHazards: prefs.showHazards,
     showSwitches: prefs.showSwitches,
     showStationary: prefs.showStationary,
@@ -108,6 +127,9 @@ export function overlayFlagsForMode(
     hazardKinds: prefs.hazardKinds,
     lootContainerKinds: prefs.lootContainerKinds,
     lootLooseKinds: prefs.lootLooseKinds,
+    alwaysShowSnipers: prefs.alwaysShowSnipers,
+    alwaysShowExtracts: prefs.alwaysShowExtracts,
+    alwaysShowHazardBounds: prefs.alwaysShowHazardBounds,
   };
 }
 
@@ -136,9 +158,12 @@ export type TarkovMapViewerPrefs = {
   extractKinds: TarkovExtractKindFlags;
   /** 出生点：PMC / Scav / 狙击 Scav / Boss；对齐 tarkov.dev Spawns。 */
   spawnKinds: TarkovSpawnKindFlags;
+  /** 按 Boss id 细分显隐；未记录默认开启（true）。 */
+  bossKinds: TarkovMapKindFlags;
   showLabels: boolean;
   showQuests: boolean;
   showLocks: boolean;
+  showPadlocks: boolean;
   showHazards: boolean;
   showSwitches: boolean;
   showStationary: boolean;
@@ -148,6 +173,12 @@ export type TarkovMapViewerPrefs = {
   hazardKinds: TarkovMapKindFlags;
   lootContainerKinds: TarkovMapKindFlags;
   lootLooseKinds: TarkovMapKindFlags;
+  /** 对齐 tarkov.dev 地图偏好设置：狙击 Scav 不受楼层淡化影响（默认开）。 */
+  alwaysShowSnipers: boolean;
+  /** 对齐 tarkov.dev 地图偏好设置：撤离点不受楼层淡化影响（默认关）。 */
+  alwaysShowExtracts: boolean;
+  /** 对齐 tarkov.dev 地图偏好设置：始终显示危险区范围轮廓（默认关）。 */
+  alwaysShowHazardBounds: boolean;
 };
 
 export const DEFAULT_TARKOV_MAP_VIEWER_PREFS: TarkovMapViewerPrefs = {
@@ -157,9 +188,11 @@ export const DEFAULT_TARKOV_MAP_VIEWER_PREFS: TarkovMapViewerPrefs = {
   floorsByMap: {},
   extractKinds: defaultExtractKindFlags(true),
   spawnKinds: defaultSpawnKindFlags(true),
+  bossKinds: defaultTarkovMapKindFlags(),
   showLabels: true,
   showQuests: true,
   showLocks: true,
+  showPadlocks: false,
   showHazards: true,
   showSwitches: true,
   showStationary: true,
@@ -169,6 +202,9 @@ export const DEFAULT_TARKOV_MAP_VIEWER_PREFS: TarkovMapViewerPrefs = {
   hazardKinds: defaultTarkovMapKindFlags(),
   lootContainerKinds: defaultTarkovMapKindFlags(),
   lootLooseKinds: defaultTarkovMapKindFlags(),
+  alwaysShowSnipers: true,
+  alwaysShowExtracts: false,
+  alwaysShowHazardBounds: false,
 };
 
 function asStyle(value: unknown): TarkovMapViewerStyle | null {
@@ -183,7 +219,15 @@ function parseFloorsByMap(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (!key || typeof value !== "string") continue;
+    if (
+      !key ||
+      key === "__proto__" ||
+      key === "constructor" ||
+      key === "prototype" ||
+      typeof value !== "string"
+    ) {
+      continue;
+    }
     out[key] = value;
   }
   return out;
@@ -224,6 +268,7 @@ function emptyPrefs(): TarkovMapViewerPrefs {
     floorsByMap: {},
     extractKinds: defaultExtractKindFlags(true),
     spawnKinds: defaultSpawnKindFlags(true),
+    bossKinds: defaultTarkovMapKindFlags(),
     hazardKinds: defaultTarkovMapKindFlags(),
     lootContainerKinds: defaultTarkovMapKindFlags(),
     lootLooseKinds: defaultTarkovMapKindFlags(),
@@ -250,9 +295,11 @@ export function parseTarkovMapViewerPrefs(raw: string | null): TarkovMapViewerPr
       floorsByMap: parseFloorsByMap(parsed.floorsByMap),
       extractKinds: parseExtractKinds(parsed.extractKinds, parsed.showExtracts),
       spawnKinds: parseSpawnKinds(parsed.spawnKinds, parsed.showBosses),
+      bossKinds: parseKindFlags(parsed.bossKinds),
       showLabels: asBool(parsed.showLabels, DEFAULT_TARKOV_MAP_VIEWER_PREFS.showLabels),
       showQuests: asBool(parsed.showQuests, DEFAULT_TARKOV_MAP_VIEWER_PREFS.showQuests),
       showLocks: asBool(parsed.showLocks, DEFAULT_TARKOV_MAP_VIEWER_PREFS.showLocks),
+      showPadlocks: asBool(parsed.showPadlocks, DEFAULT_TARKOV_MAP_VIEWER_PREFS.showPadlocks),
       showHazards: asBool(parsed.showHazards, DEFAULT_TARKOV_MAP_VIEWER_PREFS.showHazards),
       showSwitches: asBool(parsed.showSwitches, DEFAULT_TARKOV_MAP_VIEWER_PREFS.showSwitches),
       showStationary: asBool(parsed.showStationary, DEFAULT_TARKOV_MAP_VIEWER_PREFS.showStationary),
@@ -265,6 +312,18 @@ export function parseTarkovMapViewerPrefs(raw: string | null): TarkovMapViewerPr
       hazardKinds: parseKindFlags(parsed.hazardKinds),
       lootContainerKinds: parseKindFlags(parsed.lootContainerKinds),
       lootLooseKinds: parseKindFlags(parsed.lootLooseKinds),
+      alwaysShowSnipers: asBool(
+        parsed.alwaysShowSnipers,
+        DEFAULT_TARKOV_MAP_VIEWER_PREFS.alwaysShowSnipers,
+      ),
+      alwaysShowExtracts: asBool(
+        parsed.alwaysShowExtracts,
+        DEFAULT_TARKOV_MAP_VIEWER_PREFS.alwaysShowExtracts,
+      ),
+      alwaysShowHazardBounds: asBool(
+        parsed.alwaysShowHazardBounds,
+        DEFAULT_TARKOV_MAP_VIEWER_PREFS.alwaysShowHazardBounds,
+      ),
     };
   } catch {
     return emptyPrefs();
@@ -361,15 +420,54 @@ export function withSpawnKind(
   };
 }
 
+/** 切换单个 Boss 的显隐；若当前 Boss 总开关为关，则仅开启被点击的这一个 Boss。 */
+export function withBossKind(
+  prefs: TarkovMapViewerPrefs,
+  bossId: string,
+  on: boolean,
+  presentBossIds: readonly string[] = [],
+): TarkovMapViewerPrefs {
+  const id = (bossId || "").trim();
+  if (!id) return prefs;
+  const nextBossKinds: TarkovMapKindFlags = { ...prefs.bossKinds };
+  if (on && !prefs.spawnKinds.boss) {
+    for (const pid of presentBossIds) {
+      if (pid && pid !== id) {
+        nextBossKinds[pid] = false;
+      }
+    }
+  }
+  nextBossKinds[id] = on;
+  const nextSpawnBoss = on ? true : prefs.spawnKinds.boss;
+  return {
+    ...prefs,
+    spawnKinds:
+      nextSpawnBoss === prefs.spawnKinds.boss
+        ? prefs.spawnKinds
+        : { ...prefs.spawnKinds, boss: nextSpawnBoss },
+    bossKinds: nextBossKinds,
+  };
+}
+
 export function withHazardKind(
   prefs: TarkovMapViewerPrefs,
   kind: string,
   on: boolean,
+  presentKinds: readonly string[] = [],
 ): TarkovMapViewerPrefs {
+  const key = (kind || "").trim();
+  if (!key) return prefs;
+  const nextKinds: TarkovMapKindFlags = { ...prefs.hazardKinds };
+  if (on && !prefs.showHazards) {
+    for (const pk of presentKinds) {
+      if (pk && pk !== key) nextKinds[pk] = false;
+    }
+  }
+  nextKinds[key] = on;
   return {
     ...prefs,
     showHazards: on ? true : prefs.showHazards,
-    hazardKinds: { ...prefs.hazardKinds, [kind]: on },
+    hazardKinds: nextKinds,
   };
 }
 
@@ -377,22 +475,111 @@ export function withLootContainerKind(
   prefs: TarkovMapViewerPrefs,
   kind: string,
   on: boolean,
+  presentKinds: readonly string[] = [],
 ): TarkovMapViewerPrefs {
+  const key = (kind || "").trim();
+  if (!key) return prefs;
+  const nextKinds: TarkovMapKindFlags = { ...prefs.lootContainerKinds };
+  if (on && !prefs.showLootContainers) {
+    for (const pk of presentKinds) {
+      if (pk && pk !== key) nextKinds[pk] = false;
+    }
+  }
+  nextKinds[key] = on;
   return {
     ...prefs,
     showLootContainers: on ? true : prefs.showLootContainers,
-    lootContainerKinds: { ...prefs.lootContainerKinds, [kind]: on },
+    lootContainerKinds: nextKinds,
   };
 }
+
+export type TarkovLootLooseToggleOptions = {
+  presentKinds?: readonly string[];
+  categoryIndex?: TarkovLootLooseCategoryIndex | null;
+};
 
 export function withLootLooseKind(
   prefs: TarkovMapViewerPrefs,
   kind: string,
   on: boolean,
+  opts?: TarkovLootLooseToggleOptions,
 ): TarkovMapViewerPrefs {
+  const nextKinds = withLootLooseKindFlags(prefs.lootLooseKinds, [kind], on, {
+    layerWasOn: prefs.showLootLoose,
+    presentKinds: opts?.presentKinds,
+    categoryIndex: opts?.categoryIndex,
+  });
   return {
     ...prefs,
     showLootLoose: on ? true : prefs.showLootLoose,
-    lootLooseKinds: { ...prefs.lootLooseKinds, [kind]: on },
+    lootLooseKinds: nextKinds,
+  };
+}
+
+/** 批量切换一组散落物子分类（如赛季文件分组全选/全取消）。 */
+export function withLootLooseKinds(
+  prefs: TarkovMapViewerPrefs,
+  kinds: readonly string[],
+  on: boolean,
+  opts?: TarkovLootLooseToggleOptions,
+): TarkovMapViewerPrefs {
+  if (!kinds.length) return prefs;
+  const nextKinds = withLootLooseKindFlags(prefs.lootLooseKinds, kinds, on, {
+    layerWasOn: prefs.showLootLoose,
+    presentKinds: opts?.presentKinds,
+    categoryIndex: opts?.categoryIndex,
+  });
+  return {
+    ...prefs,
+    showLootLoose: on ? true : prefs.showLootLoose,
+    lootLooseKinds: nextKinds,
+  };
+}
+
+/** 恢复点位筛选默认值，保留当前底图样式、各图楼层选择与面板折叠态。 */
+export function resetFilterLayersToDefault(prefs: TarkovMapViewerPrefs): TarkovMapViewerPrefs {
+  return {
+    ...prefs,
+    extractKinds: defaultExtractKindFlags(true),
+    spawnKinds: defaultSpawnKindFlags(true),
+    bossKinds: defaultTarkovMapKindFlags(),
+    showLabels: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showLabels,
+    showQuests: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showQuests,
+    showLocks: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showLocks,
+    showPadlocks: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showPadlocks,
+    showHazards: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showHazards,
+    showSwitches: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showSwitches,
+    showStationary: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showStationary,
+    showBtrStops: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showBtrStops,
+    showLootContainers: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showLootContainers,
+    showLootLoose: DEFAULT_TARKOV_MAP_VIEWER_PREFS.showLootLoose,
+    hazardKinds: defaultTarkovMapKindFlags(),
+    lootContainerKinds: defaultTarkovMapKindFlags(),
+    lootLooseKinds: defaultTarkovMapKindFlags(),
+  };
+}
+
+/** 仅看常用预设：保留地名/BTR、撤离点、Boss、钥匙门锁与任务，关闭高频干扰图层。 */
+export function applyCommonFilterPreset(prefs: TarkovMapViewerPrefs): TarkovMapViewerPrefs {
+  return {
+    ...prefs,
+    extractKinds: defaultExtractKindFlags(true),
+    spawnKinds: {
+      pmc: false,
+      scav: false,
+      sniper: false,
+      boss: true,
+    },
+    bossKinds: defaultTarkovMapKindFlags(),
+    showLabels: true,
+    showBtrStops: true,
+    showLocks: true,
+    showPadlocks: false,
+    showSwitches: false,
+    showStationary: false,
+    showHazards: false,
+    showLootContainers: false,
+    showLootLoose: false,
+    showQuests: true,
   };
 }

@@ -207,6 +207,14 @@ def test_classify_map_spawn_pmc_scav_and_skip_boss() -> None:
         )
         == "sniper"
     )
+    assert classify_map_spawn({"categories": ["botpmc", "player"], "sides": ["scav"]}) == "scav"
+    assert classify_map_spawn({"categories": ["botpmc"], "sides": ["scav"]}) is None
+    assert classify_map_spawn({"categories": ["botpmc"], "sides": ["all"]}) is None
+    assert classify_map_spawn({"categories": ["player"], "sides": ["scav"]}) == "scav"
+    assert classify_map_spawn({"categories": ["boss", "bot", "player"], "sides": ["scav"]}) == "scav"
+    assert classify_map_spawn({"categories": ["boss", "bot"], "sides": ["scav"]}) == "scav"
+    assert classify_map_spawn({"categories": ["boss"], "sides": ["pmc"]}) is None
+    assert classify_map_spawn({"categories": ["none"], "sides": ["scav"]}) is None
 
 
 def test_parse_map_rows_projects_lock_and_hazard_coords() -> None:
@@ -526,11 +534,13 @@ def test_parse_map_rows_extract_outline_switches_transfer_and_botom() -> None:
     assert extract["transfer_item"]["count"] == 20000
     assert extract["transfer_item"]["name"] == "卢布"
     switch = next(row for row in factory["switches"] if row["id"] == "sw-unlock")
-    assert switch["activates"] == [{"operation": "Unlock", "name": "ZB-013", "kind": "extract"}]
+    assert switch["activates"] == [{"operation": "Unlock", "name": "ZB-013", "kind": "extract", "target_id": "zb013"}]
     slave = next(row for row in factory["switches"] if row["id"] == "sw-slave")
     assert slave["activated_by"] == "泵站"
+    assert slave["activated_by_id"] == "sw-unlock"
     assert slave["activates"][0]["kind"] == "switch"
     assert slave["activates"][0]["name"] == "泵站"
+    assert slave["activates"][0]["target_id"] == "sw-unlock"
     mortar = next(row for row in factory["hazards"] if row["hazard_type"] == "mortar")
     assert mortar["bottom"] == 1
     assert len(mortar["outline"]) == 3
@@ -578,9 +588,9 @@ def test_factory_exit_lock_snaps_to_med_tent_gate() -> None:
     ]
     factory = {str(r["slug"]): r for r in parse_map_rows(payload)}["factory"]
     locks = factory["locks"]
-    assert locks[0]["x"] == -17.5257778
-    assert locks[0]["z"] == -61.27189
-    assert locks[0]["y"] == 1.99233329
+    assert locks[0]["x"] == -19.077774
+    assert locks[0]["z"] == -48.57139
+    assert locks[0]["y"] == 1.44520187
     assert locks[1]["x"] == 66.8279953
     assert locks[1]["z"] == -29.3244076
     assert locks[2]["x"] == 29.1163082
@@ -610,14 +620,14 @@ def test_factory_exit_lock_already_on_med_gate_stays() -> None:
     assert lock["z"] == -60.0
 
 
-def test_factory_exit_key_not_shown_on_lighthouse() -> None:
+def test_factory_exit_key_preserves_upstream_locks_on_all_maps() -> None:
     assert factory_exit_key_lock_allowed("factory", FACTORY_EXIT_KEY_ID) is True
     assert factory_exit_key_lock_allowed("night-factory", FACTORY_EXIT_KEY_ID) is True
     assert factory_exit_key_lock_allowed("customs", FACTORY_EXIT_KEY_ID) is True
     assert factory_exit_key_lock_allowed("interchange", FACTORY_EXIT_KEY_ID) is True
     assert factory_exit_key_lock_allowed("shoreline", FACTORY_EXIT_KEY_ID) is True
-    assert factory_exit_key_lock_allowed("lighthouse", FACTORY_EXIT_KEY_ID) is False
-    assert factory_exit_key_lock_allowed("streets-of-tarkov", FACTORY_EXIT_KEY_ID) is False
+    assert factory_exit_key_lock_allowed("lighthouse", FACTORY_EXIT_KEY_ID) is True
+    assert factory_exit_key_lock_allowed("streets-of-tarkov", FACTORY_EXIT_KEY_ID) is True
     assert factory_exit_key_lock_allowed("lighthouse", "other-key") is True
 
     payload = _payload()
@@ -643,9 +653,10 @@ def test_factory_exit_key_not_shown_on_lighthouse() -> None:
     payload["locale"]["Lighthouse"] = "灯塔"
     rows = {str(r["slug"]): r for r in parse_map_rows(payload)}
     locks = rows["lighthouse"]["locks"]
-    assert [row["key_id"] for row in locks] == ["police-truck"]
-    assert locks[0]["x"] == 1
-    assert locks[0]["z"] == 2
+    assert [row["key_id"] for row in locks] == [FACTORY_EXIT_KEY_ID, "police-truck"]
+    assert locks[0]["x"] == 206.0
+    assert locks[1]["x"] == 1
+    assert locks[1]["z"] == 2
 
 
 def test_collect_key_lock_maps_groups_and_skips_variants() -> None:
@@ -686,10 +697,12 @@ def test_collect_key_lock_maps_groups_and_skips_variants() -> None:
     payload["locale"]["Lighthouse"] = "灯塔"
 
     factory_maps = collect_key_lock_maps(payload, FACTORY_EXIT_KEY_ID)
-    assert [row["slug"] for row in factory_maps] == ["factory"]
+    assert [row["slug"] for row in factory_maps] == ["factory", "lighthouse"]
     assert len(factory_maps[0]["locks"]) == 1
     assert factory_maps[0]["locks"][0]["lock_type"] == "door"
     assert factory_maps[0]["locks"][0]["x"] == 29.1
+    assert factory_maps[1]["locks"][0]["lock_type"] == "trunk"
+    assert factory_maps[1]["locks"][0]["x"] == 206.0
 
     police = collect_key_lock_maps(payload, "police-truck")
     assert [row["slug"] for row in police] == ["lighthouse"]
@@ -1046,3 +1059,486 @@ def test_maps_cache_token_includes_version(monkeypatch) -> None:
     assert maps_svc._MAPS_CACHE_VER in token
     assert "2026-12-30T12:00:00" in token
     assert "2026-12-30T12:01:00" in token
+
+
+def test_map_bosses_merge_multi_wave_locations_chances_and_portrait() -> None:
+    payload = _payload()
+    payload["mobs"]["PmcBot"] = {
+        "id": "PmcBot",
+        "name": "Raider",
+        "normalizedName": "raider",
+        "imagePortraitLink": "https://assets.tarkov.dev/raider-portrait.webp",
+    }
+    payload["mobs"]["pmcBEAR"] = {
+        "id": "pmcBEAR",
+        "name": "BEAR",
+        "normalizedName": "pmc-bear",
+        "imagePortraitLink": "javascript:alert(1)",
+    }
+    payload["maps"]["factory"]["bosses"] = [
+        {
+            "mob": "PmcBot",
+            "spawnChance": 0.4,
+            "spawnLocations": [
+                {"name": "ZoneA", "chance": 0.5, "positions": [{"x": 1, "y": 0, "z": 2}]},
+            ],
+        },
+        {
+            "mob": "PmcBot",
+            "spawnChance": 0.3,
+            "spawnLocations": [
+                {
+                    "name": "ZoneA",
+                    "chance": 0.8,
+                    "positions": [{"x": 1, "y": 0, "z": 2}, {"x": 3, "y": 1, "z": 4}],
+                },
+                {"name": "ZoneB", "chance": 1.0, "positions": [{"x": 5, "y": 2, "z": 6}]},
+            ],
+        },
+        {"mob": "pmcBEAR", "spawnChance": 1.0, "spawnLocations": []},
+        {
+            "mob": "pmcBEAR",
+            "spawnChance": 0.5,
+            "spawnLocations": [{"name": "Chalet", "chance": 1.0, "positions": [{"x": 9, "y": 0, "z": 8}]}],
+        },
+    ]
+    factory = {str(r["slug"]): r for r in parse_map_rows(payload)}["factory"]
+    by_id = {row["id"]: row for row in factory["bosses"]}
+    raider = by_id["PmcBot"]
+    assert raider["portrait_link"] == "https://assets.tarkov.dev/raider-portrait.webp"
+    assert raider["spawn_chance"] == 40
+    assert raider["spawn_chance_label"] == "30–40%"
+    loc_by_name = {loc["name"]: loc for loc in raider["locations"]}
+    assert set(loc_by_name) == {"ZoneA", "ZoneB"}
+    assert loc_by_name["ZoneA"]["chance"] == 0.8
+    assert len(loc_by_name["ZoneA"]["positions"]) == 2
+    assert len(loc_by_name["ZoneB"]["positions"]) == 1
+
+    bear = by_id["pmcBEAR"]
+    assert bear["portrait_link"] == ""
+    assert bear["spawn_chance"] == 100
+    assert bear["spawn_chance_label"] == "50–100%"
+    assert len(bear["locations"]) == 1
+    assert bear["locations"][0]["positions"][0]["x"] == 9
+
+
+def test_extracts_keep_distinct_factions_and_preserve_upstream_variant_factions() -> None:
+    payload = _payload()
+    payload["maps"]["factory"]["extracts"] = [
+        {"id": "g3-scav", "name": "Gate 3", "faction": "scav", "position": {"x": 58.7, "y": 1.6, "z": 60.9}},
+        {"id": "g3-pmc", "name": "Gate 3", "faction": "pmc", "position": {"x": 58.4, "y": 3.2, "z": 63.3}},
+        {"id": "cel", "name": "Cellars", "faction": "pmc", "position": {"x": 73.9, "y": -3.3, "z": -29.1}},
+    ]
+    payload["maps"]["night-factory"]["extracts"] = [
+        {"id": "nf-g3-a", "name": "Gate 3", "faction": None, "position": {"x": 58.71, "y": 1.6, "z": 60.87}},
+        {"id": "nf-g3-b", "name": "Gate 3", "faction": None, "position": {"x": 58.43, "y": 3.2, "z": 63.30}},
+        {"id": "nf-cel", "name": "Cellars", "faction": None, "position": {"x": 73.9, "y": -3.3, "z": -29.1}},
+    ]
+    by_slug = {str(r["slug"]): r for r in parse_map_rows(payload)}
+    f_gate3 = [e for e in by_slug["factory"]["extracts"] if e["name"] == "3 号门"]
+    assert {e["faction"] for e in f_gate3} == {"PMC", "Scav"}
+    nf_exts = by_slug["night-factory"]["extracts"]
+    nf_gate3 = [e for e in nf_exts if e["name"] == "3 号门"]
+    assert len(nf_gate3) == 2
+    assert {e["faction"] for e in nf_gate3} == {"—"}
+    nf_cel = next(e for e in nf_exts if e["name"] == "Cellars")
+    assert nf_cel["faction"] == "—"
+
+
+def test_upstream_extract_switches_are_preserved_and_transit_keys_fallback() -> None:
+    payload = _payload()
+    payload["maps"]["end-of-the-line"] = {
+        "id": "6abfb97d7cf98258c40ebf11",
+        "name": "End of the Line",
+        "normalizedName": "end-of-the-line",
+    }
+    payload["maps"]["factory"]["extracts"] = [
+        {"id": f"e{i}", "name": f"Exit {i}", "faction": "pmc", "switches": ["sw-polluted"]} for i in range(5)
+    ]
+    payload["maps"]["factory"]["switches"] = [
+        {"id": "sw-polluted", "name": "ZB-013 Power Switch", "position": {"x": 1, "y": 0, "z": 2}},
+    ]
+    payload["maps"]["factory"]["transits"] = [
+        {
+            "id": "101",
+            "description": "tr_woods_eol_01_DESC",
+            "map": "6abfb97d7cf98258c40ebf11",
+            "position": {"x": -268, "y": 8, "z": -411},
+        },
+        {
+            "id": "102",
+            "description": "tr_woods_eol_02_DESC",
+            "map": "6abfb97d7cf98258c40ebf11",
+            "position": {"x": -156, "y": 52, "z": -271},
+        },
+    ]
+    payload["maps"]["factory"]["hazards"] = [
+        {"hazardType": "hazard", "name": "Hazard", "position": {"x": 1, "y": 0, "z": 2}},
+    ]
+    payload["locale"]["Hazard"] = "Hazard"
+    factory = {str(r["slug"]): r for r in parse_map_rows(payload)}["factory"]
+    regular_exts = [e for e in factory["extracts"] if not e["id"].startswith("transit:")]
+    assert len(regular_exts) == 5
+    assert all(e.get("switches") == [{"id": "sw-polluted", "name": "ZB-013 Power Switch"}] for e in regular_exts)
+    transits = [e for e in factory["extracts"] if e["id"].startswith("transit:")]
+    assert len(transits) == 2
+    assert all(t["name"] == "前往末路" for t in transits)
+    assert factory["hazards"][0]["name"] == "危险区"
+
+
+def test_map_access_keys_and_switch_lock_outlines_are_parsed() -> None:
+    payload = _payload()
+    payload["maps"]["factory"]["accessKeys"] = ["5c94bbff86f7747ee735c08f", "5c94bbff86f7747ee735c08f"]
+    payload["maps"]["factory"]["accessKeysMinPlayerLevel"] = 15
+    payload["locale"]["5c94bbff86f7747ee735c08f Name"] = "实验室进入钥匙卡"
+    payload["maps"]["factory"]["switches"] = [
+        {
+            "id": "sw-1",
+            "name": "Power Switch",
+            "position": {"x": 10, "y": 1, "z": 20},
+            "outline": [
+                {"x": 9, "z": 19},
+                {"x": 11, "z": 19},
+                {"x": 11, "z": 21},
+            ],
+        }
+    ]
+    payload["maps"]["factory"]["locks"] = [
+        {
+            "id": "lk-1",
+            "lockType": "door",
+            "key": {"id": "k1", "name": "Key 1"},
+            "position": {"x": 3, "y": 1, "z": 4},
+            "outline": [
+                {"x": 2, "z": 3},
+                {"x": 4, "z": 3},
+                {"x": 4, "z": 5},
+            ],
+        }
+    ]
+    factory = {str(r["slug"]): r for r in parse_map_rows(payload)}["factory"]
+    assert factory["access_keys_min_player_level"] == 15
+    assert len(factory["access_keys"]) == 1
+    assert factory["access_keys"][0]["id"] == "5c94bbff86f7747ee735c08f"
+    assert factory["access_keys"][0]["name"] == "实验室进入钥匙卡"
+    assert len(factory["switches"][0]["outline"]) == 3
+    assert len(factory["locks"][0]["outline"]) == 3
+
+
+def test_build_loot_loose_categories_includes_seasonal_docs_and_ancestors() -> None:
+    from app.services.tarkov import maps as maps_svc
+
+    rows = [
+        {
+            "id": "loose:0",
+            "items": [
+                {"id": "doc1", "handbook_ids": ["6a35427afc3f27b15905a876"]},
+                {"id": "key1", "handbook_ids": ["6ae9afa6101e42b73806ad5b", "5c518ec986f7743b68682ce2"]},
+                {"id": "new1", "handbook_ids": ["777777777777777777777777"]},
+            ],
+        }
+    ]
+    handbook_cats = {
+        "6a35427afc3f27b15905a876": {
+            "id": "6a35427afc3f27b15905a876",
+            "normalizedName": "battle-pass-documents",
+            "parent": None,
+            "imageLink": "https://assets.tarkov.dev/handbook-category-6a35427afc3f27b15905a876-icon.webp",
+        },
+        "6ae9afa6101e42b73806ad5b": {
+            "id": "6ae9afa6101e42b73806ad5b",
+            "normalizedName": "customs",
+            "parent": "5c518ec986f7743b68682ce2",
+            "imageLink": "https://assets.tarkov.dev/handbook-category-6ae9afa6101e42b73806ad5b-icon.webp",
+        },
+        "5c518ec986f7743b68682ce2": {
+            "id": "5c518ec986f7743b68682ce2",
+            "normalizedName": "mechanical-keys",
+            "parent": "5b47574386f77428ca22b342",
+            "imageLink": "https://assets.tarkov.dev/handbook-category-5c518ec986f7743b68682ce2-icon.webp",
+        },
+        "5b47574386f77428ca22b342": {
+            "id": "5b47574386f77428ca22b342",
+            "normalizedName": "keys",
+            "parent": None,
+        },
+        "777777777777777777777777": {
+            "id": "777777777777777777777777",
+            "normalizedName": "future-relics",
+            "parent": None,
+            "imageLink": "javascript:alert(1)",
+        },
+    }
+    locale = {
+        "6a35427afc3f27b15905a876": "[!] Battle Pass 文件",
+        "6ae9afa6101e42b73806ad5b": "[!] 海关",
+        "5c518ec986f7743b68682ce2": "机械钥匙",
+        "5b47574386f77428ca22b342": "钥匙",
+        "777777777777777777777777": "神秘遗物 [!]",
+    }
+
+    cats = maps_svc.build_loot_loose_categories(rows, handbook_cats, locale)
+    by_id = {c["id"]: c for c in cats}
+
+    # 赛季文件使用产品精选别名「赛季文件」，保留合法 icon_link
+    assert by_id["6a35427afc3f27b15905a876"] == {
+        "id": "6a35427afc3f27b15905a876",
+        "name": "赛季文件",
+        "parent_id": "",
+        "normalized_name": "battle-pass-documents",
+        "icon_link": "https://assets.tarkov.dev/handbook-category-6a35427afc3f27b15905a876-icon.webp",
+    }
+    # 清理 [!] 标记，且即使物品 handbook_ids 缺根分类，也能沿 parent 链补齐祖先
+    assert by_id["6ae9afa6101e42b73806ad5b"]["name"] == "海关"
+    assert by_id["5c518ec986f7743b68682ce2"]["parent_id"] == "5b47574386f77428ca22b342"
+    assert by_id["5b47574386f77428ca22b342"]["name"] == "钥匙"
+    assert by_id["5b47574386f77428ca22b342"]["parent_id"] == ""
+    # 未来新增根分类自动清理 [!] 并过滤不安全 URL
+    assert by_id["777777777777777777777777"]["name"] == "神秘遗物"
+    assert by_id["777777777777777777777777"]["icon_link"] == ""
+
+
+def test_maps_items_cache_token_tracks_items_raw_and_locale(monkeypatch) -> None:
+    from datetime import datetime
+
+    from app.services.tarkov import items as items_svc, maps as maps_svc, upstream as upstream_svc
+
+    row = type("Row", (), {"synced_at": datetime(2026, 12, 30, 12, 0, 0)})()
+    monkeypatch.setattr(maps_svc, "get_maps_raw", lambda _db: row)
+    monkeypatch.setattr(items_svc, "items_raw_header", lambda _db: ("json", "2026-12-31T01:20:00", None))
+    monkeypatch.setattr(
+        upstream_svc,
+        "locale_synced",
+        lambda _db, res: "2026-12-31T01:21:00" if res == "items" else "2026-12-30T12:01:00",
+    )
+    token = maps_svc.maps_items_cache_token(object())
+    assert "2026-12-30T12:00:00" in token
+    assert "2026-12-31T01:20:00" in token
+    assert "2026-12-31T01:21:00" in token
+
+
+def test_classify_map_spawn_and_boss_coords_align_tarkov_dev_pvp_and_pve() -> None:
+    # PvP: Boss 刷点不重复落入 Scav；无 Boss 匹配的 boss+bot+scav 才降级 Scav；Boss 坐标取自 map.spawns(boss)
+    pvp_payload = {
+        "maps": {
+            "factory": {
+                "id": "factory",
+                "name": "Factory",
+                "normalizedName": "factory",
+                "bosses": [
+                    {
+                        "mob": "bossTagilla",
+                        "spawnChance": 0.35,
+                        "spawnLocations": [
+                            {
+                                "spawnKey": "BotZone",
+                                "name": "BotZone",
+                                "chance": 1.0,
+                                "positions": [
+                                    {"x": 10, "y": 0, "z": 20},
+                                    {"x": 31.8, "y": 0, "z": 21.2},
+                                    {"x": 15.2, "y": 0, "z": 41.2},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+                "spawns": [
+                    # 真正 Boss 点（同时含 boss + bot + scav），不应重复进入 scav
+                    {
+                        "zoneName": "BotZone",
+                        "categories": ["boss", "bot"],
+                        "sides": ["scav"],
+                        "position": {"x": 10, "y": 0, "z": 20},
+                    },
+                    # 无对应 Boss 的 boss+bot+scav 降级为 scav
+                    {
+                        "zoneName": "OtherZone",
+                        "categories": ["boss", "bot"],
+                        "sides": ["scav"],
+                        "position": {"x": 20, "y": 0, "z": 25},
+                    },
+                    # 普通 all+scav（不含 boss），归入 scav，不应算 Tagilla
+                    {
+                        "zoneName": "BotZone",
+                        "categories": ["all"],
+                        "sides": ["scav"],
+                        "position": {"x": 31.8, "y": 0, "z": 21.2},
+                    },
+                    # PvP 下 player+botpmc+scav 仍归 scav
+                    {
+                        "zoneName": "BotZone",
+                        "categories": ["player", "botpmc"],
+                        "sides": ["scav"],
+                        "position": {"x": 18.1, "y": 0, "z": -19.5},
+                    },
+                    # player+scav+sniper 归 sniper
+                    {
+                        "zoneName": "Roof",
+                        "categories": ["player", "sniper"],
+                        "sides": ["scav"],
+                        "position": {"x": 5, "y": 10, "z": 5},
+                    },
+                ],
+            }
+        },
+        "mobs": {
+            "bossTagilla": {"id": "bossTagilla", "name": "Tagilla", "normalizedName": "tagilla"},
+        },
+        "locale": {},
+    }
+    pvp_factory = parse_map_rows(pvp_payload)[0]
+    pvp_scavs = [s for s in pvp_factory["spawns"] if s["kind"] == "scav"]
+    pvp_snipers = [s for s in pvp_factory["spawns"] if s["kind"] == "sniper"]
+    assert len(pvp_scavs) == 3
+    assert all(not (s["x"] == 10 and s["z"] == 20) for s in pvp_scavs)
+    assert len(pvp_snipers) == 1
+    tagilla = pvp_factory["bosses"][0]
+    assert len(tagilla["locations"][0]["positions"]) == 1
+    assert tagilla["locations"][0]["positions"][0]["x"] == 10
+
+    # PvE: 存在 pmcBEAR 时，含 botpmc 且不含 bot 的点位跳过，不误入 scav；且 pmcBEAR 不拦截普通 boss+bot 降级
+    pve_payload = {
+        "maps": {
+            "customs": {
+                "id": "customs",
+                "name": "Customs",
+                "normalizedName": "customs",
+                "bosses": [
+                    {
+                        "mob": "pmcBEAR",
+                        "spawnChance": 1.0,
+                        "spawnLocations": [{"spawnKey": "ZoneDorm", "name": "ZoneDorm", "chance": 1.0}],
+                    }
+                ],
+                "spawns": [
+                    {
+                        "zoneName": "ZoneDorm",
+                        "categories": ["player", "botpmc"],
+                        "sides": ["scav"],
+                        "position": {"x": 1, "y": 0, "z": 2},
+                    },
+                    {
+                        "zoneName": "ZoneDorm",
+                        "categories": ["bot", "botpmc"],
+                        "sides": ["scav"],
+                        "position": {"x": 3, "y": 0, "z": 4},
+                    },
+                    {
+                        "zoneName": "ZoneDorm",
+                        "categories": ["boss", "bot"],
+                        "sides": ["scav"],
+                        "position": {"x": 5, "y": 0, "z": 6},
+                    },
+                ],
+            }
+        },
+        "mobs": {
+            "pmcBEAR": {"id": "pmcBEAR", "name": "BEAR", "normalizedName": "bear"},
+        },
+        "locale": {},
+    }
+    pve_customs = parse_map_rows(pve_payload)[0]
+    pve_scavs = [s for s in pve_customs["spawns"] if s["kind"] == "scav"]
+    # player+botpmc 被跳过；bot+botpmc 与 boss+bot（仅 AI PMC 不算非 AI Boss）归入 scav
+    assert {(s["x"], s["z"]) for s in pve_scavs} == {(3.0, 4.0), (5.0, 6.0)}
+    # AI PMC 仍保留在 bosses 中（供默认关闭的侧栏按需勾选）且有坐标
+    bear = pve_customs["bosses"][0]
+    assert bear["id"] == "pmcBEAR"
+    assert len(bear["locations"][0]["positions"]) == 1
+
+
+def test_switch_links_preserve_poi_ids_and_enrich_lock_keys_filters_unknown() -> None:
+    payload = _payload()
+    payload["maps"]["factory"]["switches"] = [
+        {
+            "id": "sw-main",
+            "name": "Main Power",
+            "position": {"x": 1, "y": 0, "z": 2},
+            "activates": [
+                {"operation": "Unlock", "switch": "sw-sub"},
+                {"operation": "Activate", "extract": "e1"},
+            ],
+        },
+        {
+            "id": "sw-sub",
+            "name": "Sub Switch",
+            "activatedBy": "sw-main",
+            "position": {"x": 3, "y": 0, "z": 4},
+            "activates": [{"operation": "Activate", "extract": "e1"}],
+        },
+    ]
+    factory = {str(r["slug"]): r for r in parse_map_rows(payload)}["factory"]
+    by_sw = {s["id"]: s for s in factory["switches"]}
+    assert by_sw["sw-sub"]["activated_by_id"] == "sw-main"
+    assert by_sw["sw-sub"]["activated_by"] == "Main Power"
+    assert by_sw["sw-main"]["activates"] == [
+        {"operation": "Unlock", "name": "Sub Switch", "kind": "switch", "target_id": "sw-sub"},
+        {"operation": "Activate", "name": "3 号门", "kind": "extract", "target_id": "e1"},
+    ]
+
+    locks = [
+        {"id": "l1", "key_id": "k-valid", "key_name": ""},
+        {"id": "l2", "key_id": "k-invalid", "key_name": ""},
+    ]
+    enrich_lock_keys(
+        locks,
+        {"k-valid": {"id": "k-valid", "name": "有效钥匙", "short_name": "有效", "icon_link": ""}},
+        filter_unknown=True,
+    )
+    assert [lk["id"] for lk in locks] == ["l1"]
+    assert locks[0]["key_name"] == "有效钥匙"
+
+
+def test_boss_locations_fallback_to_explicit_positions_when_spawns_lack_boss_entries() -> None:
+    payload = _payload()
+    payload["maps"]["factory"]["spawns"] = [
+        {"zoneName": "BotZone", "categories": ["player"], "sides": ["pmc"], "position": {"x": 1, "y": 0, "z": 2}},
+    ]
+    payload["maps"]["factory"]["bosses"] = [
+        {
+            "mob": "bossTagilla",
+            "spawnChance": 0.4,
+            "spawnLocations": [
+                {"spawnKey": "BotZone", "name": "BotZone", "chance": 1.0, "positions": [{"x": 12, "y": 1, "z": 34}]}
+            ],
+        }
+    ]
+    factory = {str(r["slug"]): r for r in parse_map_rows(payload)}["factory"]
+    assert factory["bosses"][0]["locations"][0]["positions"] == [{"x": 12.0, "y": 1.0, "z": 34.0}]
+
+
+def test_get_map_detail_peeks_catalog_items_once(monkeypatch) -> None:
+    from app.services.tarkov import catalog as catalog_svc
+    from app.services.tarkov import maps as maps_svc
+
+    payload = _payload()
+    payload["maps"]["factory"]["accessKeys"] = ["k-valid"]
+    payload["maps"]["factory"]["locks"] = [
+        {
+            "id": "l1",
+            "key": {"id": "k-valid", "name": "Key 1"},
+            "lockType": "door",
+            "position": {"x": 1, "y": 0, "z": 2},
+        }
+    ]
+    bundle = maps_svc.MapsBundle(
+        source="json",
+        synced_at="2026-12-31T00:00:00",
+        note=None,
+        payload=payload,
+        hub_rows=maps_svc.parse_map_rows(payload, loot_loose=False, loot_containers=False),
+    )
+    calls = 0
+
+    def fake_peek(_db):
+        nonlocal calls
+        calls += 1
+        return [{"id": "k-valid", "name": "有效钥匙", "short_name": "有效", "icon_link": ""}]
+
+    monkeypatch.setattr(maps_svc, "maps_bundle", lambda _db: bundle)
+    monkeypatch.setattr(catalog_svc, "peek_catalog_items", fake_peek)
+    detail = maps_svc.get_map_detail(object(), "factory")
+    assert calls == 1
+    assert detail["locks"][0]["key_name"] == "有效钥匙"
+    assert detail["access_keys"][0]["name"] == "有效钥匙"

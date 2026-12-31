@@ -2,6 +2,9 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  width: 100%;
+  min-width: 0;
+  container: task-manager / inline-size;
 }
 
 .overview {
@@ -569,7 +572,7 @@ a.syncHint:hover {
   font-size: 13px;
 }
 
-@media (max-width: 920px) {
+@container task-manager (max-width: 860px) {
   .statValue {
     font-size: 24px;
   }
@@ -595,11 +598,5 @@ a.syncHint:hover {
 
   .traderAll {
     min-width: 72px;
-  }
-}
-
-@media (max-width: 560px) {
-  .statValue {
-    font-size: 22px;
   }
 }

@@ -24,6 +24,10 @@ const LOCATION_TO_MAP: Record<string, string> = {
   laboratory: "lab",
   lab: "lab",
   "the lab": "lab",
+  laboratory_dark: "the-lab-dark",
+  "the-lab-dark": "the-lab-dark",
+  "the lab dark": "the-lab-dark",
+  "lab-dark": "the-lab-dark",
   lighthouse: "lighthouse",
   tarkovstreets: "streets",
   streets: "streets",
@@ -35,6 +39,10 @@ const LOCATION_TO_MAP: Record<string, string> = {
   "the labyrinth": "labyrinth",
   terminal: "terminal",
   icebreaker: "icebreaker",
+  end_of_line: "end-of-the-line",
+  endofline: "end-of-the-line",
+  "end-of-the-line": "end-of-the-line",
+  "end of the line": "end-of-the-line",
 };
 
 const SCENE_TO_MAP: Record<string, string> = {
@@ -46,6 +54,7 @@ const SCENE_TO_MAP: Record<string, string> = {
   interchange: "interchange",
   rezervbase: "reserve",
   laboratory: "lab",
+  laboratory_dark: "the-lab-dark",
   lighthouse: "lighthouse",
   tarkovstreets: "streets",
   sandbox: "ground-zero",
@@ -53,6 +62,7 @@ const SCENE_TO_MAP: Record<string, string> = {
   labyrinth: "labyrinth",
   terminal: "terminal",
   icebreaker: "icebreaker",
+  end_of_line: "end-of-the-line",
 };
 
 const TS_RE = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3})(?:\s*([+-])(\d{2}):(\d{2}))?\|/;
@@ -326,6 +336,8 @@ export function mapLogSceneToMapId(scenePath: string): string {
 
 export function logMapLabel(mapId: string, location = ""): string {
   if (mapId === "night-factory") return "夜间工厂";
+  if (mapId === "the-lab-dark") return "暗室";
+  if (mapId === "end-of-the-line") return "末路";
   const row = TARKOV_MAPS.find((item) => item.id === mapId);
   if (row) return row.label;
   return (location || "").trim() || "未知地图";
@@ -333,6 +345,7 @@ export function logMapLabel(mapId: string, location = ""): string {
 
 export function logMapHref(mapId: string): string {
   if (mapId === "night-factory") return tarkovMapHref("factory");
+  if (mapId === "the-lab-dark" || mapId === "end-of-the-line") return tarkovMapHref(mapId);
   const row = TARKOV_MAPS.find((item) => item.id === mapId);
   if (row && row.status === "ready" && !row.comingSoon) {
     return tarkovMapHref(mapId);

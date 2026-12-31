@@ -15,11 +15,13 @@ export function inventoryThumbUrl(src?: string | null, itemId?: string | null): 
   return `${TARKOV_ITEM_CDN}/${id}-icon.webp`;
 }
 
-/** 尝试换成 base-image。CDN 上不少仍是不透明黑底，小图标请用 inventoryThumbUrl。 */
-export function transparentThumbUrl(src: string | null | undefined): string {
+/** 物品透明底图（-base-image.webp，对应 tarkov.dev baseImageLink）；缺链接时用 24 位物品 id 回退 CDN。 */
+export function transparentThumbUrl(src?: string | null, itemId?: string | null): string {
   const url = (src || "").trim();
-  if (!url) return "";
-  return url.replace(CDN_SUFFIX_RE, "-base-image.webp$1");
+  if (url) return url.replace(CDN_SUFFIX_RE, "-base-image.webp$1");
+  const id = (itemId || "").trim();
+  if (!ITEM_ID_RE.test(id)) return "";
+  return `${TARKOV_ITEM_CDN}/${id}-base-image.webp`;
 }
 
 /** CDN 透明高清：image512pxLink → -512.webp */

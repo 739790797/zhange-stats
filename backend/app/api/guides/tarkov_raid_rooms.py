@@ -982,10 +982,11 @@ def move_tarkov_raid_room_mark(
     _hit_room_write(user)
     x = body.x
     z = body.z
+    label = body.label
     data, _mark = room_action(
         db,
         public_id,
-        lambda: rooms_svc.move_text_mark(db, public_id, user, mark_id, x=x, z=z),
+        lambda: rooms_svc.move_text_mark(db, public_id, user, mark_id, x=x, z=z, label=label),
         _publisher(
             public_id,
             "mark_move",

@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import copy
+import functools
+import json
 import logging
 import math
 import re
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.core.paths import resolve_install_dir
 from app.core.url_safety import safe_http_url
 from app.services.tarkov.game_mode import cache_key
 from app.services.tarkov.parse_cache import ModeCache
@@ -46,6 +50,9 @@ SLUG_ALIASES: dict[str, str] = {
     "factory-night": "night-factory",
 }
 
+# 变体图归属母图（显式产品约定）：
+# - Hub 目录页合并到母图卡片，避免夜间工厂 / 21+ / 暗室重复占卡；
+# - 详情页与变体切换器仍按各自 slug 独立加载上游原始数据，不伪造或覆盖变体自身字段。
 VARIANT_PARENT: dict[str, str] = {
     "night-factory": "factory",
     "the-lab-dark": "the-lab",
@@ -53,30 +60,34 @@ VARIANT_PARENT: dict[str, str] = {
     "ground-zero-tutorial": "ground-zero",
 }
 
-HUB_SKIP = {"ground-zero-tutorial", "openworld", "transits"}
-# assets.tarkov.dev 尚无 SVG 或瓦片的新地图，避免拼接 404 缩略图。
-NO_THUMB_SLUGS: frozenset[str] = frozenset({"end-of-the-line"})
+# Hub 目录页刻意跳过的非独立常规突袭入口（显式产品约定）：
+# - ground-zero-tutorial：1.0 新手教程变体，已归属 ground-zero 变体，不单列常规突袭卡；
+# - openworld / transits：上游占位节点，非可游玩单图（仍保留直查 slug 能力）。
+HUB_SKIP: frozenset[str] = frozenset({"ground-zero-tutorial", "openworld", "transits"})
+# 上游尚无 SVG 或瓦片底图的新地图 / 占位节点，显式返回空避免拼接 404 缩略图。
+NO_THUMB_SLUGS: frozenset[str] = frozenset({"end-of-the-line", "openworld", "transits"})
 
-# 工厂紧急出口钥匙：dump 把门 transform 落在医疗帐篷南侧空地，
-# 实际开的是南墙「医疗帐篷大门」（Gate m）。只吸附这一扇，不动地窖/办公室。
+# 工厂紧急出口钥匙 ID（保留常量供外部索引使用；不静默删除或改写上游门锁坐标）。
 FACTORY_EXIT_KEY_ID = "5448ba0b4bdc2d02308b456c"
-# 游戏车辆预制体把这把钥匙当成默认 KeyId。json.tarkov.dev 原样抽出，
-# 全库只有这一把钥匙跨 4+ 张图：门只在工厂/海关，其余全是 trunk。
-# 百科实机：工厂门、海关门、立交桥/海岸线油罐车。灯塔/街区/零号的 trunk 丢掉。
-FACTORY_EXIT_KEY_MAPS = frozenset({"factory", "customs", "interchange", "shoreline"})
-_FACTORY_MED_GATE_EXTRACT_IDS = frozenset({"7bb46d641d59983a58440a7a58d65933d981c211"})
-_FACTORY_MED_GATE_EXTRACT_NAMES = frozenset({"gate m", "医疗帐篷大门"})
-_FACTORY_MED_GATE_SNAP_MIN_M = 8.0
-_FACTORY_MED_GATE_SNAP_MAX_M = 40.0
 
-# 对齐 tarkov.dev map/index.jsx Spawns：PMC / Scav / 狙击 Scav（Boss 用 bosses.locations）。
+# 对齐 tarkov.dev map/index.jsx Spawns：PMC / Scav / 狙击 Scav（Boss 与 PvE AI PMC 走 bosses.locations）。
 SPAWN_KINDS = ("pmc", "scav", "sniper")
+
+# PvE AI PMC（由 BSG Boss 波次生成）；在 spawns 去重与 Boss 判定中与具名/精英 Boss 区分。
+_AI_PMC_MOB_IDS = frozenset({"pmcbear", "pmcusec"})
+_AI_PMC_NORMS = frozenset({"bear", "usec"})
 
 # maps raw 单份 ~8.6MB：按表头（synced_at）缓存解析结果，避免重复解码与重解析。
 # MapsBundle 会保留已解码 payload、目录投影行，并按地图惰性缓存 loot 行。
-_MAPS_CACHE_VER = "maps-bundle-v3"
+_MAPS_CACHE_VER = "maps-bundle-v8"
 _bundle_cache: ModeCache["MapsBundle"] = ModeCache()
 _bundle_build_lock = threading.Lock()
+
+# 散落物手册分类的产品精选别名覆盖（优先于上游原始译名，如去 [!] 后仍为英文混合的 Battle Pass 文件）。
+LOOT_LOOSE_CATEGORY_LABEL_OVERRIDES: dict[str, str] = {
+    "6a35427afc3f27b15905a876": "赛季文件",
+}
+_BSG_NEW_TAG_RE = re.compile(r"\s*\[!\]\s*")
 
 _SHA1_HEX_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
 _HEX24_RE = re.compile(r"^[0-9a-f]{24}$", re.IGNORECASE)
@@ -204,22 +215,81 @@ def maps_bundle(db: Session) -> MapsBundle:
         return _load_bundle(db)
 
 
-# tarkov.dev /maps/{slug}_thumb.jpg 已被 SPA 路由吞成 HTML；改用 assets 上的 svg/瓦片。
-MAP_THUMB_ASSETS: dict[str, str] = {
-    "customs": "https://assets.tarkov.dev/maps/svg/Customs.svg",
-    "factory": "https://assets.tarkov.dev/maps/svg/Factory.svg",
-    "ground-zero": "https://assets.tarkov.dev/maps/svg/GroundZero.svg",
-    "interchange": "https://assets.tarkov.dev/maps/svg/Interchange.svg",
-    "lighthouse": "https://assets.tarkov.dev/maps/svg/Lighthouse.svg",
-    "reserve": "https://assets.tarkov.dev/maps/svg/Reserve.svg",
-    "shoreline": "https://assets.tarkov.dev/maps/svg/Shoreline.svg",
-    "streets-of-tarkov": "https://assets.tarkov.dev/maps/svg/StreetsOfTarkov.svg",
-    "terminal": "https://assets.tarkov.dev/maps/svg/Terminal.svg",
-    "woods": "https://assets.tarkov.dev/maps/svg/Woods.svg",
-    "the-lab": "https://assets.tarkov.dev/maps/labs_v4/1st/0/0/0.png",
-    "the-labyrinth": "https://assets.tarkov.dev/maps/labyrinth/main/0/0/0.png",
-    "icebreaker": "https://assets.tarkov.dev/maps/icebreaker/06_infirmary/0/0/0.png",
-}
+_TARKOV_DEV_MAPS_REL = Path("frontend/src/features/guides/tarkov/data/tarkov-dev-maps.json")
+
+
+def _basemap_config_path() -> Path | None:
+    """定位单一事实源 tarkov-dev-maps.json（与前端共享同源配置，不再在后端复制硬编码 URL 表）。"""
+    repo_root = Path(__file__).resolve().parents[4]
+    candidates = (repo_root / _TARKOV_DEV_MAPS_REL, resolve_install_dir() / _TARKOV_DEV_MAPS_REL)
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def derive_interactive_map_thumb(layer: dict[str, Any] | None) -> str:
+    """与前端 deriveInteractiveMapThumb 一致：svgPath 优先，无 SVG 时取主瓦片 0/0/0。"""
+    if not isinstance(layer, dict):
+        return ""
+    svg = str(layer.get("svgPath") or "").strip()
+    if svg:
+        return svg
+    tile = str(layer.get("tilePath") or "").strip()
+    if not tile:
+        return ""
+    return tile.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0")
+
+
+def derive_map_thumbs_from_config(groups: list[Any]) -> dict[str, str]:
+    """从 tarkov-dev-maps.json 组列表派生 slug -> 缩略图 URL 映射（含 altMaps）。"""
+    out: dict[str, str] = {}
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        layers = group.get("maps")
+        if not isinstance(layers, list):
+            continue
+        interactive = next(
+            (layer for layer in layers if isinstance(layer, dict) and layer.get("projection") == "interactive"),
+            None,
+        )
+        if not isinstance(interactive, dict):
+            continue
+        thumb = derive_interactive_map_thumb(interactive)
+        if not thumb:
+            continue
+        keys: list[str] = []
+        norm = str(group.get("normalizedName") or "").strip().lower()
+        if norm:
+            keys.append(norm)
+        layer_key = str(interactive.get("key") or "").strip().lower()
+        if layer_key:
+            keys.append(layer_key)
+        for alt in interactive.get("altMaps") or []:
+            alt_key = str(alt or "").strip().lower()
+            if alt_key:
+                keys.append(alt_key)
+        for key in keys:
+            out.setdefault(key, thumb)
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def load_basemap_thumbs() -> dict[str, str]:
+    """从前端同源 tarkov-dev-maps.json 加载缩略图映射；缺失时返回空表并告警。"""
+    path = _basemap_config_path()
+    if path is None:
+        logger.warning("tarkov basemap config missing: %s", _TARKOV_DEV_MAPS_REL)
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        logger.warning("failed to read tarkov basemap config: %s", path, exc_info=True)
+        return {}
+    if not isinstance(raw, list):
+        return {}
+    return derive_map_thumbs_from_config(raw)
 
 
 def resolve_map_slug(slug: str) -> str:
@@ -251,17 +321,26 @@ def _extract_point_item(
     faction: str,
     row: dict[str, Any],
     locale: dict[str, Any],
-    seen: set[str],
+    seen: set[tuple[str, str]],
+    fallback_label: str = "",
+    dedupe_by_id: bool = False,
 ) -> dict[str, Any] | None:
     loc = _locale_lookup(locale, name, ident) if name else ""
-    label = loc or name or ident
-    if not label or label in seen:
+    if loc and _is_internal_key(loc):
+        loc = ""
+    raw_label = name if (name and not _is_internal_key(name)) else ""
+    label = loc or fallback_label or raw_label or ("" if _is_internal_key(ident) else ident)
+    if not label:
         return None
-    seen.add(label)
+    faction_text = _faction_label(faction)
+    dedupe_key = (ident, faction_text) if dedupe_by_id else (label, faction_text)
+    if dedupe_key in seen:
+        return None
+    seen.add(dedupe_key)
     item: dict[str, Any] = {
         "id": ident,
         "name": label,
-        "faction": _faction_label(faction),
+        "faction": faction_text,
     }
     _attach_point(item, row)
     _attach_outline(item, row)
@@ -270,13 +349,13 @@ def _extract_point_item(
         item["switches"] = [{"id": sid, "name": ""} for sid in switches]
     transfer = _parse_transfer_item(row.get("transferItem") or row.get("transfer_item"))
     if transfer:
-        name = _resolved_item_name(
+        item_name = _resolved_item_name(
             locale,
             transfer.get("name"),
             f"{transfer.get('id')} Name" if transfer.get("id") else "",
         )
-        if name:
-            transfer["name"] = name
+        if item_name:
+            transfer["name"] = item_name
         item["transfer_item"] = transfer
     return item
 
@@ -285,18 +364,28 @@ def _append_transits(
     out: list[dict[str, Any]],
     rows: list[Any],
     locale: dict[str, Any],
-    seen: set[str],
+    seen: set[tuple[str, str]],
     map_lookup: dict[str, tuple[str, str]] | None = None,
 ) -> None:
     from app.services.tarkov.tasks_localize import MAP_BY_ID
 
     lookup = map_lookup or {}
-    for row in rows:
+    for index, row in enumerate(rows):
         if not isinstance(row, dict):
             continue
         raw_id = str(row.get("id") or "").strip()
         desc = str(row.get("description") or row.get("name") or "").strip()
-        ident = f"transit:{raw_id or desc}"
+        ident = f"transit:{raw_id or desc or index}"
+        target_id = str(row.get("map") or "").strip()
+        if isinstance(row.get("map"), dict):
+            target_id = str(row["map"].get("id") or "").strip()
+        target_slug = ""
+        target_name = ""
+        if target_id:
+            slug, name = lookup.get(target_id) or MAP_BY_ID.get(target_id) or ("", "")
+            target_slug = slug
+            target_name = name or slug or target_id
+        fallback_label = f"前往{target_name}" if target_name else "转图"
         item = _extract_point_item(
             ident=ident,
             name=desc,
@@ -304,16 +393,14 @@ def _append_transits(
             row=row,
             locale=locale,
             seen=seen,
+            fallback_label=fallback_label,
+            dedupe_by_id=True,
         )
         if item:
-            target_id = str(row.get("map") or "").strip()
-            if isinstance(row.get("map"), dict):
-                target_id = str(row["map"].get("id") or "").strip()
             if target_id:
-                slug, name = lookup.get(target_id) or MAP_BY_ID.get(target_id) or ("", "")
                 item["target_map_id"] = target_id
-                item["target_map_slug"] = slug
-                item["target_map_name"] = name or slug or target_id
+                item["target_map_slug"] = target_slug
+                item["target_map_name"] = target_name
             cond_raw = str(row.get("conditions") or "").strip()
             if cond_raw:
                 cond_loc = _locale_lookup(locale, cond_raw, cond_raw.upper(), cond_raw.lower())
@@ -328,15 +415,11 @@ def _thumb_url(normalized: str) -> str:
     slug = resolve_map_slug(normalized)
     if not slug:
         return ""
-    slug = VARIANT_PARENT.get(slug, slug)
-    if slug in NO_THUMB_SLUGS:
+    parent = VARIANT_PARENT.get(slug, slug)
+    if slug in NO_THUMB_SLUGS or parent in NO_THUMB_SLUGS:
         return ""
-    if slug in MAP_THUMB_ASSETS:
-        return MAP_THUMB_ASSETS[slug]
-    pascal = "".join(part.capitalize() for part in slug.split("-") if part)
-    if not pascal:
-        return ""
-    return f"https://assets.tarkov.dev/maps/svg/{pascal}.svg"
+    thumbs = load_basemap_thumbs()
+    return thumbs.get(slug) or thumbs.get(parent) or ""
 
 
 def _extracts(
@@ -345,19 +428,21 @@ def _extracts(
     map_lookup: dict[str, tuple[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for row in raw.get("extracts") or []:
         if not isinstance(row, dict):
             continue
         ident = str(row.get("id") or "").strip()
         name = str(row.get("name") or "").strip()
+        faction = str(row.get("faction") or "").strip()
         item = _extract_point_item(
             ident=ident,
             name=name,
-            faction=str(row.get("faction") or ""),
+            faction=faction,
             row=row,
             locale=locale,
             seen=seen,
+            dedupe_by_id=bool(ident),
         )
         if item:
             out.append(item)
@@ -383,6 +468,102 @@ def _collect_boss_switch_refs(spawn: dict[str, Any]) -> list[dict[str, str]]:
     return []
 
 
+def _boss_chance_pct(raw_chance: Any) -> int:
+    try:
+        chance = float(raw_chance or 0)
+    except (TypeError, ValueError):
+        return 0
+    if not math.isfinite(chance) or chance <= 0:
+        return 0
+    return round(chance * 100) if chance <= 1 else int(round(chance))
+
+
+def _boss_pos_key(pt: dict[str, Any]) -> tuple[float, float | None, float]:
+    y = pt.get("y")
+    return (
+        round(float(pt["x"]), 2),
+        round(float(y), 2) if isinstance(y, (int, float)) and math.isfinite(y) else None,
+        round(float(pt["z"]), 2),
+    )
+
+
+def _merge_boss_locations(
+    existing_locs: list[dict[str, Any]],
+    loc_by_name: dict[str, dict[str, Any]],
+    loc_pos_seen: dict[str, set[tuple[float, float | None, float]]],
+    incoming: list[dict[str, Any]],
+) -> None:
+    for loc in incoming:
+        loc_name = str(loc.get("name") or "")
+        chance = float(loc.get("chance") or 0)
+        positions = loc.get("positions") or []
+        target = loc_by_name.get(loc_name)
+        if target is None:
+            seen_pts: set[tuple[float, float | None, float]] = set()
+            deduped: list[dict[str, Any]] = []
+            for pt in positions:
+                key = _boss_pos_key(pt)
+                if key in seen_pts:
+                    continue
+                seen_pts.add(key)
+                deduped.append(pt)
+            target = {"name": loc_name, "chance": chance, "positions": deduped}
+            loc_by_name[loc_name] = target
+            loc_pos_seen[loc_name] = seen_pts
+            existing_locs.append(target)
+            continue
+        if chance > float(target.get("chance") or 0):
+            target["chance"] = chance
+        seen_pts = loc_pos_seen[loc_name]
+        for pt in positions:
+            key = _boss_pos_key(pt)
+            if key in seen_pts:
+                continue
+            seen_pts.add(key)
+            target["positions"].append(pt)
+
+
+def _format_boss_chance_label(chances: list[int]) -> str:
+    positive = sorted({c for c in chances if c > 0})
+    if not positive:
+        return ""
+    if len(positive) == 1:
+        return f"{positive[0]}%"
+    return f"{positive[0]}–{positive[-1]}%"
+
+
+def _is_ai_pmc_boss_entry(spawn: dict[str, Any], mobs: dict[str, dict[str, Any]]) -> bool:
+    mob_id = str(spawn.get("mob") or spawn.get("id") or "").strip()
+    if mob_id.lower() in _AI_PMC_MOB_IDS:
+        return True
+    mob = mobs.get(mob_id) if isinstance(mobs.get(mob_id), dict) else {}
+    norm = str((mob or {}).get("normalizedName") or "").strip().lower()
+    return norm in _AI_PMC_NORMS
+
+
+def _boss_spawns_by_zone(raw: dict[str, Any]) -> dict[str, list[dict[str, float | None]]] | None:
+    """对齐 tarkov.dev：当 maps.spawns 存在时，按 zoneName 索引含 boss 分类的刷点坐标。"""
+    spawns = raw.get("spawns")
+    if not isinstance(spawns, list) or not spawns:
+        return None
+    by_zone: dict[str, list[dict[str, float | None]]] = {}
+    for sp in spawns:
+        if not isinstance(sp, dict):
+            continue
+        cats = {
+            str(item).strip().lower() for item in (sp.get("categories") or []) if item is not None and str(item).strip()
+        }
+        if "boss" not in cats:
+            continue
+        zone = str(sp.get("zoneName") or sp.get("zone_name") or "").strip()
+        if not zone:
+            continue
+        point = map_xyz(sp.get("position") if "position" in sp else sp)
+        if point:
+            by_zone.setdefault(zone, []).append(point)
+    return by_zone
+
+
 def _map_bosses(
     raw: dict[str, Any],
     mobs: dict[str, dict[str, Any]],
@@ -391,6 +572,10 @@ def _map_bosses(
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     by_mob: dict[str, dict[str, Any]] = {}
+    chances_by_mob: dict[str, list[int]] = {}
+    locs_by_mob: dict[str, dict[str, dict[str, Any]]] = {}
+    pos_seen_by_mob: dict[str, dict[str, set[tuple[float, float | None, float]]]] = {}
+    spawns_by_zone = _boss_spawns_by_zone(raw)
     for spawn in raw.get("bosses") or []:
         if not isinstance(spawn, dict):
             continue
@@ -399,8 +584,18 @@ def _map_bosses(
             continue
         switch_refs = _collect_boss_switch_refs(spawn)
         trigger = _localize_spawn_trigger(str(spawn.get("spawnTrigger") or spawn.get("spawn_trigger") or ""), locale)
+        wave_pct = _boss_chance_pct(spawn.get("spawnChance"))
+        wave_locs = _boss_locations(spawn, locale, spawns_by_zone=spawns_by_zone)
         existing = by_mob.get(mob_id)
         if existing is not None:
+            if wave_pct > 0:
+                chances_by_mob[mob_id].append(wave_pct)
+            _merge_boss_locations(
+                existing["locations"],
+                locs_by_mob[mob_id],
+                pos_seen_by_mob[mob_id],
+                wave_locs,
+            )
             known_sw = {(sw.get("id", ""), sw.get("_switch_id", "")) for sw in existing["switches"]}
             for ref in switch_refs:
                 key = (ref.get("id", ""), ref.get("_switch_id", ""))
@@ -416,19 +611,33 @@ def _map_bosses(
             slug = str(slugs.get(mob_id) or "").strip()
         if not slug:
             slug = str((mob or {}).get("normalizedName") or "").strip()
-        chance = float(spawn.get("spawnChance") or 0)
+        portrait = safe_http_url((mob or {}).get("imagePortraitLink") or (mob or {}).get("portrait_link"))
+        merged_locs: list[dict[str, Any]] = []
+        loc_map: dict[str, dict[str, Any]] = {}
+        pos_seen: dict[str, set[tuple[float, float | None, float]]] = {}
+        _merge_boss_locations(merged_locs, loc_map, pos_seen, wave_locs)
         entry = {
             "id": mob_id,
             "slug": slug,
             "name": _mob_name(mob_id, mob or {}, locale),
             "kind": classify_boss_kind(mob_id, slug),
-            "spawn_chance": round(chance * 100) if chance <= 1 else int(chance),
-            "locations": _boss_locations(spawn, locale),
+            "portrait_link": portrait,
+            "spawn_chance": wave_pct,
+            "spawn_chance_label": "",
+            "locations": merged_locs,
             "switches": switch_refs,
             "spawn_triggers": [trigger] if trigger else [],
         }
         by_mob[mob_id] = entry
+        chances_by_mob[mob_id] = [wave_pct] if wave_pct > 0 else []
+        locs_by_mob[mob_id] = loc_map
+        pos_seen_by_mob[mob_id] = pos_seen
         out.append(entry)
+    for entry in out:
+        mob_id = entry["id"]
+        chances = chances_by_mob.get(mob_id) or []
+        entry["spawn_chance"] = max(chances) if chances else 0
+        entry["spawn_chance_label"] = _format_boss_chance_label(chances)
     out.sort(key=lambda r: (-int(r.get("spawn_chance") or 0), str(r.get("name") or "")))
     return out
 
@@ -446,51 +655,118 @@ def _parse_map_padlocks(rows: list[Any] | None) -> list[dict[str, Any]]:
     return out
 
 
-def _boss_locations(spawn: dict[str, Any], locale: dict[str, Any]) -> list[dict[str, Any]]:
+def _boss_locations(
+    spawn: dict[str, Any],
+    locale: dict[str, Any],
+    *,
+    spawns_by_zone: dict[str, list[dict[str, float | None]]] | None = None,
+) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for loc in spawn.get("spawnLocations") or []:
         if not isinstance(loc, dict):
             continue
-        key = str(loc.get("spawnKey") or loc.get("name") or "").strip()
+        spawn_key = str(loc.get("spawnKey") or "").strip()
+        key = spawn_key or str(loc.get("name") or "").strip()
         name = _locale_lookup(locale, key) if key else ""
         label = name or str(loc.get("name") or key)
-        positions: list[dict[str, float]] = []
-        for raw in loc.get("positions") or []:
-            point = map_xyz(raw)
-            if point:
-                positions.append(point)
-        if not positions:
-            point = map_xyz(loc)
-            if point:
-                positions.append(point)
+        positions: list[dict[str, float | None]] = []
+        if spawns_by_zone is not None and spawn_key and spawns_by_zone:
+            positions = [dict(pt) for pt in spawns_by_zone.get(spawn_key, ())]
+        else:
+            for raw in loc.get("positions") or []:
+                point = map_xyz(raw)
+                if point:
+                    positions.append(point)
+            if not positions:
+                point = map_xyz(loc)
+                if point:
+                    positions.append(point)
         chance = float(loc.get("chance") or 0)
         out.append({"name": label, "chance": chance, "positions": positions})
     return out
 
 
-def classify_map_spawn(spawn: dict[str, Any]) -> str | None:
-    """把 maps dump 的 spawn 归到 pmc / scav / sniper；boss 仍走 bosses.locations。"""
+def classify_map_spawn(
+    spawn: dict[str, Any],
+    *,
+    boss_zone_names: set[str] | frozenset[str] | None = None,
+    has_ai_pmcs: bool = False,
+) -> str | None:
+    """严格对齐 tarkov.dev map/index.jsx 的出生点分支顺序与优先级。
+
+    1. categories 含 boss：若 zoneName 命中非 AI PMC 的 Boss 刷区，归属 Boss 层不重复落入 Scav；
+       仅当无任何 Boss 匹配且同时含 bot + scav 时降级为 scav；
+    2. PvE（has_ai_pmcs=True）且含 botpmc 但不含 bot：跳过，不误归入 Scav；
+    3. categories 含 player：pmc/all -> pmc；scav -> (sniper -> sniper, 否则 scav)；
+    4. categories 含 sniper -> sniper；
+    5. sides 含 scav 且 categories 含 bot 或 all -> scav。
+    """
     categories = {
         str(item).strip().lower() for item in (spawn.get("categories") or []) if item is not None and str(item).strip()
     }
     sides = {str(item).strip().lower() for item in (spawn.get("sides") or []) if item is not None and str(item).strip()}
-    if "boss" in categories:
+    if not categories or categories == {"none"}:
         return None
-    if "player" in categories and ("pmc" in sides or "all" in sides):
-        return "pmc"
+    if "boss" in categories:
+        zone_name = str(spawn.get("zoneName") or spawn.get("zone_name") or "").strip()
+        if boss_zone_names is not None and zone_name and zone_name in boss_zone_names:
+            return None
+        if "bot" in categories and "scav" in sides:
+            return "scav"
+        return None
+    if has_ai_pmcs and "botpmc" in categories and "bot" not in categories:
+        return None
+    if "player" in categories:
+        if "pmc" in sides or "all" in sides:
+            return "pmc"
+        if "scav" in sides:
+            return "sniper" if "sniper" in categories else "scav"
+        return None
     if "sniper" in categories:
         return "sniper"
-    if "scav" in sides and ("bot" in categories or "all" in categories):
+    if "scav" in sides and ({"bot", "all"} & categories):
         return "scav"
     return None
 
 
-def _parse_map_spawns(rows: list[Any] | None) -> list[dict[str, Any]]:
+def _non_ai_pmc_boss_context(
+    raw_bosses: list[Any] | None,
+    mobs: dict[str, dict[str, Any]] | None,
+) -> tuple[set[str], bool]:
+    mobs_map = mobs if isinstance(mobs, dict) else {}
+    boss_zones: set[str] = set()
+    has_ai_pmcs = False
+    for entry in raw_bosses or []:
+        if not isinstance(entry, dict):
+            continue
+        if _is_ai_pmc_boss_entry(entry, mobs_map):
+            has_ai_pmcs = True
+            continue
+        for loc in entry.get("spawnLocations") or []:
+            if not isinstance(loc, dict):
+                continue
+            spawn_key = str(loc.get("spawnKey") or "").strip()
+            if spawn_key:
+                boss_zones.add(spawn_key)
+    return boss_zones, has_ai_pmcs
+
+
+def _parse_map_spawns(
+    rows: list[Any] | None,
+    *,
+    raw_bosses: list[Any] | None = None,
+    mobs: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    boss_zone_names, has_ai_pmcs = _non_ai_pmc_boss_context(raw_bosses, mobs)
     out: list[dict[str, Any]] = []
     for spawn in rows or []:
         if not isinstance(spawn, dict):
             continue
-        kind = classify_map_spawn(spawn)
+        kind = classify_map_spawn(
+            spawn,
+            boss_zone_names=boss_zone_names,
+            has_ai_pmcs=has_ai_pmcs,
+        )
         if kind not in SPAWN_KINDS:
             continue
         point = map_xyz(spawn.get("position") if "position" in spawn else spawn)
@@ -539,43 +815,14 @@ def _parse_outline(raw: Any) -> list[dict[str, float]]:
 
 
 def factory_exit_key_lock_allowed(map_slug: str, key_id: str) -> bool:
-    """工厂紧急出口钥匙只挂在真实能开的图上，不跟 dump 的通用车辆锁走。"""
-    if (key_id or "").strip() != FACTORY_EXIT_KEY_ID:
-        return True
-    resolved = resolve_map_slug(map_slug)
-    parent = VARIANT_PARENT.get(resolved, resolved)
-    return parent in FACTORY_EXIT_KEY_MAPS
-
-
-def _lock_key_id(row: dict[str, Any]) -> str:
-    key_id = str(row.get("key_id") or "").strip()
-    if key_id:
-        return key_id
-    raw = row.get("key")
-    if isinstance(raw, dict):
-        return str(raw.get("id") or "").strip()
-    return str(raw or "").strip()
-
-
-def _filter_factory_exit_key_locks(map_slug: str, locks: list[Any]) -> list[Any]:
-    out: list[Any] = []
-    for row in locks or []:
-        if not isinstance(row, dict):
-            out.append(row)
-            continue
-        if factory_exit_key_lock_allowed(map_slug, _lock_key_id(row)):
-            out.append(row)
-    return out
+    """严格尊重上游 maps.locks，不再按硬编码地图白名单删除任何门锁。"""
+    del map_slug, key_id
+    return True
 
 
 def _finalize_map_lock_corrections(row: dict[str, Any]) -> None:
-    """过滤默认车辆锁、吸附工厂医疗帐篷门。"""
-    slug = str(row.get("slug") or "")
-    row["locks"] = _filter_factory_exit_key_locks(
-        slug,
-        row.get("locks") if isinstance(row.get("locks"), list) else [],
-    )
-    _snap_factory_exit_med_gate_lock(row)
+    """严格保留上游门锁与原始坐标，不静默删除或吸附改写坐标。"""
+    del row
 
 
 def _project_key_lock(lock: dict[str, Any], key_id: str) -> dict[str, Any] | None:
@@ -661,49 +908,6 @@ def _xz_dist2(a: dict[str, Any], b: dict[str, Any]) -> float:
     return (float(a["x"]) - float(b["x"])) ** 2 + (float(a["z"]) - float(b["z"])) ** 2
 
 
-def _is_factory_med_gate_extract(row: dict[str, Any]) -> bool:
-    ident = str(row.get("id") or "").strip()
-    if ident in _FACTORY_MED_GATE_EXTRACT_IDS:
-        return True
-    return str(row.get("name") or "").strip().lower() in _FACTORY_MED_GATE_EXTRACT_NAMES
-
-
-def _snap_factory_exit_med_gate_lock(row: dict[str, Any]) -> None:
-    """把误落在帐篷空地的紧急出口锁吸到医疗帐篷大门撤离点。"""
-    if str(row.get("slug") or "") not in {"factory", "night-factory"}:
-        return
-    extracts = row.get("extracts") if isinstance(row.get("extracts"), list) else []
-    gate = next(
-        (item for item in extracts if isinstance(item, dict) and _has_xz(item) and _is_factory_med_gate_extract(item)),
-        None,
-    )
-    if not gate:
-        return
-    candidates: list[dict[str, Any]] = []
-    for lock in row.get("locks") or []:
-        if not isinstance(lock, dict) or not _has_xz(lock):
-            continue
-        if str(lock.get("key_id") or "") != FACTORY_EXIT_KEY_ID:
-            continue
-        candidates.append(lock)
-    if not candidates:
-        return
-    nearest = min(candidates, key=lambda item: _xz_dist2(item, gate))
-    dist2 = _xz_dist2(nearest, gate)
-    if dist2 <= _FACTORY_MED_GATE_SNAP_MIN_M**2:
-        return
-    if dist2 > _FACTORY_MED_GATE_SNAP_MAX_M**2:
-        return
-    nearest["x"] = gate["x"]
-    nearest["z"] = gate["z"]
-    if gate.get("y") is not None:
-        nearest["y"] = gate["y"]
-    if nearest.get("top") is None and gate.get("top") is not None:
-        nearest["top"] = gate["top"]
-    if nearest.get("bottom") is None and gate.get("bottom") is not None:
-        nearest["bottom"] = gate["bottom"]
-
-
 def _is_hex_item_id(raw: str) -> bool:
     key = (raw or "").strip()
     return len(key) >= 20 and all(ch in "0123456789abcdef" for ch in key.lower())
@@ -749,16 +953,23 @@ def _resolved_item_name(locale: dict[str, Any], *candidates: str) -> str:
 def enrich_lock_keys(
     locks: list[Any],
     items_by_id: dict[str, dict[str, Any]],
+    *,
+    filter_unknown: bool = False,
 ) -> None:
-    """用物品目录补门锁钥匙中文名 / 图标。"""
+    """用物品目录补门锁钥匙中文名 / 图标；目录可用且启用过滤时剔除目录中不存在的无效钥匙。"""
+    kept: list[Any] = []
     for row in locks:
         if not isinstance(row, dict):
             continue
         key_id = str(row.get("key_id") or "").strip()
         if not key_id:
+            if not filter_unknown:
+                kept.append(row)
             continue
         item = items_by_id.get(key_id)
         if not isinstance(item, dict):
+            if not filter_unknown:
+                kept.append(row)
             continue
         name = str(item.get("name") or "").strip()
         short_name = str(item.get("short_name") or "").strip()
@@ -769,22 +980,36 @@ def enrich_lock_keys(
             row["key_short_name"] = short_name
         if icon:
             row["key_icon"] = icon
+        kept.append(row)
+    if filter_unknown:
+        locks[:] = kept
 
 
-def _enrich_map_lock_keys(db: Session, locks: list[Any]) -> None:
-    ids = {str(row.get("key_id") or "").strip() for row in locks if isinstance(row, dict)}
-    ids.discard("")
-    if not ids:
-        return
+def _peek_catalog_by_id(db: Session, *, context: str) -> dict[str, dict[str, Any]] | None:
     try:
         from app.services.tarkov.catalog import peek_catalog_items
 
         rows = peek_catalog_items(db)
     except Exception:  # noqa: BLE001
-        logger.warning("map lock keys: items catalog unavailable", exc_info=True)
+        logger.warning("%s: items catalog unavailable", context, exc_info=True)
+        return None
+    return {str(item.get("id") or "").strip(): item for item in rows if isinstance(item, dict) and item.get("id")}
+
+
+def _enrich_map_lock_keys(
+    db: Session,
+    locks: list[Any],
+    *,
+    catalog_by_id: dict[str, dict[str, Any]] | None = None,
+) -> None:
+    ids = {str(row.get("key_id") or "").strip() for row in locks if isinstance(row, dict)}
+    ids.discard("")
+    if not ids:
         return
-    by_id = {str(item.get("id") or "").strip(): item for item in rows if isinstance(item, dict) and item.get("id")}
-    enrich_lock_keys(locks, by_id)
+    by_id = catalog_by_id if catalog_by_id is not None else _peek_catalog_by_id(db, context="map lock keys")
+    if by_id is None:
+        return
+    enrich_lock_keys(locks, by_id, filter_unknown=bool(by_id))
 
 
 def _fill_point_from_src(extract: dict[str, Any], src: dict[str, Any] | None) -> bool:
@@ -935,6 +1160,7 @@ _HAZARD_TYPE_LABELS = {
     "minefield": "雷区",
     "sniper": "狙击",
     "mortar": "迫击炮",
+    "hazard": "危险区",
 }
 
 
@@ -945,9 +1171,9 @@ def _hazard_label(
     locale: dict[str, Any],
 ) -> str:
     loc = _localized(locale, name)
-    if loc:
+    if loc and loc.strip().lower() not in _HAZARD_TYPE_LABELS:
         return loc
-    return _HAZARD_TYPE_LABELS.get(hazard_type, name or hazard_type or "危险区")
+    return _HAZARD_TYPE_LABELS.get(hazard_type.strip().lower(), loc or name or hazard_type or "危险区")
 
 
 def _marker_id(prefix: str, *parts: Any) -> str:
@@ -978,19 +1204,54 @@ def _parse_map_locks(
             key.get("name"),
             f"{key_id} Name" if key_id else "",
         )
-        item = _attach_point(
-            {
-                "id": ident,
-                "lock_type": lock_type,
-                "needs_power": bool(row.get("needsPower") or row.get("needs_power")),
-                "key_id": key_id,
-                "key_name": key_name,
-                "key_short_name": key.get("short_name") or "",
-                "key_icon": key.get("icon_link") or "",
-            },
+        item = _attach_outline(
+            _attach_point(
+                {
+                    "id": ident,
+                    "lock_type": lock_type,
+                    "needs_power": bool(row.get("needsPower") or row.get("needs_power")),
+                    "key_id": key_id,
+                    "key_name": key_name,
+                    "key_short_name": key.get("short_name") or "",
+                    "key_icon": key.get("icon_link") or "",
+                },
+                row,
+            ),
             row,
         )
         out.append(item)
+    return out
+
+
+def _parse_map_access_keys(
+    rows: list[Any] | None,
+    locale: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    lang = locale or {}
+    for raw in rows or []:
+        ref = _item_ref(raw)
+        ident = str(ref.get("id") or "").strip()
+        if not ident or ident in seen:
+            continue
+        seen.add(ident)
+        name = _resolved_item_name(
+            lang,
+            ref.get("name"),
+            f"{ident} Name",
+        )
+        out.append(
+            {
+                "id": ident,
+                "name": name,
+                "short_name": ref.get("short_name") or "",
+                "icon_link": safe_http_url(ref.get("icon_link")),
+                "types": [],
+                "handbook_ids": [],
+                "count": 1,
+            }
+        )
     return out
 
 
@@ -1126,14 +1387,18 @@ def _parse_map_switches(
         if activated is None:
             activated = row.get("activated_by")
         activated_by = ""
+        activated_by_id = str(row.get("activated_by_id") or "").strip()
         if isinstance(activated, dict):
+            activated_by_id = str(activated.get("id") or activated_by_id).strip()
             activated_by = _localized(
                 lang,
                 activated.get("name"),
-                activated.get("id"),
+                activated_by_id,
             )
         elif isinstance(activated, str):
             activated_by = activated.strip()
+            if not activated_by_id:
+                activated_by_id = activated_by
         activates: list[dict[str, str]] = []
         for op in row.get("activates") or []:
             if not isinstance(op, dict):
@@ -1142,14 +1407,18 @@ def _parse_map_switches(
             if parsed:
                 activates.append(parsed)
         out.append(
-            _attach_point(
-                {
-                    "id": ident,
-                    "name": _localized(lang, row.get("name"), ident),
-                    "switch_type": str(row.get("switchType") or row.get("switch_type") or "").strip(),
-                    "activated_by": activated_by,
-                    "activates": activates,
-                },
+            _attach_outline(
+                _attach_point(
+                    {
+                        "id": ident,
+                        "name": _localized(lang, row.get("name"), ident),
+                        "switch_type": str(row.get("switchType") or row.get("switch_type") or "").strip(),
+                        "activated_by": activated_by,
+                        "activated_by_id": activated_by_id,
+                        "activates": activates,
+                    },
+                    row,
+                ),
                 row,
             )
         )
@@ -1402,11 +1671,19 @@ def _link_extracts_and_switches(
     for sw in switches:
         if not isinstance(sw, dict):
             continue
+        ab_id = str(sw.get("activated_by_id") or "").strip()
         ab = str(sw.get("activated_by") or "").strip()
-        if ab and ab in switch_name:
+        if ab_id and ab_id in switch_name:
+            sw["activated_by_id"] = ab_id
+            sw["activated_by"] = switch_name[ab_id] or ab or ab_id
+        elif ab and ab in switch_name:
+            sw["activated_by_id"] = ab
             sw["activated_by"] = switch_name[ab] or ab
-        elif _is_sha1_hex(ab):
+        elif _is_sha1_hex(ab) or (ab_id and _is_sha1_hex(ab_id) and ab_id not in switch_name):
             sw["activated_by"] = ""
+            sw["activated_by_id"] = ""
+        else:
+            sw["activated_by_id"] = ""
         cleaned_acts: list[dict[str, Any]] = []
         for act in sw.get("activates") or []:
             if not isinstance(act, dict):
@@ -1415,12 +1692,15 @@ def _link_extracts_and_switches(
             if tid in extract_name:
                 act["kind"] = "extract"
                 act["name"] = extract_name[tid] or tid
+                act["target_id"] = tid
             elif tid in switch_name:
                 act["kind"] = "switch"
                 act["name"] = switch_name[tid] or tid
-            elif not str(act.get("name") or "").strip():
-                act["name"] = tid
-            act.pop("target_id", None)
+                act["target_id"] = tid
+            else:
+                if not str(act.get("name") or "").strip():
+                    act["name"] = tid
+                act["target_id"] = "" if _is_sha1_hex(tid) else tid
             act_name = str(act.get("name") or "").strip()
             if not act_name or _is_sha1_hex(act_name):
                 continue
@@ -1495,6 +1775,9 @@ def _fill_item_refs(
 
 def _collect_map_item_refs(row: dict[str, Any]) -> list[dict[str, Any]]:
     refs: list[dict[str, Any]] = []
+    for key_ref in row.get("access_keys") or []:
+        if isinstance(key_ref, dict):
+            refs.append(key_ref)
     for extract in row.get("extracts") or []:
         if not isinstance(extract, dict):
             continue
@@ -1510,21 +1793,33 @@ def _collect_map_item_refs(row: dict[str, Any]) -> list[dict[str, Any]]:
     return refs
 
 
-def _enrich_map_item_refs(db: Session, row: dict[str, Any]) -> None:
+def _enrich_map_item_refs(
+    db: Session,
+    row: dict[str, Any],
+    *,
+    catalog_by_id: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]] | None:
     refs = _collect_map_item_refs(row)
     if not refs:
-        return
-    try:
-        from app.services.tarkov.catalog import peek_catalog_items
-
-        catalog_rows = peek_catalog_items(db)
-    except Exception:
-        logger.warning("map item refs: items catalog unavailable", exc_info=True)
-        return
-    by_id = {
-        str(item.get("id") or "").strip(): item for item in catalog_rows if isinstance(item, dict) and item.get("id")
-    }
+        return catalog_by_id
+    by_id = catalog_by_id if catalog_by_id is not None else _peek_catalog_by_id(db, context="map item refs")
+    if by_id is None:
+        return None
     _fill_item_refs(refs, by_id)
+    if by_id and isinstance(row.get("loot_loose"), list):
+        filtered_loose: list[dict[str, Any]] = []
+        for loose in row["loot_loose"]:
+            if not isinstance(loose, dict):
+                continue
+            valid_items = [
+                item
+                for item in (loose.get("items") or [])
+                if isinstance(item, dict) and str(item.get("id") or "").strip() in by_id
+            ]
+            if valid_items:
+                filtered_loose.append({**loose, "items": valid_items})
+        row["loot_loose"] = filtered_loose
+    return by_id
 
 
 def slim_loot_loose_item(item: dict[str, Any]) -> dict[str, Any]:
@@ -1550,6 +1845,110 @@ def slim_loot_loose_layer(rows: list[Any] | None) -> list[dict[str, Any]]:
         ]
         out.append({**row, "items": items})
     return out
+
+
+def clean_handbook_category_label(raw: str) -> str:
+    """清理 BSG 官方译文里的 `[!]` 新分类标记，避免污染筛选栏文案。"""
+    cleaned = _BSG_NEW_TAG_RE.sub(" ", str(raw or "")).strip()
+    return re.sub(r"\s{2,}", " ", cleaned)
+
+
+def _handbook_category_display_name(
+    cat_id: str,
+    meta: dict[str, Any],
+    locale: dict[str, Any],
+) -> str:
+    override = LOOT_LOOSE_CATEGORY_LABEL_OVERRIDES.get(cat_id)
+    if override:
+        return override
+    placeholder = f"{cat_id} Name"
+    for key in (placeholder, cat_id):
+        loc = locale.get(key)
+        if isinstance(loc, str):
+            text = clean_handbook_category_label(loc)
+            if text and text not in {cat_id, placeholder}:
+                return text
+    raw_name = clean_handbook_category_label(str(meta.get("name") or ""))
+    if raw_name and raw_name not in {cat_id, placeholder}:
+        return raw_name
+    return str(meta.get("normalizedName") or meta.get("normalized_name") or "").strip()
+
+
+def build_loot_loose_categories(
+    loot_loose_rows: list[Any] | None,
+    handbook_categories: dict[str, Any] | None,
+    locale: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """从当前地图散落物引用的 handbook_ids + 上游 handbookCategories 树，提取动态分类元数据（含父链）。"""
+    cats_map = handbook_categories if isinstance(handbook_categories, dict) else {}
+    lang = locale if isinstance(locale, dict) else {}
+
+    referenced: set[str] = set()
+    for row in loot_loose_rows or []:
+        if not isinstance(row, dict):
+            continue
+        for item in row.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            for raw_cid in item.get("handbook_ids") or []:
+                cid = str(raw_cid or "").strip()
+                if cid:
+                    referenced.add(cid)
+
+    # 沿 parent 链补全祖先节点，让前端能准确区分 depth=1 / depth=2 / depth=3（避免把钥匙按地图拆碎）。
+    wanted: set[str] = set()
+    queue = list(referenced)
+    while queue:
+        cid = queue.pop()
+        if not cid or cid in wanted:
+            continue
+        wanted.add(cid)
+        meta = cats_map.get(cid)
+        if not isinstance(meta, dict):
+            continue
+        parent = str(meta.get("parent") or meta.get("parent_id") or "").strip()
+        if parent and parent not in wanted:
+            queue.append(parent)
+
+    out: list[dict[str, str]] = []
+    for cid in sorted(wanted):
+        meta = cats_map.get(cid) if isinstance(cats_map.get(cid), dict) else {}
+        name = _handbook_category_display_name(cid, meta, lang)
+        parent_id = str(meta.get("parent") or meta.get("parent_id") or "").strip()
+        normalized_name = str(meta.get("normalizedName") or meta.get("normalized_name") or "").strip()
+        icon_link = safe_http_url(meta.get("imageLink") or meta.get("image_link"))
+        if not (name or parent_id or normalized_name or icon_link):
+            continue
+        out.append(
+            {
+                "id": cid,
+                "name": name,
+                "parent_id": parent_id,
+                "normalized_name": normalized_name,
+                "icon_link": icon_link,
+            }
+        )
+    return out
+
+
+def _resolve_loot_loose_categories(
+    db: Session,
+    loot_loose_rows: list[Any] | None,
+) -> list[dict[str, str]]:
+    if not loot_loose_rows:
+        return []
+    handbook_cats: dict[str, Any] = {}
+    locale: dict[str, Any] = {}
+    try:
+        from app.services.tarkov.catalog import peek_items_index
+
+        index = peek_items_index(db)
+        if index is not None:
+            handbook_cats = index.catalogs[1] if len(index.catalogs) > 1 else {}
+            locale = index.locale
+    except Exception:  # noqa: BLE001
+        logger.warning("map loot loose categories: items index unavailable", exc_info=True)
+    return build_loot_loose_categories(loot_loose_rows, handbook_cats, locale)
 
 
 def parse_map_rows(
@@ -1585,6 +1984,7 @@ def parse_map_rows(
             if slug not in only_slugs and resolved not in only_slugs:
                 continue
         duration = _as_int(raw.get("raidDuration"), 0) or 0
+        parent_slug = VARIANT_PARENT.get(slug, "")
         rows.append(
             {
                 "id": str(raw.get("id") or key),
@@ -1602,11 +2002,20 @@ def parse_map_rows(
                 "players": str(raw.get("players") or ""),
                 "min_player_level": _as_int(raw.get("minPlayerLevel"), 0) or 0,
                 "max_player_level": _as_int(raw.get("maxPlayerLevel"), 0) or 0,
+                "access_keys": _parse_map_access_keys(
+                    raw.get("accessKeys") or raw.get("access_keys"),
+                    locale,
+                ),
+                "access_keys_min_player_level": _as_int(
+                    raw.get("accessKeysMinPlayerLevel") or raw.get("access_keys_min_player_level"),
+                    0,
+                )
+                or 0,
                 "thumb_link": _thumb_url(slug),
-                "parent_slug": VARIANT_PARENT.get(slug, ""),
+                "parent_slug": parent_slug,
                 "extracts": _extracts(raw, locale, map_lookup=map_lookup),
                 "bosses": _map_bosses(raw, mobs, locale, slugs),
-                "spawns": _parse_map_spawns(raw.get("spawns")),
+                "spawns": _parse_map_spawns(raw.get("spawns"), raw_bosses=raw.get("bosses"), mobs=mobs),
                 "locks": _parse_map_locks(raw.get("locks"), locale),
                 "padlocks": _parse_map_padlocks(raw.get("padlocks")),
                 "hazards": _parse_map_hazards_with_artillery(raw, locale),
@@ -1677,6 +2086,21 @@ def maps_cache_token(db: Session) -> str:
     return f"{base}|{_MAPS_CACHE_VER}" if base else _MAPS_CACHE_VER
 
 
+def maps_items_cache_token(db: Session) -> str:
+    """地图详情与散落物接口 ETag：同时纳入 items raw / items_zh，避免仅更新物品或手册分类时命中旧 304。"""
+    from app.services.tarkov import items as items_svc
+    from app.services.tarkov import upstream as upstream_svc
+    from app.services.tarkov.parse_cache import PARSE_REV
+
+    base = maps_cache_token(db)
+    try:
+        _src, items_synced, _note = items_svc.items_raw_header(db)
+    except Exception:  # noqa: BLE001
+        items_synced = ""
+    items_locale = upstream_svc.locale_synced(db, "items")
+    return f"{base}|{items_synced or ''}|{items_locale}|{PARSE_REV}"
+
+
 _HUB_FIELDS = (
     "id",
     "slug",
@@ -1714,7 +2138,7 @@ def _attach_map_loot_layers(
     *,
     loot_loose: bool,
     loot_containers: bool,
-) -> None:
+) -> dict[str, dict[str, Any]] | None:
     map_slug = str(row.get("slug") or "")
     if map_slug and (loot_loose or loot_containers):
         loot_row = bundle.loot_row(map_slug, loot_loose=loot_loose, loot_containers=loot_containers)
@@ -1727,17 +2151,15 @@ def _attach_map_loot_layers(
         row["loot_loose"] = []
     if not loot_containers:
         row["loot_containers"] = []
-    _link_extracts_and_switches(
-        row.get("extracts") if isinstance(row.get("extracts"), list) else [],
-        row.get("switches") if isinstance(row.get("switches"), list) else [],
-        row.get("bosses") if isinstance(row.get("bosses"), list) else [],
-    )
-    _finalize_map_lock_corrections(row)
-    _enrich_map_item_refs(db, row)
+    catalog_by_id = _enrich_map_item_refs(db, row)
     if loot_loose:
         row["loot_loose"] = slim_loot_loose_layer(
             row.get("loot_loose") if isinstance(row.get("loot_loose"), list) else []
         )
+        row["loot_loose_categories"] = _resolve_loot_loose_categories(db, row["loot_loose"])
+    else:
+        row["loot_loose_categories"] = []
+    return catalog_by_id
 
 
 def get_map_detail(
@@ -1765,7 +2187,7 @@ def get_map_detail(
         for v in bundle.hub_rows
         if v.get("parent_slug") == parent and v.get("slug") != row.get("slug")
     ]
-    _attach_map_loot_layers(
+    catalog_by_id = _attach_map_loot_layers(
         db,
         bundle,
         row,
@@ -1773,7 +2195,7 @@ def get_map_detail(
         loot_containers=loot_containers,
     )
     locks = row.get("locks") if isinstance(row.get("locks"), list) else []
-    _enrich_map_lock_keys(db, locks)
+    _enrich_map_lock_keys(db, locks, catalog_by_id=catalog_by_id)
     return {
         **row,
         "variants": variants,
@@ -1796,6 +2218,7 @@ def get_map_loot_layers(
     bundle = maps_bundle(db)
     empty = {
         "loot_loose": [],
+        "loot_loose_categories": [],
         "loot_containers": [],
         "source": bundle.source,
         "synced_at": bundle.synced_at,
@@ -1811,12 +2234,15 @@ def get_map_loot_layers(
     if not loot_containers:
         row["loot_containers"] = []
     _enrich_map_item_refs(db, row)
+    loot_loose_categories: list[dict[str, str]] = []
     if loot_loose:
         row["loot_loose"] = slim_loot_loose_layer(
             row.get("loot_loose") if isinstance(row.get("loot_loose"), list) else []
         )
+        loot_loose_categories = _resolve_loot_loose_categories(db, row["loot_loose"])
     return {
         "loot_loose": row.get("loot_loose") or [],
+        "loot_loose_categories": loot_loose_categories,
         "loot_containers": row.get("loot_containers") or [],
         "source": bundle.source,
         "synced_at": bundle.synced_at,

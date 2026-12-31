@@ -1,0 +1,36 @@
+.blockContainer {
+  width: 100%;
+  min-width: 0;
+  container: integrations-block / inline-size;
+}
+
+.blockGrid {
+  display: grid;
+  grid-template-columns: minmax(180px, 7fr) minmax(0, 17fr);
+  gap: 16px 32px;
+  padding: 8px 0 12px;
+  align-items: start;
+}
+
+.blockMeta,
+.blockBody {
+  min-width: 0;
+}
+
+.qqGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+
+.qqCell {
+  min-width: 0;
+}
+
+@container integrations-block (max-width: 680px) {
+  .blockGrid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}

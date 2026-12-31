@@ -50,3 +50,92 @@
 .modalExtra {
   margin-top: 12px;
 }
+
+.fieldRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.fieldLabel {
+  flex: none;
+  font-size: 12px;
+  color: var(--hb-muted, #b0ae9a);
+}
+
+.fieldControl {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.coordGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+.coordCell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--hb-muted, #b0ae9a);
+}
+
+.coordCell span {
+  width: 20px;
+  flex: none;
+}
+
+.modalActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.seedStatus {
+  padding: 24px 0;
+  text-align: center;
+}
+
+.seedList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+
+.seedRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid #35382c;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.seedRowCurrent {
+  border-color: rgba(200, 147, 42, 0.55);
+  background: rgba(200, 147, 42, 0.07);
+}
+
+.seedInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.seedHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}

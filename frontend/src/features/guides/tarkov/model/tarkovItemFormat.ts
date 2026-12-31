@@ -679,8 +679,11 @@ export function formatPropertyList(
   const preferred = Object.keys(PROP_LABELS).filter(
     (key) => Object.prototype.hasOwnProperty.call(properties, key) && !SKIP_PROP_KEYS.has(key),
   );
+  const extra = Object.keys(properties).filter(
+    (key) => !Object.prototype.hasOwnProperty.call(PROP_LABELS, key) && !SKIP_PROP_KEYS.has(key),
+  );
   const rows: FormattedProp[] = [];
-  for (const key of preferred) {
+  for (const key of [...preferred, ...extra]) {
     const rawValue = properties[key];
     const value = formatPropValue(key, rawValue);
     if (value == null) continue;

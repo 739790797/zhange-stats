@@ -83,6 +83,8 @@ export function TarkovBossPanel({ slug }: Props) {
   const spawnGroups = resolveBossSpawnGroups(detail);
   const comboNumbers = spawnGroupComboNumbers(spawnGroups);
   const hasEscortWaves = spawnGroups.some((group) => group.isEscortWave);
+  const foldedMobs = detail.folded_mobs ?? [];
+  const hasFoldedMobs = foldedMobs.length > 1;
   const wikiHref = safeHttpUrl(detail.wiki_link);
 
   return (
@@ -163,6 +165,47 @@ export function TarkovBossPanel({ slug }: Props) {
 
       <TarkovBossEquipment slots={detail.equipment_slots ?? []} />
 
+      {hasFoldedMobs ? (
+        <section className={styles.section} aria-label="上游原始单位明细">
+          <div className={styles.lootHead}>上游原始单位（无损聚合明细）</div>
+          <div className={styles.spawnTableWrap}>
+            <table className={styles.spawnTable}>
+              <thead>
+                <tr>
+                  <th>原始 mob ID</th>
+                  <th>上游名称</th>
+                  <th>刷新地图与概率</th>
+                  <th>生命 / 装备池</th>
+                </tr>
+              </thead>
+              <tbody>
+                {foldedMobs.map((mob) => (
+                  <tr key={mob.id}>
+                    <td>
+                      <code className={styles.mobIdCode}>{mob.id}</code>
+                      {mob.is_escort_only ? (
+                        <span className={styles.mobRoleTag}>仅护卫</span>
+                      ) : null}
+                    </td>
+                    <td>{mob.name || mob.id}</td>
+                    <td>{mob.spawn_label || mob.maps_label || "—"}</td>
+                    <td>
+                      <span>
+                        {mob.health_total > 0 ? `${mob.health_total} HP` : "HP 上游未提供"}
+                      </span>
+                      {" · "}
+                      <span>
+                        {mob.equipment_count > 0 ? `${mob.equipment_count} 件装备` : "无独立装备池"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
       {spawnGroups.length ? (
         <section className={styles.section}>
           <div className={styles.lootHead}>刷新</div>
@@ -179,9 +222,14 @@ export function TarkovBossPanel({ slug }: Props) {
               <tbody>
                 {spawnGroups.map((group, index) => (
                   <tr
-                    key={`${group.parentMobId || "self"}-${group.maps.map((row) => row.slug || row.name).join("|")}-${index}`}
+                    key={`${group.sourceMobId || ""}-${group.parentMobId || "self"}-${group.maps.map((row) => row.slug || row.name).join("|")}-${index}`}
                   >
                     <td>
+                      {hasFoldedMobs && group.sourceMobId ? (
+                        <div className={styles.spawnMobTag}>
+                          <code className={styles.mobIdCode}>{group.sourceMobId}</code>
+                        </div>
+                      ) : null}
                       {comboNumbers[index] ? (
                         <div className={styles.spawnCombo}>组合{comboNumbers[index]}</div>
                       ) : null}

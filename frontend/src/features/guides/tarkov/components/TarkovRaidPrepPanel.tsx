@@ -14,6 +14,7 @@ import {
   addTarkovKeyOwn,
   fetchTarkovKeyOwns,
   fetchTarkovMapDetail,
+  fetchTarkovMaps,
   fetchTarkovRaidLogs,
   fetchTarkovRaidPrep,
   fetchTarkovRaidPrepState,
@@ -91,11 +92,16 @@ import { useTarkovRaidTaskActions } from "@/features/guides/tarkov/hooks/useTark
 import {
   buildSoloRaidRoomDetail,
   formatRaidRoomLiveStatus,
+  isTypingTarget,
   keyOwnsForUser,
+  normalizeMarkLabel,
   overlayRaidRoomLocalPhase,
   raidRoomLiveStatus,
   shouldSuppressLocalPlayerFix,
   SOLO_RAID_ROOM_PUBLIC_ID,
+  type RaidRoomMarkLike,
+  type StrokePoint,
+  type TarkovMapDrawMode,
 } from "@/features/guides/tarkov/model/tarkovRaidRooms";
 import {
   TARKOV_TASK_PROGRESS_EVENT,
@@ -108,7 +114,6 @@ import {
   useTarkovLastLogMapId,
   useTarkovLastLogPhase,
 } from "@/features/guides/tarkov/hooks/useTarkovLiveWatch";
-import { useTarkovRaidDockOpen } from "@/features/guides/tarkov/hooks/useTarkovRaidDockOpen";
 import { useRaidPrepGeometry } from "@/features/guides/tarkov/hooks/useRaidPrepGeometry";
 import {
   loadTaskStartedIds,
@@ -126,12 +131,53 @@ import { TarkovGoonSightingHint } from "@/features/guides/tarkov/components/Tark
 import { TarkovRaidPrepTaskCard } from "@/features/guides/tarkov/components/TarkovRaidPrepTaskCard";
 import { TarkovRaidMemberStrip } from "@/features/guides/tarkov/components/TarkovRaidMemberStrip";
 import { TarkovRaidSessionMap } from "@/features/guides/tarkov/components/TarkovRaidSessionMap";
+import { TarkovMapDrawToolbar } from "@/features/guides/tarkov/components/TarkovMapDrawToolbar";
 import { TarkovRaidWorkspace } from "@/features/guides/tarkov/components/TarkovRaidWorkspace";
 import { useAuthStore } from "@/features/auth/model/authStore";
 import styles from "./TarkovRaidPrepPanel.module.css";
 
 type PrepEdit = "immediate" | "debounced" | { sharedIds: string[] };
 type SharedTasks = { mode: TarkovGameMode; ids: string[] };
+
+const SOLO_BOARD_STORAGE_PREFIX = "zhange.tarkov.soloBoard.v1.";
+const SOLO_BOARD_DEFAULT_COLOR = "#c8932a";
+
+function readSoloBoardMarks(mapId: string): RaidRoomMarkLike[] {
+  if (!mapId || typeof sessionStorage === "undefined") return [];
+  try {
+    const raw = sessionStorage.getItem(`${SOLO_BOARD_STORAGE_PREFIX}${mapId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is RaidRoomMarkLike =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof item.id === "number" &&
+        typeof item.kind === "string" &&
+        typeof item.x === "number" &&
+        typeof item.z === "number",
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeSoloBoardMarks(mapId: string, marks: RaidRoomMarkLike[]) {
+  if (!mapId || typeof sessionStorage === "undefined") return;
+  try {
+    if (!marks.length) {
+      sessionStorage.removeItem(`${SOLO_BOARD_STORAGE_PREFIX}${mapId}`);
+      return;
+    }
+    sessionStorage.setItem(
+      `${SOLO_BOARD_STORAGE_PREFIX}${mapId}`,
+      JSON.stringify(marks.slice(-120)),
+    );
+  } catch {
+    /* 隐私模式或配额满时忽略 */
+  }
+}
 
 function tagSelection(params: URLSearchParams, mode: TarkovGameMode) {
   if (params.get("sel")) params.set("selMode", mode);
@@ -221,7 +267,136 @@ function RaidPrepEditor({
   const selected = useMemo(() => parseCsvParam(selParam), [selParam]);
   const [keyword, setKeyword] = useState(q);
   const [changeMapOpen, setChangeMapOpen] = useState(false);
-  const [dockOpen, setDockOpen] = useTarkovRaidDockOpen();
+  const [sidebarsOpen, setSidebarsOpen] = useState(true);
+  const [boardTool, setBoardTool] = useState<TarkovMapDrawMode>("pan");
+  const [brushColor, setBrushColor] = useState("");
+  const [localMarks, setLocalMarks] = useState<RaidRoomMarkLike[]>(() => readSoloBoardMarks(mapId));
+  const localMarkIdRef = useRef(localMarks.reduce((max, row) => (row.id > max ? row.id : max), 0));
+  useEffect(() => {
+    writeSoloBoardMarks(mapId, localMarks);
+  }, [localMarks, mapId]);
+  const nextSoloMarkId = useCallback(() => {
+    localMarkIdRef.current += 1;
+    return localMarkIdRef.current;
+  }, []);
+  const soloDrawColor = brushColor || SOLO_BOARD_DEFAULT_COLOR;
+  const onSoloStroke = useCallback(
+    (stroke: { floor: string; points: StrokePoint[] }) => {
+      if (!stroke.points.length) return;
+      const first = stroke.points[0];
+      const last = stroke.points[stroke.points.length - 1];
+      setLocalMarks((current) => [
+        ...current,
+        {
+          id: nextSoloMarkId(),
+          kind: "stroke",
+          map_slug: mapId,
+          floor: stroke.floor,
+          x: first.x,
+          z: first.z,
+          x2: last.x,
+          z2: last.z,
+          points: stroke.points.map((pt) => [pt.x, pt.z]),
+          author_user_id: me?.id || 0,
+          author_display_name: "本地标点",
+          color: soloDrawColor,
+        },
+      ]);
+    },
+    [mapId, me?.id, nextSoloMarkId, soloDrawColor],
+  );
+  const onSoloPin = useCallback(
+    (mark: { floor: string; x: number; z: number }) => {
+      setLocalMarks((current) => [
+        ...current,
+        {
+          id: nextSoloMarkId(),
+          kind: "pin",
+          map_slug: mapId,
+          floor: mark.floor,
+          x: mark.x,
+          z: mark.z,
+          author_user_id: me?.id || 0,
+          author_display_name: "本地标点",
+          color: soloDrawColor,
+        },
+      ]);
+    },
+    [mapId, me?.id, nextSoloMarkId, soloDrawColor],
+  );
+  const onSoloLine = useCallback(
+    (mark: { floor: string; x: number; z: number; x2: number; z2: number }) => {
+      setLocalMarks((current) => [
+        ...current,
+        {
+          id: nextSoloMarkId(),
+          kind: "line",
+          map_slug: mapId,
+          floor: mark.floor,
+          x: mark.x,
+          z: mark.z,
+          x2: mark.x2,
+          z2: mark.z2,
+          author_user_id: me?.id || 0,
+          author_display_name: "本地标点",
+          color: soloDrawColor,
+        },
+      ]);
+    },
+    [mapId, me?.id, nextSoloMarkId, soloDrawColor],
+  );
+  const onSoloText = useCallback(
+    (mark: { floor: string; x: number; z: number; label: string }) => {
+      const label = normalizeMarkLabel(mark.label);
+      if (!label) return;
+      setLocalMarks((current) => [
+        ...current,
+        {
+          id: nextSoloMarkId(),
+          kind: "text",
+          map_slug: mapId,
+          floor: mark.floor,
+          x: mark.x,
+          z: mark.z,
+          label,
+          author_user_id: me?.id || 0,
+          author_display_name: "本地标点",
+          color: soloDrawColor,
+        },
+      ]);
+    },
+    [mapId, me?.id, nextSoloMarkId, soloDrawColor],
+  );
+  const onSoloMarkMove = useCallback((mark: { id: number; x: number; z: number }) => {
+    setLocalMarks((current) =>
+      current.map((row) => (row.id === mark.id ? { ...row, x: mark.x, z: mark.z } : row)),
+    );
+  }, []);
+  const onSoloMarkEdit = useCallback(
+    (mark: { id: number; kind: "text" | "pin"; x: number; z: number; label: string }) => {
+      const label = normalizeMarkLabel(mark.label);
+      if (mark.kind === "text" && !label) return;
+      setLocalMarks((current) =>
+        current.map((row) => (row.id === mark.id ? { ...row, x: mark.x, z: mark.z, label } : row)),
+      );
+    },
+    [],
+  );
+  const onSoloErase = useCallback((markId: number) => {
+    setLocalMarks((current) => current.filter((row) => row.id !== markId));
+  }, []);
+  const onSoloUndo = useCallback(() => {
+    setLocalMarks((current) => (current.length ? current.slice(0, -1) : current));
+  }, []);
+  const onSoloClear = useCallback(() => {
+    Modal.confirm({
+      title: "清空这张图上的全部临时标注？",
+      okText: "清空",
+      cancelText: "取消",
+      okButtonProps: { danger: true },
+      onOk: () => setLocalMarks([]),
+    });
+  }, []);
   const objDoneScope = scope;
   const objDoneLegacy = useMemo(() => raidPrepObjectiveDoneLegacyScopes(mapId), [mapId]);
   const [objDone, toggleObjDoneLocal, replaceObjDone] = useRaidPrepObjectiveDone(
@@ -407,6 +582,17 @@ function RaidPrepEditor({
     retry: 1,
   });
 
+  const mapsQuery = useQuery({
+    queryKey: ["guides-tarkov-maps", gameMode],
+    queryFn: fetchTarkovMaps,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+  const mapOptions = useMemo(
+    () => raidPrepMapOptions(mapsQuery.data?.items),
+    [mapsQuery.data?.items],
+  );
+
   const geometry = useRaidPrepGeometry(mapId, selected);
 
   const catalog = useMemo(() => prepQuery.data?.items ?? [], [prepQuery.data]);
@@ -465,6 +651,29 @@ function RaidPrepEditor({
     ensureGeometry: geometry.ensure,
     locateResetKey: mapId,
   });
+  const shareOpen = Boolean(share);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isTypingTarget(event.target)) return;
+      if (event.key === "Escape") {
+        setBoardTool("pan");
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+        const modalOpen =
+          changeMapOpen ||
+          guideOpen ||
+          logSync.open ||
+          shareOpen ||
+          Boolean(document.querySelector(".ant-modal-wrap:not([style*='display: none'])"));
+        if (modalOpen || localMarks.length === 0) return;
+        event.preventDefault();
+        onSoloUndo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [changeMapOpen, guideOpen, localMarks.length, logSync.open, onSoloUndo, shareOpen]);
   useEffect(() => {
     if (!prepQuery.isSuccess || !catalog.length) return;
     const valid = new Set(catalog.map((row) => row.id));
@@ -923,7 +1132,8 @@ function RaidPrepEditor({
     });
     return map;
   }, [selected]);
-  const mapLabel = raidPrepMapOptions().find((item) => item.id === mapId)?.label || mapId;
+  const mapLabel =
+    mapQuery.data?.name || mapOptions.find((item) => item.id === mapId)?.label || mapId;
 
   const toggleSelected = useCallback(
     (id: string) => {
@@ -976,8 +1186,7 @@ function RaidPrepEditor({
 
   return (
     <TarkovRaidWorkspace
-      dockOpen={dockOpen}
-      onToggleDock={() => setDockOpen((open) => !open)}
+      sidebarsOpen={sidebarsOpen}
       alerts={
         prepQuery.isError ? (
           <Alert
@@ -1025,16 +1234,46 @@ function RaidPrepEditor({
           questSkippedByTask={objDoneView}
           focusRequest={focusRequest}
           highlightTaskId={highlightTaskId}
+          boardMarks={localMarks}
           suppressLocalFix={hideLocalFix}
           authorUserId={me?.id || 0}
           authorDisplayName={myName}
+          drawColor={soloDrawColor}
+          drawMode={boardTool}
+          showSidebars={sidebarsOpen}
           members={soloRoom.occupants}
+          onStroke={onSoloStroke}
+          onPin={onSoloPin}
+          onLine={onSoloLine}
+          onText={onSoloText}
+          onTextMove={onSoloMarkMove}
+          onPinMove={onSoloMarkMove}
+          onMarkEdit={onSoloMarkEdit}
+          onEraseMark={onSoloErase}
           onQuestLabelClick={onQuestLabelClick}
           onQuestCompleteObjective={toggleObjDone}
           questParticipantsByTask={participantsByTask}
           lockKeyMode="solo"
           lockKeyOwns={keyOwns}
           lockKeyBrings={keyBrings}
+          toolbar={
+            <TarkovMapDrawToolbar
+              tool={boardTool}
+              onToolChange={setBoardTool}
+              brushColor={brushColor}
+              defaultColor={SOLO_BOARD_DEFAULT_COLOR}
+              onBrushColorChange={setBrushColor}
+              colorHint="选择临时画板颜色（仅保存在当前浏览器标签页）"
+              onUndo={onSoloUndo}
+              canUndo={localMarks.length > 0}
+              canClear={localMarks.length > 0}
+              onClear={onSoloClear}
+              clearTitle="清空本地临时标注"
+              sidebarsOpen={sidebarsOpen}
+              onToggleSidebars={() => setSidebarsOpen((open) => !open)}
+              ariaLabel="本地临时标注"
+            />
+          }
         />
       }
       dock={

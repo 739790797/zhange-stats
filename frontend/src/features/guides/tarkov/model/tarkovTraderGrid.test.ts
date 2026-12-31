@@ -362,13 +362,13 @@ describe("packTraderGrid & computeGridMetrics", () => {
     expect(huge.w).toBe(cols);
   });
 
-  it("computes responsive grid metrics preserving wide item aspect ratios on narrow viewports", () => {
+  it("computes desktop grid metrics preserving wide item aspect ratios in compact containers", () => {
     const wide = computeGridMetrics(1200, 5);
     expect(wide.cols).toBeGreaterThanOrEqual(14);
     expect(Number.isInteger(wide.cellPx)).toBe(true);
 
-    const narrow = computeGridMetrics(360, 7);
-    expect(narrow.cols).toBe(7);
-    expect(narrow.cellPx).toBe(64);
+    const compact = computeGridMetrics(740, 12);
+    expect(compact.cols).toBe(12);
+    expect(compact.cellPx).toBe(70);
   });
 });

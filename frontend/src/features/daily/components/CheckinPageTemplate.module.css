@@ -1,0 +1,75 @@
+.rowsContainer {
+  width: 100%;
+  min-width: 0;
+  container: checkin-rows / inline-size;
+}
+
+.rowsGrid {
+  display: grid;
+  /* 角色 | 区服 | 状态 | 附加(日历等，先保留自身宽再吸剩余宽) | 自动签到 | 签到 */
+  grid-template-columns:
+    minmax(8rem, 14rem) max-content max-content minmax(max-content, 1fr)
+    max-content max-content;
+  column-gap: 12px;
+  row-gap: 10px;
+  align-items: center;
+  justify-items: start;
+  padding-left: 30px;
+}
+
+.rowEntry {
+  display: contents;
+}
+
+.roleName {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.extraSlot {
+  min-width: 0;
+}
+
+.checkinSlot {
+  justify-self: start;
+}
+
+.awardsBlock {
+  grid-column: 1 / -1;
+  flex-basis: 100%;
+  min-width: 0;
+  width: 100%;
+  padding-bottom: 4px;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: baseline;
+}
+
+.awardsDivider {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+/* 竖放副屏展开主站侧栏或分屏时，卡片内宽约 640–750px，自然折为块级换行。 */
+@container checkin-rows (max-width: 760px) {
+  .rowsGrid {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 0;
+  }
+
+  .rowEntry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    min-width: 0;
+  }
+
+  .placeholderSlot {
+    display: none;
+  }
+}

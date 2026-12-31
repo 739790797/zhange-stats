@@ -1,13 +1,5 @@
 import { Alert, Input, Modal, Spin, message } from "antd";
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -18,6 +10,7 @@ import {
   claimTarkovRaidRoomTasks,
   clearTarkovRaidRoomMarks,
   fetchTarkovMapDetail,
+  fetchTarkovMaps,
   fetchTarkovRaidPrep,
   fetchTarkovRaidPrepState,
   fetchTarkovRaidRoom,
@@ -100,9 +93,6 @@ import {
   useTarkovLastLogPhase,
 } from "@/features/guides/tarkov/hooks/useTarkovLiveWatch";
 import { useRaidPrepGeometry } from "@/features/guides/tarkov/hooks/useRaidPrepGeometry";
-import { useTarkovRaidDockOpen } from "@/features/guides/tarkov/hooks/useTarkovRaidDockOpen";
-import { mapFullscreenEnabled } from "@/features/guides/tarkov/model/tarkovMapFullscreen";
-import { TarkovMapFullscreenRootContext } from "@/features/guides/tarkov/components/mapViewer/tarkovMapFullscreenContext";
 import { useRaidRoomSession } from "@/features/guides/tarkov/hooks/useRaidRoomSession";
 import { getTarkovProgressSession } from "../model/tarkovProgressOwner";
 import {
@@ -160,6 +150,7 @@ import {
   mergeBoardMarks,
   normalizeMarkLabel,
   shouldSuppressLocalPlayerFix,
+  strokeContentFingerprint,
   type RaidRoomLogPhase,
   type RaidRoomMarkLike,
   type StrokePoint,
@@ -177,6 +168,7 @@ import { TarkovRaidPrepTaskCard } from "@/features/guides/tarkov/components/Tark
 import { TarkovRaidRoomOverlapBoard } from "@/features/guides/tarkov/components/TarkovRaidRoomOverlapBoard";
 import { TarkovRaidRoomChannelRoster } from "@/features/guides/tarkov/components/TarkovRaidRoomChannelRoster";
 import { TarkovRaidSessionMap } from "@/features/guides/tarkov/components/TarkovRaidSessionMap";
+import { TarkovMapDrawToolbar } from "@/features/guides/tarkov/components/TarkovMapDrawToolbar";
 import { TarkovRaidWorkspace } from "@/features/guides/tarkov/components/TarkovRaidWorkspace";
 import { useTarkovGoonTracker } from "@/features/guides/tarkov/hooks/useTarkovGoonTracker";
 import { type GoonStatusLike } from "@/features/guides/tarkov/model/tarkovGoonTracker";
@@ -185,91 +177,6 @@ import { TarkovLoginPrompt } from "@/features/guides/tarkov/components/TarkovLog
 import { useAuthStore } from "@/features/auth/model/authStore";
 import catalogCss from "./TarkovItemCatalogPanel.module.css";
 import styles from "./TarkovRaidPrepPanel.module.css";
-
-type DrawToolIconName =
-  | "pan"
-  | "pen"
-  | "pin"
-  | "line"
-  | "text"
-  | "erase"
-  | "undo"
-  | "clear"
-  | "sidebars"
-  | "fullscreen"
-  | "fullscreenExit";
-
-function DrawToolIcon({ name }: { name: DrawToolIconName }) {
-  const stroke = {
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 1.4,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-  };
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      {name === "pan" ? (
-        <path
-          {...stroke}
-          d="M8 2v12M2 8h12M8 2 6.2 3.8M8 2l1.8 1.8M8 14l-1.8-1.8M8 14l1.8-1.8M2 8l1.8-1.8M2 8l1.8 1.8M14 8l-1.8-1.8M14 8l-1.8 1.8"
-        />
-      ) : null}
-      {name === "pen" ? <path {...stroke} d="M10.6 2.2 13.8 5.4 5.6 13.6 2.2 14l.4-3.4Z" /> : null}
-      {name === "pin" ? (
-        <>
-          <path
-            {...stroke}
-            d="M8 14.2s-4.1-4.3-4.1-7.1a4.1 4.1 0 1 1 8.2 0c0 2.8-4.1 7.1-4.1 7.1Z"
-          />
-          <circle {...stroke} cx="8" cy="7.1" r="1.2" />
-        </>
-      ) : null}
-      {name === "line" ? <path {...stroke} d="M3 13 13 3" /> : null}
-      {name === "text" ? <path {...stroke} d="M3 3.2h10M8 3.2v9.6M5.6 12.8h4.8" /> : null}
-      {name === "erase" ? (
-        <path
-          {...stroke}
-          d="M6.2 13.2h7M3.4 10.1 9.2 4.3a1.4 1.4 0 0 1 2 0l1.5 1.5a1.4 1.4 0 0 1 0 2L7.2 13.3H3.3l.1-3.2Z"
-        />
-      ) : null}
-      {name === "undo" ? <path {...stroke} d="M3.2 6.4V3.2h3.2M3.5 6.2A5 5 0 1 1 4.9 12" /> : null}
-      {name === "clear" ? (
-        <path {...stroke} d="M3.2 4.2h9.6M6.2 4.2V2.8h3.6v1.4M4.4 4.2l.6 9h5.9l.6-9" />
-      ) : null}
-      {name === "sidebars" ? (
-        <path fill="currentColor" stroke="none" d="M2.6 3h2.6v10H2.6zM10.8 3H13.4v10h-2.6z" />
-      ) : null}
-      {name === "fullscreen" ? (
-        <path {...stroke} d="M3 6.2V3h3.2M13 6.2V3h-3.2M3 9.8V13h3.2M13 9.8V13h-3.2" />
-      ) : null}
-      {name === "fullscreenExit" ? (
-        <path {...stroke} d="M6.2 3v3.2H3M9.8 3v3.2H13M6.2 13v-3.2H3M9.8 13v-3.2H13" />
-      ) : null}
-    </svg>
-  );
-}
-
-function RaidMapFullscreenButton() {
-  const { fullscreen, toggle } = useContext(TarkovMapFullscreenRootContext);
-  if (!mapFullscreenEnabled()) return null;
-  return (
-    <button
-      type="button"
-      className={styles.dockIcon}
-      aria-pressed={fullscreen}
-      aria-label={fullscreen ? "退出全屏" : "全屏"}
-      title={fullscreen ? "退出全屏" : "全屏"}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        toggle();
-      }}
-    >
-      <DrawToolIcon name={fullscreen ? "fullscreenExit" : "fullscreen"} />
-    </button>
-  );
-}
 
 export function TarkovRaidRoomPanel({ publicId }: { publicId: string }) {
   return <RoomPanelSession key={publicId} publicId={publicId} />;
@@ -290,6 +197,9 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
   const [keyword, setKeyword] = useState("");
   const [query, setQuery] = useState("");
   const [tool, setTool] = useState<TarkovMapDrawMode>("pan");
+  const [brushColor, setBrushColor] = useState("");
+  const tempMarkIdRef = useRef(-1);
+  const localMarkColorsRef = useRef<Map<string, string>>(new Map());
   const [progressTick, setProgressTick] = useState(0);
   const meIdRef = useRef(me?.id);
   meIdRef.current = me?.id;
@@ -300,7 +210,6 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
   const logSync = useTarkovLogSyncDialog();
   const autoClaimKeyRef = useRef("");
   const [error, setError] = useState("");
-  const [dockOpen, setDockOpen] = useTarkovRaidDockOpen();
   const [sidebarsOpen, setSidebarsOpen] = useState(true);
   const [statsOpen, setStatsOpen] = useState(false);
   const [viewMapId, setViewMapId] = useState(() => readRaidRoomViewMap(publicId));
@@ -403,7 +312,18 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
     setPendingMarks([]);
   }, [publicId]);
   const showOverlap = !mapId;
-  const mapOptions = useMemo(() => raidPrepMapOptions(), []);
+  const needDynamicMapList = showOverlap || statsOpen || !normalizeRaidPrepMapId(mapId);
+  const mapsQuery = useQuery({
+    queryKey: ["guides-tarkov-maps", gameMode],
+    queryFn: fetchTarkovMaps,
+    staleTime: 5 * 60_000,
+    retry: 1,
+    enabled: needDynamicMapList,
+  });
+  const mapOptions = useMemo(
+    () => raidPrepMapOptions(mapsQuery.data?.items),
+    [mapsQuery.data?.items],
+  );
   const { status: goonStatus } = useTarkovGoonTracker();
   const overlapSlugs = useMemo(
     () => (room?.map_overlap || []).map((row) => row.map_slug).filter(Boolean),
@@ -599,7 +519,7 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isTypingTarget(event.target)) return;
+      if (event.defaultPrevented || isTypingTarget(event.target)) return;
       if (event.key === "Escape") {
         setTool("pan");
         return;
@@ -874,7 +794,7 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
   }, [groups]);
   const currentMap = mapOptions.find((item) => item.id === mapId);
   const dockMapLabel = mapOptions.find((item) => item.id === dockMapId)?.label || dockMapId;
-  const mapLabel = currentMap?.label || mapId;
+  const mapLabel = mapQuery.data?.name || currentMap?.label || mapId;
   const title = (room?.title || "").trim() || (room?.host_display_name || "").trim() || "房间";
   const members = useMemo(
     () =>
@@ -922,7 +842,10 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
 
   const pickOwnMap = useCallback(
     (nextMap: string) => {
-      const slug = normalizeRaidPrepMapId(nextMap);
+      const slug =
+        normalizeRaidPrepMapId(nextMap) ||
+        mapOptions.find((item) => raidPrepMapsEquivalent(item.id, nextMap))?.id ||
+        "";
       if (!slug || pickingMap) return;
       if (mapId && raidPrepMapsEquivalent(slug, mapId)) {
         setStatsOpen(false);
@@ -946,7 +869,7 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
           setStatsOpen(false);
         });
     },
-    [mapId, pickingMap, publicId, run],
+    [mapId, mapOptions, pickingMap, publicId, run],
   );
 
   const serverViewMap = raidRoomViewerMapSlug(room?.view_maps, me?.id);
@@ -1449,27 +1372,38 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
     saveObjectives,
   ]);
 
+  const nextTempMarkId = useCallback(() => {
+    tempMarkIdRef.current -= 1;
+    return tempMarkIdRef.current;
+  }, []);
+
+  const recordLocalMarkColor = useCallback((mark: RaidRoomMarkLike, color: string) => {
+    if (!color) return;
+    localMarkColorsRef.current.set(strokeContentFingerprint(mark), color);
+  }, []);
+
   const onStroke = useCallback(
     (stroke: { floor: string; points: StrokePoint[] }) => {
       if (!canEdit || !stroke.points.length) return;
       const first = stroke.points[0];
       const last = stroke.points[stroke.points.length - 1];
-      const tempId = -Date.now();
-      setPendingMarks((current) => [
-        ...current,
-        {
-          id: tempId,
-          kind: "stroke",
-          floor: stroke.floor,
-          x: first.x,
-          z: first.z,
-          x2: last.x,
-          z2: last.z,
-          points: stroke.points.map((point) => [point.x, point.z]),
-          author_user_id: me?.id || 0,
-          author_display_name: me?.display_name || "",
-        },
-      ]);
+      const tempId = nextTempMarkId();
+      const draft: RaidRoomMarkLike = {
+        id: tempId,
+        kind: "stroke",
+        map_slug: mapId,
+        floor: stroke.floor,
+        x: first.x,
+        z: first.z,
+        x2: last.x,
+        z2: last.z,
+        points: stroke.points.map((point) => [point.x, point.z]),
+        author_user_id: me?.id || 0,
+        author_display_name: me?.display_name || "",
+        ...(brushColor ? { color: brushColor } : {}),
+      };
+      recordLocalMarkColor(draft, brushColor);
+      setPendingMarks((current) => [...current, draft]);
       void (async () => {
         const ok = await run(() =>
           addTarkovRaidRoomMark(publicId, {
@@ -1486,39 +1420,105 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
         setPendingMarks((current) => current.filter((row) => row.id !== tempId));
       })();
     },
-    [canEdit, me?.display_name, me?.id, publicId, run],
+    [
+      brushColor,
+      canEdit,
+      mapId,
+      me?.display_name,
+      me?.id,
+      nextTempMarkId,
+      publicId,
+      recordLocalMarkColor,
+      run,
+    ],
   );
 
   const onPin = useCallback(
     (mark: { floor: string; x: number; z: number }) => {
       if (!canEdit) return;
-      void run(() =>
-        addTarkovRaidRoomMark(publicId, {
-          kind: "pin",
-          floor: mark.floor,
-          x: mark.x,
-          z: mark.z,
-        }),
-      );
+      const tempId = nextTempMarkId();
+      const draft: RaidRoomMarkLike = {
+        id: tempId,
+        kind: "pin",
+        map_slug: mapId,
+        floor: mark.floor,
+        x: mark.x,
+        z: mark.z,
+        author_user_id: me?.id || 0,
+        author_display_name: me?.display_name || "",
+        ...(brushColor ? { color: brushColor } : {}),
+      };
+      recordLocalMarkColor(draft, brushColor);
+      setPendingMarks((current) => [...current, draft]);
+      void (async () => {
+        await run(() =>
+          addTarkovRaidRoomMark(publicId, {
+            kind: "pin",
+            floor: mark.floor,
+            x: mark.x,
+            z: mark.z,
+          }),
+        );
+        setPendingMarks((current) => current.filter((row) => row.id !== tempId));
+      })();
     },
-    [canEdit, publicId, run],
+    [
+      brushColor,
+      canEdit,
+      mapId,
+      me?.display_name,
+      me?.id,
+      nextTempMarkId,
+      publicId,
+      recordLocalMarkColor,
+      run,
+    ],
   );
 
   const onLine = useCallback(
     (mark: { floor: string; x: number; z: number; x2: number; z2: number }) => {
       if (!canEdit) return;
-      void run(() =>
-        addTarkovRaidRoomMark(publicId, {
-          kind: "line",
-          floor: mark.floor,
-          x: mark.x,
-          z: mark.z,
-          x2: mark.x2,
-          z2: mark.z2,
-        }),
-      );
+      const tempId = nextTempMarkId();
+      const draft: RaidRoomMarkLike = {
+        id: tempId,
+        kind: "line",
+        map_slug: mapId,
+        floor: mark.floor,
+        x: mark.x,
+        z: mark.z,
+        x2: mark.x2,
+        z2: mark.z2,
+        author_user_id: me?.id || 0,
+        author_display_name: me?.display_name || "",
+        ...(brushColor ? { color: brushColor } : {}),
+      };
+      recordLocalMarkColor(draft, brushColor);
+      setPendingMarks((current) => [...current, draft]);
+      void (async () => {
+        await run(() =>
+          addTarkovRaidRoomMark(publicId, {
+            kind: "line",
+            floor: mark.floor,
+            x: mark.x,
+            z: mark.z,
+            x2: mark.x2,
+            z2: mark.z2,
+          }),
+        );
+        setPendingMarks((current) => current.filter((row) => row.id !== tempId));
+      })();
     },
-    [canEdit, publicId, run],
+    [
+      brushColor,
+      canEdit,
+      mapId,
+      me?.display_name,
+      me?.id,
+      nextTempMarkId,
+      publicId,
+      recordLocalMarkColor,
+      run,
+    ],
   );
 
   const onText = useCallback(
@@ -1526,20 +1526,21 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
       if (!canEdit) return;
       const label = normalizeMarkLabel(mark.label);
       if (!label) return;
-      const tempId = -Date.now();
-      setPendingMarks((current) => [
-        ...current,
-        {
-          id: tempId,
-          kind: "text",
-          floor: mark.floor,
-          x: mark.x,
-          z: mark.z,
-          label,
-          author_user_id: me?.id || 0,
-          author_display_name: me?.display_name || "",
-        },
-      ]);
+      const tempId = nextTempMarkId();
+      const draft: RaidRoomMarkLike = {
+        id: tempId,
+        kind: "text",
+        map_slug: mapId,
+        floor: mark.floor,
+        x: mark.x,
+        z: mark.z,
+        label,
+        author_user_id: me?.id || 0,
+        author_display_name: me?.display_name || "",
+        ...(brushColor ? { color: brushColor } : {}),
+      };
+      recordLocalMarkColor(draft, brushColor);
+      setPendingMarks((current) => [...current, draft]);
       void (async () => {
         await run(() =>
           addTarkovRaidRoomMark(publicId, {
@@ -1553,7 +1554,17 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
         setPendingMarks((current) => current.filter((row) => row.id !== tempId));
       })();
     },
-    [canEdit, me?.display_name, me?.id, publicId, run],
+    [
+      brushColor,
+      canEdit,
+      mapId,
+      me?.display_name,
+      me?.id,
+      nextTempMarkId,
+      publicId,
+      recordLocalMarkColor,
+      run,
+    ],
   );
 
   const myId = me?.id;
@@ -1563,15 +1574,17 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
     [isRoomHost, myId],
   );
 
-  const onTextMove = useCallback(
-    (mark: { id: number; x: number; z: number }) => {
+  const moveEditableMark = useCallback(
+    (mark: { id: number; x: number; z: number; label?: string }, allowedKind: "text" | "pin") => {
       if (!canEdit || mark.id <= 0) return;
       const prev = room?.marks?.find((row) => row.id === mark.id);
-      if (!prev || prev.kind !== "text") return;
-      // 后端 move_text_mark 与 remove_mark 同一判定：作者或房主。
+      if (!prev || prev.kind !== allowedKind) return;
+      let normalizedLabel: string | undefined;
+      if (mark.label !== undefined) {
+        normalizedLabel = normalizeMarkLabel(mark.label);
+        if (allowedKind === "text" && !normalizedLabel) return;
+      }
       if (prev.author_user_id !== me?.id && !room?.is_host) {
-        // 别人拖：别发请求，但要走一遍「乐观挪 → 弹回」——Leaflet 已经把图标拖走了，
-        // 而脚印指纹要变两次才重建图层，直接 return 会把图标留在拖到的位置。
         setRoom((current) => {
           if (!current?.marks) return current;
           return {
@@ -1594,33 +1607,85 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
         }, 0);
         return;
       }
-      const back = { x: prev.x, z: prev.z };
+      const back = { x: prev.x, z: prev.z, label: prev.label };
+      const nextLabel = normalizedLabel !== undefined ? normalizedLabel : prev.label;
+      const prevFp = strokeContentFingerprint(prev);
+      const nextMark: RaidRoomMarkLike = {
+        ...prev,
+        x: mark.x,
+        z: mark.z,
+        ...(normalizedLabel !== undefined ? { label: normalizedLabel } : {}),
+      };
+      const nextFp = strokeContentFingerprint(nextMark);
+      const prevLocalColor = localMarkColorsRef.current.get(prevFp);
+      const overwrittenNextColor =
+        prevLocalColor && nextFp !== prevFp ? localMarkColorsRef.current.get(nextFp) : undefined;
+      if (prevLocalColor && nextFp !== prevFp) {
+        localMarkColorsRef.current.delete(prevFp);
+        localMarkColorsRef.current.set(nextFp, prevLocalColor);
+      }
       setRoom((current) => {
         if (!current?.marks) return current;
         return {
           ...current,
           marks: current.marks.map((row) =>
-            row.id === mark.id ? { ...row, x: mark.x, z: mark.z } : row,
+            row.id === mark.id
+              ? {
+                  ...row,
+                  x: mark.x,
+                  z: mark.z,
+                  ...(normalizedLabel !== undefined ? { label: nextLabel } : {}),
+                }
+              : row,
           ),
         };
       });
       void (async () => {
         const ok = await run(() =>
-          moveTarkovRaidRoomMark(publicId, mark.id, { x: mark.x, z: mark.z }),
+          moveTarkovRaidRoomMark(publicId, mark.id, {
+            x: mark.x,
+            z: mark.z,
+            ...(normalizedLabel !== undefined ? { label: normalizedLabel } : {}),
+          }),
         );
         if (ok) return;
+        if (prevLocalColor && nextFp !== prevFp) {
+          if (overwrittenNextColor !== undefined) {
+            localMarkColorsRef.current.set(nextFp, overwrittenNextColor);
+          } else if (localMarkColorsRef.current.get(nextFp) === prevLocalColor) {
+            localMarkColorsRef.current.delete(nextFp);
+          }
+          localMarkColorsRef.current.set(prevFp, prevLocalColor);
+        }
         setRoom((current) => {
           if (!current?.marks) return current;
           return {
             ...current,
             marks: current.marks.map((row) =>
-              row.id === mark.id ? { ...row, x: back.x, z: back.z } : row,
+              row.id === mark.id ? { ...row, x: back.x, z: back.z, label: back.label } : row,
             ),
           };
         });
       })();
     },
     [canEdit, me?.id, publicId, room?.is_host, room?.marks, run],
+  );
+
+  const onTextMove = useCallback(
+    (mark: { id: number; x: number; z: number }) => moveEditableMark(mark, "text"),
+    [moveEditableMark],
+  );
+
+  const onPinMove = useCallback(
+    (mark: { id: number; x: number; z: number }) => moveEditableMark(mark, "pin"),
+    [moveEditableMark],
+  );
+
+  const onMarkEdit = useCallback(
+    (mark: { id: number; kind: "text" | "pin"; x: number; z: number; label: string }) => {
+      moveEditableMark({ id: mark.id, x: mark.x, z: mark.z, label: mark.label }, mark.kind);
+    },
+    [moveEditableMark],
   );
 
   const onEraseMark = useCallback(
@@ -1633,11 +1698,17 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
 
   const boardMarks = useMemo(
     () =>
-      mergeBoardMarks(room?.marks || [], pendingMarks).filter((mark) => {
-        const slug = (mark.map_slug || "").trim();
-        if (!slug || !mapId) return !slug;
-        return raidPrepMapsEquivalent(slug, mapId);
-      }),
+      mergeBoardMarks(room?.marks || [], pendingMarks)
+        .filter((mark) => {
+          const slug = (mark.map_slug || "").trim();
+          if (!slug || !mapId) return !slug;
+          return raidPrepMapsEquivalent(slug, mapId);
+        })
+        .map((mark) => {
+          if (mark.color) return mark;
+          const localColor = localMarkColorsRef.current.get(strokeContentFingerprint(mark));
+          return localColor ? { ...mark, color: localColor } : mark;
+        }),
     [mapId, pendingMarks, room?.marks],
   );
   const memberPhases = useStableValue(
@@ -1694,7 +1765,10 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
       cancelText: "取消",
       onOk: async () => {
         const ok = await run(() => clearTarkovRaidRoomMarks(publicId));
-        if (ok) setPendingMarks([]);
+        if (ok) {
+          setPendingMarks([]);
+          localMarkColorsRef.current.clear();
+        }
       },
     });
   };
@@ -1714,9 +1788,7 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
 
   return (
     <TarkovRaidWorkspace
-      dockOpen={dockOpen}
       sidebarsOpen={sidebarsOpen}
-      onToggleDock={room.is_member ? () => setDockOpen((open) => !open) : undefined}
       picking={showOverlap}
       showDock={room.is_member && !showOverlap}
       belowBar={
@@ -1811,6 +1883,7 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
             authorDisplayName={
               (me?.display_name || me?.username || "").trim() || (me ? `用户${me.id}` : "")
             }
+            drawColor={brushColor || colorForUserId(me?.id || 0)}
             drawMode={canEdit ? tool : "pan"}
             canEdit={canEdit}
             showSidebars={sidebarsOpen}
@@ -1863,6 +1936,8 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
             onLine={onLine}
             onText={onText}
             onTextMove={onTextMove}
+            onPinMove={onPinMove}
+            onMarkEdit={onMarkEdit}
             canDragTextMark={canDragTextMark}
             onEraseMark={onEraseMark}
             onQuestLabelClick={onQuestLabelClick}
@@ -1872,67 +1947,19 @@ function RoomPanelSession({ publicId }: { publicId: string }) {
             lockKeyBrings={room?.key_brings}
             toolbar={
               canEdit ? (
-                <div className={styles.drawDock} role="toolbar" aria-label="地图标注">
-                  {(
-                    [
-                      ["pan", "拖拽", "拖拽移动地图"],
-                      ["pen", "画笔", "按住拖拽涂鸦，右键或空格拖地图"],
-                      ["pin", "钉点", "单击钉一个点，右键拖地图"],
-                      ["line", "直线", "点两点连成直线，右键拖地图"],
-                      ["text", "文字", "单击输入文字，拖拽已有文字移动，右键拖地图"],
-                      ["erase", "橡皮", "点一下擦掉记号，右键拖地图"],
-                    ] as const
-                  ).map(([mode, label, hint]) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      title={hint}
-                      aria-label={label}
-                      aria-pressed={tool === mode}
-                      className={`${styles.dockIcon} ${tool === mode ? styles.dockIconOn : ""}`}
-                      onClick={() => setTool(mode)}
-                    >
-                      <DrawToolIcon name={mode} />
-                    </button>
-                  ))}
-                  <span className={styles.dockDivider} aria-hidden="true" />
-                  <button
-                    type="button"
-                    className={styles.dockIcon}
-                    title="撤销自己的上一笔"
-                    aria-label="撤销"
-                    onClick={() => void run(() => undoTarkovRaidRoomMark(publicId))}
-                  >
-                    <DrawToolIcon name="undo" />
-                  </button>
-                  {room.is_host ? (
-                    <button
-                      type="button"
-                      className={styles.dockIcon}
-                      title="清掉这张图上的全部记号"
-                      aria-label="清板"
-                      onClick={askClearBoard}
-                    >
-                      <DrawToolIcon name="clear" />
-                    </button>
-                  ) : null}
-                  <span className={styles.dockDivider} aria-hidden="true" />
-                  <button
-                    type="button"
-                    className={styles.dockIcon}
-                    aria-pressed={sidebarsOpen}
-                    aria-label={sidebarsOpen ? "收起侧边栏" : "展开侧边栏"}
-                    title={sidebarsOpen ? "收起侧边栏" : "展开侧边栏"}
-                    onClick={() => {
-                      const next = !sidebarsOpen;
-                      setSidebarsOpen(next);
-                      setDockOpen(next);
-                    }}
-                  >
-                    <DrawToolIcon name="sidebars" />
-                  </button>
-                  <RaidMapFullscreenButton />
-                </div>
+                <TarkovMapDrawToolbar
+                  tool={tool}
+                  onToolChange={setTool}
+                  brushColor={brushColor}
+                  defaultColor={colorForUserId(me?.id || 0)}
+                  onBrushColorChange={setBrushColor}
+                  colorHint="切换本地画笔颜色（队友端按成员颜色区分）"
+                  onUndo={() => void run(() => undoTarkovRaidRoomMark(publicId))}
+                  canClear={Boolean(room.is_host)}
+                  onClear={askClearBoard}
+                  sidebarsOpen={sidebarsOpen}
+                  onToggleSidebars={() => setSidebarsOpen((open) => !open)}
+                />
               ) : null
             }
           />

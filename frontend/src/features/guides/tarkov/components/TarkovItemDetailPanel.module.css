@@ -273,21 +273,3 @@
 .embedName a:hover {
   color: var(--hb-orange, #c8932a);
 }
-
-@media (max-width: 720px) {
-  .name {
-    font-size: 28px;
-  }
-
-  .shortName {
-    font-size: 16px;
-  }
-
-  .imageWrap {
-    width: 160px;
-  }
-
-  .propKey {
-    font-size: 16px;
-  }
-}

@@ -976,154 +976,156 @@ function CollectionEditor({
       {task && !items?.length ? (
         <p className={styles.empty}>这份收藏家任务暂时没有需上交的道具。</p>
       ) : null}
-      <div className={styles.workspace}>
-        <section className={styles.boardPane} aria-label="收藏家格子">
-          <header className={styles.paneHead}>
-            <h3 className={styles.boxTitle}>已收集</h3>
-            <p className={styles.paneMeta}>
-              {slots.length}/{total} · {gridSize.cols}×{gridSize.rows}
-            </p>
-            {editable && layout && layout.placements.length ? (
-              <button
-                type="button"
-                className={styles.clearBtn}
-                onClick={() => {
-                  Modal.confirm({
-                    title: "清空已收集布局？",
-                    content: "会移除当前格子中的所有收藏家道具，此操作不可撤销。",
-                    okText: "清空",
-                    okButtonProps: { danger: true },
-                    cancelText: "取消",
-                    onOk: () => {
-                      if (layoutRef.current === layout) commitLayout(clearCollectionLayout());
-                    },
-                  });
-                }}
-              >
-                清空
-              </button>
-            ) : null}
-          </header>
-          <div className={styles.board} ref={setBoardNode}>
-            <div
-              className={styles.cadWrap}
-              style={
-                {
-                  "--cols": gridSize.cols,
-                  "--rows": gridSize.rows,
-                } as CSSProperties
-              }
-            >
-              {bounds.used ? (
-                <>
-                  <CadDimension
-                    kind="h"
-                    cells={bounds.width}
-                    col0={bounds.col0}
-                    row0={bounds.row0}
-                  />
-                  <CadDimension
-                    kind="v"
-                    cells={bounds.height}
-                    col0={bounds.col0}
-                    row0={bounds.row0}
-                  />
-                </>
+      <div className={styles.workspaceContainer}>
+        <div className={styles.workspace}>
+          <section className={styles.boardPane} aria-label="收藏家格子">
+            <header className={styles.paneHead}>
+              <h3 className={styles.boxTitle}>已收集</h3>
+              <p className={styles.paneMeta}>
+                {slots.length}/{total} · {gridSize.cols}×{gridSize.rows}
+              </p>
+              {editable && layout && layout.placements.length ? (
+                <button
+                  type="button"
+                  className={styles.clearBtn}
+                  onClick={() => {
+                    Modal.confirm({
+                      title: "清空已收集布局？",
+                      content: "会移除当前格子中的所有收藏家道具，此操作不可撤销。",
+                      okText: "清空",
+                      okButtonProps: { danger: true },
+                      cancelText: "取消",
+                      onOk: () => {
+                        if (layoutRef.current === layout) commitLayout(clearCollectionLayout());
+                      },
+                    });
+                  }}
+                >
+                  清空
+                </button>
               ) : null}
+            </header>
+            <div className={styles.board} ref={setBoardNode}>
               <div
-                className={styles.grid}
-                ref={(node) => {
-                  gridEl.current = node;
-                }}
+                className={styles.cadWrap}
+                style={
+                  {
+                    "--cols": gridSize.cols,
+                    "--rows": gridSize.rows,
+                  } as CSSProperties
+                }
               >
-                {Array.from({ length: gridSize.cols * gridSize.rows }, (_, cell) => (
-                  <span
-                    key={cell}
-                    className={styles.cellBg}
-                    style={{
-                      gridColumn: (cell % gridSize.cols) + 1,
-                      gridRow: Math.floor(cell / gridSize.cols) + 1,
-                    }}
-                  />
-                ))}
                 {bounds.used ? (
-                  <span
-                    className={styles.bounds}
-                    style={{
-                      gridColumn: `${bounds.col0 + 1} / span ${bounds.width}`,
-                      gridRow: `${bounds.row0 + 1} / span ${bounds.height}`,
-                    }}
-                  />
+                  <>
+                    <CadDimension
+                      kind="h"
+                      cells={bounds.width}
+                      col0={bounds.col0}
+                      row0={bounds.row0}
+                    />
+                    <CadDimension
+                      kind="v"
+                      cells={bounds.height}
+                      col0={bounds.col0}
+                      row0={bounds.row0}
+                    />
+                  </>
                 ) : null}
-                {drag?.moved && drag.hover?.kind === "grid" && draggingItem ? (
-                  <span
-                    className={`${styles.dropPreview}${
-                      drag.valid ? ` ${styles.dropOk}` : ` ${styles.dropBad}`
-                    }`}
-                    style={{
-                      gridColumn: `${drag.hover.col + 1} / span ${
-                        collectionItemSize(draggingItem, drag.rotated).width
-                      }`,
-                      gridRow: `${drag.hover.row + 1} / span ${
-                        collectionItemSize(draggingItem, drag.rotated).height
-                      }`,
-                    }}
-                  />
+                <div
+                  className={styles.grid}
+                  ref={(node) => {
+                    gridEl.current = node;
+                  }}
+                >
+                  {Array.from({ length: gridSize.cols * gridSize.rows }, (_, cell) => (
+                    <span
+                      key={cell}
+                      className={styles.cellBg}
+                      style={{
+                        gridColumn: (cell % gridSize.cols) + 1,
+                        gridRow: Math.floor(cell / gridSize.cols) + 1,
+                      }}
+                    />
+                  ))}
+                  {bounds.used ? (
+                    <span
+                      className={styles.bounds}
+                      style={{
+                        gridColumn: `${bounds.col0 + 1} / span ${bounds.width}`,
+                        gridRow: `${bounds.row0 + 1} / span ${bounds.height}`,
+                      }}
+                    />
+                  ) : null}
+                  {drag?.moved && drag.hover?.kind === "grid" && draggingItem ? (
+                    <span
+                      className={`${styles.dropPreview}${
+                        drag.valid ? ` ${styles.dropOk}` : ` ${styles.dropBad}`
+                      }`}
+                      style={{
+                        gridColumn: `${drag.hover.col + 1} / span ${
+                          collectionItemSize(draggingItem, drag.rotated).width
+                        }`,
+                        gridRow: `${drag.hover.row + 1} / span ${
+                          collectionItemSize(draggingItem, drag.rotated).height
+                        }`,
+                      }}
+                    />
+                  ) : null}
+                  {slots.map((slot) => (
+                    <PlacedItem
+                      key={slot.item.id}
+                      slot={slot}
+                      dragging={drag?.itemId === slot.item.id && drag.moved}
+                      onPointerDown={beginDrag}
+                    />
+                  ))}
+                </div>
+                {!slots.length && total ? (
+                  <p className={styles.boardHint}>从右侧拖入，或 Ctrl+点击自动落入</p>
                 ) : null}
-                {slots.map((slot) => (
-                  <PlacedItem
-                    key={slot.item.id}
-                    slot={slot}
-                    dragging={drag?.itemId === slot.item.id && drag.moved}
-                    onPointerDown={beginDrag}
-                  />
-                ))}
               </div>
-              {!slots.length && total ? (
-                <p className={styles.boardHint}>从右侧拖入，或 Ctrl+点击自动落入</p>
-              ) : null}
             </div>
-          </div>
-        </section>
-        <section
-          className={`${styles.tray}${
-            drag?.moved && drag.hover?.kind === "tray" ? ` ${styles.trayHot}` : ""
-          }`}
-          aria-label="未收集道具"
-          ref={(node) => {
-            trayEl.current = node;
-          }}
-        >
-          <header className={styles.paneHead}>
-            <h3 className={styles.boxTitle}>未收集</h3>
-            <p className={styles.paneMeta}>{uncollected.length}</p>
-          </header>
-          <div className={styles.trayBody}>
-            {trayGroups.length ? (
-              trayGroups.map((group) => (
-                <section key={group.key} className={styles.trayGroup}>
-                  <h4 className={styles.trayGroupTitle}>
-                    {group.label}
-                    <span>{group.items.length}</span>
-                  </h4>
-                  <div className={styles.trayGrid}>
-                    {group.items.map((item) => (
-                      <CollectionItemCard
-                        key={item.id}
-                        item={item}
-                        rotated={Boolean(unplacedRotated[item.id])}
-                        dragging={drag?.itemId === item.id && drag.moved}
-                        onPointerDown={beginDrag}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ))
-            ) : (
-              <p className={styles.empty}>道具都在格子里。拖回这里即未收集。</p>
-            )}
-          </div>
-        </section>
+          </section>
+          <section
+            className={`${styles.tray}${
+              drag?.moved && drag.hover?.kind === "tray" ? ` ${styles.trayHot}` : ""
+            }`}
+            aria-label="未收集道具"
+            ref={(node) => {
+              trayEl.current = node;
+            }}
+          >
+            <header className={styles.paneHead}>
+              <h3 className={styles.boxTitle}>未收集</h3>
+              <p className={styles.paneMeta}>{uncollected.length}</p>
+            </header>
+            <div className={styles.trayBody}>
+              {trayGroups.length ? (
+                trayGroups.map((group) => (
+                  <section key={group.key} className={styles.trayGroup}>
+                    <h4 className={styles.trayGroupTitle}>
+                      {group.label}
+                      <span>{group.items.length}</span>
+                    </h4>
+                    <div className={styles.trayGrid}>
+                      {group.items.map((item) => (
+                        <CollectionItemCard
+                          key={item.id}
+                          item={item}
+                          rotated={Boolean(unplacedRotated[item.id])}
+                          dragging={drag?.itemId === item.id && drag.moved}
+                          onPointerDown={beginDrag}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ))
+              ) : (
+                <p className={styles.empty}>道具都在格子里。拖回这里即未收集。</p>
+              )}
+            </div>
+          </section>
+        </div>
       </div>
       {drag?.moved && draggingItem && ghost ? (
         <div

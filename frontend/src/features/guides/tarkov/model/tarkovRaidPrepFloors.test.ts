@@ -29,15 +29,24 @@ describe("RF-073 height gap floor selection vs visibility", () => {
     expect(overlayVisibleOnFloor(span, "", groundAndSecond)).toBe(false);
   });
 
-  it("keeps auto-selected floor visible for real icebreaker 0.1m gaps", () => {
-    const icebreaker = findInteractiveMap("icebreaker");
-    const bands = mapLayerFloorBands(icebreaker);
-    // Between Infirmary [18.92, 19.56] and Helipad [19.57, 22.1]
+  it("keeps auto-selected floor visible for 0.1m gaps and matches upstream icebreaker layers", () => {
+    const gapped = mapLayerFloorBands({
+      heightRange: [15.5, 18.9],
+      layers: [
+        { name: "Infirmary", extents: [{ height: [18.92, 19.56] }] },
+        { name: "Helipad (1)", extents: [{ height: [19.57, 22.1] }] },
+      ],
+    });
     const nearHelipad = { min: 19.568, max: 19.568 };
-    const picked = overlayFloorForPoint(19.568, bands);
-    expect(picked).toBe("Helipad");
-    expect(overlayVisibleOnFloor(nearHelipad, picked, bands)).toBe(true);
-    expect(overlayVisibleOnFloor(nearHelipad, "Infirmary", bands)).toBe(false);
+    const picked = overlayFloorForPoint(19.568, gapped);
+    expect(picked).toBe("Helipad (1)");
+    expect(overlayVisibleOnFloor(nearHelipad, picked, gapped)).toBe(true);
+    expect(overlayVisibleOnFloor(nearHelipad, "Infirmary", gapped)).toBe(false);
+
+    const icebreaker = findInteractiveMap("icebreaker");
+    const realBands = mapLayerFloorBands(icebreaker);
+    expect(overlayFloorForPoint(21.5, realBands)).toBe("Helipad (1)");
+    expect(overlayFloorForPoint(19.0, realBands)).toBe("");
   });
 
   it("preserves closed-interval boundaries as exact hits without leaking to neighbors", () => {

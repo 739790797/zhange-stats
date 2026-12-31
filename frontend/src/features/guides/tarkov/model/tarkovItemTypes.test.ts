@@ -8,8 +8,10 @@ import {
   handbookHrefFromCategoryId,
   itemBrowseKind,
   itemHrefFromTypes,
+  itemHrefFromTypesOrHandbook,
   itemListingHref,
   itemPageBySlug,
+  itemSlugFromHandbookIds,
   itemTypeHrefFromTypes,
   itemTypeLabelFromTypes,
   mergeLegacyItemRedirectHref,
@@ -30,6 +32,8 @@ describe("itemPageBySlug", () => {
     expect(itemPageBySlug("melee")?.types).toContain("melee");
     expect(itemPageBySlug("ammo-packs")?.categoryIds).toContain("5b47574386f77428ca22b33c");
     expect(itemPageBySlug("melee")?.categoryIds).toContain("5b5f7a0886f77409407a7f96");
+    expect(itemPageBySlug("battle-pass")?.label).toBe("赛季文件");
+    expect(itemPageBySlug("battle-pass")?.categoryIds).toContain("6a35427afc3f27b15905a876");
     expect(itemPageBySlug("battle-pass")?.types).toContain("poster");
     expect(itemPageBySlug("helmets")?.types).toEqual(["helmet"]);
     expect(itemPageBySlug("helmets")?.categoryIds).toContain("5b47574386f77428ca22b330");
@@ -273,5 +277,27 @@ describe("resolveLegacyItemsHubRedirect (RF-149)", () => {
     expect(params.get("child")).toBe("derived-id");
     expect(params.getAll("tag")).toEqual(["a", "b"]);
     expect(params.get("q")).toBe("护甲");
+  });
+});
+
+describe("itemHrefFromTypesOrHandbook", () => {
+  it("resolves loose-loot item routes from handbook_ids when types are omitted", () => {
+    expect(itemSlugFromHandbookIds(["5b47574386f77428ca22b33a"])).toBe("meds");
+    expect(itemSlugFromHandbookIds(["5c518ec986f7743b68682ce2"])).toBe("keys");
+    expect(itemSlugFromHandbookIds(["5b5f731a86f774093e6cb4f9"])).toBe("suppressors");
+    expect(itemSlugFromHandbookIds(["5b47574386f77428ca22b335"])).toBe("provisions");
+    expect(itemSlugFromHandbookIds(["6a35427afc3f27b15905a876"])).toBe("battle-pass");
+    expect(itemHrefFromTypesOrHandbook("item-doc", [], ["6a35427afc3f27b15905a876"])).toBe(
+      "/guides/tarkov/items/battle-pass/item-doc",
+    );
+    expect(itemHrefFromTypesOrHandbook("item-med", [], ["5b47574386f77428ca22b33a"])).toBe(
+      "/guides/tarkov/items/meds/item-med",
+    );
+    expect(itemHrefFromTypesOrHandbook("item-key", ["keys"], ["5b47574386f77428ca22b344"])).toBe(
+      "/guides/tarkov/items/keys/item-key",
+    );
+    expect(itemHrefFromTypesOrHandbook("item-unknown", [], [])).toBe(
+      "/guides/tarkov/items/barter/item-unknown",
+    );
   });
 });

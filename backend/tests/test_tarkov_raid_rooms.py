@@ -676,22 +676,29 @@ def test_move_text_mark() -> None:
         label="集合",
         now=now,
     )
-    snap, moved = rooms.move_text_mark(db, public_id, host, mark["id"], x=8, z=9, now=now)
+    snap, moved = rooms.move_text_mark(db, public_id, host, mark["id"], x=8, z=9, label="二楼集合", now=now)
     assert moved is not None
     assert moved["x"] == 8
     assert moved["z"] == 9
-    assert moved["label"] == "集合"
+    assert moved["label"] == "二楼集合"
     assert snap["marks"][0]["x"] == 8
     _, missing = rooms.move_text_mark(db, public_id, host, 99999, x=1, z=1, now=now)
     assert missing is None
-    _, pin = rooms.add_mark(db, public_id, host, kind="pin", floor="", x=1, z=1, now=now)
+    _, pin = rooms.add_mark(db, public_id, host, kind="pin", floor="", x=1, z=1, label="狙击手", now=now)
+    assert pin["label"] == "狙击手"
+    _, moved_pin = rooms.move_text_mark(db, public_id, host, pin["id"], x=3, z=4, label="架枪位", now=now)
+    assert moved_pin is not None
+    assert moved_pin["x"] == 3
+    assert moved_pin["z"] == 4
+    assert moved_pin["label"] == "架枪位"
+    _, line = rooms.add_mark(db, public_id, host, kind="line", floor="", x=0, z=0, x2=10, z2=10, now=now)
     try:
-        rooms.move_text_mark(db, public_id, host, pin["id"], x=3, z=4, now=now)
-        moved_pin = True
+        rooms.move_text_mark(db, public_id, host, line["id"], x=3, z=4, now=now)
+        moved_line = True
     except rooms.RaidRoomError as extra_exc:
-        moved_pin = False
+        moved_line = False
         assert "文字" in extra_exc.message
-    assert not moved_pin
+    assert not moved_line
 
 
 def test_stroke_marks_and_draft_parse() -> None:

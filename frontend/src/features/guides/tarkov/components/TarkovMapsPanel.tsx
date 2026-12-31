@@ -6,7 +6,7 @@ import { fetchTarkovMaps } from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
 import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import {
-  TARKOV_MAPS,
+  buildTarkovMapCards,
   parseTarkovMaintainMode,
   tarkovMapMaintainHref,
   tarkovMapSlug,
@@ -69,15 +69,11 @@ export function TarkovMapsPanel() {
   }
 
   const apiItems = catalogQuery.data?.items ?? [];
-  const cards = TARKOV_MAPS.map((home) => {
+  const cards = buildTarkovMapCards(apiItems).map((home) => {
     const slug = tarkovMapSlug(home.id);
     const api = apiItems.find((row) => row.slug === slug || row.slug === home.id);
     return { home, api, slug };
   });
-  const extras = apiItems.filter(
-    (row) =>
-      !TARKOV_MAPS.some((home) => home.id === row.slug || tarkovMapSlug(home.id) === row.slug),
-  );
 
   return (
     <div>
@@ -98,7 +94,7 @@ export function TarkovMapsPanel() {
               </div>
               <div className={styles.body}>
                 <span className={styles.name}>{api?.name || home.label}</span>
-                <span className={styles.english}>{home.english}</span>
+                <span className={styles.english}>{api?.english || home.english}</span>
                 <span className={styles.meta}>
                   {soon
                     ? "即将推出"
@@ -132,32 +128,6 @@ export function TarkovMapsPanel() {
             </Link>
           );
         })}
-        {extras.map((row) => (
-          <Link
-            key={row.slug}
-            to={tarkovMapMaintainHref(row.slug, maintain)}
-            className={styles.card}
-          >
-            <div className={styles.thumbWrap}>
-              <MapThumb slug={row.slug} apiThumb={row.thumb_link} />
-            </div>
-            <div className={styles.body}>
-              <span className={styles.name}>{row.name}</span>
-              <span className={styles.english}>{row.english}</span>
-              <span className={styles.meta}>
-                {[
-                  row.raid_duration ? `${row.raid_duration} 分钟` : null,
-                  row.players ? `${row.players} 人` : null,
-                  row.max_player_level && row.max_player_level < 99
-                    ? `${row.min_player_level || 1}–${row.max_player_level} 级`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ") || "突袭地图"}
-              </span>
-            </div>
-          </Link>
-        ))}
       </div>
     </div>
   );

@@ -271,44 +271,30 @@ function OperatorCard({
   roster: Roster;
   version: string;
 }) {
-  const card = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
   const drawerId = useId();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [touchOpen, setTouchOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [hasOpenPopup, setHasOpenPopup] = useState(false);
-  const open = !dismissed && (hovered || focused || touchOpen || hasOpenPopup);
+  const open = !dismissed && (hovered || focused || hasOpenPopup);
   const dismiss = useCallback(() => {
-    setTouchOpen(false);
     setDismissed(true);
   }, []);
   useEffect(() => {
     if (!open) return;
-    const outside = (event: PointerEvent) => {
-      if (
-        touchOpen &&
-        event.target instanceof Element &&
-        !card.current?.contains(event.target) &&
-        !(hasOpenPopup && event.target.closest("[data-stronghold-effect]"))
-      )
-        dismiss();
-    };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (drawer.current?.contains(document.activeElement))
         trigger.current?.focus({ preventScroll: true });
       dismiss();
     };
-    document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
     return () => {
-      document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [open, hasOpenPopup, touchOpen, dismiss]);
+  }, [open, dismiss]);
 
   const name = operator.name ?? "干员名未收录";
   const profession =
@@ -328,7 +314,6 @@ function OperatorCard({
   return (
     <li>
       <article
-        ref={card}
         className={tile.card}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse" || !event.currentTarget.contains(event.target as Node))
@@ -342,7 +327,6 @@ function OperatorCard({
         onPointerDownCapture={(event) => {
           if (event.pointerType === "mouse") {
             setFocused(false);
-            setTouchOpen(false);
           }
         }}
         onFocusCapture={(event) => {
@@ -367,14 +351,6 @@ function OperatorCard({
             aria-label={`查看${name}的出战详情`}
             aria-expanded={open}
             aria-controls={drawerId}
-            onPointerUp={(event) => {
-              if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
-              if (touchOpen) dismiss();
-              else {
-                setDismissed(false);
-                setTouchOpen(true);
-              }
-            }}
             onKeyDown={(event) => {
               if (event.key !== "Enter" && event.key !== " ") return;
               event.preventDefault();

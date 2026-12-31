@@ -63,6 +63,27 @@ python -m app.cli run-job endfield_repo_sync
 
 CLI 和定时任务共用任务实现、运行记录与执行锁；日志会同时输出到终端并保存到对应运行记录。
 
+#### 塔科夫底图与格仓静态快照维护
+
+塔科夫交互底图配置 [`frontend/src/features/guides/tarkov/data/tarkov-dev-maps.json`](../frontend/src/features/guides/tarkov/data/tarkov-dev-maps.json)（同时作为前后端地图缩略图的单一事实源）与容器格仓轮廓快照 [`frontend/src/features/guides/tarkov/data/tarkov-item-grids.json`](../frontend/src/features/guides/tarkov/data/tarkov-item-grids.json) 均源自上游 `the-hideout/tarkov-dev`（分别对应 `src/data/maps.json` 与 `src/data/item-grids.json`，后者保留 2 条本地扩展容器 ID）。使用 [`scripts/common/tarkov_assets_sync.py`](../scripts/common/tarkov_assets_sync.py) 维护（默认离线，仅显式传参时联网，不纳入 pytest 依赖）：
+
+```bash
+# 离线校验本地 tarkov-dev-maps.json 结构与楼层中文翻译完整度（默认）
+python scripts/common/tarkov_assets_sync.py
+
+# 一键拉取最新 maps.json、按 Prettier 格式化并输出结构化变更摘要（--sync-dry-run 仅预览）
+python scripts/common/tarkov_assets_sync.py --sync
+
+# 显式联网探活：校验全部 interactive 地图主/楼层 0/0/0 瓦片与 svgPath 返回 HTTP 200 且为真实图片/SVG
+python scripts/common/tarkov_assets_sync.py --check-live
+
+# 比对本地数据库 tarkov_maps_raws（或 --dump-json 指定文件）与 tarkov-dev-maps.json 的地图覆盖漂移
+python scripts/common/tarkov_assets_sync.py --diff-dump
+
+# 可选检查格仓轮廓（item-grids.json）与删档日期表（wipe-details.json）漂移
+python scripts/common/tarkov_assets_sync.py --check-item-grids --check-wipes
+```
+
 - API：http://127.0.0.1:6130/docs · 前端：http://127.0.0.1:6131
 - 塔科夫找人线本地演示（仅 `npm run dev`）：http://127.0.0.1:6131/guides/tarkov/raid-prep/pulse-demo ；你看海关，甲乙在海关战局里错开换定位，丙每 30 秒在森林和海关之间换图，丁已回大厅。左上角名单带地图和状态。不写库、不进大厅。单人准备顶栏也有「找人线演示」入口。生产构建不挂这条路由。
 - 塔科夫枪械工作台中间用 dump 枪图做底板，在图上点槽位换配件。第三方出图默认关闭。枪匠求解读本站 tasks dump 的 `buildWeapon`，在本站做约束满足，不打 EFTForge。

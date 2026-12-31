@@ -8,6 +8,7 @@
   padding: 8px 0 16px;
   min-width: 0;
   box-sizing: border-box;
+  container: tarkov-profile / inline-size;
 }
 
 .status {
@@ -1244,7 +1245,7 @@ a.rewardChip:hover {
 
 .tradersGrid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
   gap: 8px;
   min-width: 0;
 }
@@ -1381,98 +1382,13 @@ a.rewardChip:hover {
 
 /* ==================== 响应式断点 ==================== */
 
-@media (max-width: 980px) {
-  .workbenchBodySplit {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 960px) {
+@container tarkov-profile (max-width: 880px) {
+  .workbenchBodySplit,
   .heroGrid {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .heroTierPicker {
     align-items: flex-start;
-  }
-}
-
-@media (max-width: 900px) {
-  .tradersGrid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
-  .stack {
-    gap: 18px;
-    padding: 0;
-  }
-
-  .profileBar,
-  .heroCard,
-  .workbenchCard,
-  .tradersCard {
-    padding: 12px;
-  }
-
-  .accountCapsule {
-    margin-left: 0;
-    align-items: flex-start;
-    width: 100%;
-  }
-
-  .accountSub {
-    max-width: 100%;
-  }
-
-  .kpiGrid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .checkRow {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .checkLabel {
-    flex: none;
-  }
-
-  .prepTabs {
-    width: 100%;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .prepTab {
-    justify-content: center;
-    padding: 0 6px;
-    gap: 5px;
-    font-size: 11px;
-    min-width: 0;
-  }
-
-  .prepCount {
-    padding: 1px 5px;
-    font-size: 10px;
-  }
-
-  .itemGrid,
-  .keyGrid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .traderCard {
-    flex-wrap: wrap;
-  }
-
-  .loyalty {
-    width: 100%;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .barChip {
-    padding: 0 9px;
   }
 }

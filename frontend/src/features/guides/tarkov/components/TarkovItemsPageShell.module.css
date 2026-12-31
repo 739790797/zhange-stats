@@ -166,9 +166,3 @@
   color: var(--hb-muted, #b0ae9a);
   font-size: 12px;
 }
-
-@media (max-width: 560px) {
-  .title {
-    font-size: 24px;
-  }
-}

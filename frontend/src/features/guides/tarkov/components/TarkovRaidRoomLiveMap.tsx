@@ -54,6 +54,8 @@ import type {
   TarkovMapLock,
   TarkovMapLootContainer,
   TarkovMapLootLoose,
+  TarkovMapLootLooseCategory,
+  TarkovMapPadlock,
   TarkovMapPlace,
   TarkovMapSpawn,
   TarkovMapStationaryWeapon,
@@ -81,12 +83,14 @@ export type TarkovRaidRoomLiveMapProps = {
   bosses?: TarkovMapBoss[];
   spawns?: TarkovMapSpawn[];
   locks?: TarkovMapLock[];
+  padlocks?: TarkovMapPadlock[];
   hazards?: TarkovMapHazard[];
   switches?: TarkovMapSwitch[];
   stationaryWeapons?: TarkovMapStationaryWeapon[];
   btrStops?: TarkovMapBtrStop[];
   lootContainers?: TarkovMapLootContainer[];
   lootLoose?: TarkovMapLootLoose[];
+  lootLooseCategories?: TarkovMapLootLooseCategory[];
   places?: TarkovMapPlace[];
   onFloorChange?: (floor: string) => void;
   questOverlays: TarkovRaidPrepOverlay[];
@@ -98,6 +102,7 @@ export type TarkovRaidRoomLiveMapProps = {
   suppressLocalFix: boolean;
   authorUserId: number;
   authorDisplayName?: string;
+  drawColor?: string;
   drawMode?: TarkovMapDrawMode;
   canEdit?: boolean;
   members?: readonly MemberLike[];
@@ -108,6 +113,14 @@ export type TarkovRaidRoomLiveMapProps = {
   onLine?: (mark: { floor: string; x: number; z: number; x2: number; z2: number }) => void;
   onText?: (mark: { floor: string; x: number; z: number; label: string }) => void;
   onTextMove?: (mark: { id: number; x: number; z: number }) => void;
+  onPinMove?: (mark: { id: number; x: number; z: number }) => void;
+  onMarkEdit?: (mark: {
+    id: number;
+    kind: "text" | "pin";
+    x: number;
+    z: number;
+    label: string;
+  }) => void;
   canDragTextMark?: (mark: { id: number; author_user_id: number }) => boolean;
   onEraseMark?: (markId: number) => void;
   onQuestLabelClick: (taskId: string) => void;
@@ -189,12 +202,14 @@ export function TarkovRaidRoomLiveMap({
   bosses,
   spawns,
   locks,
+  padlocks,
   hazards,
   switches,
   stationaryWeapons,
   btrStops,
   lootContainers,
   lootLoose,
+  lootLooseCategories,
   places,
   onFloorChange,
   questOverlays,
@@ -206,6 +221,7 @@ export function TarkovRaidRoomLiveMap({
   suppressLocalFix,
   authorUserId,
   authorDisplayName = "",
+  drawColor,
   drawMode = "pan",
   canEdit = false,
   members = NO_MEMBERS,
@@ -216,6 +232,8 @@ export function TarkovRaidRoomLiveMap({
   onLine,
   onText,
   onTextMove,
+  onPinMove,
+  onMarkEdit,
   canDragTextMark,
   onEraseMark,
   onQuestLabelClick,
@@ -508,12 +526,14 @@ export function TarkovRaidRoomLiveMap({
         bosses={bosses}
         spawns={spawns}
         locks={locks}
+        padlocks={padlocks}
         hazards={hazards}
         switches={switches}
         stationaryWeapons={stationaryWeapons}
         btrStops={btrStops}
         lootContainers={lootContainers}
         lootLoose={lootLoose}
+        lootLooseCategories={lootLooseCategories}
         places={places}
         onFloorChange={onFloorChange}
         questOverlays={questOverlays}
@@ -527,7 +547,7 @@ export function TarkovRaidRoomLiveMap({
         remotePlayerFixes={remotePlayerMarks}
         playerFixPulseLines={pulseLines}
         suppressLocalFix={suppressLocalFix}
-        drawColor={colorForUserId(authorUserId)}
+        drawColor={drawColor || colorForUserId(authorUserId)}
         authorUserId={authorUserId}
         authorDisplayName={selfName}
         drawMode={drawMode}
@@ -536,6 +556,8 @@ export function TarkovRaidRoomLiveMap({
         onLine={onLine}
         onText={onText}
         onTextMove={onTextMove}
+        onPinMove={onPinMove}
+        onMarkEdit={onMarkEdit}
         canDragTextMark={canDragTextMark}
         onDraftStroke={onDraftStroke}
         onEraseMark={onEraseMark}

@@ -11723,6 +11723,11 @@ export interface components {
             equipment_slots?: components["schemas"]["TarkovBossGearSlotOut"][];
             /** Escorts */
             escorts?: components["schemas"]["TarkovBossEscortOut"][];
+            /**
+             * Folded Mobs
+             * @description 聚合条目包含的全部上游原始 mob ID 及各自刷新/生命/装备统计；非聚合条目为空
+             */
+            folded_mobs?: components["schemas"]["TarkovBossFoldedMobOut"][];
             /** Health */
             health?: components["schemas"]["TarkovBossHealthPartOut"][];
             /**
@@ -11852,6 +11857,54 @@ export interface components {
              */
             slug: string;
         };
+        /**
+         * TarkovBossFoldedMobOut
+         * @description 聚合 BOSS 条目中无损保留的上游原始子单位摘要。
+         */
+        TarkovBossFoldedMobOut: {
+            /**
+             * Equipment Count
+             * @default 0
+             */
+            equipment_count: number;
+            /**
+             * Health Total
+             * @default 0
+             */
+            health_total: number;
+            /** Id */
+            id: string;
+            /**
+             * Is Escort Only
+             * @default false
+             */
+            is_escort_only: boolean;
+            /**
+             * Item Count
+             * @default 0
+             */
+            item_count: number;
+            /**
+             * Maps Label
+             * @default
+             */
+            maps_label: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Slug
+             * @default
+             */
+            slug: string;
+            /**
+             * Spawn Label
+             * @default
+             */
+            spawn_label: string;
+        };
         /** TarkovBossGearContainedOut */
         TarkovBossGearContainedOut: {
             /**
@@ -11957,6 +12010,11 @@ export interface components {
              * @default
              */
             behavior_zh: string;
+            /**
+             * Folded Mobs
+             * @description 聚合条目包含的全部上游原始 mob ID 及各自刷新/生命/装备统计；非聚合条目为空
+             */
+            folded_mobs?: components["schemas"]["TarkovBossFoldedMobOut"][];
             /**
              * Health Total
              * @default 0
@@ -12139,6 +12197,18 @@ export interface components {
              * @default false
              */
             show_location_chance: boolean;
+            /**
+             * Source Mob Id
+             * @description 该波次对应的上游原始 mob ID（聚合条目下用于区分各子单位刷法）
+             * @default
+             */
+            source_mob_id: string;
+            /**
+             * Source Mob Name
+             * @description 该波次对应的上游原始 mob 展示名
+             * @default
+             */
+            source_mob_name: string;
             /** Spawn Chance Known */
             spawn_chance_known?: boolean | null;
             /**
@@ -13509,6 +13579,11 @@ export interface components {
              */
             name: string;
             /**
+             * Portrait Link
+             * @default
+             */
+            portrait_link: string;
+            /**
              * Slug
              * @default
              */
@@ -13518,6 +13593,11 @@ export interface components {
              * @default 0
              */
             spawn_chance: number;
+            /**
+             * Spawn Chance Label
+             * @default
+             */
+            spawn_chance_label: string;
             /** Spawn Triggers */
             spawn_triggers?: string[];
             /** Switches */
@@ -13560,6 +13640,13 @@ export interface components {
         };
         /** TarkovMapDetailOut */
         TarkovMapDetailOut: {
+            /** Access Keys */
+            access_keys?: components["schemas"]["TarkovMapItemRefOut"][];
+            /**
+             * Access Keys Min Player Level
+             * @default 0
+             */
+            access_keys_min_player_level: number;
             /** Bosses */
             bosses?: components["schemas"]["TarkovMapBossOut"][];
             /** Btr Stops */
@@ -13586,6 +13673,8 @@ export interface components {
             loot_containers?: components["schemas"]["TarkovMapLootContainerOut"][];
             /** Loot Loose */
             loot_loose?: components["schemas"]["TarkovMapLootLooseOut"][];
+            /** Loot Loose Categories */
+            loot_loose_categories?: components["schemas"]["TarkovMapLootLooseCategoryOut"][];
             /**
              * Max Player Level
              * @default 0
@@ -13876,6 +13965,8 @@ export interface components {
              * @default false
              */
             needs_power: boolean;
+            /** Outline */
+            outline?: components["schemas"]["TarkovTaskPointOut"][];
             /** Top */
             top?: number | null;
             /** X */
@@ -13918,6 +14009,34 @@ export interface components {
             /** Z */
             z?: number | null;
         };
+        /**
+         * TarkovMapLootLooseCategoryOut
+         * @description 散落物实际用到的手册分类元数据（来自 items raw 的 handbookCategories + locale）。
+         */
+        TarkovMapLootLooseCategoryOut: {
+            /**
+             * Icon Link
+             * @default
+             */
+            icon_link: string;
+            /** Id */
+            id: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Normalized Name
+             * @default
+             */
+            normalized_name: string;
+            /**
+             * Parent Id
+             * @default
+             */
+            parent_id: string;
+        };
         /** TarkovMapLootLooseOut */
         TarkovMapLootLooseOut: {
             /** Bottom */
@@ -13944,6 +14063,8 @@ export interface components {
             loot_containers?: components["schemas"]["TarkovMapLootContainerOut"][];
             /** Loot Loose */
             loot_loose?: components["schemas"]["TarkovMapLootLooseOut"][];
+            /** Loot Loose Categories */
+            loot_loose_categories?: components["schemas"]["TarkovMapLootLooseCategoryOut"][];
             /** Note */
             note?: string | null;
             /** Source */
@@ -14201,6 +14322,11 @@ export interface components {
              * @default
              */
             operation: string;
+            /**
+             * Target Id
+             * @default
+             */
+            target_id: string;
         };
         /** TarkovMapSwitchOut */
         TarkovMapSwitchOut: {
@@ -14209,6 +14335,11 @@ export interface components {
              * @default
              */
             activated_by: string;
+            /**
+             * Activated By Id
+             * @default
+             */
+            activated_by_id: string;
             /** Activates */
             activates?: components["schemas"]["TarkovMapSwitchActivateOut"][];
             /** Bottom */
@@ -14223,6 +14354,8 @@ export interface components {
              * @default
              */
             name: string;
+            /** Outline */
+            outline?: components["schemas"]["TarkovTaskPointOut"][];
             /**
              * Switch Type
              * @default
@@ -15278,6 +15411,11 @@ export interface components {
         };
         /** TarkovRaidRoomMarkMoveIn */
         TarkovRaidRoomMarkMoveIn: {
+            /**
+             * Label
+             * @description 可选：同步修改文字或钉点备注
+             */
+            label?: string | null;
             /** X */
             x: number;
             /** Z */

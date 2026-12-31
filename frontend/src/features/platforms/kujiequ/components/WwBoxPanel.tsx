@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Col, Progress, Row, Space, Statistic, Tag, Typography, message } from "antd";
+import { Progress, Space, Statistic, Tag, Typography, message } from "antd";
 import { fetchWwBox } from "@/features/platforms/kujiequ/api/kujiequApi";
 import type { WwBoxItem } from "@/features/platforms/kujiequ/api/types";
 import { BoxPanelChrome } from "@/features/platforms/shared/components/BoxPanelChrome";
@@ -41,6 +41,7 @@ function StatBlock({
         padding: 12,
         background: "#fff",
         minHeight: 88,
+        minWidth: 0,
       }}
     >
       <Space size={8} align="start">
@@ -123,61 +124,43 @@ export function WwBoxPanel({ enabled }: Props) {
     >
       {!box ? null : (
         <>
-          <Row gutter={[12, 12]}>
-            <Col xs={12} sm={8} md={6}>
-              <StatBlock title="活跃天数" value={box.active_days} />
-            </Col>
-            <Col xs={12} sm={8} md={6}>
-              <StatBlock title="解锁角色" value={box.role_num} />
-            </Col>
-            <Col xs={12} sm={8} md={6}>
-              <StatBlock
-                title="成就"
-                value={box.achievement_count}
-                suffix={box.achievement_star ? `星 ${box.achievement_star}` : undefined}
-              />
-            </Col>
-            <Col xs={12} sm={8} md={6}>
-              <StatBlock title="结晶波片" value={`${box.energy}/${box.max_energy || "—"}`} />
-            </Col>
-            <Col xs={12} sm={8} md={6}>
-              <StatBlock
-                title={box.store_energy_title || "结晶单质"}
-                value={`${box.store_energy}/${box.store_energy_limit || "—"}`}
-                iconUrl={box.store_energy_icon_url}
-              />
-            </Col>
-            <Col xs={12} sm={8} md={6}>
-              <StatBlock title="活跃度" value={`${box.liveness}/${box.liveness_max || "—"}`} />
-            </Col>
-            <Col xs={12} sm={8} md={6}>
-              <StatBlock title="小型信标" value={box.small_count} />
-            </Col>
-            <Col xs={12} sm={8} md={6}>
-              <StatBlock title="中型信标" value={box.big_count} />
-            </Col>
-            {box.sound_box > 0 ? (
-              <Col xs={12} sm={8} md={6}>
-                <StatBlock title="声匣" value={box.sound_box} />
-              </Col>
-            ) : null}
-            <Col xs={12} sm={8} md={6}>
-              <StatBlock
-                title={box.weekly_inst_title || "战歌重奏"}
-                value={`${box.weekly_inst_count}/${box.weekly_inst_limit || "—"}`}
-                iconUrl={box.weekly_inst_icon_url}
-              />
-            </Col>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(min(220px, 100%), 1fr))",
+              gap: 12,
+            }}
+          >
+            <StatBlock title="活跃天数" value={box.active_days} />
+            <StatBlock title="解锁角色" value={box.role_num} />
+            <StatBlock
+              title="成就"
+              value={box.achievement_count}
+              suffix={box.achievement_star ? `星 ${box.achievement_star}` : undefined}
+            />
+            <StatBlock title="结晶波片" value={`${box.energy}/${box.max_energy || "—"}`} />
+            <StatBlock
+              title={box.store_energy_title || "结晶单质"}
+              value={`${box.store_energy}/${box.store_energy_limit || "—"}`}
+              iconUrl={box.store_energy_icon_url}
+            />
+            <StatBlock title="活跃度" value={`${box.liveness}/${box.liveness_max || "—"}`} />
+            <StatBlock title="小型信标" value={box.small_count} />
+            <StatBlock title="中型信标" value={box.big_count} />
+            {box.sound_box > 0 ? <StatBlock title="声匣" value={box.sound_box} /> : null}
+            <StatBlock
+              title={box.weekly_inst_title || "战歌重奏"}
+              value={`${box.weekly_inst_count}/${box.weekly_inst_limit || "—"}`}
+              iconUrl={box.weekly_inst_icon_url}
+            />
             {(box.rouge_title || box.rouge_score > 0) && (
-              <Col xs={12} sm={8} md={6}>
-                <StatBlock
-                  title={box.rouge_title || "肉鸽"}
-                  value={`${box.rouge_score}/${box.rouge_score_limit || "—"}`}
-                  iconUrl={box.rouge_icon_url}
-                />
-              </Col>
+              <StatBlock
+                title={box.rouge_title || "肉鸽"}
+                value={`${box.rouge_score}/${box.rouge_score_limit || "—"}`}
+                iconUrl={box.rouge_icon_url}
+              />
             )}
-          </Row>
+          </div>
 
           {(box.calabash_max > 0 || box.calabash_level > 0) && (
             <div style={{ marginTop: 20 }}>

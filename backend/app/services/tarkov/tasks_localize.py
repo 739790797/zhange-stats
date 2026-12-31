@@ -47,10 +47,12 @@ MAP_BY_ID: dict[str, tuple[str, str]] = {
 MAP_SLUG_EQUIV_GROUPS: tuple[tuple[str, ...], ...] = (
     ("streets", "streets-of-tarkov"),
     ("lab", "the-lab"),
+    ("the-lab-dark", "laboratory-dark", "lab-dark"),
     ("labyrinth", "the-labyrinth"),
     ("night-factory", "factory-night"),
     ("ground-zero", "ground-zero-21", "ground-zero-tutorial"),
     ("customs", "bigmap"),
+    ("end-of-the-line", "end-of-line", "eol"),
 )
 
 

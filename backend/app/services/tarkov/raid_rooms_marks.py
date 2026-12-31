@@ -90,7 +90,12 @@ def add_mark(
     ) >= MAX_ROOM_MARKS:
         # 分图上限之外再加整房总量，否则每换一张图都能把画板堆满，快照随地图数膨胀。
         raise RaidRoomError("本房记号已满", 409)
-    text = normalize_mark_label(label) if mark_kind == MARK_TEXT else ""
+    if mark_kind == MARK_TEXT:
+        text = normalize_mark_label(label)
+    elif mark_kind == MARK_PIN and isinstance(label, str) and label.strip():
+        text = normalize_mark_label(label)
+    else:
+        text = ""
     start_x = _coord(x, "x")
     start_z = _coord(z, "z")
     end_x = end_z = None
@@ -137,6 +142,7 @@ def move_text_mark(
     *,
     x: Any,
     z: Any,
+    label: str | None = None,
     now: datetime | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     room = _rooms_mod()._get_room(db, public_id)
@@ -150,13 +156,20 @@ def move_text_mark(
     )
     if row is None or (row.map_slug or "") != slug:
         return _rooms_mod().serialize_room(db, room, viewer=user), None
-    if row.kind != MARK_TEXT:
-        raise RaidRoomError("只能移动文字")
+    if row.kind not in {MARK_TEXT, MARK_PIN}:
+        raise RaidRoomError("只能编辑文字或钉点")
     if row.author_user_id != user.id and room.host_user_id != user.id:
         # 和删除同一条规则：只能动自己的记号，房主可以动全房的。
         raise RaidRoomError("只能移动自己的记号", 403)
     row.x = _coord(x, "x")
     row.z = _coord(z, "z")
+    if label is not None:
+        if row.kind == MARK_TEXT:
+            row.label = normalize_mark_label(label)
+        elif isinstance(label, str) and label.strip():
+            row.label = normalize_mark_label(label)
+        else:
+            row.label = ""
     db.flush()
     snapshot = _rooms_mod().serialize_room(db, room, viewer=user)
     mark = next((item for item in snapshot["marks"] if item["id"] == row.id), None)

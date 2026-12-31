@@ -344,16 +344,22 @@ export type TarkovMapExtract = components["schemas"]["TarkovMapExtractOut"];
 export type TarkovMapBoss = components["schemas"]["TarkovMapBossOut"];
 export type TarkovMapSpawn = components["schemas"]["TarkovMapSpawnOut"];
 export type TarkovMapLock = components["schemas"]["TarkovMapLockOut"];
+export type TarkovMapPadlock = components["schemas"]["TarkovMapPadlockOut"];
 export type TarkovMapHazard = components["schemas"]["TarkovMapHazardOut"];
 export type TarkovMapSwitch = components["schemas"]["TarkovMapSwitchOut"];
 export type TarkovMapStationaryWeapon = components["schemas"]["TarkovMapStationaryWeaponOut"];
 export type TarkovMapBtrStop = components["schemas"]["TarkovMapBtrStopOut"];
 export type TarkovMapLootContainer = components["schemas"]["TarkovMapLootContainerOut"];
 export type TarkovMapLootLoose = components["schemas"]["TarkovMapLootLooseOut"];
+export type TarkovMapLootLooseCategory = components["schemas"]["TarkovMapLootLooseCategoryOut"];
 export type TarkovMapPlace = components["schemas"]["TarkovMapPlaceOut"];
 export type TarkovMapPlaceIn = components["schemas"]["TarkovMapPlaceIn"];
 export type TarkovMapPlacePatch = components["schemas"]["TarkovMapPlacePatchIn"];
 export type TarkovMapPlaces = components["schemas"]["TarkovMapPlacesOut"];
+export type TarkovMapPlaceSeedPreviewItem =
+  components["schemas"]["TarkovMapPlaceSeedPreviewItemOut"];
+export type TarkovMapPlaceSeedPreview = components["schemas"]["TarkovMapPlaceSeedPreviewOut"];
+export type TarkovMapPlaceSeedOut = components["schemas"]["TarkovMapPlaceSeedOut"];
 export type TarkovHideoutCatalog = components["schemas"]["TarkovHideoutCatalogOut"];
 export type TarkovHideoutStation = components["schemas"]["TarkovHideoutStationOut"];
 export type TarkovHideoutLevel = components["schemas"]["TarkovHideoutLevelOut"];
@@ -447,6 +453,26 @@ export async function patchTarkovMapPlace(
 export async function deleteTarkovMapPlace(slug: string, placeId: number) {
   const { data } = await client.delete<TarkovMapPlaces>(
     `/guides/tarkov/maps/${encodeURIComponent(slug)}/places/${placeId}`,
+    { timeout: 30_000 },
+  );
+  return data;
+}
+
+export async function fetchTarkovMapPlaceSeedPreview() {
+  const { data } = await client.get<TarkovMapPlaceSeedPreview>(
+    "/guides/tarkov/maps/places/seed-preview",
+    { timeout: 30_000 },
+  );
+  return data;
+}
+
+export async function seedTarkovMapPlaces(
+  mapKey: string,
+  body: components["schemas"]["TarkovMapPlaceSeedIn"],
+) {
+  const { data } = await client.post<TarkovMapPlaceSeedOut>(
+    `/guides/tarkov/maps/${encodeURIComponent(mapKey)}/places/seed`,
+    body,
     { timeout: 30_000 },
   );
   return data;
@@ -1273,7 +1299,7 @@ export async function addTarkovRaidRoomMark(
 export async function moveTarkovRaidRoomMark(
   publicId: string,
   markId: number,
-  body: { x: number; z: number },
+  body: components["schemas"]["TarkovRaidRoomMarkMoveIn"],
 ) {
   const { data } = await client.patch<TarkovRaidRoomDetail>(
     `${RAID_ROOMS}/${encodeURIComponent(publicId)}/marks/${markId}`,

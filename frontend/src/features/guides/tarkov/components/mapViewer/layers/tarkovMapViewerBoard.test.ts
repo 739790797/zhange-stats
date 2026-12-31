@@ -15,9 +15,12 @@ import type { MapRuntime } from "../runtime";
 import { resolveEffectiveFloorForStyle, resolveTempStyleForFloor } from "./base";
 import {
   addBoardMarks,
+  clearLinePreview,
   createStrokeGestureController,
   lineAnchorCancelReason,
   parkLocalStroke,
+  renderLinePreviewRubberBand,
+  renderLinePreviewStart,
   renderLocalDraft,
   resolveLineAnchorClick,
 } from "./board";
@@ -28,8 +31,12 @@ function makeRuntime(): MapRuntime {
     map: null as unknown as L.Map,
     floorTiles: new Map(),
     extracts: L.layerGroup(),
+    extractMarkerById: new Map(),
+    extractOutlines: L.layerGroup(),
+    forcedExtractOutlines: new Set(),
     outlines: L.layerGroup(),
     outlineById: new Map(),
+    forcedOutlineIds: new Set(),
     hoveredOutlineId: null,
     btrStops: L.layerGroup(),
     labels: L.layerGroup(),
@@ -165,6 +172,14 @@ describe("RF-072 floor radio buttons constrained by current basemap style", () =
     expect(tileView.getFloorInput(floorLabel("3rd Floor"))?.disabled).toBe(true);
     expect(tileView.getFloorInput(floorLabel("Underground"))?.disabled).toBe(true);
     tileView.cleanup();
+  });
+
+  it("shows localized layerLabel ('医务室 (0)') as base floor for icebreaker", () => {
+    const view = renderPanel("icebreaker", "tile", "");
+    const baseRadio = view.getFloorInput("医务室 (0)");
+    expect(baseRadio).not.toBeNull();
+    expect(baseRadio?.checked).toBe(true);
+    view.cleanup();
   });
 
   it("handles single-style maps and temporary style override without mutating prefs", () => {
@@ -441,6 +456,160 @@ describe("RF-079 pin CircleMarker recomputes style and radius on floor change", 
     expect(erasePin.options.interactive).toBe(true);
     expect(erasePin.getRadius()).toBe(10);
   });
+
+  it("keeps same-coord pins from multiple teammates distinct and renders line rubber-band preview", () => {
+    const runtime = makeRuntime();
+    addBoardMarks(
+      runtime,
+      [
+        {
+          id: 101,
+          kind: "pin",
+          floor: "",
+          x: 50,
+          z: 60,
+          author_user_id: 1,
+          author_display_name: "甲",
+          label: "架枪点",
+          color: "#ef4444",
+        },
+        {
+          id: 102,
+          kind: "pin",
+          floor: "",
+          x: 50,
+          z: 60,
+          author_user_id: 2,
+          author_display_name: "乙",
+        },
+      ],
+      "",
+      false,
+      false,
+    );
+    expect(runtime.strokeLayers.size).toBe(2);
+    const layers = [...runtime.strokeLayers.values()] as L.CircleMarker[];
+    expect(layers[0]?.options.fillColor).toBe("#ef4444");
+
+    renderLinePreviewStart(runtime, { x: 1, z: 2 }, "#38bdf8");
+    expect(runtime.linePreviewStart).toBeDefined();
+    expect(runtime.live.getLayers()).toHaveLength(1);
+
+    renderLinePreviewRubberBand(runtime, { x: 1, z: 2 }, { x: 10, z: 12 }, "#38bdf8");
+    expect(runtime.linePreviewDash).toBeDefined();
+    expect(runtime.live.getLayers()).toHaveLength(2);
+
+    clearLinePreview(runtime);
+    expect(runtime.linePreviewStart).toBeUndefined();
+    expect(runtime.linePreviewDash).toBeUndefined();
+    expect(runtime.live.getLayers()).toHaveLength(0);
+  });
+
+  it("aborts pin drag cleanly on window blur or layer removal without leaking listeners or sticking guard", () => {
+    const makeMockMap = () => {
+      const EventedMap = L.Evented.extend({});
+      return new (EventedMap as unknown as { new (): L.Evented })() as unknown as L.Map;
+    };
+
+    const runAbortScenario = (abortWith: "blur" | "remove") => {
+      const runtime = makeRuntime();
+      const mockMap = makeMockMap();
+      runtime.map = mockMap;
+      const guard = { current: false };
+      const onPinMove = vi.fn();
+      const pin = {
+        id: 201,
+        kind: "pin",
+        floor: "",
+        x: 30,
+        z: 40,
+        author_user_id: 1,
+      };
+      addBoardMarks(runtime, [pin], "", false, false, undefined, undefined, guard, undefined, {
+        dragPin: true,
+        onPinMove,
+      });
+      const layer = [...runtime.strokeLayers.values()][0] as L.CircleMarker;
+      const startLl = layer.getLatLng();
+
+      layer.fire("mousedown", {
+        originalEvent: new MouseEvent("mousedown", { button: 0 }),
+        containerPoint: L.point(10, 10),
+        latlng: startLl,
+      });
+      (mockMap as unknown as L.Evented).fire("mousemove", {
+        containerPoint: L.point(25, 25),
+        latlng: L.latLng(55, 65),
+      });
+      expect(guard.current).toBe(true);
+      expect(layer.getLatLng().lat).toBe(55);
+
+      if (abortWith === "blur") {
+        window.dispatchEvent(new Event("blur"));
+      } else {
+        layer.fire("remove");
+      }
+
+      // 中断后立即释放 guard、不提交位置、恢复原位且解绑 mousemove
+      expect(guard.current).toBe(false);
+      expect(onPinMove).not.toHaveBeenCalled();
+      expect(layer.getLatLng().lat).toBe(startLl.lat);
+      expect(layer.getLatLng().lng).toBe(startLl.lng);
+
+      (mockMap as unknown as L.Evented).fire("mousemove", {
+        containerPoint: L.point(80, 80),
+        latlng: L.latLng(99, 99),
+      });
+      expect(guard.current).toBe(false);
+      expect(layer.getLatLng().lat).toBe(startLl.lat);
+
+      window.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+      expect(onPinMove).not.toHaveBeenCalled();
+    };
+
+    runAbortScenario("blur");
+    runAbortScenario("remove");
+
+    // 正常拖拽后 mouseup 应提交并经 setTimeout(0) 释放 guard
+    vi.useFakeTimers();
+    try {
+      const runtime = makeRuntime();
+      const mockMap = makeMockMap();
+      runtime.map = mockMap;
+      const guard = { current: false };
+      const onPinMove = vi.fn();
+      addBoardMarks(
+        runtime,
+        [{ id: 202, kind: "pin", floor: "", x: 10, z: 20, author_user_id: 1 }],
+        "",
+        false,
+        false,
+        undefined,
+        undefined,
+        guard,
+        undefined,
+        { dragPin: true, onPinMove },
+      );
+      const layer = [...runtime.strokeLayers.values()][0] as L.CircleMarker;
+      layer.fire("mousedown", {
+        originalEvent: new MouseEvent("mousedown", { button: 0 }),
+        containerPoint: L.point(0, 0),
+        latlng: layer.getLatLng(),
+      });
+      (mockMap as unknown as L.Evented).fire("mousemove", {
+        containerPoint: L.point(20, 20),
+        latlng: L.latLng(77, 88),
+      });
+      expect(guard.current).toBe(true);
+      window.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+      expect(onPinMove).toHaveBeenCalledWith({ id: 202, x: 88, z: 77 });
+      expect(guard.current).toBe(true);
+      vi.runAllTimers();
+      expect(guard.current).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("RF-074 client RaidRoomFixRelay omits screenshot file_name", () => {
@@ -509,8 +678,11 @@ describe("collectBossMarkers", () => {
     );
     expect(markers).toHaveLength(1);
     const tip = markers[0]?.tooltipHtml || "";
-    expect(tip).toContain("触发开关：D-2 Power Switch");
-    expect(tip).not.toContain("D-2 Power Switch、D-2 Power Switch");
+    expect(tip).toContain("触发开关：");
+    expect(tip.match(/D-2 Power Switch/g)).toHaveLength(1);
+    expect(tip).toContain('data-tarkov-poi-kind="switch"');
+    expect(tip).toContain('data-tarkov-poi-id="2c4a9ff1d031afefbd0965b189f58e3834cdb367"');
+    expect(tip).toContain('data-tarkov-boss-slug="raider"');
     expect(tip).not.toContain("cbd8f56af5db8a61af31a025066c370773c732f7");
     expect(tip).not.toContain("autoId_00000_D2_LEVER");
   });

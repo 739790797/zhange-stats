@@ -9,6 +9,7 @@ import {
   isExtractKindVisible,
   TARKOV_EXTRACT_COLORS,
   TARKOV_EXTRACT_KIND_LABELS,
+  tarkovExtractFactionCaption,
   tarkovExtractFloorDisplay,
   tarkovExtractIconUrl,
   tarkovExtractKind,
@@ -17,7 +18,7 @@ import {
 } from "./tarkovMapExtracts";
 
 describe("tarkov map extract styles", () => {
-  it("maps api faction labels to tarkov.dev kinds", () => {
+  it("maps api faction labels to tarkov.dev kinds without misclassifying unknown as shared", () => {
     expect(tarkovExtractKind("PMC")).toBe("pmc");
     expect(tarkovExtractKind("pmc")).toBe("pmc");
     expect(tarkovExtractKind("Scav")).toBe("scav");
@@ -25,19 +26,26 @@ describe("tarkov map extract styles", () => {
     expect(tarkovExtractKind("shared")).toBe("shared");
     expect(tarkovExtractKind("转图")).toBe("transit");
     expect(tarkovExtractKind("transit")).toBe("transit");
-    expect(tarkovExtractKind("")).toBe("shared");
-    expect(tarkovExtractKind("unknown")).toBe("shared");
+    expect(tarkovExtractKind("")).toBe("unknown");
+    expect(tarkovExtractKind("—")).toBe("unknown");
+    expect(tarkovExtractKind("unknown")).toBe("unknown");
+    expect(tarkovExtractFactionCaption("—")).toBe("未标注阵营（上游未提供）");
+    expect(tarkovExtractFactionCaption("")).toBe("未标注阵营（上游未提供）");
+    expect(tarkovExtractFactionCaption("PMC")).toBe("PMC");
   });
 
   it("uses tarkov.dev extract colors and wiki shield icons", () => {
     expect(tarkovExtractStyle("PMC").color).toBe(TARKOV_EXTRACT_COLORS.pmc);
     expect(tarkovExtractStyle("Scav").color).toBe("#ff7800");
     expect(tarkovExtractStyle("通用").color).toBe("#00e4e5");
+    expect(tarkovExtractStyle("—").color).toBe("#b8bec8");
     expect(tarkovExtractStyle("转图").color).toBe("#e53500");
     expect(tarkovExtractIconUrl("pmc")).toBe("/tarkov/map-icons/extract_pmc.png");
+    expect(tarkovExtractIconUrl("unknown")).toBe("/tarkov/map-icons/extract_shared.png");
     expect(tarkovExtractStyle("pmc").iconUrl).toContain("extract_pmc.png");
     expect(tarkovExtractStyle("PMC").zIndex).toBeGreaterThan(tarkovExtractStyle("Scav").zIndex);
     expect(TARKOV_EXTRACT_KIND_LABELS.shared).toBe("共享");
+    expect(TARKOV_EXTRACT_KIND_LABELS.unknown).toBe("未标注阵营");
     expect(TARKOV_EXTRACT_KIND_LABELS.transit).toBe("转移点");
   });
 
@@ -63,6 +71,7 @@ describe("tarkov map extract styles", () => {
       pmc: false,
       scav: false,
       shared: false,
+      unknown: true,
       transit: true,
     });
   });

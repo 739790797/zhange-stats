@@ -79,13 +79,3 @@
   font: inherit;
   font-size: 13px;
 }
-
-@media (max-width: 640px) {
-  .field {
-    flex-wrap: wrap;
-  }
-
-  .pathInput {
-    flex: 1 1 100%;
-  }
-}

@@ -1419,7 +1419,7 @@ describe("collectRaidPrepFailChips", () => {
     ]);
   });
 
-  it("labels fail chips as conflict / extract / ban / standing", () => {
+  it("labels fail chips as conflict / extract / ban / standing and keeps unknown upstream fail types", () => {
     expect(tarkovFailConditionTypeLabel("taskStatus")).toBe("任务冲突");
     expect(tarkovFailConditionTypeLabel("extract")).toBe("撤离失败");
     expect(tarkovFailConditionTypeLabel("useItem")).toBe("禁止使用");
@@ -1427,7 +1427,15 @@ describe("collectRaidPrepFailChips", () => {
     expect(tarkovFailConditionTypeLabel("visit")).toBe("禁止进入");
     expect(tarkovFailConditionTypeLabel("traderStanding")).toBe("商人声望");
     expect(tarkovFailConditionTypeLabel("shoot")).toBe("禁止击杀");
-    expect(tarkovFailConditionTypeLabel("unknownType")).toBe("");
+    expect(tarkovFailConditionTypeLabel("unknownType")).toBe("失败条件");
+    expect(
+      collectRaidPrepFailChips([
+        {
+          type: "futureUpstreamFailType",
+          description: "不要在夜间携带指定装备",
+        },
+      ]),
+    ).toEqual([{ type: "futureUpstreamFailType", text: "不要在夜间携带指定装备" }]);
   });
 
   it("rf065: keys taskStatus fail chips primarily by task_id across same-name tasks and locale switch", () => {

@@ -288,28 +288,3 @@
   font-size: 13px;
   color: rgba(26, 35, 50, 0.45);
 }
-
-@media (max-width: 900px) {
-  .board,
-  .mineList {
-    width: 92%;
-  }
-
-  .board {
-    grid-template-columns: 1fr;
-  }
-
-  .heroSearch {
-    width: 86%;
-  }
-
-  .hero {
-    min-height: max(240px, 48vh);
-  }
-
-  .topbarActions {
-    width: 100%;
-    margin-left: 0;
-    justify-content: flex-end;
-  }
-}

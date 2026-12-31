@@ -3,6 +3,8 @@
   flex-direction: column;
   gap: 20px;
   width: 100%;
+  min-width: 0;
+  container: task-detail / inline-size;
 }
 
 .status {
@@ -513,7 +515,7 @@
 
 .itemGrid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 6px;
 }
 
@@ -690,7 +692,7 @@
 
 .rewardGrid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -793,13 +795,7 @@
   font-weight: 600;
 }
 
-@media (min-width: 1100px) {
-  .itemGrid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 960px) {
+@container task-detail (max-width: 860px) {
   .body {
     grid-template-columns: 1fr;
   }
@@ -820,41 +816,7 @@
     border-top: 1px solid var(--hb-border, #3a3d30);
   }
 
-  .rewardGrid {
-    grid-template-columns: 1fr;
-  }
-
   .name {
     font-size: 22px;
-  }
-}
-
-@media (max-width: 640px) {
-  .hero {
-    flex-wrap: wrap;
-  }
-
-  .heroPoster,
-  .heroPosterImg {
-    width: 100%;
-    height: 140px;
-  }
-
-  .stats {
-    grid-template-columns: 1fr;
-  }
-
-  .statCard + .statCard {
-    border-left: none;
-    border-top: 1px solid var(--hb-border, #3a3d30);
-  }
-
-  .itemGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .relatedRow {
-    flex-wrap: wrap;
-    align-items: flex-start;
   }
 }

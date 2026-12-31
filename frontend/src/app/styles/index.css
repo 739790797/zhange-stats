@@ -180,12 +180,6 @@ a {
   flex: 1 0 auto;
 }
 
-@media (max-width: 720px) {
-  .app-page-shell {
-    padding: 20px 16px 24px;
-  }
-}
-
 /* Hub Tabs 只当导航条，内容走 Outlet，避免空 pane 占位。 */
 .admin-hub-tabs.ant-tabs > .ant-tabs-nav {
   margin-bottom: 16px;

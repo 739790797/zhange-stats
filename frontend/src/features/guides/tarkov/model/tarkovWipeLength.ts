@@ -1,4 +1,9 @@
-/** 对齐 tarkov.dev wipe-details.json：补丁号 + 开始时间。 */
+/**
+ * 显式产品约定（本地删档日期参考表，非上游/用户数据覆写）：
+ * `json.tarkov.dev` 图鉴 dump 不含历史删档时间线，本表对齐 `the-hideout/tarkov-dev/src/data/wipe-details.json`，
+ * 仅用于游戏日志同步时的「本赛季」范围预设与跨赛季提示文案；绝不修改或丢弃用户本地日志记录，
+ * 且所有消费函数均支持注入自定义 `starts` 列表。可用 `scripts/common/tarkov_assets_sync.py --check-wipes` 核对漂移。
+ */
 
 export type TarkovWipeStart = {
   name: string;

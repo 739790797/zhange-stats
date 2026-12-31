@@ -74,7 +74,7 @@ def test_group_merges_variant_locks_into_parent() -> None:
     assert by_id["k-gate"]["needs_power"] is False
 
 
-def test_group_drops_factory_exit_trunks_on_lighthouse() -> None:
+def test_group_preserves_factory_exit_trunks_on_lighthouse() -> None:
     maps = [
         {
             "name": "工厂",
@@ -93,7 +93,7 @@ def test_group_drops_factory_exit_trunks_on_lighthouse() -> None:
     out = group_key_packs(maps, [])
     by_slug = {row["slug"]: row for row in out["maps"]}
     assert {k["id"] for k in by_slug["factory"]["keys"]} == {FACTORY_EXIT_KEY_ID}
-    assert {k["id"] for k in by_slug["lighthouse"]["keys"]} == {"police-truck"}
+    assert {k["id"] for k in by_slug["lighthouse"]["keys"]} == {FACTORY_EXIT_KEY_ID, "police-truck"}
 
 
 def test_group_keeps_multi_map_key_on_each_pack() -> None:

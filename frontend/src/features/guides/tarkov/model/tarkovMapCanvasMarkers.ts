@@ -4,6 +4,7 @@ export const ICON_CANVAS_PANE = "iconCanvasPane";
 export const ICON_CANVAS_PADDING = 0.45;
 export const ICON_CANVAS_Z_INDEX = "580";
 export const CANVAS_MARKER_EVENT = "_zhangeTarkovCanvasHit";
+export const ICON_GRID_CELL_SIZE = 48;
 
 export type TarkovCanvasMarkerBadge = "own" | "missing" | "teammate";
 
@@ -12,15 +13,49 @@ export type TarkovCanvasMarker = {
   x: number;
   z: number;
   iconUrl: string;
+  fallbackIconUrl?: string;
+  fallbackIconUrls?: readonly string[];
+  iconFit?: "stretch" | "contain";
+  iconOutline?: boolean;
+  avatarRingColor?: string;
   iconSize: [number, number];
   iconAnchor: [number, number];
   tooltipHtml: string;
+  renderTooltipHtml?: (limit: number) => string;
+  tooltipTotalItems?: number;
   onClick?: () => void;
   zIndex?: number;
   opacity?: number;
   highlight?: boolean;
   badge?: TarkovCanvasMarkerBadge;
+  /** 标点是否位于当前选中楼层（点击非当前楼层标点时可自动切层）。 */
+  onFloor?: boolean;
+  /** 点击非当前楼层标点时应切换到的目标楼层名（"" 表示地面）。 */
+  targetFloor?: string;
 };
+
+/** 将任意宽高比图标按 contain 等比居中放进目标方框，避免 1×2 / 2×1 物品在画布上被拉扁。 */
+export function canvasContainedIconRect(
+  x: number,
+  y: number,
+  boxW: number,
+  boxH: number,
+  naturalW: number,
+  naturalH: number,
+): { x: number; y: number; width: number; height: number } {
+  if (!Number.isFinite(naturalW) || !Number.isFinite(naturalH) || naturalW <= 0 || naturalH <= 0) {
+    return { x, y, width: boxW, height: boxH };
+  }
+  const scale = Math.min(boxW / naturalW, boxH / naturalH);
+  const width = naturalW * scale;
+  const height = naturalH * scale;
+  return {
+    x: x + (boxW - width) / 2,
+    y: y + (boxH - height) / 2,
+    width,
+    height,
+  };
+}
 
 export function canvasMarkerDrawOpacity(opacity?: number): number {
   if (opacity == null || !Number.isFinite(opacity)) return 1;
@@ -104,14 +139,66 @@ export function hitTestCanvasIcons<T extends TarkovCanvasIconHit>(
   return best;
 }
 
-export function uniqueCanvasIconUrls(markers: ReadonlyArray<{ iconUrl: string }>): string[] {
+export type CanvasIconSpatialGrid<T extends TarkovCanvasIconHit = TarkovCanvasIconHit> = {
+  cellSize: number;
+  cells: Map<string, T[]>;
+};
+
+function gridCellKey(cx: number, cy: number): string {
+  return `${cx},${cy}`;
+}
+
+/** 屏幕坐标网格空间索引：把 mousemove 全量线性扫描降为 O(1) 单元格查询。 */
+export function buildCanvasIconGrid<T extends TarkovCanvasIconHit>(
+  hits: readonly T[],
+  cellSize = ICON_GRID_CELL_SIZE,
+): CanvasIconSpatialGrid<T> {
+  const size = Math.max(8, cellSize);
+  const cells = new Map<string, T[]>();
+  for (const hit of hits) {
+    const minX = Math.floor(hit.left / size);
+    const maxX = Math.floor((hit.right - 0.0001) / size);
+    const minY = Math.floor(hit.top / size);
+    const maxY = Math.floor((hit.bottom - 0.0001) / size);
+    for (let cx = minX; cx <= maxX; cx += 1) {
+      for (let cy = minY; cy <= maxY; cy += 1) {
+        const key = gridCellKey(cx, cy);
+        const bucket = cells.get(key);
+        if (bucket) bucket.push(hit);
+        else cells.set(key, [hit]);
+      }
+    }
+  }
+  return { cellSize: size, cells };
+}
+
+export function queryCanvasIconGrid<T extends TarkovCanvasIconHit>(
+  grid: CanvasIconSpatialGrid<T>,
+  point: { x: number; y: number },
+): T | null {
+  const cx = Math.floor(point.x / grid.cellSize);
+  const cy = Math.floor(point.y / grid.cellSize);
+  const bucket = grid.cells.get(gridCellKey(cx, cy));
+  if (!bucket || !bucket.length) return null;
+  return hitTestCanvasIcons(bucket, point);
+}
+
+export function uniqueCanvasIconUrls(
+  markers: ReadonlyArray<{
+    iconUrl: string;
+    fallbackIconUrl?: string;
+    fallbackIconUrls?: readonly string[];
+  }>,
+): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const row of markers) {
-    const url = row.iconUrl.trim();
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
-    out.push(url);
+    for (const raw of [row.iconUrl, row.fallbackIconUrl, ...(row.fallbackIconUrls || [])]) {
+      const url = (raw || "").trim();
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      out.push(url);
+    }
   }
   return out;
 }

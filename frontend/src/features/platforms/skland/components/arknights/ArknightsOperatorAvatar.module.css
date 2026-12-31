@@ -330,13 +330,3 @@ div.progressPopup {
   align-items: baseline;
   justify-content: space-between;
 }
-
-@media (max-width: 355px) {
-  .progress {
-    grid-template-columns: minmax(75px, 0.63fr) minmax(0, 1.45fr);
-  }
-
-  .metrics dd img {
-    display: none;
-  }
-}

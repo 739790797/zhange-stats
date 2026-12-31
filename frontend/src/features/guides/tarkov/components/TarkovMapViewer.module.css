@@ -51,18 +51,17 @@
   cursor: pointer;
 }
 
-/* 缩放过程藏画布，结束再按 24px 重画；拖拽时画布跟着 pane 走 */
+/* 缩放过程藏画布与重文字 DivIcon，结束再按新缩放重画；普通平移随 pane 走不闪烁 */
 .wrap.isZooming :global(.leaflet-iconCanvas-pane) {
   visibility: hidden !important;
 }
 
-/* 拖动/缩放时隐藏重文字 DivIcon，避免跟不上；点位在 overlay SVG 里仍可见 */
-.wrap.isPanning :global(.leaflet-marker-pane) .questIcon,
-.wrap.isPanning :global(.leaflet-marker-pane) .extractIcon,
-.wrap.isPanning :global(.leaflet-marker-pane) .labelIcon,
-.wrap.isPanning :global(.leaflet-marker-pane) .extractName,
-.wrap.isPanning :global(.leaflet-marker-pane) .labelText,
-.wrap.isPanning :global(.leaflet-board-pane) .boardText {
+.wrap.isZooming :global(.leaflet-marker-pane) .questIcon,
+.wrap.isZooming :global(.leaflet-marker-pane) .extractIcon,
+.wrap.isZooming :global(.leaflet-marker-pane) .labelIcon,
+.wrap.isZooming :global(.leaflet-marker-pane) .extractName,
+.wrap.isZooming :global(.leaflet-marker-pane) .labelText,
+.wrap.isZooming :global(.leaflet-board-pane) .boardText {
   visibility: hidden !important;
 }
 
@@ -101,7 +100,7 @@
   align-items: stretch;
   gap: 8px;
   /* 跟拖动线同一百分比。和 max-content 取较大值时，子项 min-width:100% 会形成循环，百分比被丢掉，栏宽拖不动。 */
-  width: var(--raid-overlay-left, 20%);
+  width: var(--raid-overlay-left, clamp(200px, 20%, 260px));
   min-width: 0;
   height: 100%;
   max-height: none;
@@ -187,6 +186,65 @@
 
 .filterPanelBody[hidden] {
   display: none;
+}
+
+.filterQuickBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.filterQuickBtn {
+  flex: 1 1 0;
+  margin: 0;
+  padding: 2px 6px;
+  border: 1px solid rgba(154, 136, 102, 0.45);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #c7c5b3;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.filterQuickBtn:hover,
+.filterQuickBtn:focus-visible {
+  border-color: rgba(232, 195, 106, 0.7);
+  background: rgba(200, 147, 42, 0.14);
+  color: #eee9d6;
+}
+
+.filterSyncBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #d8d5c2;
+  background: rgba(24, 24, 20, 0.85);
+  border: 1px solid rgba(90, 92, 74, 0.55);
+}
+
+.filterSyncBarError {
+  color: #ffd2cc;
+  background: rgba(74, 24, 20, 0.9);
+  border-color: rgba(232, 106, 94, 0.65);
+}
+
+.filterSyncRetry {
+  flex: none;
+  border: 1px solid rgba(232, 106, 94, 0.75);
+  background: transparent;
+  color: #ffe4e0;
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-size: 12px;
+  cursor: pointer;
 }
 
 .filterGroup {
@@ -307,6 +365,53 @@
   padding-left: 14px;
 }
 
+.filterRowGrandchild {
+  padding-left: 28px;
+}
+
+.filterSubgroupNested {
+  display: flex;
+  flex-direction: column;
+}
+
+.filterBossAvatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid #c084fc;
+  background: #151714;
+  overflow: hidden;
+  box-sizing: border-box;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.filterBossAvatarImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+}
+
+.filterBossName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filterBossChance {
+  flex: none;
+  color: #9a9680;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
 .filterRow span {
   min-width: 0;
 }
@@ -318,6 +423,25 @@
   object-fit: contain;
   position: relative;
   top: 1px;
+}
+
+.filterItemIcon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  position: relative;
+  top: 1px;
+  filter: drop-shadow(0.5px 0.5px 0 rgba(255, 255, 255, 0.55))
+    drop-shadow(-0.5px -0.5px 0 rgba(255, 255, 255, 0.55));
+}
+
+.filterItemLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .filterDot {
@@ -404,7 +528,233 @@
   top: 10px;
   right: var(--raid-overlay-right, 10px);
   max-width: min(380px, calc(100% - 128px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.topRight > * {
   pointer-events: auto;
+}
+
+.quickTools {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.quickToolsBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quickBtn {
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid rgba(154, 136, 102, 0.5);
+  border-radius: 6px;
+  background: rgba(18, 20, 16, 0.88);
+  color: #d8d5c2;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.quickBtn:hover,
+.quickBtn:focus-visible,
+.quickBtnOn {
+  border-color: #c8932a;
+  color: #f3e8c6;
+  background: rgba(34, 32, 22, 0.95);
+}
+
+.quickPopover {
+  width: min(296px, calc(100vw - 48px));
+  padding: 8px;
+  border: 1px solid #4a4d40;
+  border-radius: 8px;
+  background: rgba(20, 22, 16, 0.96);
+  color: #eee9d6;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+}
+
+.quickSearchInput {
+  width: 100%;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid #4a4d40;
+  border-radius: 5px;
+  background: #12140e;
+  color: #eee9d6;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.quickSearchInput:focus {
+  border-color: #c8932a;
+}
+
+.quickSearchList {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quickSearchItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #eee9d6;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quickSearchItem:hover,
+.quickSearchItem:focus-visible {
+  background: rgba(200, 147, 42, 0.16);
+}
+
+.quickSearchKind {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #c8c4a8;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.quickSearchKind[data-kind="extract"] {
+  color: #7ab648;
+  background: rgba(122, 182, 72, 0.16);
+}
+
+.quickSearchKind[data-kind="boss"] {
+  color: #e879f9;
+  background: rgba(232, 121, 249, 0.16);
+}
+
+.quickSearchKind[data-kind="lock"] {
+  color: #e8c36a;
+  background: rgba(232, 195, 106, 0.16);
+}
+
+.quickSearchName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.quickSearchSub {
+  flex: none;
+  max-width: 104px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #9a9680;
+  font-size: 11px;
+}
+
+.quickSearchEmpty {
+  margin-top: 6px;
+  padding: 6px 4px;
+  color: #9a9680;
+  font-size: 12px;
+  text-align: center;
+}
+
+.legendTitle {
+  margin-bottom: 6px;
+  color: #e8c36a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.legendList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #d8d5c2;
+}
+
+.legendRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.legendBadge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.legendRing {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #c084fc;
+  background: #151714;
+  box-sizing: border-box;
+}
+
+.legendDimDot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #c8c4a8;
+  opacity: 0.2;
+}
+
+.legendExtractSwatches {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.legendExtractSwatches i {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
 }
 
 .toolbar {
@@ -547,8 +897,9 @@
   max-height: none !important;
 }
 
-.wrap :global(.leaflet-bottom.leaflet-left) {
+.wrap :global(.leaflet-bottom.leaflet-right) {
   z-index: 500;
+  bottom: 48px;
 }
 
 .wrap :global(.leaflet-bar) {
@@ -682,18 +1033,13 @@
 }
 
 .extractName {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 16px;
+  font-weight: 800;
   font-family: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
   text-shadow:
     0 0 3px #000,
     0 1px 0 #000,
     0 0 8px #000;
-}
-
-.extractName {
-  font-size: 16px;
-  font-weight: 800;
 }
 
 .wrap :global(.leaflet-popup-content) {
@@ -746,7 +1092,13 @@
 }
 
 .wrap :global(.leaflet-tooltip-top).spawnTooltip:has(.lootLooseTip)::after,
-.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.lootLooseTip)::after {
+.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.lootLooseTip)::after,
+.wrap :global(.leaflet-tooltip-top).spawnTooltip:has(.poiLink)::after,
+.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.poiLink)::after,
+.wrap :global(.leaflet-tooltip-top).spawnTooltip:has(.bossTipLink)::after,
+.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.bossTipLink)::after,
+.wrap :global(.leaflet-tooltip-top).spawnTooltip:has(.lockTip)::after,
+.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.lockTip)::after {
   content: "";
   position: absolute;
   left: 0;
@@ -754,11 +1106,17 @@
   height: 18px;
 }
 
-.wrap :global(.leaflet-tooltip-top).spawnTooltip:has(.lootLooseTip)::after {
+.wrap :global(.leaflet-tooltip-top).spawnTooltip:has(.lootLooseTip)::after,
+.wrap :global(.leaflet-tooltip-top).spawnTooltip:has(.poiLink)::after,
+.wrap :global(.leaflet-tooltip-top).spawnTooltip:has(.bossTipLink)::after,
+.wrap :global(.leaflet-tooltip-top).spawnTooltip:has(.lockTip)::after {
   top: 100%;
 }
 
-.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.lootLooseTip)::after {
+.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.lootLooseTip)::after,
+.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.poiLink)::after,
+.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.bossTipLink)::after,
+.wrap :global(.leaflet-tooltip-bottom).spawnTooltip:has(.lockTip)::after {
   bottom: 100%;
 }
 
@@ -771,9 +1129,83 @@
   align-items: flex-start;
   gap: var(--loot-gap);
   width: max-content;
-  max-width: calc(var(--loot-cols) * var(--loot-icon) + (var(--loot-cols) - 1) * var(--loot-gap));
+  max-width: calc(
+    var(--loot-cols) * var(--loot-icon) + (var(--loot-cols) - 1) * var(--loot-gap) + 12px
+  );
+  max-height: 248px;
   overflow: visible;
   pointer-events: auto;
+}
+
+.lootLooseTip[data-loot-scrollable="1"] {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 4px;
+  max-height: none;
+}
+
+.lootLooseTipGrid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--loot-gap);
+  width: calc(var(--loot-cols) * var(--loot-icon) + (var(--loot-cols) - 1) * var(--loot-gap));
+  max-height: 184px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.lootLooseTip[data-loot-scrollable="1"] .lootLooseItemCard {
+  display: none !important;
+}
+
+.lootLooseFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding-top: 4px;
+  border-top: 1px solid #35382c;
+  color: #b5b19b;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.lootLooseMoreBtn {
+  margin: 0;
+  padding: 2px 6px;
+  border: 1px solid #595d4a;
+  border-radius: 3px;
+  background: #24271d;
+  color: #e8c36a;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.lootLooseMoreBtn:hover,
+.lootLooseMoreBtn:focus-visible {
+  border-color: #c8932a;
+  color: #f6ebd0;
+}
+
+.lootLoosePreviewBar {
+  display: block;
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #f2eccf;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 288px;
 }
 
 .lootLooseTipItem {
@@ -798,6 +1230,8 @@
   object-fit: contain;
   background: rgba(0, 0, 0, 0.35);
   border-radius: 4px;
+  filter: drop-shadow(0.5px 0.5px 0 rgba(255, 255, 255, 0.7))
+    drop-shadow(-0.5px -0.5px 0 rgba(255, 255, 255, 0.7));
 }
 
 .lootLooseTipCount {
@@ -860,6 +1294,8 @@
   object-fit: contain;
   background: rgba(0, 0, 0, 0.35);
   border-radius: 4px;
+  filter: drop-shadow(0.5px 0.5px 0 rgba(255, 255, 255, 0.7))
+    drop-shadow(-0.5px -0.5px 0 rgba(255, 255, 255, 0.7));
 }
 
 .lootLooseItemCardBody {
@@ -1254,4 +1690,293 @@
   line-height: 1.2;
   white-space: nowrap;
   text-shadow: 0 1px 2px #000;
+}
+
+/* 对齐 tarkov.dev：单件散落物弹窗直显 [透明图 + 完整中文名]、多件混刷分组高亮、POI 跳转链接与实时坐标 */
+.lootLooseSingle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #f2eccf;
+}
+
+.lootLooseSingle:hover,
+.lootLooseSingle:focus-visible {
+  background: rgba(200, 147, 42, 0.16);
+}
+
+.lootLooseSingleIcon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  filter: drop-shadow(0.5px 0.5px 0 rgba(255, 255, 255, 0.72))
+    drop-shadow(-0.5px -0.5px 0 rgba(255, 255, 255, 0.72));
+}
+
+.lootLooseSingleBody {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.lootLooseSingleName {
+  color: #f2eccf;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.lootLooseSingleMeta {
+  color: #b5b19b;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.lootLooseTip[data-loot-mixed="1"] {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 4px;
+}
+
+.lootLooseSection {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.lootLooseSectionTitle {
+  color: #b5b19b;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.lootLooseSection[data-loot-section="matched"] .lootLooseSectionTitle {
+  color: #e8c36a;
+}
+
+.lootLooseSectionGrid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--loot-gap);
+}
+
+.lootLooseMatchedItem .lootLooseTipIcon {
+  border: 1px solid #e8c36a;
+  box-sizing: border-box;
+  background: rgba(200, 147, 42, 0.22);
+}
+
+.popupItemImg {
+  flex: none;
+  object-fit: contain;
+  vertical-align: middle;
+  filter: drop-shadow(0.5px 0.5px 0 rgba(255, 255, 255, 0.7))
+    drop-shadow(-0.5px -0.5px 0 rgba(255, 255, 255, 0.7));
+}
+
+.poiStack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  margin-top: 4px;
+}
+
+.poiGroupLabel {
+  color: #a8a48f;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.poiLink,
+.poiLinkStatic {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 2px 5px;
+  border: 1px solid rgba(154, 136, 102, 0.35);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #e8c36a;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: left;
+}
+
+.poiLink {
+  cursor: pointer;
+}
+
+.poiLink:hover,
+.poiLink:focus-visible {
+  border-color: #e8c36a;
+  background: rgba(200, 147, 42, 0.18);
+  color: #fff3cf;
+}
+
+.poiLinkIcon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+.bossTipLink {
+  color: #e8c36a;
+  text-decoration: none;
+}
+
+.bossTipLink:hover,
+.bossTipLink:focus-visible {
+  text-decoration: underline;
+  color: #fff3cf;
+}
+
+.tipSubHint {
+  color: #9a9680;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.btrRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.btrBadge {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  display: block;
+  object-fit: contain;
+}
+
+.wrap :global(.leaflet-marker-pane) .btrBadge {
+  max-width: 16px !important;
+  max-height: 16px !important;
+}
+
+.btrName {
+  font-size: 15px;
+  font-weight: 800;
+  color: #e8c36a;
+  font-family: "Noto Sans SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+  text-shadow:
+    0 0 3px #000,
+    0 1px 0 #000,
+    0 0 8px #000;
+}
+
+.quickBtnBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 5px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #c8932a;
+  color: #12140e;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.quickSearchInputRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.quickSearchClear {
+  flex: none;
+  width: 26px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #4a4d40;
+  border-radius: 5px;
+  background: #1a1c16;
+  color: #c8c4a8;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.quickSearchClear:hover,
+.quickSearchClear:focus-visible {
+  border-color: #c8932a;
+  color: #f3e8c6;
+}
+
+.quickSearchKind[data-kind="lootLoose"] {
+  color: #facc15;
+  background: rgba(250, 204, 21, 0.16);
+}
+
+.quickSearchKind[data-kind="container"] {
+  color: #60a5fa;
+  background: rgba(96, 165, 250, 0.16);
+}
+
+.quickSearchKind[data-kind="quest"] {
+  color: #fb923c;
+  background: rgba(251, 146, 60, 0.16);
+}
+
+.settingsList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: #d8d5c2;
+}
+
+.legendDivider {
+  display: block;
+  height: 0;
+  margin: 8px 0;
+  border-top: 1px solid rgba(154, 136, 102, 0.45);
+}
+
+.legendHint {
+  margin-top: 2px;
+  color: #9a9680;
+  font-size: 11px;
+}
+
+.coordsBadge {
+  padding: 3px 8px;
+  border: 1px solid #3a3d30;
+  border-radius: 4px;
+  background: rgba(16, 16, 12, 0.88);
+  color: #d8d5c2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 120ms ease;
+  pointer-events: none;
+}
+
+.coordsBadge[data-visible="1"] {
+  opacity: 1;
 }

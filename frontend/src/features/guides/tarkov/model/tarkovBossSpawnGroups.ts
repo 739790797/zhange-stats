@@ -68,6 +68,8 @@ export type BossSpawnGroup = {
   parentSpawnChance?: string;
   parentSpawnChanceKnown?: boolean;
   parentSpawnChanceStatus?: BossSpawnChanceStatus;
+  sourceMobId?: string;
+  sourceMobName?: string;
   showLocationChance: boolean;
 };
 
@@ -609,6 +611,8 @@ export type BossSpawnGroupApi = {
   parent_spawn_chance?: string | null;
   parent_spawn_chance_known?: boolean | null;
   parent_spawn_chance_status?: BossSpawnChanceStatus | string | null;
+  source_mob_id?: string | null;
+  source_mob_name?: string | null;
   show_location_chance?: boolean | null;
 };
 
@@ -687,6 +691,8 @@ export function spawnGroupFromApi(raw: BossSpawnGroupApi): BossSpawnGroup {
       ? { parentSpawnChanceKnown: Boolean(raw.parent_spawn_chance_known) }
       : {}),
     ...(parentChanceStatus ? { parentSpawnChanceStatus: parentChanceStatus } : {}),
+    ...(raw.source_mob_id ? { sourceMobId: raw.source_mob_id.trim() } : {}),
+    ...(raw.source_mob_name ? { sourceMobName: raw.source_mob_name.trim() } : {}),
     showLocationChance: Boolean(raw.show_location_chance) || locKeys.size > 1 || hasUnknownLoc,
   };
 }

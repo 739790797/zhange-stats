@@ -1,36 +1,24 @@
+import {
+  deriveInteractiveMapThumb,
+  findInteractiveMap,
+} from "@/features/guides/tarkov/model/tarkovMapImages";
+
 const SLUG_ALIASES: Record<string, string> = {
   lab: "the-lab",
   streets: "streets-of-tarkov",
   labyrinth: "the-labyrinth",
-};
-
-/** assets.tarkov.dev：svgPath 优先，无 SVG 时用互动图 0/0/0 瓦片。 */
-const MAP_THUMB_ASSETS: Record<string, string> = {
-  customs: "https://assets.tarkov.dev/maps/svg/Customs.svg",
-  factory: "https://assets.tarkov.dev/maps/svg/Factory.svg",
-  "ground-zero": "https://assets.tarkov.dev/maps/svg/GroundZero.svg",
-  interchange: "https://assets.tarkov.dev/maps/svg/Interchange.svg",
-  lighthouse: "https://assets.tarkov.dev/maps/svg/Lighthouse.svg",
-  reserve: "https://assets.tarkov.dev/maps/svg/Reserve.svg",
-  shoreline: "https://assets.tarkov.dev/maps/svg/Shoreline.svg",
-  "streets-of-tarkov": "https://assets.tarkov.dev/maps/svg/StreetsOfTarkov.svg",
-  terminal: "https://assets.tarkov.dev/maps/svg/Terminal.svg",
-  woods: "https://assets.tarkov.dev/maps/svg/Woods.svg",
-  "the-lab": "https://assets.tarkov.dev/maps/labs_v4/1st/0/0/0.png",
-  "the-labyrinth": "https://assets.tarkov.dev/maps/labyrinth/main/0/0/0.png",
-  icebreaker: "https://assets.tarkov.dev/maps/icebreaker/06_infirmary/0/0/0.png",
+  "factory-night": "night-factory",
 };
 
 const VARIANT_PARENT: Record<string, string> = {
   "night-factory": "factory",
-  "factory-night": "factory",
   "the-lab-dark": "the-lab",
   "ground-zero-21": "ground-zero",
   "ground-zero-tutorial": "ground-zero",
 };
 
-/** assets.tarkov.dev 尚无 SVG 或瓦片的新地图，避免拼接 404 缩略图。 */
-const NO_THUMB_SLUGS = new Set(["end-of-the-line"]);
+/** 上游尚无 SVG 或瓦片底图的新地图 / 占位节点，显式返回空避免拼接 404 缩略图。 */
+const NO_THUMB_SLUGS = new Set(["end-of-the-line", "openworld", "transits"]);
 
 const STALE_TARKOV_DEV_THUMB =
   /(?:^https?:\/\/)?(?:www\.)?tarkov\.dev\/maps\/[^/?#]+_thumb\.jpg(?:\?.*)?$/i;
@@ -41,24 +29,22 @@ function canonicalMapSlug(slug: string): string {
   return VARIANT_PARENT[key] || key;
 }
 
-function pascalSvgUrl(slug: string): string {
-  const name = slug
-    .split("-")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join("");
-  return name ? `https://assets.tarkov.dev/maps/svg/${name}.svg` : "";
-}
-
 /** tarkov.dev SPA 会把 /maps/*_thumb.jpg 回成 HTML，不能当缩略图。 */
 export function isStaleTarkovDevMapThumb(url: string | null | undefined): boolean {
   return STALE_TARKOV_DEV_THUMB.test((url || "").trim());
 }
 
+/**
+ * 地图缩略图单一事实源：直接从 `tarkov-dev-maps.json` 派生（svgPath 优先，无 SVG 时用主瓦片 0/0/0）。
+ * 缺失底图配置的新地图或占位节点返回空串，由调用方回退到内置地图矢量图标。
+ */
 export function tarkovMapThumbUrl(slug: string, apiThumb?: string | null): string {
   const api = (apiThumb || "").trim();
   if (api && !isStaleTarkovDevMapThumb(api)) return api;
-  const key = canonicalMapSlug(slug);
-  if (!key || NO_THUMB_SLUGS.has(key)) return "";
-  return MAP_THUMB_ASSETS[key] || pascalSvgUrl(key);
+  const raw = (slug || "").trim().toLowerCase();
+  const normalized = SLUG_ALIASES[raw] || raw;
+  const parent = canonicalMapSlug(normalized);
+  if (!parent || NO_THUMB_SLUGS.has(normalized) || NO_THUMB_SLUGS.has(parent)) return "";
+  const interactive = findInteractiveMap(normalized, parent);
+  return deriveInteractiveMapThumb(interactive);
 }

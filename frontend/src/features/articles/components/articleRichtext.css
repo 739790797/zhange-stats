@@ -6,14 +6,6 @@
   --tavern-article-title-size: clamp(1.8rem, 4vw, 2.6rem);
 }
 
-@media (max-width: 900px) {
-  :root {
-    --tavern-article-col-width: 92%;
-    --tavern-article-paper-pad-x: 20px;
-    --tavern-article-paper-pad: 24px var(--tavern-article-paper-pad-x) 36px;
-  }
-}
-
 .ProseMirror a,
 .tiptap a {
   color: #1677ff;

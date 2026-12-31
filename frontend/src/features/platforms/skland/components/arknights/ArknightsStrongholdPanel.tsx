@@ -9,7 +9,6 @@ import {
 } from "@tanstack/react-query";
 import {
   Suspense,
-  forwardRef,
   lazy,
   useEffect,
   useId,
@@ -17,7 +16,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentPropsWithoutRef,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -536,7 +534,7 @@ function SearchControl({
         title={<span id={titleId}>检索条件</span>}
         aria-labelledby={titleId}
         rootClassName={`${arkStyles.portalTheme} ${styles.searchDrawer}`}
-        width="min(420px, 100%)"
+        width={420}
         open={open}
         onClose={close}
         footer={
@@ -558,11 +556,6 @@ function SearchControl({
     </>
   );
 }
-
-// Suppress the on-screen keyboard when tapping the calendar, while allowing keyboard entry.
-const ReportDateInput = forwardRef<HTMLInputElement, ComponentPropsWithoutRef<"input">>(
-  (props, ref) => <input {...props} ref={ref} inputMode="none" />,
-);
 
 function ReportSearchFields({
   filters,
@@ -692,7 +685,6 @@ function ReportSearchFields({
           value={dateValue}
           open={calendarOpen}
           format={diaryDateFormat}
-          components={{ input: ReportDateInput }}
           minDate={minDiaryDate}
           maxDate={maxDiaryDate}
           allowClear={false}

@@ -24,6 +24,7 @@
 - 盒子/旁路 raw 默认读库；签到展示状态打开页必须回源。业务规则见 [`docs/engineering-guidelines.md`](docs/engineering-guidelines.md)。
 - 上游仓只由统一同步流程维护；测试使用本地 fixture，不访问真实网络或执行 Git。
 - 凡涉及需要实际浏览器验证的 UI 渲染、布局或前端交互检查（单元测试之外），统一在后台使用无头 Playwright 对本地开发服务执行，优先复用已运行服务，不得向仓库提交测试账号或新增 Playwright 依赖；流程与边界见 [`docs/agent-skills.md`](docs/agent-skills.md)。
+- 仅支持桌面 Web：以 1080P（`1920×1080`）与 2K（`2560×1440`）横屏为一等基准，通过 CSS 内生自适应与组件级 `@container` 自然兼容 `≥ 960px` 的竖放副屏与桌面分屏；禁止再引入移动端/触屏适配、`Grid.useBreakpoint()`、`isMobile`、`<= 768px` 手机断点或 AntD `xs/sm` 栅格（详见 [`docs/frontend-architecture.md`](docs/frontend-architecture.md)）。
 - 遵守安全、部署、日志和目录布局文档；不要自行发明与其冲突的约定。
 
 ## 高频命令

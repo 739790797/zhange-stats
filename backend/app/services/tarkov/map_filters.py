@@ -11,7 +11,7 @@ from app.core.timeutil import now_naive
 from app.models.tarkov import TarkovUserMapFilter
 from app.models.user import User
 
-EXTRACT_KINDS = ("pmc", "scav", "shared", "transit")
+EXTRACT_KINDS = ("pmc", "scav", "shared", "unknown", "transit")
 SPAWN_KINDS = ("pmc", "scav", "sniper", "boss")
 GROUP_IDS = frozenset(
     {
@@ -20,6 +20,7 @@ GROUP_IDS = frozenset(
         "landmarks",
         "extracts",
         "spawns",
+        "bosses",
         "usable",
         "hazards",
         "lootable",
@@ -30,7 +31,7 @@ GROUP_IDS = frozenset(
 )
 MAX_PREFS_CHARS = 65_536
 MAX_MAPS = 40
-MAX_KINDS = 80
+MAX_KINDS = 120
 MAX_KEY = 64
 
 
@@ -55,11 +56,17 @@ def _text(value: Any) -> str:
 def _kind_flags(raw: Any) -> dict[str, bool]:
     if not isinstance(raw, dict):
         return {}
-    out: dict[str, bool] = {}
+    enabled: list[tuple[str, bool]] = []
+    disabled: list[tuple[str, bool]] = []
+    seen: set[str] = set()
     for key, value in raw.items():
         name = _text(key)
-        if not name or not isinstance(value, bool):
+        if not name or not isinstance(value, bool) or name in seen:
             continue
+        seen.add(name)
+        (enabled if value else disabled).append((name, value))
+    out: dict[str, bool] = {}
+    for name, value in (*enabled, *disabled):
         out[name] = value
         if len(out) >= MAX_KINDS:
             break
@@ -110,9 +117,11 @@ def normalize_map_filters(raw: Any) -> dict[str, Any]:
         "floorsByMap": _floors(row.get("floorsByMap")),
         "extractKinds": _named_flags(row.get("extractKinds"), EXTRACT_KINDS),
         "spawnKinds": _named_flags(row.get("spawnKinds"), SPAWN_KINDS),
+        "bossKinds": _kind_flags(row.get("bossKinds")),
         "showLabels": _bool(row.get("showLabels"), True),
         "showQuests": _bool(row.get("showQuests"), True),
         "showLocks": _bool(row.get("showLocks"), True),
+        "showPadlocks": _bool(row.get("showPadlocks"), False),
         "showHazards": _bool(row.get("showHazards"), True),
         "showSwitches": _bool(row.get("showSwitches"), True),
         "showStationary": _bool(row.get("showStationary"), True),
@@ -122,6 +131,9 @@ def normalize_map_filters(raw: Any) -> dict[str, Any]:
         "hazardKinds": _kind_flags(row.get("hazardKinds")),
         "lootContainerKinds": _kind_flags(row.get("lootContainerKinds")),
         "lootLooseKinds": _kind_flags(row.get("lootLooseKinds")),
+        "alwaysShowSnipers": _bool(row.get("alwaysShowSnipers"), True),
+        "alwaysShowExtracts": _bool(row.get("alwaysShowExtracts"), False),
+        "alwaysShowHazardBounds": _bool(row.get("alwaysShowHazardBounds"), False),
     }
     packed = json.dumps(prefs, ensure_ascii=False, separators=(",", ":"))
     if len(packed) > MAX_PREFS_CHARS:

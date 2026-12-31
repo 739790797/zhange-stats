@@ -7,13 +7,19 @@ import {
 } from "../model/tarkovProgressOwner";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { fetchTarkovBosses } from "@/features/guides/tarkov/api/guidesApi";
+import {
+  fetchTarkovBosses,
+  fetchTarkovMaps,
+  fetchTarkovTraders,
+} from "@/features/guides/tarkov/api/guidesApi";
 import { useTarkovDocumentTitle } from "@/features/guides/tarkov/hooks/useTarkovDocumentTitle";
 import {
   TARKOV_ADMIN_NAV,
   TARKOV_HOME_PATH,
   TARKOV_TOP_NAV,
   buildTarkovBossNavGroups,
+  buildTarkovMapCards,
+  buildTarkovTraderCards,
   isElementVisibleForFocus,
   isTarkovAdminPath,
   isTarkovHomePathname,
@@ -283,10 +289,33 @@ export function TarkovGuideShell({ children }: Props) {
     staleTime: 5 * 60_000,
     retry: 1,
   });
+  const mapsQuery = useQuery({
+    queryKey: ["guides-tarkov-maps", gameMode],
+    queryFn: fetchTarkovMaps,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+  const tradersQuery = useQuery({
+    queryKey: ["guides-tarkov-traders", gameMode],
+    queryFn: fetchTarkovTraders,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
   const navItems = useMemo(() => {
-    const groups = buildTarkovBossNavGroups(bossesQuery.data?.items);
-    return TARKOV_TOP_NAV.map((item) => (item.id === "bosses" ? { ...item, groups } : item));
-  }, [bossesQuery.data]);
+    const bossGroups = buildTarkovBossNavGroups(bossesQuery.data?.items);
+    const mapItems = buildTarkovMapCards(mapsQuery.data?.items);
+    const traderItems = buildTarkovTraderCards(tradersQuery.data?.items);
+    return TARKOV_TOP_NAV.map((item) => {
+      if (item.id === "bosses") return { ...item, groups: bossGroups };
+      if (item.id === "maps") {
+        return { ...item, groups: [{ id: "maps", label: "突袭地图", items: mapItems }] };
+      }
+      if (item.id === "traders") {
+        return { ...item, groups: [{ id: "traders", label: "商人", items: traderItems }] };
+      }
+      return item;
+    });
+  }, [bossesQuery.data, mapsQuery.data, tradersQuery.data]);
 
   const fills = tarkovGuideShellFills(pathname, searchParams.get("tab"));
   if (!session || session.userId !== (me?.id ?? null)) {

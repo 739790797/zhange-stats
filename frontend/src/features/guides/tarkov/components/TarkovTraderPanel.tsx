@@ -94,7 +94,7 @@ const TINT_CLASS: Record<OfferTint, string> = {
 
 function defaultWidthEstimate(): number {
   if (typeof window === "undefined") return 1120;
-  return Math.max(300, Math.min(1440, window.innerWidth - 56));
+  return Math.max(740, Math.min(1440, window.innerWidth - 56));
 }
 
 /** 每秒只重绘倒计时这一小块，避免带动整个商品货架重绘。 */

@@ -289,13 +289,18 @@ describe("formatPropertyList links", () => {
     expect(rows.find((r) => r.key === "categories")).toBeUndefined();
   });
 
-  it("hides unlabeled dump keys", () => {
+  it("preserves unknown upstream scalar keys while skipping unreadable objects", () => {
     const rows = formatPropertyList({
       weight: 1.2,
-      someInternalFlag: true,
+      someUpstreamScalar: true,
       mysteryObject: { id: "x" },
     });
-    expect(rows.map((r) => r.key)).toEqual(["weight"]);
+    expect(rows.map((r) => r.key)).toEqual(["weight", "someUpstreamScalar"]);
+    expect(rows[1]).toMatchObject({
+      key: "someUpstreamScalar",
+      label: "someUpstreamScalar",
+      value: "是",
+    });
   });
 
   it("hides preset default flag", () => {

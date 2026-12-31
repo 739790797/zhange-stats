@@ -1,21 +1,31 @@
 import { describe, expect, it } from "vitest";
 import { findInteractiveMap } from "./tarkovMapImages";
 import { defaultExtractKindFlags } from "./tarkovMapExtracts";
+import {
+  buildLootLooseCategoryIndex,
+  LOOT_LOOSE_MECHANICAL_KEYS_KIND,
+  LOOT_LOOSE_SEASON_DOCS_KIND,
+  lootLooseSeasonDocKind,
+} from "./tarkovMapLootLoose";
 import { defaultTarkovMapKindFlags } from "./tarkovMapMarkers";
 import { defaultSpawnKindFlags } from "./tarkovMapSpawns";
 import {
+  applyCommonFilterPreset,
   DEFAULT_TARKOV_MAP_VIEWER_PREFS,
   mapFocusZoom,
   mapLootLayerTogglesVisible,
   overlayFlagsForMode,
   parseTarkovMapViewerPrefs,
   defaultShownFloorName,
+  resetFilterLayersToDefault,
   resolveMapFloor,
   resolveMapStyle,
+  withBossKind,
   withExtractKind,
   withHazardKind,
   withLootContainerKind,
   withLootLooseKind,
+  withLootLooseKinds,
   withMapFloor,
   withSpawnKind,
 } from "./tarkovMapViewerPrefs";
@@ -64,12 +74,15 @@ describe("parseTarkovMapViewerPrefs", () => {
         pmc: true,
         scav: false,
         shared: true,
+        unknown: true,
         transit: false,
       },
       spawnKinds: { pmc: false, scav: true, sniper: true, boss: false },
+      bossKinds: {},
       showLabels: false,
       showQuests: false,
       showLocks: true,
+      showPadlocks: false,
       showHazards: true,
       showSwitches: true,
       showStationary: true,
@@ -79,6 +92,9 @@ describe("parseTarkovMapViewerPrefs", () => {
       hazardKinds: {},
       lootContainerKinds: {},
       lootLooseKinds: {},
+      alwaysShowSnipers: true,
+      alwaysShowExtracts: false,
+      alwaysShowHazardBounds: false,
     });
   });
 
@@ -147,6 +163,16 @@ describe("parseTarkovMapViewerPrefs", () => {
       defaultSpawnKindFlags(true),
     );
   });
+
+  it("drops prototype-polluting keys from floorsByMap", () => {
+    const parsed = parseTarkovMapViewerPrefs(
+      '{"floorsByMap":{"__proto__":"bad","constructor":"bad","prototype":"bad","customs":"2nd Floor"}}',
+    );
+    expect(parsed.floorsByMap).toEqual({ customs: "2nd Floor" });
+    expect(Object.prototype.hasOwnProperty.call(parsed.floorsByMap, "__proto__")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(parsed.floorsByMap, "constructor")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(parsed.floorsByMap, "prototype")).toBe(false);
+  });
 });
 
 describe("resolveMapStyle", () => {
@@ -173,8 +199,8 @@ describe("resolveMapFloor", () => {
     expect(defaultShownFloorName([{ name: "2nd Floor", show: true }])).toBe("2nd Floor");
     expect(resolveMapFloor(undefined, ["2nd Floor"], "2nd Floor")).toBe("2nd Floor");
     expect(resolveMapFloor("", ["2nd Floor"], "2nd Floor")).toBe("");
-    expect(defaultShownFloorName(findInteractiveMap("icebreaker")?.layers)).toBe("Infirmary");
-    expect(defaultShownFloorName(findInteractiveMap("interchange")?.layers)).toBe("2nd Floor");
+    expect(defaultShownFloorName(findInteractiveMap("icebreaker")?.layers)).toBe("");
+    expect(defaultShownFloorName(findInteractiveMap("interchange")?.layers)).toBe("");
     expect(defaultShownFloorName(findInteractiveMap("streets-of-tarkov")?.layers)).toBe("");
   });
 });
@@ -196,6 +222,7 @@ describe("withExtractKind", () => {
       pmc: true,
       scav: false,
       shared: true,
+      unknown: true,
       transit: true,
     });
   });
@@ -212,33 +239,146 @@ describe("withSpawnKind", () => {
   });
 });
 
+describe("withBossKind", () => {
+  it("enables only the requested boss when parent boss toggle was off, even with stale true entries", () => {
+    const prev = {
+      ...emptyDefaults,
+      spawnKinds: { ...emptyDefaults.spawnKinds, boss: false },
+      bossKinds: { bossKnight: true },
+    };
+    const next = withBossKind(prev, "bossBully", true, [
+      "bossBully",
+      "bossKnight",
+      "sectantPriest",
+    ]);
+    expect(next.spawnKinds.boss).toBe(true);
+    expect(next.bossKinds).toEqual({
+      bossBully: true,
+      bossKnight: false,
+      sectantPriest: false,
+    });
+  });
+});
+
 describe("withHazardKind", () => {
-  it("turns on a hazard kind and the parent", () => {
+  it("turns on a hazard kind and the parent, isolating other present kinds when parent was off", () => {
     const off = { ...emptyDefaults, showHazards: false };
     expect(withHazardKind(off, "minefield", true)).toEqual({
       ...off,
       showHazards: true,
       hazardKinds: { minefield: true },
     });
+    expect(withHazardKind(off, "minefield", true, ["minefield", "sniper", "mortar"])).toEqual({
+      ...off,
+      showHazards: true,
+      hazardKinds: { minefield: true, sniper: false, mortar: false },
+    });
   });
 });
 
 describe("withLootContainerKind", () => {
-  it("turns on one container kind without enabling others", () => {
+  it("turns on one container kind and isolates stale true entries from other maps when parent was off", () => {
     expect(withLootContainerKind(emptyDefaults, "jacket", true)).toEqual({
       ...emptyDefaults,
       showLootContainers: true,
       lootContainerKinds: { jacket: true },
     });
+    const withStale = {
+      ...emptyDefaults,
+      showLootContainers: false,
+      lootContainerKinds: { safe: true },
+    };
+    expect(withLootContainerKind(withStale, "jacket", true, ["jacket", "safe", "drawer"])).toEqual({
+      ...emptyDefaults,
+      showLootContainers: true,
+      lootContainerKinds: { jacket: true, safe: false, drawer: false },
+    });
   });
 });
 
 describe("withLootLooseKind", () => {
-  it("turns on one loose-loot handbook kind without enabling others", () => {
+  it("turns on one loose-loot handbook kind without enabling others, and supports batch toggle", () => {
     expect(withLootLooseKind(emptyDefaults, "5b47574386f77428ca22b2f1", true)).toEqual({
       ...emptyDefaults,
       showLootLoose: true,
       lootLooseKinds: { "5b47574386f77428ca22b2f1": true },
+    });
+    expect(withLootLooseKinds(emptyDefaults, ["k1", "k2"], true)).toEqual({
+      ...emptyDefaults,
+      showLootLoose: true,
+      lootLooseKinds: { k1: true, k2: true },
+    });
+  });
+
+  it("isolates a single season doc when enabling from off and migrates legacy season-doc/key flags", () => {
+    const docA = lootLooseSeasonDocKind("6a31807f17005505b70d5827");
+    const docB = lootLooseSeasonDocKind("6a3181f178450ec91c0ea1aa");
+    const valuables = "5b47574386f77428ca22b2f1";
+    const mapKeyCustoms = "6ae9afa6101e42b73806ad5b";
+    const index = buildLootLooseCategoryIndex([
+      { id: mapKeyCustoms, name: "海关", parent_id: LOOT_LOOSE_MECHANICAL_KEYS_KIND },
+      {
+        id: LOOT_LOOSE_MECHANICAL_KEYS_KIND,
+        name: "机械钥匙",
+        parent_id: "5b47574386f77428ca22b342",
+      },
+    ]);
+    const present = [docA, docB, valuables, LOOT_LOOSE_MECHANICAL_KEYS_KIND];
+
+    // 图层关闭时单勾 1 份赛季文件，不会把旧赛季文件总键或其它散落物一起打开，且不写冗余 false
+    const fromOff = withLootLooseKind(
+      {
+        ...emptyDefaults,
+        showLootLoose: false,
+        lootLooseKinds: { [LOOT_LOOSE_SEASON_DOCS_KIND]: true, [valuables]: true },
+      },
+      docA,
+      true,
+      { presentKinds: present, categoryIndex: index },
+    );
+    expect(fromOff.showLootLoose).toBe(true);
+    expect(fromOff.lootLooseKinds).toEqual({ [docA]: true });
+
+    // 图层开启且存有旧赛季文件总键时，单取消 1 份文件保留其余赛季文件并清理旧键与冗余 false
+    const migrated = withLootLooseKind(
+      {
+        ...emptyDefaults,
+        showLootLoose: true,
+        lootLooseKinds: { [LOOT_LOOSE_SEASON_DOCS_KIND]: true },
+      },
+      docB,
+      false,
+      { presentKinds: present, categoryIndex: index },
+    );
+    expect(migrated.lootLooseKinds).toEqual({ [docA]: true });
+
+    // 操作机械钥匙时顺带清理旧版 3 级地图钥匙键与冗余 false
+    const cleanedKey = withLootLooseKind(
+      {
+        ...emptyDefaults,
+        showLootLoose: true,
+        lootLooseKinds: { [mapKeyCustoms]: true },
+      },
+      LOOT_LOOSE_MECHANICAL_KEYS_KIND,
+      false,
+      { presentKinds: present, categoryIndex: index },
+    );
+    expect(cleanedKey.lootLooseKinds).toEqual({});
+  });
+
+  it("parses tarkov.dev display setting flags with expected defaults", () => {
+    expect(
+      parseTarkovMapViewerPrefs(
+        JSON.stringify({
+          alwaysShowSnipers: false,
+          alwaysShowExtracts: true,
+          alwaysShowHazardBounds: true,
+        }),
+      ),
+    ).toMatchObject({
+      alwaysShowSnipers: false,
+      alwaysShowExtracts: true,
+      alwaysShowHazardBounds: true,
     });
   });
 });
@@ -253,13 +393,20 @@ describe("mapLootLayerTogglesVisible", () => {
 });
 
 describe("overlayFlagsForMode", () => {
-  it("keeps only boss markers in spawn overlay mode", () => {
-    expect(overlayFlagsForMode(emptyDefaults, "boss-spawns")).toEqual({
+  it("keeps only boss markers in spawn overlay mode and ignores bossKinds disables", () => {
+    const withDisabledBoss = {
+      ...emptyDefaults,
+      bossKinds: { bossBully: false },
+      showPadlocks: true,
+    };
+    expect(overlayFlagsForMode(withDisabledBoss, "boss-spawns")).toEqual({
       extractKinds: defaultExtractKindFlags(false),
       spawnKinds: { pmc: false, scav: false, sniper: false, boss: true },
+      bossKinds: {},
       showLabels: false,
       showQuests: false,
       showLocks: false,
+      showPadlocks: false,
       showHazards: false,
       showSwitches: false,
       showStationary: false,
@@ -269,6 +416,9 @@ describe("overlayFlagsForMode", () => {
       hazardKinds: {},
       lootContainerKinds: {},
       lootLooseKinds: {},
+      alwaysShowSnipers: true,
+      alwaysShowExtracts: false,
+      alwaysShowHazardBounds: false,
     });
   });
 
@@ -276,9 +426,11 @@ describe("overlayFlagsForMode", () => {
     expect(overlayFlagsForMode(emptyDefaults, "locks")).toEqual({
       extractKinds: defaultExtractKindFlags(false),
       spawnKinds: { pmc: false, scav: false, sniper: false, boss: false },
+      bossKinds: {},
       showLabels: true,
       showQuests: false,
       showLocks: true,
+      showPadlocks: false,
       showHazards: false,
       showSwitches: false,
       showStationary: false,
@@ -288,6 +440,9 @@ describe("overlayFlagsForMode", () => {
       hazardKinds: {},
       lootContainerKinds: {},
       lootLooseKinds: {},
+      alwaysShowSnipers: true,
+      alwaysShowExtracts: false,
+      alwaysShowHazardBounds: false,
     });
   });
 
@@ -307,5 +462,33 @@ describe("mapFocusZoom", () => {
     expect(mapFocusZoom("locks", 2, 7, 2)).toBe(5);
     expect(mapFocusZoom("locks", 2, 4, 2)).toBe(4);
     expect(mapFocusZoom("locks", 2, 7, 6)).toBe(6);
+  });
+});
+
+describe("filter layer presets", () => {
+  it("applies common preset and resets defaults while keeping style and floors", () => {
+    const custom = {
+      ...emptyDefaults,
+      style: "tile" as const,
+      floorsByMap: { customs: "2nd Floor" },
+      showLootLoose: true,
+      showPadlocks: true,
+      bossKinds: { bossBully: false },
+    };
+    const common = applyCommonFilterPreset(custom);
+    expect(common.style).toBe("tile");
+    expect(common.floorsByMap).toEqual({ customs: "2nd Floor" });
+    expect(common.spawnKinds).toEqual({ pmc: false, scav: false, sniper: false, boss: true });
+    expect(common.showLocks).toBe(true);
+    expect(common.showLootLoose).toBe(false);
+    expect(common.showHazards).toBe(false);
+    expect(common.bossKinds).toEqual({});
+
+    const reset = resetFilterLayersToDefault(common);
+    expect(reset.style).toBe("tile");
+    expect(reset.floorsByMap).toEqual({ customs: "2nd Floor" });
+    expect(reset.spawnKinds).toEqual(defaultSpawnKindFlags(true));
+    expect(reset.showHazards).toBe(true);
+    expect(reset.showPadlocks).toBe(false);
   });
 });

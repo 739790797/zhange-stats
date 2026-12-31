@@ -361,7 +361,7 @@
   }
 }
 
-@container stronghold (max-width: 670px) {
+@container stronghold (max-width: 720px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;

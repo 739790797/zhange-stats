@@ -5,6 +5,7 @@ export const TARKOV_MAP_FILTER_GROUP_LABELS = {
   levels: "层级",
   extracts: "撤离点",
   spawns: "出生点",
+  bosses: "Boss",
   usable: "可使用",
   lootable: "可搜刮物品",
   tasks: "任务",
@@ -16,6 +17,7 @@ export const TARKOV_MAP_FILTER_GROUP_LABELS = {
 
 export const TARKOV_MAP_FILTER_ITEM_LABELS = {
   locks: "锁",
+  padlocks: "挂锁",
   stationary: "固定机枪",
   switches: "开关",
   btrStop: "BTR 停车点",
@@ -30,6 +32,7 @@ export const TARKOV_MAP_FILTER_GROUP_ORDER = [
   "landmarks",
   "extracts",
   "spawns",
+  "bosses",
   "usable",
   "hazards",
   "lootable",

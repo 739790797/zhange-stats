@@ -475,27 +475,3 @@ a.drop:hover .dropName {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-@media (max-width: 720px) {
-  .fleaValue {
-    font-size: 18px;
-  }
-
-  .offerIcon {
-    width: 52px;
-    height: 52px;
-  }
-
-  .quest {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .questMeta {
-    grid-column: 2;
-    justify-self: start;
-  }
-
-  .questName {
-    white-space: normal;
-  }
-}

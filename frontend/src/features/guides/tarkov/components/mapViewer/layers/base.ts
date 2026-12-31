@@ -3,7 +3,11 @@
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { fetchTarkovMapSvg } from "@/features/guides/tarkov/api/guidesApi";
-import { getBounds } from "@/features/guides/tarkov/components/mapViewer/tarkovMapCrs";
+import {
+  getBounds,
+  isTileWithinPixelBounds,
+  isValidTilePyramidCoord,
+} from "@/features/guides/tarkov/components/mapViewer/tarkovMapCrs";
 import {
   mapBaseOffLevel,
   svgFloorGroupClasses,
@@ -101,6 +105,48 @@ export function setSvgFloor(
   }
 }
 
+type TileLayerWithInternals = L.TileLayer & {
+  _map?: L.Map;
+  _isValidTile: (coords: L.Coords) => boolean;
+};
+
+/**
+ * 受控瓦片层：L.CRS.Simple 的 infinite=true 不会检查 _globalTileRange，
+ * 直接覆盖 _isValidTile 拦截负索引与 >= 2^z 越界瓦片，消除上游 404/ERR_BLOCKED_BY_ORB 噪音。
+ */
+class BoundedTarkovTileLayer extends L.TileLayer {
+  _isValidTile(coords: L.Coords): boolean {
+    if (!isValidTilePyramidCoord(coords)) return false;
+    const map = (this as unknown as TileLayerWithInternals)._map;
+    const crs = map?.options.crs;
+    const rawBounds = this.options.bounds;
+    const bounds =
+      rawBounds instanceof L.LatLngBounds
+        ? rawBounds
+        : rawBounds
+          ? L.latLngBounds(rawBounds)
+          : undefined;
+    if (crs) {
+      const tileSize = this.getTileSize().x;
+      if (!isTileWithinPixelBounds(coords, crs, tileSize, bounds)) return false;
+    }
+    return (L.TileLayer.prototype as unknown as TileLayerWithInternals)._isValidTile.call(
+      this,
+      coords,
+    );
+  }
+}
+
+export function createBoundedTileLayer(
+  urlTemplate: string,
+  options?: L.TileLayerOptions,
+): L.TileLayer {
+  return new BoundedTarkovTileLayer(urlTemplate, {
+    noWrap: true,
+    ...options,
+  });
+}
+
 export function attachInteractiveTiles(
   runtime: MapRuntime,
   layer: TarkovDevMapLayer,
@@ -109,7 +155,7 @@ export function attachInteractiveTiles(
 ) {
   const tileSize = layer.tileSize || 256;
   if (!runtime.tileLayer && layer.tilePath) {
-    runtime.tileLayer = L.tileLayer(layer.tilePath, {
+    runtime.tileLayer = createBoundedTileLayer(layer.tilePath, {
       tileSize,
       bounds,
       maxZoom,
@@ -120,7 +166,7 @@ export function attachInteractiveTiles(
     if (!floorLayer.tilePath || runtime.floorTiles.has(floorLayer.name)) continue;
     runtime.floorTiles.set(
       floorLayer.name,
-      L.tileLayer(floorLayer.tilePath, {
+      createBoundedTileLayer(floorLayer.tilePath, {
         tileSize,
         bounds,
         maxZoom,
@@ -361,7 +407,7 @@ export function attachPanPerfGuards(map: L.Map, wrapEl: HTMLElement) {
 export function attachZoomControl(map: L.Map) {
   L.control
     .zoom({
-      position: "bottomleft",
+      position: "bottomright",
       zoomInTitle: "放大",
       zoomOutTitle: "缩小",
     })

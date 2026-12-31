@@ -39,6 +39,7 @@ describe("tarkov map filter groups", () => {
       "landmarks",
       "extracts",
       "spawns",
+      "bosses",
       "usable",
       "hazards",
       "lootable",

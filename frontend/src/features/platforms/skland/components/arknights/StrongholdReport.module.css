@@ -467,12 +467,6 @@ button.seatStrategy:hover {
   }
 }
 
-@container stronghold-report (max-width: 548px) {
-  .bondRow {
-    grid-template-columns: 26px 4.2em minmax(0, 1fr) minmax(3ch, auto);
-  }
-}
-
 .bondMembers {
   margin-top: 11px;
   padding-top: 8px;

@@ -438,23 +438,3 @@
   padding: 72px 20px;
   text-align: center;
 }
-
-@media (max-width: 900px) {
-  .sheet {
-    margin-top: 12px;
-  }
-
-  .formatbar {
-    padding-inline: 12px;
-  }
-
-  .saveHint {
-    right: 12px;
-  }
-
-  .topbarActions {
-    width: 100%;
-    margin-left: 0;
-    justify-content: flex-end;
-  }
-}

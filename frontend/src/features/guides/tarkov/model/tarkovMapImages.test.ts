@@ -13,8 +13,13 @@ describe("tarkov map images", () => {
     const layer = findInteractiveMap("customs");
     expect(layer?.key).toBe("customs");
     expect(layer?.svgPath).toContain("Customs.svg");
-    expect(layer?.tilePath).toContain("customs_0.16");
+    expect(layer?.tilePath).toContain("customs_26-12-18");
     expect(layer?.bounds?.length).toBe(2);
+    const icebreaker = findInteractiveMap("icebreaker");
+    expect(icebreaker?.tilePath).toContain("maps.tarkov.dev/icebreaker/0_infirmary");
+    expect(icebreaker?.bounds?.length).toBe(2);
+    const terminal = findInteractiveMap("terminal");
+    expect(terminal?.tilePath).toContain("maps.tarkov.dev/terminal/satellite");
   });
 
   it("uses factory interactive for night-factory alt map", () => {

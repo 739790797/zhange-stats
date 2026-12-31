@@ -12,11 +12,20 @@ import {
   markStrokePoints,
   normalizeMarkLabel,
   strokeFingerprint,
+  strokeGeometryFingerprint,
   type RaidRoomMarkLike,
   type StrokePoint,
 } from "@/features/guides/tarkov/model/tarkovRaidRooms";
 import styles from "../../TarkovMapViewer.module.css";
 import { type MapRuntime, BOARD_PANE } from "../runtime";
+
+const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function markColorOf(mark: Pick<RaidRoomMarkLike, "author_user_id" | "color">): string {
+  const custom = (mark.color || "").trim();
+  if (SAFE_HEX_COLOR_RE.test(custom)) return custom;
+  return colorForUserId(mark.author_user_id);
+}
 
 export function strokePathOptions(
   color: string,
@@ -69,6 +78,62 @@ export function clearLocalDraft(runtime: MapRuntime) {
   line.remove();
 }
 
+export function clearLinePreview(runtime: MapRuntime) {
+  const dot = runtime.linePreviewStart;
+  runtime.linePreviewStart = undefined;
+  if (dot) {
+    runtime.live.removeLayer(dot);
+    dot.remove();
+  }
+  const dash = runtime.linePreviewDash;
+  runtime.linePreviewDash = undefined;
+  if (dash) {
+    runtime.live.removeLayer(dash);
+    dash.remove();
+  }
+}
+
+export function renderLinePreviewStart(runtime: MapRuntime, start: StrokePoint, color: string) {
+  clearLinePreview(runtime);
+  const safe = SAFE_HEX_COLOR_RE.test(color) ? color : "#c8932a";
+  runtime.linePreviewStart = L.circleMarker(pos(start), {
+    radius: 6,
+    color: "#ffffff",
+    weight: 2,
+    fillColor: safe,
+    fillOpacity: 1,
+    opacity: 1,
+    interactive: false,
+    pane: BOARD_PANE,
+    className: "tarkov-line-preview-start",
+  }).addTo(runtime.live);
+}
+
+export function renderLinePreviewRubberBand(
+  runtime: MapRuntime,
+  start: StrokePoint,
+  end: StrokePoint,
+  color: string,
+) {
+  const safe = SAFE_HEX_COLOR_RE.test(color) ? color : "#c8932a";
+  const latlngs: L.LatLngExpression[] = [pos(start), pos(end)];
+  if (runtime.linePreviewDash) {
+    runtime.linePreviewDash.setLatLngs(latlngs);
+    runtime.linePreviewDash.setStyle({ color: safe });
+    return;
+  }
+  runtime.linePreviewDash = L.polyline(latlngs, {
+    color: safe,
+    weight: 3,
+    opacity: 0.9,
+    dashArray: "6 6",
+    lineCap: "round",
+    interactive: false,
+    pane: BOARD_PANE,
+    className: "tarkov-line-preview-dash",
+  }).addTo(runtime.live);
+}
+
 export function renderLocalDraft(runtime: MapRuntime, points: StrokePoint[], color: string) {
   if (!points.length) {
     clearLocalDraft(runtime);
@@ -88,6 +153,7 @@ export function renderLocalDraft(runtime: MapRuntime, points: StrokePoint[], col
 export function strokeToMark(
   stroke: { floor: string; points: StrokePoint[] },
   authorUserId: number,
+  color?: string,
 ): RaidRoomMarkLike {
   const first = stroke.points[0];
   const last = stroke.points[stroke.points.length - 1] || first;
@@ -101,6 +167,7 @@ export function strokeToMark(
     z2: last.z,
     points: stroke.points.map((point) => [point.x, point.z]),
     author_user_id: authorUserId,
+    ...(color ? { color } : {}),
   };
 }
 
@@ -110,7 +177,7 @@ export function parkLocalStroke(
   color: string,
   floor: string,
 ) {
-  const key = strokeFingerprint(strokeToMark({ floor, points }, 0));
+  const key = strokeGeometryFingerprint(strokeToMark({ floor, points }, 0, color));
   const previous = runtime.strokeLayers.get(key);
   const line = runtime.localStroke;
   runtime.localStroke = undefined;
@@ -270,8 +337,8 @@ function addTextLayer(
 ): L.Layer | null {
   const label = normalizeMarkLabel(mark.label || "");
   if (!label) return null;
-  const color = colorForUserId(mark.author_user_id);
-  const safeColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : "#e8c36a";
+  const color = markColorOf(mark);
+  const safeColor = SAFE_HEX_COLOR_RE.test(color) ? color : "#e8c36a";
   const box = boardTextSize(label);
   const layer = L.marker(pos({ x: mark.x, z: mark.z }), {
     icon: L.divIcon({
@@ -303,28 +370,39 @@ function boardLayerDraggable(layer: L.Layer): boolean {
   return Boolean(options?.draggable);
 }
 
-function bindTextDrag(
+function bindTextInteractions(
   layer: L.Marker,
-  markId: number,
+  mark: RaidRoomMarkLike,
+  canDrag: boolean,
   onMove?: (mark: { id: number; x: number; z: number }) => void,
+  onEdit?: (mark: RaidRoomMarkLike) => void,
   guard?: { current: boolean },
 ) {
   layer.off("click");
+  layer.off("dblclick");
   layer.off("dragstart");
   layer.off("dragend");
-  layer.on("click", (event: L.LeafletMouseEvent) => {
-    L.DomEvent.stop(event);
-  });
-  layer.on("dragstart", () => {
-    if (guard) guard.current = true;
-  });
-  layer.on("dragend", () => {
-    const latlng = layer.getLatLng();
-    onMove?.({ id: markId, x: latlng.lng, z: latlng.lat });
-    window.setTimeout(() => {
-      if (guard) guard.current = false;
-    }, 0);
-  });
+  if (canDrag) {
+    layer.on("click", (event: L.LeafletMouseEvent) => {
+      L.DomEvent.stop(event);
+    });
+    layer.on("dragstart", () => {
+      if (guard) guard.current = true;
+    });
+    layer.on("dragend", () => {
+      const latlng = layer.getLatLng();
+      onMove?.({ id: mark.id, x: latlng.lng, z: latlng.lat });
+      window.setTimeout(() => {
+        if (guard) guard.current = false;
+      }, 0);
+    });
+  }
+  if (onEdit) {
+    layer.on("dblclick", (event: L.LeafletMouseEvent) => {
+      L.DomEvent.stop(event);
+      onEdit(mark);
+    });
+  }
 }
 
 export function pinPathOptions(
@@ -353,12 +431,84 @@ function addPinLayer(
 ): L.Layer {
   const layer = L.circleMarker(
     pos({ x: mark.x, z: mark.z }),
-    pinPathOptions(colorForUserId(mark.author_user_id), current, interactive),
+    pinPathOptions(markColorOf(mark), current, interactive),
   );
+  const hasNote = Boolean(normalizeMarkLabel(mark.label || ""));
   const tooltipHtml = markAuthorTooltipHtml(mark);
-  if (tooltipHtml) layer.bindTooltip(tooltipHtml, { direction: "top" });
+  if (tooltipHtml) {
+    layer.bindTooltip(tooltipHtml, {
+      direction: "top",
+      permanent: hasNote,
+      offset: [0, -6],
+    });
+  }
   layer.addTo(group);
   return layer;
+}
+
+function bindPinDragAndEdit(
+  layer: L.CircleMarker,
+  map: L.Map | null | undefined,
+  mark: RaidRoomMarkLike,
+  allowDrag: boolean,
+  onMove?: (mark: { id: number; x: number; z: number }) => void,
+  onEdit?: (mark: RaidRoomMarkLike) => void,
+  guard?: { current: boolean },
+) {
+  layer.off("click");
+  layer.off("mousedown");
+  layer.off("dblclick");
+  if (allowDrag || onEdit) {
+    layer.on("click", (event: L.LeafletMouseEvent) => {
+      L.DomEvent.stop(event);
+    });
+  }
+  if (onEdit) {
+    layer.on("dblclick", (event: L.LeafletMouseEvent) => {
+      L.DomEvent.stop(event);
+      onEdit(mark);
+    });
+  }
+  if (!allowDrag || !map || !onMove) return;
+  layer.on("mousedown", (event: L.LeafletMouseEvent) => {
+    if (event.originalEvent.button !== 0) return;
+    L.DomEvent.stop(event);
+    const startPt = event.containerPoint;
+    const startLatLng = layer.getLatLng();
+    let moved = false;
+    let cleaned = false;
+    const onMoveMouse = (ev: L.LeafletMouseEvent) => {
+      if (cleaned) return;
+      if (!moved && startPt.distanceTo(ev.containerPoint) < 4) return;
+      moved = true;
+      if (guard) guard.current = true;
+      layer.setLatLng(ev.latlng);
+    };
+    const cleanup = (commit: boolean) => {
+      if (cleaned) return;
+      cleaned = true;
+      map.off("mousemove", onMoveMouse);
+      window.removeEventListener("mouseup", onUp, true);
+      window.removeEventListener("blur", onAbort);
+      layer.off("remove", onAbort);
+      if (commit && moved) {
+        const ll = layer.getLatLng();
+        onMove({ id: mark.id, x: ll.lng, z: ll.lat });
+        window.setTimeout(() => {
+          if (guard) guard.current = false;
+        }, 0);
+        return;
+      }
+      if (moved) layer.setLatLng(startLatLng);
+      if (guard) guard.current = false;
+    };
+    const onUp = () => cleanup(true);
+    const onAbort = () => cleanup(false);
+    map.on("mousemove", onMoveMouse);
+    window.addEventListener("mouseup", onUp, true);
+    window.addEventListener("blur", onAbort);
+    layer.once("remove", onAbort);
+  });
 }
 
 function bindEraseHandler(
@@ -375,10 +525,19 @@ function bindEraseHandler(
   });
 }
 
-function syncTooltip(layer: L.Layer, tooltipHtml: string | undefined) {
+function syncTooltip(layer: L.Layer, tooltipHtml: string | undefined, permanent = false) {
   if (!tooltipHtml) return;
-  if (typeof layer.getTooltip === "function" && layer.getTooltip()) return;
-  layer.bindTooltip(tooltipHtml, { direction: "top" });
+  if (typeof layer.getTooltip === "function" && layer.getTooltip()) {
+    const existing = layer.getTooltip()!;
+    if (Boolean(existing.options.permanent) !== permanent) {
+      layer.unbindTooltip();
+      layer.bindTooltip(tooltipHtml, { direction: "top", permanent, offset: [0, -6] });
+    } else {
+      existing.setContent(tooltipHtml);
+    }
+    return;
+  }
+  layer.bindTooltip(tooltipHtml, { direction: "top", permanent, offset: [0, -6] });
 }
 
 export function addBoardMarks(
@@ -391,8 +550,29 @@ export function addBoardMarks(
   onTextMove?: (mark: { id: number; x: number; z: number }) => void,
   textDragGuard?: { current: boolean },
   canDragText?: (mark: RaidRoomMarkLike) => boolean,
+  opts?: {
+    dragPin?: boolean;
+    onPinMove?: (mark: { id: number; x: number; z: number }) => void;
+    onMarkEdit?: (mark: RaidRoomMarkLike) => void;
+  },
 ) {
   const group = runtime.board;
+  // 先把 parkLocalStroke 暂存在 geometry key 下的笔迹认领到真实 mark key
+  for (const mark of marks) {
+    if (mark.kind !== "stroke") continue;
+    const key = strokeFingerprint(mark);
+    if (runtime.strokeLayers.has(key)) continue;
+    const geoKey = strokeGeometryFingerprint(mark);
+    if (geoKey !== key && runtime.mineKeys.has(geoKey)) {
+      const parked = runtime.strokeLayers.get(geoKey);
+      if (parked) {
+        runtime.strokeLayers.delete(geoKey);
+        runtime.mineKeys.delete(geoKey);
+        runtime.strokeLayers.set(key, parked);
+        runtime.mineKeys.add(key);
+      }
+    }
+  }
   const keep = new Set(marks.map((mark) => strokeFingerprint(mark)));
   for (const key of [...runtime.mineKeys]) {
     keep.add(key);
@@ -404,23 +584,31 @@ export function addBoardMarks(
     runtime.strokeLayers.delete(key);
     runtime.mineKeys.delete(key);
   }
+  const dragPin = Boolean(opts?.dragPin);
+  const onPinMove = opts?.onPinMove;
+  const onMarkEdit = opts?.onMarkEdit;
   for (const mark of marks) {
     const key = strokeFingerprint(mark);
     const isMine = runtime.mineKeys.has(key);
     const targetGroup = isMine ? runtime.mine : group;
     const current = markMatchesFloor(mark, currentFloor);
-    const color = colorForUserId(mark.author_user_id);
+    const color = markColorOf(mark);
     const tooltipHtml = markAuthorTooltipHtml(mark);
-    // 只有作者或房主能拖（与后端 move_text_mark 同一判定）；别人连拖都拖不起来
-    const wantDrag =
-      dragText && mark.kind === "text" && mark.id > 0 && (canDragText?.(mark) ?? true);
+    const canModify = mark.id > 0 && (canDragText?.(mark) ?? true);
+    // 只有作者或房主能拖/编辑（与后端 move_text_mark 同一判定）；别人连拖都拖不起来
+    const wantDragText = dragText && mark.kind === "text" && canModify;
+    const wantEditText = !eraseMode && mark.kind === "text" && canModify && Boolean(onMarkEdit);
+    const wantDragPin = dragPin && mark.kind === "pin" && canModify;
+    const wantEditPin = !eraseMode && mark.kind === "pin" && canModify && Boolean(onMarkEdit);
     const wantErase = eraseMode && mark.id > 0;
-    const wantInteractive = wantErase || wantDrag;
+    const wantInteractive =
+      wantErase || wantDragText || wantEditText || wantDragPin || (wantEditPin && dragPin);
+    const pinHasNote = mark.kind === "pin" && Boolean(normalizeMarkLabel(mark.label || ""));
     let layer = runtime.strokeLayers.get(key);
     if (
       layer &&
       (boardLayerInteractive(layer) !== wantInteractive ||
-        (mark.kind === "text" && boardLayerDraggable(layer) !== wantDrag))
+        (mark.kind === "text" && boardLayerDraggable(layer) !== wantDragText))
     ) {
       group.removeLayer(layer);
       runtime.mine.removeLayer(layer);
@@ -440,18 +628,18 @@ export function addBoardMarks(
         if (!painted) continue;
         layer = painted;
       } else if (mark.kind === "text") {
-        const painted = addTextLayer(targetGroup, mark, current, wantInteractive, wantDrag);
+        const painted = addTextLayer(targetGroup, mark, current, wantInteractive, wantDragText);
         if (!painted) continue;
         layer = painted;
       } else {
-        layer = addPinLayer(targetGroup, mark, current, wantErase);
+        layer = addPinLayer(targetGroup, mark, current, wantInteractive);
       }
       runtime.strokeLayers.set(key, layer);
     } else if (layer instanceof L.CircleMarker) {
-      const opts = pinPathOptions(color, current, wantErase);
-      layer.setStyle(opts);
-      layer.setRadius(opts.radius ?? 7);
-      syncTooltip(layer, tooltipHtml);
+      const optsStyle = pinPathOptions(color, current, wantInteractive);
+      layer.setStyle(optsStyle);
+      layer.setRadius(optsStyle.radius ?? 7);
+      syncTooltip(layer, tooltipHtml, pinHasNote);
     } else if (layer instanceof L.Polyline) {
       layer.setStyle(strokePathOptions(color, current, wantErase));
       syncTooltip(layer, tooltipHtml);
@@ -459,8 +647,37 @@ export function addBoardMarks(
       layer.setOpacity(current ? 1 : RAID_ROOM_OTHER_FLOOR_OPACITY);
       syncTooltip(layer, tooltipHtml);
     }
-    if (wantDrag && layer instanceof L.Marker) {
-      bindTextDrag(layer, mark.id, onTextMove, textDragGuard);
+    if (layer instanceof L.Marker && mark.kind === "text") {
+      if (wantErase) {
+        layer.off("dblclick");
+        bindEraseHandler(layer, mark.id, true, onErase);
+      } else {
+        bindTextInteractions(
+          layer,
+          mark,
+          wantDragText,
+          onTextMove,
+          wantEditText ? onMarkEdit : undefined,
+          textDragGuard,
+        );
+      }
+    } else if (layer instanceof L.CircleMarker && mark.kind === "pin") {
+      if (wantErase) {
+        layer.off("mousedown");
+        layer.off("dblclick");
+        bindEraseHandler(layer, mark.id, true, onErase);
+      } else {
+        layer.off("click");
+        bindPinDragAndEdit(
+          layer,
+          runtime.map,
+          mark,
+          wantDragPin,
+          onPinMove,
+          wantEditPin && dragPin ? onMarkEdit : undefined,
+          textDragGuard,
+        );
+      }
     } else {
       bindEraseHandler(layer, mark.id, wantErase, onErase);
     }

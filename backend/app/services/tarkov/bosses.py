@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 DOWNLOAD_TIMEOUT = 180
 # 目录投影变了就改这里，避免浏览器凭旧 ETag 一直 304。
-CATALOG_PROJECTION_REV = "20261230-upstream-only-v3"
+CATALOG_PROJECTION_REV = "20261231-lossless-fold-v4"
 
 CHANCE_STATUS_KNOWN = "known"
 CHANCE_STATUS_MISSING = "missing"
@@ -40,8 +40,6 @@ SLUG_ALIASES = {
     "the-goons": "knight",
     "cultists": "cultist-priest",
     "cultist": "cultist-priest",
-    "bear": "vs-rf",
-    "usec": "vs-rf-sniper",
     # 同一单位的分身 slug，详情页收成一条。
     "boss-bully-black-div": "black-division",
     "follower-bully-black-div": "black-division",
@@ -342,11 +340,11 @@ BOSS_STATIC: dict[str, dict[str, str]] = {
         "behavior": "Patrol",
     },
     "vsRF": {
-        "wiki": "https://escapefromtarkov.fandom.com/wiki/BEAR",
+        "wiki": "",
         "behavior": "",
     },
     "vsRFSniper": {
-        "wiki": "https://escapefromtarkov.fandom.com/wiki/USEC",
+        "wiki": "",
         "behavior": "Sniper",
     },
 }
@@ -1637,6 +1635,8 @@ def _build_spawn_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
             parent_slug = str(wave.get("parent_slug") or "")
             parent_name = str(wave.get("parent_name") or "")
             parent_wave_key = str(wave.get("parent_wave_key") or "")
+            source_mob_id = str(wave.get("source_mob_id") or row.get("id") or "")
+            source_mob_name = str(wave.get("source_mob_name") or row.get("name") or source_mob_id)
 
             escorts = [_strip_escort_for_group(e) for e in (wave.get("escorts") or []) if isinstance(e, dict)]
             escort_amounts = [
@@ -1652,6 +1652,7 @@ def _build_spawn_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
                 land,
             )
             key = (
+                source_mob_id,
                 is_escort_wave,
                 parent_mob_id if is_escort_wave else "",
                 _escort_recipe_key(recipe_items),
@@ -1684,6 +1685,8 @@ def _build_spawn_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
                     "parent_spawn_chance": chance_text if is_escort_wave else "",
                     "parent_spawn_chance_known": spawn_chance_known if is_escort_wave else False,
                     "parent_spawn_chance_status": chance_status if is_escort_wave else "",
+                    "source_mob_id": source_mob_id,
+                    "source_mob_name": source_mob_name,
                 }
                 buckets[key] = bucket
                 order.append(key)
@@ -1783,6 +1786,8 @@ def _build_spawn_groups(row: dict[str, Any]) -> list[dict[str, Any]]:
                 "parent_spawn_chance": bucket["parent_spawn_chance"],
                 "parent_spawn_chance_known": bucket["parent_spawn_chance_known"],
                 "parent_spawn_chance_status": bucket["parent_spawn_chance_status"],
+                "source_mob_id": bucket["source_mob_id"],
+                "source_mob_name": bucket["source_mob_name"],
                 "show_location_chance": len(loc_keys) > 1 or has_unknown_loc,
             }
         )
@@ -1924,14 +1929,34 @@ def _project_mob(
         "item_ids": list(raw.get("items") or []),
         "equipment": _slim_equipment(raw.get("equipment")),
         "parent_ids": [],
+        "folded_mobs": [],
     }
 
 
-# 列表只留一条：码头 / 破冰船 / 实验室的黑色军团，以及灯塔 / 破冰船的游荡者。
+# 显式产品约定（无损聚合）：
+# 列表页将同阵营同名的上游分身（黑色军团 4 个子 mob、游荡者 2 个子 mob）收拢为单一百科入口，
+# 同时严格无损保留每个上游原始 mob ID（folded_mobs）、逐波次来源标识（source_mob_id）、
+# 全部子单位的装备并集与有效生命值兜底（如 exUsecFree 上游 HP=0 时沿用 ExUsec 775 HP）。
 _FOLD_GROUPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("blackDivision", ("bossBullyBlackDiv", "followerBullyBlackDiv", "pmcBotBlackDiv"), "black-division"),
     ("exUsecFree", ("ExUsec",), "ex-usec-free"),
 )
+
+
+def _folded_mob_snapshot(member: dict[str, Any]) -> dict[str, Any]:
+    waves = [w for m in (member.get("maps") or []) for w in (m.get("waves") or [])]
+    eq_ids = {_gear_item_id(g) for g in (member.get("equipment") or []) if isinstance(g, dict) and _gear_item_id(g)}
+    return {
+        "id": str(member.get("id") or ""),
+        "slug": str(member.get("slug") or ""),
+        "name": str(member.get("name") or member.get("id") or ""),
+        "health_total": int(member.get("health_total") or 0),
+        "maps_label": str(member.get("maps_label") or ""),
+        "spawn_label": str(member.get("spawn_label") or ""),
+        "equipment_count": len(eq_ids),
+        "item_count": len(_slim_item_ids(member.get("item_ids"))),
+        "is_escort_only": bool(waves) and all(bool(w.get("is_escort")) for w in waves),
+    }
 
 
 def _absorb_boss_maps(primary: dict[str, Any], extra: dict[str, Any]) -> None:
@@ -1948,12 +1973,14 @@ def _absorb_boss_maps(primary: dict[str, Any], extra: dict[str, Any]) -> None:
             continue
         host.setdefault("waves", []).extend(incoming.get("waves") or [])
         host.setdefault("spawns", []).extend(incoming.get("spawns") or [])
+        host.setdefault("escorts", []).extend(incoming.get("escorts") or [])
 
 
-def _prefer_richer_gear(primary: dict[str, Any], extra: dict[str, Any]) -> None:
-    extra_gear = extra.get("equipment") or []
-    if len(extra_gear) > len(primary.get("equipment") or []):
-        primary["equipment"] = extra_gear
+def _merge_folded_gear_and_health(primary: dict[str, Any], extra: dict[str, Any]) -> None:
+    """无损合并被聚合子单位的装备池、掉落物品与缺失生命值（不丢弃任一子单位的独有装备）。"""
+    extra_gear = [g for g in (extra.get("equipment") or []) if isinstance(g, dict)]
+    if extra_gear:
+        primary.setdefault("equipment", []).extend(extra_gear)
     seen = {str(item) for item in primary.get("item_ids") or []}
     merged = list(primary.get("item_ids") or [])
     for item in extra.get("item_ids") or []:
@@ -1963,13 +1990,16 @@ def _prefer_richer_gear(primary: dict[str, Any], extra: dict[str, Any]) -> None:
         seen.add(key)
         merged.append(item)
     primary["item_ids"] = merged
+    if int(primary.get("health_total") or 0) <= 0 and int(extra.get("health_total") or 0) > 0:
+        primary["health_total"] = int(extra["health_total"])
+        primary["health"] = list(extra.get("health") or [])
     for field in ("portrait_link", "poster_link", "description", "bio", "wiki_link"):
         if not str(primary.get(field) or "").strip() and str(extra.get(field) or "").strip():
             primary[field] = extra[field]
 
 
 def collapse_folded_bosses(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """同名分身并成一条，各地图和刷法留在这一条的刷新表里。"""
+    """同名分身无损聚合成一条：保留每个上游原始 mob ID（folded_mobs）与各自独立刷法（source_mob_id）。"""
     by_id = {str(row.get("id") or ""): row for row in rows}
     drop: set[str] = set()
     touched: set[str] = set()
@@ -1979,13 +2009,15 @@ def collapse_folded_bosses(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if len(present) < 2:
             continue
         primary = by_id.get(canonical_id) or present[0]
+        ordered = [primary, *(member for member in present if member is not primary)]
+        primary["folded_mobs"] = [_folded_mob_snapshot(member) for member in ordered]
         primary_name = str(primary.get("name") or "")
         folded_slug_map[str(primary.get("id") or "")] = (slug, primary_name)
         for extra in present:
             if extra is primary:
                 continue
             _absorb_boss_maps(primary, extra)
-            _prefer_richer_gear(primary, extra)
+            _merge_folded_gear_and_health(primary, extra)
             extra_id = str(extra.get("id") or "")
             drop.add(extra_id)
             folded_slug_map[extra_id] = (slug, primary_name)
@@ -2085,6 +2117,8 @@ def parse_boss_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
             map_entry["waves"].append(
                 {
                     "wave_key": wave_key,
+                    "source_mob_id": mob_id,
+                    "source_mob_name": str(row.get("name") or mob_id),
                     "chance": spawn_chance,
                     "chance_known": spawn_chance_known,
                     "chance_status": spawn_chance_status,
@@ -2141,6 +2175,8 @@ def parse_boss_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
                 esc_map["waves"].append(
                     {
                         "wave_key": f"{wave_key}:escort:{esc_mob_id}",
+                        "source_mob_id": esc_mob_id,
+                        "source_mob_name": str(esc_row.get("name") or esc_mob_id),
                         "chance": spawn_chance,
                         "chance_known": spawn_chance_known,
                         "chance_status": spawn_chance_status,
@@ -2325,6 +2361,7 @@ def _public_summary(row: dict[str, Any]) -> dict[str, Any]:
         "poster_link": row.get("poster_link") or "",
         "wiki_link": safe_http_url(row.get("wiki_link")),
         "parent_ids": list(row.get("parent_ids") or []),
+        "folded_mobs": list(row.get("folded_mobs") or []),
         "spawn_groups": list(row.get("spawn_groups") or []),
     }
 

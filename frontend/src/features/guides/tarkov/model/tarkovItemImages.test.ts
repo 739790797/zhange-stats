@@ -26,6 +26,10 @@ describe("tarkov item image urls", () => {
     );
     expect(inventoryThumbUrl(null, "not-an-id")).toBe("");
     expect(inventoryThumbUrl("")).toBe("");
+    expect(transparentThumbUrl("", "6a31807f17005505b70d5827")).toBe(
+      "https://assets.tarkov.dev/6a31807f17005505b70d5827-base-image.webp",
+    );
+    expect(transparentThumbUrl(null, "not-an-id")).toBe("");
   });
 
   it("inspectImageUrl prefers 512 then falls back to item id", () => {

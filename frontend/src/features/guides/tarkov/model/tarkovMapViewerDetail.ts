@@ -21,20 +21,14 @@ export function tarkovMapViewerLayerProps(detail?: TarkovMapDetail | null) {
     bosses: detail?.bosses,
     spawns: detail?.spawns,
     locks: detail?.locks,
-    padlocks: (
-      detail as
-        | (TarkovMapDetail & {
-            padlocks?: Array<{ id?: string; x: number; y?: number | null; z: number }>;
-          })
-        | null
-        | undefined
-    )?.padlocks,
+    padlocks: detail?.padlocks,
     hazards: detail?.hazards,
     switches: detail?.switches,
     stationaryWeapons: detail?.stationary_weapons,
     btrStops: detail?.btr_stops,
     lootContainers: detail?.loot_containers,
     lootLoose: detail?.loot_loose,
+    lootLooseCategories: detail?.loot_loose_categories,
     places: detail?.places,
   };
 }

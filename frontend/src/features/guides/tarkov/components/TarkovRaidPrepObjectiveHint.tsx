@@ -68,10 +68,6 @@ function retainHintScrollListen() {
       capture: true,
       passive: true,
     });
-    document.addEventListener("touchmove", onHintScrollDismiss, {
-      capture: true,
-      passive: true,
-    });
   }
   hintScrollListen += 1;
 }
@@ -82,7 +78,6 @@ function releaseHintScrollListen() {
   hintScrollListen = 0;
   document.removeEventListener("scroll", onHintScrollDismiss, true);
   document.removeEventListener("wheel", onHintScrollDismiss, true);
-  document.removeEventListener("touchmove", onHintScrollDismiss, true);
 }
 
 function measureHintTrigger(host: HTMLElement): DOMRect {

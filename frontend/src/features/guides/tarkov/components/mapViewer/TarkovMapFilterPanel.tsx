@@ -1,4 +1,13 @@
-import { Children, useCallback, useEffect, useMemo, type ReactNode, type Ref } from "react";
+import {
+  Children,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { apiError } from "@/shared/api/apiError";
 import type {
   TarkovMapBoss,
@@ -7,6 +16,7 @@ import type {
   TarkovMapLock,
   TarkovMapLootContainer,
   TarkovMapLootLoose,
+  TarkovMapLootLooseCategory,
   TarkovMapSpawn,
   TarkovMapStationaryWeapon,
   TarkovMapSwitch,
@@ -20,17 +30,22 @@ import {
   type RaidPrepMapParticipant,
 } from "@/features/guides/tarkov/model/tarkovRaidPrep";
 import {
+  baseFloorLabel,
   floorLabel,
   type TarkovDevFloorLayer,
   type TarkovDevMapLayer,
 } from "@/features/guides/tarkov/model/tarkovMapImages";
 import {
+  applyCommonFilterPreset,
   mapLootLayerTogglesVisible,
   overlayFlagsForMode,
+  resetFilterLayersToDefault,
+  withBossKind,
   withExtractKind,
   withHazardKind,
   withLootContainerKind,
   withLootLooseKind,
+  withLootLooseKinds,
   withMapFloor,
   withSpawnKind,
   type TarkovMapOverlayMode,
@@ -57,11 +72,20 @@ import {
 import {
   allPresentSpawnKindsOn,
   anyPresentSpawnKindOn,
+  bossesWithSpawnCoords,
+  bossFilterDisplayName,
+  bossFilterParentState,
+  isBossKindOn,
   spawnKindsPresent,
   TARKOV_SPAWN_KIND_LABELS,
+  tarkovBossAccentColor,
+  tarkovBossMarkerIcon,
   tarkovSpawnIconUrl,
+  usableBossPortraitUrl,
+  withBossParentKinds,
   withSpawnKindsForPresent,
 } from "@/features/guides/tarkov/model/tarkovMapSpawns";
+import { tarkovBossMapLabel } from "@/features/guides/tarkov/model/tarkovMapLabelsZh";
 import {
   allPresentKindsOn,
   anyPresentKindOn,
@@ -77,16 +101,22 @@ import {
   tarkovHazardKindLabel,
   tarkovLockIconUrl,
   tarkovLooseLootIconUrl,
+  tarkovPadlockIconUrl,
   tarkovStationaryIconUrl,
   tarkovSwitchIconUrl,
-  withArrivedLootKindsOn,
   withKindsForPresent,
 } from "@/features/guides/tarkov/model/tarkovMapMarkers";
 import {
+  allPresentLootLooseKindsOn,
+  anyPresentLootLooseKindOn,
+  buildLootLooseCategoryIndex,
+  buildLootLooseFilterTree,
+  buildLootLooseSeasonDocIndex,
   isLootLooseKindOn,
-  lootLooseKindLabel,
+  LOOT_LOOSE_SEASON_DOCS_KIND,
+  lootLooseFilterParentOn,
   lootLooseKindsPresent,
-  tarkovLooseLootKindIconUrl,
+  withLootLooseKindFlags,
 } from "@/features/guides/tarkov/model/tarkovMapLootLoose";
 import floatStyles from "../TarkovMapFloat.module.css";
 import styles from "../TarkovMapViewer.module.css";
@@ -96,19 +126,26 @@ function FilterCheckRow({
   checked,
   onChange,
   icon,
+  fallbackIcon,
   label,
   child,
   inputRef,
+  dataLooseKind,
 }: {
   checked: boolean;
   onChange: () => void;
   icon?: string;
+  fallbackIcon?: string;
   label: string;
   child?: boolean;
   inputRef?: Ref<HTMLInputElement>;
+  dataLooseKind?: string;
 }) {
   return (
-    <label className={`${styles.filterRow}${child ? ` ${styles.filterRowChild}` : ""}`}>
+    <label
+      className={`${styles.filterRow}${child ? ` ${styles.filterRowChild}` : ""}`}
+      data-loose-kind={dataLooseKind}
+    >
       <input
         ref={inputRef}
         className={styles.filterCheck}
@@ -116,7 +153,25 @@ function FilterCheckRow({
         checked={checked}
         onChange={onChange}
       />
-      {icon ? <img className={styles.filterIcon} src={icon} alt="" width={14} height={14} /> : null}
+      {icon ? (
+        <img
+          className={styles.filterIcon}
+          src={icon}
+          alt=""
+          width={14}
+          height={14}
+          onError={
+            fallbackIcon
+              ? (event) => {
+                  const img = event.currentTarget;
+                  if (img.dataset.fallbackApplied === "1") return;
+                  img.dataset.fallbackApplied = "1";
+                  img.src = fallbackIcon;
+                }
+              : undefined
+          }
+        />
+      ) : null}
       <span>{label}</span>
     </label>
   );
@@ -191,8 +246,6 @@ export type TarkovMapFilterPanelProps = {
   spawns: TarkovMapSpawn[];
   locks: TarkovMapLock[];
   padlocksCount?: number;
-  showPadlocks?: boolean;
-  onTogglePadlocks?: () => void;
   hazards: TarkovMapHazard[];
   switches: TarkovMapSwitch[];
   stationaryWeapons: TarkovMapStationaryWeapon[];
@@ -200,6 +253,7 @@ export type TarkovMapFilterPanelProps = {
   placeLabelsCount: number;
   lootContainers: TarkovMapLootContainer[];
   lootLoose: TarkovMapLootLoose[];
+  lootLooseCategories?: TarkovMapLootLooseCategory[];
   lootFetching: boolean;
   lootIsError: boolean;
   lootError: unknown;
@@ -230,8 +284,6 @@ export function TarkovMapFilterPanel({
   spawns,
   locks,
   padlocksCount = 0,
-  showPadlocks = false,
-  onTogglePadlocks,
   hazards,
   switches,
   stationaryWeapons,
@@ -239,6 +291,7 @@ export function TarkovMapFilterPanel({
   placeLabelsCount,
   lootContainers,
   lootLoose,
+  lootLooseCategories,
   lootFetching,
   lootIsError,
   lootError,
@@ -254,9 +307,11 @@ export function TarkovMapFilterPanel({
   const {
     extractKinds,
     spawnKinds,
+    bossKinds,
     showLabels,
     showQuests,
     showLocks,
+    showPadlocks,
     showHazards,
     showSwitches,
     showStationary,
@@ -278,10 +333,38 @@ export function TarkovMapFilterPanel({
     [extractsParentPartial],
   );
 
-  const spawnKindOptions = useMemo(() => spawnKindsPresent({ spawns, bosses }), [spawns, bosses]);
-  const spawnsParentOn = allPresentSpawnKindsOn(spawnKinds, spawnKindOptions);
+  const visibleBosses = useMemo(() => bossesWithSpawnCoords(bosses), [bosses]);
+  const visibleBossIds = useMemo(
+    () => visibleBosses.map((boss) => (boss.id || "").trim()).filter(Boolean),
+    [visibleBosses],
+  );
+  const visibleBossLabels = useMemo(
+    () =>
+      visibleBosses.map((boss) => ({
+        id: (boss.id || "").trim(),
+        label: tarkovBossMapLabel(boss.name),
+        kind: boss.kind,
+      })),
+    [visibleBosses],
+  );
+  const bossParentState = useMemo(
+    () => bossFilterParentState(spawnKinds.boss, visibleBossIds, bossKinds),
+    [spawnKinds.boss, visibleBossIds, bossKinds],
+  );
+  const bossParentRef = useCallback(
+    (el: HTMLInputElement | null) => {
+      if (el) el.indeterminate = bossParentState.indeterminate;
+    },
+    [bossParentState.indeterminate],
+  );
+
+  const spawnKindOptions = useMemo(
+    () => spawnKindsPresent({ spawns, bosses: visibleBosses }),
+    [spawns, visibleBosses],
+  );
+  const spawnsParentOn = allPresentSpawnKindsOn(spawnKinds, spawnKindOptions, bossParentState);
   const spawnsParentPartial =
-    !spawnsParentOn && anyPresentSpawnKindOn(spawnKinds, spawnKindOptions);
+    !spawnsParentOn && anyPresentSpawnKindOn(spawnKinds, spawnKindOptions, bossParentState);
   const spawnsParentRef = useCallback(
     (el: HTMLInputElement | null) => {
       if (el) el.indeterminate = spawnsParentPartial;
@@ -317,13 +400,36 @@ export function TarkovMapFilterPanel({
     [lootParentPartial],
   );
 
-  const looseKindOptions = useMemo(() => lootLooseKindsPresent(lootLoose), [lootLoose]);
-  const looseParentOn = lootFilterParentOn(showLootLoose, looseKindOptions, lootLooseKinds);
+  const looseCategoryIndex = useMemo(
+    () => buildLootLooseCategoryIndex(lootLooseCategories),
+    [lootLooseCategories],
+  );
+  const looseSeasonDocs = useMemo(
+    () => buildLootLooseSeasonDocIndex(lootLoose, looseCategoryIndex),
+    [lootLoose, looseCategoryIndex],
+  );
+  const looseKindOptions = useMemo(
+    () => lootLooseKindsPresent(lootLoose, looseCategoryIndex),
+    [lootLoose, looseCategoryIndex],
+  );
+  const looseFilterTree = useMemo(
+    () => buildLootLooseFilterTree(looseKindOptions, looseCategoryIndex, looseSeasonDocs),
+    [looseKindOptions, looseCategoryIndex, looseSeasonDocs],
+  );
+  const [looseSubgroupExpanded, setLooseSubgroupExpanded] = useState<Record<string, boolean>>({});
+  const pendingSelectAllContainersRef = useRef(false);
+  const pendingSelectAllLooseRef = useRef(false);
+  const looseParentOn = lootLooseFilterParentOn(
+    showLootLoose,
+    looseKindOptions,
+    lootLooseKinds,
+    looseCategoryIndex,
+  );
   const looseParentPartial =
     looseKindOptions.length > 0 &&
     !looseParentOn &&
     showLootLoose &&
-    anyPresentKindOn(lootLooseKinds, looseKindOptions, false);
+    anyPresentLootLooseKindOn(lootLooseKinds, looseKindOptions, looseCategoryIndex);
   const looseParentRef = useCallback(
     (el: HTMLInputElement | null) => {
       if (el) el.indeterminate = looseParentPartial;
@@ -332,8 +438,12 @@ export function TarkovMapFilterPanel({
   );
 
   const usableItems = useMemo(() => {
-    const items: { key: "showLocks" | "showSwitches" | "showStationary"; on: boolean }[] = [];
+    const items: {
+      key: "showLocks" | "showPadlocks" | "showSwitches" | "showStationary";
+      on: boolean;
+    }[] = [];
     if (locks.length) items.push({ key: "showLocks", on: showLocks });
+    if (padlocksCount > 0) items.push({ key: "showPadlocks", on: showPadlocks });
     if (stationaryWeapons.length) {
       items.push({ key: "showStationary", on: showStationary });
     }
@@ -341,9 +451,11 @@ export function TarkovMapFilterPanel({
     return items;
   }, [
     locks.length,
+    padlocksCount,
     switches.length,
     stationaryWeapons.length,
     showLocks,
+    showPadlocks,
     showSwitches,
     showStationary,
   ]);
@@ -354,6 +466,21 @@ export function TarkovMapFilterPanel({
       if (el) el.indeterminate = usableParentPartial;
     },
     [usableParentPartial],
+  );
+
+  const landmarksItems = useMemo(() => {
+    const items: { key: "showLabels" | "showBtrStops"; on: boolean }[] = [];
+    if (placeLabelsCount > 0) items.push({ key: "showLabels", on: showLabels });
+    if (btrStops.length > 0) items.push({ key: "showBtrStops", on: showBtrStops });
+    return items;
+  }, [placeLabelsCount, btrStops.length, showLabels, showBtrStops]);
+  const landmarksParentOn = filterGroupAllOn(landmarksItems);
+  const landmarksParentPartial = filterGroupPartial(landmarksItems);
+  const landmarksParentRef = useCallback(
+    (el: HTMLInputElement | null) => {
+      if (el) el.indeterminate = landmarksParentPartial;
+    },
+    [landmarksParentPartial],
   );
 
   const showLootLayerToggles = mapLootLayerTogglesVisible(overlayMode);
@@ -392,33 +519,31 @@ export function TarkovMapFilterPanel({
   const groupCollapsed = (key: TarkovMapFilterGroupId) =>
     isFilterGroupCollapsed(prefs.filterGroupsCollapsed, key);
 
+  // 仅当用户在数据尚未返回前显式勾选父级全选开关时，数据到达后补齐子项勾选；
+  // 单勾任一子类（如「赛季文件」）绝不会把其余未勾选子类一并打开。
   useEffect(() => {
-    if (!prefs.showLootContainers || !lootKindOptions.length) return;
-    const next = withArrivedLootKindsOn(prefs.lootContainerKinds, lootKindOptions, true);
-    if (next === prefs.lootContainerKinds) return;
+    if (!pendingSelectAllContainersRef.current || !lootKindOptions.length) return;
+    pendingSelectAllContainersRef.current = false;
     updatePrefs((prev) => ({
       ...prev,
-      lootContainerKinds: withArrivedLootKindsOn(
-        prev.lootContainerKinds,
-        lootKindOptions,
-        prev.showLootContainers,
-      ),
+      showLootContainers: true,
+      lootContainerKinds: withKindsForPresent(prev.lootContainerKinds, lootKindOptions, true),
     }));
-  }, [lootKindOptions, prefs.lootContainerKinds, prefs.showLootContainers, updatePrefs]);
+  }, [lootKindOptions, updatePrefs]);
 
   useEffect(() => {
-    if (!prefs.showLootLoose || !looseKindOptions.length) return;
-    const next = withArrivedLootKindsOn(prefs.lootLooseKinds, looseKindOptions, true);
-    if (next === prefs.lootLooseKinds) return;
+    if (!pendingSelectAllLooseRef.current || !looseKindOptions.length) return;
+    pendingSelectAllLooseRef.current = false;
     updatePrefs((prev) => ({
       ...prev,
-      lootLooseKinds: withArrivedLootKindsOn(
-        prev.lootLooseKinds,
-        looseKindOptions,
-        prev.showLootLoose,
-      ),
+      showLootLoose: true,
+      lootLooseKinds: withLootLooseKindFlags(prev.lootLooseKinds, looseKindOptions, true, {
+        layerWasOn: prev.showLootLoose,
+        presentKinds: looseKindOptions,
+        categoryIndex: looseCategoryIndex,
+      }),
     }));
-  }, [looseKindOptions, prefs.lootLooseKinds, prefs.showLootLoose, updatePrefs]);
+  }, [looseKindOptions, looseCategoryIndex, updatePrefs]);
 
   return (
     <div
@@ -441,6 +566,26 @@ export function TarkovMapFilterPanel({
         </button>
       </div>
       <div id="tarkov-map-filter-body" className={styles.filterPanelBody} hidden={!filterPanelOpen}>
+        {showPointLayers && overlayMode === "all" && interactive ? (
+          <div className={styles.filterQuickBar} role="group" aria-label="快捷筛选">
+            <button
+              type="button"
+              className={styles.filterQuickBtn}
+              title="仅保留地名、撤离点、Boss、钥匙门锁与任务"
+              onClick={() => updatePrefs((prev) => applyCommonFilterPreset(prev))}
+            >
+              仅看常用
+            </button>
+            <button
+              type="button"
+              className={styles.filterQuickBtn}
+              title="恢复所有点位图层到默认状态"
+              onClick={() => updatePrefs((prev) => resetFilterLayersToDefault(prev))}
+            >
+              恢复默认
+            </button>
+          </div>
+        ) : null}
         {canSvg || canTile ? (
           <div
             className={styles.filterGroup}
@@ -508,7 +653,7 @@ export function TarkovMapFilterPanel({
                         : updatePrefs((prev) => withMapFloor(prev, interactive?.key || "", ""))
                     }
                   />
-                  <span>地面</span>
+                  <span>{baseFloorLabel(interactive)}</span>
                 </label>
                 {floors.map((item) => {
                   const supported = floorLayerSupportsStyle(item, style, canSvg, canTile);
@@ -569,12 +714,22 @@ export function TarkovMapFilterPanel({
                     onToggle={toggleGroupCollapsed}
                     header={
                       <FilterCheckRow
-                        checked={showLabels}
+                        inputRef={landmarksParentRef}
+                        checked={landmarksParentOn}
                         label={TARKOV_MAP_FILTER_GROUP_LABELS.landmarks}
-                        onChange={() => updatePrefs({ showLabels: !showLabels })}
+                        onChange={() => {
+                          const nextOn = !landmarksParentOn;
+                          updatePrefs({ showLabels: nextOn, showBtrStops: nextOn });
+                        }}
                       />
                     }
                   >
+                    <FilterCheckRow
+                      child
+                      checked={showLabels}
+                      label="地名"
+                      onChange={() => updatePrefs({ showLabels: !showLabels })}
+                    />
                     <FilterCheckRow
                       child
                       checked={showBtrStops}
@@ -653,31 +808,137 @@ export function TarkovMapFilterPanel({
                         inputRef={spawnsParentRef}
                         checked={spawnsParentOn}
                         label={TARKOV_MAP_FILTER_GROUP_LABELS.spawns}
-                        onChange={() =>
+                        onChange={() => {
+                          const nextOn = !spawnsParentOn;
                           updatePrefs((prev) => ({
                             ...prev,
                             spawnKinds: withSpawnKindsForPresent(
                               prev.spawnKinds,
                               spawnKindOptions,
-                              !spawnsParentOn,
+                              nextOn,
                             ),
-                          }))
-                        }
+                            bossKinds: visibleBossIds.length
+                              ? withBossParentKinds(prev.bossKinds, visibleBossIds, nextOn)
+                              : prev.bossKinds,
+                          }));
+                        }}
                       />
                     }
                   >
-                    {spawnKindOptions.map((kind) => (
-                      <FilterCheckRow
-                        key={kind}
-                        child
-                        checked={spawnKinds[kind]}
-                        icon={tarkovSpawnIconUrl(kind)}
-                        label={TARKOV_SPAWN_KIND_LABELS[kind]}
-                        onChange={() =>
-                          updatePrefs((prev) => withSpawnKind(prev, kind, !prev.spawnKinds[kind]))
-                        }
-                      />
-                    ))}
+                    {spawnKindOptions.map((kind) => {
+                      if (kind === "boss" && visibleBosses.length > 0) {
+                        return (
+                          <div key="boss" className={styles.filterSubgroupNested}>
+                            <FilterCollapsibleGroup
+                              groupId="bosses"
+                              label={TARKOV_MAP_FILTER_GROUP_LABELS.bosses}
+                              collapsed={groupCollapsed("bosses")}
+                              onToggle={toggleGroupCollapsed}
+                              header={
+                                <FilterCheckRow
+                                  child
+                                  inputRef={bossParentRef}
+                                  checked={bossParentState.checked}
+                                  icon={tarkovSpawnIconUrl("boss")}
+                                  label={TARKOV_SPAWN_KIND_LABELS.boss}
+                                  onChange={() => {
+                                    const nextOn = !bossParentState.checked;
+                                    updatePrefs((prev) => ({
+                                      ...prev,
+                                      spawnKinds: { ...prev.spawnKinds, boss: nextOn },
+                                      bossKinds: withBossParentKinds(
+                                        prev.bossKinds,
+                                        visibleBossIds,
+                                        nextOn,
+                                      ),
+                                    }));
+                                  }}
+                                />
+                              }
+                            >
+                              {visibleBosses.map((boss, index) => {
+                                const bossId = (boss.id || "").trim() || `boss-${index}`;
+                                const baseLabel = tarkovBossMapLabel(boss.name);
+                                const label = bossFilterDisplayName(
+                                  boss,
+                                  baseLabel,
+                                  visibleBossLabels,
+                                );
+                                const checked = spawnKinds.boss && isBossKindOn(bossKinds, bossId);
+                                const ringColor = tarkovBossAccentColor(boss);
+                                const fallbackIcon = tarkovBossMarkerIcon(boss.kind, boss).iconUrl;
+                                const portraitUrl = usableBossPortraitUrl(boss.portrait_link);
+                                const chanceText =
+                                  (boss.spawn_chance_label || "").trim() ||
+                                  (boss.spawn_chance > 0 ? `${boss.spawn_chance}%` : "");
+                                return (
+                                  <label
+                                    key={bossId}
+                                    className={`${styles.filterRow} ${styles.filterRowGrandchild}`}
+                                    data-boss-id={bossId}
+                                  >
+                                    <input
+                                      className={styles.filterCheck}
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() =>
+                                        updatePrefs((prev) =>
+                                          withBossKind(prev, bossId, !checked, visibleBossIds),
+                                        )
+                                      }
+                                    />
+                                    {portraitUrl ? (
+                                      <span
+                                        className={styles.filterBossAvatar}
+                                        style={{ borderColor: ringColor }}
+                                      >
+                                        <img
+                                          className={styles.filterBossAvatarImg}
+                                          src={portraitUrl}
+                                          alt=""
+                                          width={18}
+                                          height={18}
+                                          onError={(event) => {
+                                            const img = event.currentTarget;
+                                            if (img.dataset.fallbackApplied === "1") return;
+                                            img.dataset.fallbackApplied = "1";
+                                            img.src = fallbackIcon;
+                                          }}
+                                        />
+                                      </span>
+                                    ) : (
+                                      <img
+                                        className={styles.filterIcon}
+                                        src={fallbackIcon}
+                                        alt=""
+                                        width={14}
+                                        height={14}
+                                      />
+                                    )}
+                                    <span className={styles.filterBossName}>{label}</span>
+                                    {chanceText ? (
+                                      <span className={styles.filterBossChance}>{chanceText}</span>
+                                    ) : null}
+                                  </label>
+                                );
+                              })}
+                            </FilterCollapsibleGroup>
+                          </div>
+                        );
+                      }
+                      return (
+                        <FilterCheckRow
+                          key={kind}
+                          child
+                          checked={spawnKinds[kind]}
+                          icon={tarkovSpawnIconUrl(kind)}
+                          label={TARKOV_SPAWN_KIND_LABELS[kind]}
+                          onChange={() =>
+                            updatePrefs((prev) => withSpawnKind(prev, kind, !prev.spawnKinds[kind]))
+                          }
+                        />
+                      );
+                    })}
                   </FilterCollapsibleGroup>
                 ) : null}
                 {usableItems.length ? (
@@ -697,6 +958,7 @@ export function TarkovMapFilterPanel({
                             ...withFilterGroupOn(
                               {
                                 showLocks: prev.showLocks,
+                                showPadlocks: prev.showPadlocks,
                                 showSwitches: prev.showSwitches,
                                 showStationary: prev.showStationary,
                               },
@@ -717,13 +979,13 @@ export function TarkovMapFilterPanel({
                         onChange={() => updatePrefs({ showLocks: !showLocks })}
                       />
                     ) : null}
-                    {padlocksCount > 0 && onTogglePadlocks ? (
+                    {padlocksCount > 0 ? (
                       <FilterCheckRow
                         child
                         checked={showPadlocks}
-                        icon={tarkovLockIconUrl()}
-                        label={`挂锁（${padlocksCount}）`}
-                        onChange={onTogglePadlocks}
+                        icon={tarkovPadlockIconUrl()}
+                        label={`${TARKOV_MAP_FILTER_ITEM_LABELS.padlocks}（${padlocksCount}）`}
+                        onChange={() => updatePrefs({ showPadlocks: !showPadlocks })}
                       />
                     ) : null}
                     {stationaryWeapons.length ? (
@@ -788,6 +1050,7 @@ export function TarkovMapFilterPanel({
                               prev,
                               kind,
                               !(prev.showHazards && isHazardKindOn(prev.hazardKinds, kind)),
+                              hazardKindOptions,
                             ),
                           )
                         }
@@ -810,6 +1073,7 @@ export function TarkovMapFilterPanel({
                         onChange={() =>
                           updatePrefs((prev) => {
                             const on = !lootParentOn;
+                            pendingSelectAllContainersRef.current = on && !lootKindOptions.length;
                             return {
                               ...prev,
                               showLootContainers: on,
@@ -835,20 +1099,31 @@ export function TarkovMapFilterPanel({
                           icon={tarkovContainerIconUrl(kind)}
                           label={lootContainerKindLabel(kind, lootContainers)}
                           onChange={() =>
-                            updatePrefs((prev) =>
-                              withLootContainerKind(
+                            updatePrefs((prev) => {
+                              const nextOn = !(
+                                prev.showLootContainers &&
+                                isLootContainerKindOn(prev.lootContainerKinds, kind)
+                              );
+                              const updated = withLootContainerKind(
                                 prev,
                                 kind,
-                                !(
-                                  prev.showLootContainers &&
-                                  isLootContainerKindOn(prev.lootContainerKinds, kind)
-                                ),
-                              ),
-                            )
+                                nextOn,
+                                lootKindOptions,
+                              );
+                              if (!nextOn) {
+                                const anyLeft = anyPresentKindOn(
+                                  updated.lootContainerKinds,
+                                  lootKindOptions,
+                                  false,
+                                );
+                                if (!anyLeft) return { ...updated, showLootContainers: false };
+                              }
+                              return updated;
+                            })
                           }
                         />
                       ))
-                    ) : showLootContainers && lootFetching ? (
+                    ) : lootFetching ? (
                       <span className={styles.filterHint}>加载中…</span>
                     ) : null}
                   </FilterCollapsibleGroup>
@@ -868,13 +1143,19 @@ export function TarkovMapFilterPanel({
                         onChange={() =>
                           updatePrefs((prev) => {
                             const on = !looseParentOn;
+                            pendingSelectAllLooseRef.current = on && !looseKindOptions.length;
                             return {
                               ...prev,
                               showLootLoose: on,
-                              lootLooseKinds: withKindsForPresent(
+                              lootLooseKinds: withLootLooseKindFlags(
                                 prev.lootLooseKinds,
                                 looseKindOptions,
                                 on,
+                                {
+                                  layerWasOn: prev.showLootLoose,
+                                  presentKinds: looseKindOptions,
+                                  categoryIndex: looseCategoryIndex,
+                                },
                               ),
                             };
                           })
@@ -882,28 +1163,195 @@ export function TarkovMapFilterPanel({
                       />
                     }
                   >
-                    {looseKindOptions.length ? (
-                      looseKindOptions.map((kind) => (
-                        <FilterCheckRow
-                          key={kind}
-                          child
-                          checked={showLootLoose && isLootLooseKindOn(lootLooseKinds, kind)}
-                          icon={tarkovLooseLootKindIconUrl(kind)}
-                          label={lootLooseKindLabel(kind)}
-                          onChange={() =>
-                            updatePrefs((prev) =>
-                              withLootLooseKind(
-                                prev,
-                                kind,
-                                !(
-                                  prev.showLootLoose && isLootLooseKindOn(prev.lootLooseKinds, kind)
-                                ),
-                              ),
-                            )
-                          }
-                        />
-                      ))
-                    ) : showLootLoose && lootFetching ? (
+                    {looseFilterTree.length ? (
+                      looseFilterTree.map((node) => {
+                        if (node.type === "group") {
+                          const childKinds = node.children.map((c) => c.kind);
+                          const groupAllOn =
+                            showLootLoose &&
+                            allPresentLootLooseKindsOn(
+                              lootLooseKinds,
+                              childKinds,
+                              looseCategoryIndex,
+                            );
+                          const groupAnyOn =
+                            showLootLoose &&
+                            anyPresentLootLooseKindOn(
+                              lootLooseKinds,
+                              childKinds,
+                              looseCategoryIndex,
+                            );
+                          const groupPartial = !groupAllOn && groupAnyOn;
+                          const defaultExpanded = node.groupId === LOOT_LOOSE_SEASON_DOCS_KIND;
+                          const expanded = looseSubgroupExpanded[node.groupId] ?? defaultExpanded;
+                          const subgroupChildrenId = `tarkov-map-loose-group-${node.groupId}`;
+                          return (
+                            <div
+                              key={node.groupId}
+                              className={styles.filterSubgroupNested}
+                              data-loose-group={node.groupId}
+                            >
+                              <div className={styles.filterParent}>
+                                <FilterCheckRow
+                                  child
+                                  inputRef={(el) => {
+                                    if (el) el.indeterminate = groupPartial;
+                                  }}
+                                  checked={groupAllOn}
+                                  icon={node.iconUrl}
+                                  fallbackIcon={tarkovLooseLootIconUrl()}
+                                  label={`${node.label}（${node.children.length}）`}
+                                  onChange={() =>
+                                    updatePrefs((prev) => {
+                                      const nextOn = !groupAllOn;
+                                      const updated = withLootLooseKinds(prev, childKinds, nextOn, {
+                                        presentKinds: looseKindOptions,
+                                        categoryIndex: looseCategoryIndex,
+                                      });
+                                      if (!nextOn) {
+                                        const anyLeft = anyPresentLootLooseKindOn(
+                                          updated.lootLooseKinds,
+                                          looseKindOptions,
+                                          looseCategoryIndex,
+                                        );
+                                        if (!anyLeft) return { ...updated, showLootLoose: false };
+                                      }
+                                      return updated;
+                                    })
+                                  }
+                                />
+                                <button
+                                  type="button"
+                                  className={styles.filterExpand}
+                                  aria-expanded={expanded}
+                                  aria-controls={subgroupChildrenId}
+                                  aria-label={expanded ? `收起${node.label}` : `展开${node.label}`}
+                                  onClick={(event) => {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    setLooseSubgroupExpanded((prev) => ({
+                                      ...prev,
+                                      [node.groupId]: !expanded,
+                                    }));
+                                  }}
+                                >
+                                  {expanded ? "−" : "+"}
+                                </button>
+                              </div>
+                              {expanded ? (
+                                <div id={subgroupChildrenId} className={styles.filterChildren}>
+                                  {node.children.map((sub) => {
+                                    const subChecked =
+                                      showLootLoose &&
+                                      isLootLooseKindOn(
+                                        lootLooseKinds,
+                                        sub.kind,
+                                        looseCategoryIndex,
+                                      );
+                                    const fallbacks = sub.fallbackIconUrls?.length
+                                      ? sub.fallbackIconUrls
+                                      : [tarkovLooseLootIconUrl()];
+                                    const thumbSize = sub.isItemArt ? 16 : 14;
+                                    return (
+                                      <label
+                                        key={sub.kind}
+                                        className={`${styles.filterRow} ${styles.filterRowGrandchild}`}
+                                        data-loose-kind={sub.kind}
+                                        title={sub.label}
+                                      >
+                                        <input
+                                          className={styles.filterCheck}
+                                          type="checkbox"
+                                          checked={subChecked}
+                                          onChange={() =>
+                                            updatePrefs((prev) => {
+                                              const nextOn = !subChecked;
+                                              const updated = withLootLooseKind(
+                                                prev,
+                                                sub.kind,
+                                                nextOn,
+                                                {
+                                                  presentKinds: looseKindOptions,
+                                                  categoryIndex: looseCategoryIndex,
+                                                },
+                                              );
+                                              if (!nextOn) {
+                                                const anyLeft = anyPresentLootLooseKindOn(
+                                                  updated.lootLooseKinds,
+                                                  looseKindOptions,
+                                                  looseCategoryIndex,
+                                                );
+                                                if (!anyLeft) {
+                                                  return { ...updated, showLootLoose: false };
+                                                }
+                                              }
+                                              return updated;
+                                            })
+                                          }
+                                        />
+                                        <img
+                                          key={sub.iconUrl}
+                                          className={
+                                            sub.isItemArt
+                                              ? styles.filterItemIcon
+                                              : styles.filterIcon
+                                          }
+                                          src={sub.iconUrl}
+                                          alt=""
+                                          width={thumbSize}
+                                          height={thumbSize}
+                                          onError={(event) => {
+                                            const img = event.currentTarget;
+                                            const idx = Number(img.dataset.fallbackIdx || "0");
+                                            const nextSrc = fallbacks[idx];
+                                            if (!nextSrc) return;
+                                            img.dataset.fallbackIdx = String(idx + 1);
+                                            img.src = nextSrc;
+                                          }}
+                                        />
+                                        <span className={styles.filterItemLabel}>{sub.label}</span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        }
+                        const leafChecked =
+                          showLootLoose &&
+                          isLootLooseKindOn(lootLooseKinds, node.kind, looseCategoryIndex);
+                        return (
+                          <FilterCheckRow
+                            key={node.kind}
+                            child
+                            dataLooseKind={node.kind}
+                            checked={leafChecked}
+                            icon={node.iconUrl}
+                            fallbackIcon={tarkovLooseLootIconUrl()}
+                            label={node.label}
+                            onChange={() =>
+                              updatePrefs((prev) => {
+                                const nextOn = !leafChecked;
+                                const updated = withLootLooseKind(prev, node.kind, nextOn, {
+                                  presentKinds: looseKindOptions,
+                                  categoryIndex: looseCategoryIndex,
+                                });
+                                if (!nextOn) {
+                                  const anyLeft = anyPresentLootLooseKindOn(
+                                    updated.lootLooseKinds,
+                                    looseKindOptions,
+                                    looseCategoryIndex,
+                                  );
+                                  if (!anyLeft) return { ...updated, showLootLoose: false };
+                                }
+                                return updated;
+                              })
+                            }
+                          />
+                        );
+                      })
+                    ) : lootFetching ? (
                       <span className={styles.filterHint}>加载中…</span>
                     ) : null}
                   </FilterCollapsibleGroup>

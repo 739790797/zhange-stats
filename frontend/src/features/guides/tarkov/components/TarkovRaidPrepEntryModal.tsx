@@ -1,8 +1,12 @@
 import { Alert, Input, Modal } from "antd";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { createTarkovRaidRoom, joinTarkovRaidRoom } from "@/features/guides/tarkov/api/guidesApi";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  createTarkovRaidRoom,
+  fetchTarkovMaps,
+  joinTarkovRaidRoom,
+} from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
 import {
   TARKOV_RAID_PREP_PATH,
@@ -129,7 +133,17 @@ export function TarkovRaidPrepEntryModal({
   const [listed, setListed] = useState(true);
   const [title, setTitle] = useState("");
   const [password, setPassword] = useState("");
-  const mapOptions = useMemo(() => raidPrepMapOptions(), []);
+  const mapsQuery = useQuery({
+    queryKey: ["guides-tarkov-maps", gameMode],
+    queryFn: fetchTarkovMaps,
+    staleTime: 5 * 60_000,
+    retry: 1,
+    enabled: open && step === "solo",
+  });
+  const mapOptions = useMemo(
+    () => raidPrepMapOptions(mapsQuery.data?.items),
+    [mapsQuery.data?.items],
+  );
   const { status: goonStatus } = useTarkovGoonTracker();
 
   useEffect(() => {

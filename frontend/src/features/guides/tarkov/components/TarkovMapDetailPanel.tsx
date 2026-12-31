@@ -16,7 +16,9 @@ import {
   tarkovTaskHref,
 } from "@/features/guides/tarkov/model/tarkovHomeNav";
 import { logMapLabel } from "@/features/guides/tarkov/model/tarkovGameLogs";
-import { findInteractiveMap } from "@/features/guides/tarkov/model/tarkovMapImages";
+import { findInteractiveMap, findRasterMap } from "@/features/guides/tarkov/model/tarkovMapImages";
+import { inventoryThumbUrl } from "@/features/guides/tarkov/model/tarkovItemImages";
+import { itemHrefFromTypesOrHandbook } from "@/features/guides/tarkov/model/tarkovItemTypes";
 import {
   mapLayerFloorBands,
   tarkovMapPageFollowHref,
@@ -106,7 +108,7 @@ export function TarkovMapDetailPanel({ slug, taskContext }: Props) {
   const detail = detailQuery.data;
   if (!detail) return null;
 
-  return <TarkovMapDetailReady slug={slug} detail={detail} taskContext={taskContext} />;
+  return <TarkovMapDetailReady key={slug} slug={slug} detail={detail} taskContext={taskContext} />;
 }
 
 function TarkovMapDetailReady({
@@ -195,14 +197,47 @@ function TarkovMapDetailReady({
   const variantHref = (id: string) => tarkovMapHrefWithTask(id, taskContext, { maintain });
   const showPlaceEditor = Boolean(maintain) && isAdmin;
   const activeTaskId = taskContext ? taskQuery.data?.id || taskContext.taskId : "";
+  const accessKeys = detail.access_keys || [];
+  const hasBasemap = Boolean(
+    findInteractiveMap(slug, detail.parent_slug || undefined) ||
+      findRasterMap(slug, detail.parent_slug || undefined),
+  );
+  const transitCount = (detail.extracts || []).filter((e) => e.faction === "转图").length;
+  const extractCount = (detail.extracts || []).length - transitCount;
 
   return (
     <div className={`${styles.stack} ${styles.stackFill}`}>
-      {detail.max_player_level > 0 && detail.max_player_level < 99 ? (
-        <div className={styles.editBar} role="note" aria-label="地图等级分段">
-          <span className={styles.meta}>
-            等级分段：{detail.min_player_level || 1}–{detail.max_player_level} 级
-          </span>
+      {(detail.max_player_level > 0 && detail.max_player_level < 99) || accessKeys.length > 0 ? (
+        <div className={styles.editBar} role="note" aria-label="地图入场要求">
+          {detail.max_player_level > 0 && detail.max_player_level < 99 ? (
+            <span className={styles.meta}>
+              等级分段：{detail.min_player_level || 1}–{detail.max_player_level} 级
+            </span>
+          ) : null}
+          {accessKeys.length > 0 ? (
+            <div className={styles.accessKeys}>
+              <span className={styles.meta}>
+                入场钥匙
+                {detail.access_keys_min_player_level > 0
+                  ? `（${detail.access_keys_min_player_level} 级起）`
+                  : ""}
+                ：
+              </span>
+              {accessKeys.map((key) => {
+                const label = (key.name || key.short_name || key.id).trim();
+                const thumb = inventoryThumbUrl(key.icon_link, key.id);
+                const href = itemHrefFromTypesOrHandbook(key.id, key.types, key.handbook_ids);
+                return (
+                  <Link key={key.id} className={styles.accessKeyChip} to={href}>
+                    {thumb ? (
+                      <img src={thumb} alt="" width={18} height={18} loading="lazy" />
+                    ) : null}
+                    <span>{label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       ) : null}
       {showPlaceEditor && editor.bar ? <div className={styles.editBar}>{editor.bar}</div> : null}
@@ -258,21 +293,48 @@ function TarkovMapDetailReady({
         </div>
       ) : null}
       <div className={styles.mapSlot}>
-        <Suspense fallback={<PanelFallback tip="加载地图…" />}>
-          <TarkovMapViewer
-            key={slug}
-            slug={slug}
-            fill
-            {...tarkovMapViewerLayerProps(detail)}
-            questOverlays={taskContext ? taskResolution.overlays : undefined}
-            highlightTaskId={activeTaskId}
-            highlightObjectiveId={taskResolution.selectedObjectiveId}
-            ensureQuestsVisible={Boolean(taskContext && taskResolution.overlays.length)}
-            focusRequest={focusRequest}
-            placeEdit={showPlaceEditor ? editor.placeEdit : undefined}
-            onFloorChange={setFloor}
-          />
-        </Suspense>
+        {hasBasemap ? (
+          <Suspense fallback={<PanelFallback tip="加载地图…" />}>
+            <TarkovMapViewer
+              key={slug}
+              slug={slug}
+              fill
+              {...tarkovMapViewerLayerProps(detail)}
+              questOverlays={taskContext ? taskResolution.overlays : undefined}
+              highlightTaskId={activeTaskId}
+              highlightObjectiveId={taskResolution.selectedObjectiveId}
+              ensureQuestsVisible={Boolean(taskContext && taskResolution.overlays.length)}
+              focusRequest={focusRequest}
+              placeEdit={showPlaceEditor ? editor.placeEdit : undefined}
+              onFloorChange={setFloor}
+            />
+          </Suspense>
+        ) : (
+          <div className={styles.noBasemapCard} role="region" aria-label="地图元数据">
+            <div className={styles.noBasemapTitle}>{detail.name || slug} 暂未发布可嵌入底图</div>
+            <p className={styles.meta}>
+              上游暂未提供该地图的 SVG 或瓦片底图资源，以下为当前已同步的地图元数据：
+            </p>
+            <div className={styles.noBasemapStats}>
+              {detail.raid_duration ? <span>突袭时长：{detail.raid_duration} 分钟</span> : null}
+              {detail.players ? <span>玩家人数：{detail.players}</span> : null}
+              {extractCount > 0 ? <span>撤离点：{extractCount} 处</span> : null}
+              {transitCount > 0 ? <span>转图通道：{transitCount} 处</span> : null}
+              {(detail.bosses || []).length > 0 ? (
+                <span>Boss / 阵营：{(detail.bosses || []).length} 种</span>
+              ) : null}
+              {(detail.locks || []).length > 0 ? (
+                <span>门锁：{(detail.locks || []).length} 处</span>
+              ) : null}
+              {(detail.padlocks || []).length > 0 ? (
+                <span>挂锁：{(detail.padlocks || []).length} 处</span>
+              ) : null}
+            </div>
+            {detail.description ? (
+              <p className={styles.noBasemapDesc}>{detail.description}</p>
+            ) : null}
+          </div>
+        )}
       </div>
       {showPlaceEditor ? editor.modal : null}
 

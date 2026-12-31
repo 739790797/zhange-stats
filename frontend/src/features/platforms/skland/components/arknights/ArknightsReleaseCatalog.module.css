@@ -199,14 +199,3 @@
 .state {
   padding-block: 22px;
 }
-
-@container arknights (max-width: 600px) {
-  .catalog {
-    --portrait-size: 68px;
-    --operator-width: 108px;
-  }
-
-  .operators {
-    column-gap: 10px;
-  }
-}

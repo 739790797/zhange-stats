@@ -1,15 +1,17 @@
 /** 地图 slug 等价 / 规范化与备战地图选项：轻模块，塔科夫外壳常驻，不拖整份 tarkovRaidPrep。 */
 
-import { TARKOV_MAPS } from "@/features/guides/tarkov/model/tarkovHomeNav";
+import { buildTarkovMapCards, type MapNavRow } from "@/features/guides/tarkov/model/tarkovHomeNav";
 
 /** 与后端 MAP_SLUG_EQUIV_GROUPS 对齐。 */
 export const MAP_SLUG_EQUIV_GROUPS: readonly (readonly string[])[] = [
   ["streets", "streets-of-tarkov"],
   ["lab", "the-lab"],
+  ["the-lab-dark", "laboratory-dark", "lab-dark"],
   ["labyrinth", "the-labyrinth"],
   ["night-factory", "factory-night"],
   ["ground-zero", "ground-zero-21", "ground-zero-tutorial"],
   ["customs", "bigmap"],
+  ["end-of-the-line", "end-of-line", "eol"],
 ];
 
 export type RaidPrepMapOption = {
@@ -32,8 +34,8 @@ export function mapSlugKeys(mapSlug: string): Set<string> {
   return keys;
 }
 
-export function raidPrepMapOptions(): RaidPrepMapOption[] {
-  const ready = TARKOV_MAPS.filter((item) => item.status === "ready" && !item.comingSoon);
+export function raidPrepMapOptions(apiMaps?: readonly MapNavRow[] | null): RaidPrepMapOption[] {
+  const ready = buildTarkovMapCards(apiMaps, { includeSoon: false });
   const factory = ready.find((item) => item.id === "factory");
   const out: RaidPrepMapOption[] = [];
   for (const item of ready) {

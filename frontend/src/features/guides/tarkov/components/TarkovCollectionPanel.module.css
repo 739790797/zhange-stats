@@ -16,6 +16,16 @@
   font-size: 13px;
 }
 
+.workspaceContainer {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: tarkov-collection / inline-size;
+}
+
 .workspace {
   flex: 1;
   min-height: 0;
@@ -412,15 +422,9 @@
   cursor: grabbing;
 }
 
-@media (max-width: 900px) {
+@container tarkov-collection (max-width: 860px) {
   .workspace {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(200px, 1.1fr) minmax(160px, 1fr);
-  }
-}
-
-@media (max-width: 640px) {
-  .workspace {
-    grid-template-rows: minmax(240px, 1.2fr) minmax(140px, 1fr);
   }
 }

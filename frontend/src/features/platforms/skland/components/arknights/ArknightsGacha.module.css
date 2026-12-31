@@ -6,16 +6,19 @@
 
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px 16px;
   min-width: 0;
   padding-bottom: 16px;
   border-bottom: 1px solid var(--ark-line);
 }
 
 .roleSelect {
+  flex: 1 1 260px;
   width: min(100%, 420px);
+  max-width: 420px;
   min-width: 220px;
 }
 
@@ -286,54 +289,5 @@
   .historyGap {
     grid-column: 3;
     text-align: right;
-  }
-}
-
-@container arknights (max-width: 560px) {
-  .toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .roleSelect {
-    width: 100%;
-  }
-
-  .stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .stat {
-    min-height: 104px;
-    padding: 14px;
-  }
-
-  .stat:nth-child(3) {
-    border-left: 0;
-  }
-
-  .stat:nth-child(n + 3) {
-    border-top: 1px solid var(--ark-line);
-  }
-
-  .statValue {
-    font-size: 21px;
-  }
-
-  .rarityRow {
-    grid-template-columns: 42px minmax(30px, 1fr) 42px 58px;
-    gap: 7px;
-    font-size: 12px;
-  }
-
-  .historyRow {
-    grid-template-columns: 46px minmax(0, 1fr);
-  }
-
-  .historyPool,
-  .historyRow time,
-  .historyGap {
-    grid-column: 2;
-    text-align: left;
   }
 }

@@ -16,7 +16,7 @@ import { VersionBadge } from "./StrongholdBattleUI";
 import arkStyles from "./Arknights.module.css";
 import styles from "./StrongholdEffectPopup.module.css";
 
-type Activation = "hover" | "focus" | "touch";
+type Activation = "hover" | "focus";
 const EffectGroup = createContext<MutableRefObject<(() => void) | null> | null>(null);
 const margin = 8;
 const gap = 12;
@@ -244,11 +244,6 @@ export function EffectPopup({
         }}
         onPointerLeave={(event) => {
           if (event.pointerType === "mouse" && mode === "hover") close();
-        }}
-        onPointerUp={(event) => {
-          if (event.pointerType !== "touch" && event.pointerType !== "pen") return;
-          if (mode === "touch") close();
-          else open("touch");
         }}
         onFocus={(event) => {
           if (event.currentTarget.matches(":focus-visible")) open("focus");

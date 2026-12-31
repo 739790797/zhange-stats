@@ -18,17 +18,28 @@ from sqlalchemy.orm import Session, sessionmaker
 # 若直接 setdefault，所有 worker 会共用同一个 APP_INSTALL_DIR/DATA_DIR，
 # 导致跨进程文件锁（如 data/job-locks/*.lock）在并行测试间互相阻塞。
 _CONFTEST_ROOT_MARKER = "_ZHANGE_TEST_CONFTEST_ROOT"
+_CONFTEST_PID_MARKER = "_ZHANGE_TEST_CONFTEST_PID"
 _worker_id = (os.environ.get("PYTEST_XDIST_WORKER") or "").strip()
 _inherited_root = (os.environ.get(_CONFTEST_ROOT_MARKER) or "").strip()
-_SESSION_DATA_ROOT = tempfile.mkdtemp(prefix=f"zhange-test-data-{_worker_id or 'main'}-")
+_current_pid = str(os.getpid())
+# pytest 将 tests/conftest.py 加载为模块 `conftest`；若用例再执行 `from tests.conftest import ...`，
+# 同进程会被二次执行。按 PID 守卫，避免重复建目录或把 _ZHANGE_TEST_CONFTEST_ROOT 覆写为新目录导致子进程无法识别继承根。
+_same_process_reimport = bool(_inherited_root) and os.environ.get(_CONFTEST_PID_MARKER) == _current_pid
+if _same_process_reimport:
+    _SESSION_DATA_ROOT = _inherited_root
+    _OWNS_SESSION_DATA_ROOT = False
+else:
+    _SESSION_DATA_ROOT = tempfile.mkdtemp(prefix=f"zhange-test-data-{_worker_id or 'main'}-")
+    _OWNS_SESSION_DATA_ROOT = True
 # lifespan 会对安装根跑布局迁移与遗留清理：指向临时安装根，别动真实 checkout（带上配置模板）
 _SESSION_INSTALL_ROOT = os.path.join(_SESSION_DATA_ROOT, "install")
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-shutil.copytree(
-    os.path.join(_REPO_ROOT, "scripts", "config.example"),
-    os.path.join(_SESSION_INSTALL_ROOT, "scripts", "config.example"),
-    dirs_exist_ok=True,
-)
+if not _same_process_reimport:
+    shutil.copytree(
+        os.path.join(_REPO_ROOT, "scripts", "config.example"),
+        os.path.join(_SESSION_INSTALL_ROOT, "scripts", "config.example"),
+        dirs_exist_ok=True,
+    )
 
 
 def _is_under_root(path: str, root: str) -> bool:
@@ -47,10 +58,12 @@ def _set_session_env(key: str, target: str) -> None:
         os.environ[key] = target
 
 
-_set_session_env("DATA_DIR", os.path.join(_SESSION_DATA_ROOT, "runtime"))
-_set_session_env("UPLOAD_DIR", os.path.join(_SESSION_DATA_ROOT, "uploads"))
-_set_session_env("APP_INSTALL_DIR", _SESSION_INSTALL_ROOT)
-os.environ[_CONFTEST_ROOT_MARKER] = _SESSION_DATA_ROOT
+if not _same_process_reimport:
+    _set_session_env("DATA_DIR", os.path.join(_SESSION_DATA_ROOT, "runtime"))
+    _set_session_env("UPLOAD_DIR", os.path.join(_SESSION_DATA_ROOT, "uploads"))
+    _set_session_env("APP_INSTALL_DIR", _SESSION_INSTALL_ROOT)
+    os.environ[_CONFTEST_ROOT_MARKER] = _SESSION_DATA_ROOT
+    os.environ[_CONFTEST_PID_MARKER] = _current_pid
 
 from app.core.config import get_settings  # noqa: E402
 from app.core.ephemeral_kv import reset_ephemeral_kv_for_tests  # noqa: E402
@@ -67,7 +80,8 @@ def make_test_sessionmaker(engine: Engine, **kwargs: object) -> sessionmaker[Ses
 
 
 def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001
-    shutil.rmtree(_SESSION_DATA_ROOT, ignore_errors=True)
+    if _OWNS_SESSION_DATA_ROOT:
+        shutil.rmtree(_SESSION_DATA_ROOT, ignore_errors=True)
 
 
 _LOCAL_HOSTS = frozenset({"localhost", "localhost.localdomain", "ip6-localhost", ""})

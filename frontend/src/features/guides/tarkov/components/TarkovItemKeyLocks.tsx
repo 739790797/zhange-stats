@@ -13,10 +13,10 @@ import {
 } from "@/features/guides/tarkov/model/tarkovItemLocks";
 import { findInteractiveMap, floorLabel } from "@/features/guides/tarkov/model/tarkovMapImages";
 import {
+  mapLayerMarkerFloorBands,
   tarkovLockIconUrl,
   tarkovMarkerHeightSpan,
 } from "@/features/guides/tarkov/model/tarkovMapMarkers";
-import { mapLayerFloorBands } from "@/features/guides/tarkov/model/tarkovRaidPrep";
 import type { TarkovMapFocusRequest } from "@/features/guides/tarkov/components/TarkovMapViewer";
 import { PanelFallback } from "@/shared/ui/PanelFallback";
 import styles from "./TarkovItemKeyLocks.module.css";
@@ -33,7 +33,7 @@ type Props = {
 
 function lockFloorCaption(
   lock: TarkovItemKeyLock,
-  bands: ReturnType<typeof mapLayerFloorBands>,
+  bands: ReturnType<typeof mapLayerMarkerFloorBands>,
 ): string {
   if (!bands.length || !tarkovMarkerHeightSpan(lock)) return "";
   return floorLabel(lockOverlayFloor(lock, bands)) || "地面";
@@ -46,7 +46,7 @@ export function TarkovItemKeyLocks({ detail }: Props) {
   const selected = maps.find((row) => row.slug === slug) ?? maps[0];
   const floorBands = useMemo(
     () =>
-      mapLayerFloorBands(
+      mapLayerMarkerFloorBands(
         findInteractiveMap(selected?.slug || "", selected?.parent_slug || undefined),
       ),
     [selected?.slug, selected?.parent_slug],

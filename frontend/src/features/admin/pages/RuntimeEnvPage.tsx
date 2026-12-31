@@ -387,7 +387,7 @@ export default function RuntimeEnvPage() {
   };
   const loading = envQuery.isLoading;
   const cardLoading = loading && !data;
-  const colStyle = { display: "flex" as const };
+  const colStyle = { display: "flex" as const, minWidth: 0 };
   const mysqlRequired = dbEngine === "mysql";
 
   return (
@@ -402,8 +402,15 @@ export default function RuntimeEnvPage() {
         />
       ) : null}
 
-      <Row gutter={[16, 16]} align="stretch">
-        <Col xs={24} md={12} xl={8} style={colStyle}>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(320px, 100%), 1fr))",
+          gap: 16,
+          alignItems: "stretch",
+        }}
+      >
+        <div style={colStyle}>
           <Card
             title="数据库"
             size="small"
@@ -520,9 +527,9 @@ export default function RuntimeEnvPage() {
               )}
             </Form>
           </Card>
-        </Col>
+        </div>
 
-        <Col xs={24} md={12} xl={8} style={colStyle}>
+        <div style={colStyle}>
           <Card
             title="Redis"
             size="small"
@@ -613,9 +620,9 @@ export default function RuntimeEnvPage() {
               )}
             </Form>
           </Card>
-        </Col>
+        </div>
 
-        <Col xs={24} xl={8} style={colStyle}>
+        <div style={colStyle}>
           <Card
             title="环境"
             size="small"
@@ -705,8 +712,8 @@ export default function RuntimeEnvPage() {
               <CardActions saveLoading={saveEnv.isPending} saveDisabled={envAllLocked} />
             </Form>
           </Card>
-        </Col>
-      </Row>
+        </div>
+      </div>
     </div>
   );
 }

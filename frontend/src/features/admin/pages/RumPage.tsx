@@ -1,6 +1,6 @@
 import { ReloadOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Card, Col, Radio, Row, Space, Statistic, Typography, theme } from "antd";
+import { Alert, Button, Card, Radio, Space, Statistic, Typography, theme } from "antd";
 import { useMemo, useState } from "react";
 import { fetchRumSummary } from "@/features/admin/api/rumApi";
 import { AdminPageHeader } from "@/features/admin/components/AdminPageHeader";
@@ -111,42 +111,37 @@ export default function RumPage() {
           message={apiError(query.error, "加载失败")}
         />
       ) : null}
-      <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic title="接口次数" loading={query.isLoading} value={data?.api_count ?? 0} />
-          </Card>
-        </Col>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic
-              title="接口 p95"
-              loading={query.isLoading}
-              value={data?.api_p95_ms ?? 0}
-              formatter={() => formatRumMs(data?.api_p95_ms)}
-            />
-          </Card>
-        </Col>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic
-              title="第三方图次数"
-              loading={query.isLoading}
-              value={data?.img_count ?? 0}
-            />
-          </Card>
-        </Col>
-        <Col xs={12} md={6}>
-          <Card size="small">
-            <Statistic
-              title="第三方图 p95"
-              loading={query.isLoading}
-              value={data?.img_p95_ms ?? 0}
-              formatter={() => formatRumMs(data?.img_p95_ms)}
-            />
-          </Card>
-        </Col>
-      </Row>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(170px, 100%), 1fr))",
+          gap: 16,
+          marginBottom: 16,
+        }}
+      >
+        <Card size="small" style={{ minWidth: 0 }}>
+          <Statistic title="接口次数" loading={query.isLoading} value={data?.api_count ?? 0} />
+        </Card>
+        <Card size="small" style={{ minWidth: 0 }}>
+          <Statistic
+            title="接口 p95"
+            loading={query.isLoading}
+            value={data?.api_p95_ms ?? 0}
+            formatter={() => formatRumMs(data?.api_p95_ms)}
+          />
+        </Card>
+        <Card size="small" style={{ minWidth: 0 }}>
+          <Statistic title="第三方图次数" loading={query.isLoading} value={data?.img_count ?? 0} />
+        </Card>
+        <Card size="small" style={{ minWidth: 0 }}>
+          <Statistic
+            title="第三方图 p95"
+            loading={query.isLoading}
+            value={data?.img_p95_ms ?? 0}
+            formatter={() => formatRumMs(data?.img_p95_ms)}
+          />
+        </Card>
+      </div>
       <Card
         size="small"
         title="等待趋势"
@@ -204,8 +199,14 @@ export default function RumPage() {
           <RumP50P95Bar data={bizBars} height={rumBarHeight(bizBarRows)} token={token} />
         </Card>
       ) : null}
-      <Row gutter={[16, 16]}>
-        <Col xs={24} lg={12}>
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(min(420px, 100%), 1fr))",
+          gap: 16,
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
           <Card size="small" title="最慢接口（p50 / p95）">
             {apiBizOptions.length > 1 ? (
               <Radio.Group
@@ -225,8 +226,8 @@ export default function RumPage() {
               </Typography.Text>
             )}
           </Card>
-        </Col>
-        <Col xs={24} lg={12}>
+        </div>
+        <div style={{ minWidth: 0 }}>
           <Card size="small" title="最慢第三方图（p50 / p95）">
             {imgBizOptions.length > 1 ? (
               <Radio.Group
@@ -246,8 +247,8 @@ export default function RumPage() {
               </Typography.Text>
             )}
           </Card>
-        </Col>
-      </Row>
+        </div>
+      </div>
     </div>
   );
 }

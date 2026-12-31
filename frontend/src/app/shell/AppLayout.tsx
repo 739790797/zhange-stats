@@ -8,7 +8,6 @@ import {
   LoginOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
-  MenuOutlined,
   MenuUnfoldOutlined,
   PlaySquareOutlined,
   ScheduleOutlined,
@@ -23,7 +22,6 @@ import {
   Badge,
   Button,
   Drawer,
-  Grid,
   Layout,
   Menu,
   Tag,
@@ -94,7 +92,7 @@ import {
 } from "@/features/moyu/model/moyuNav";
 import { useAuthStore } from "@/features/auth/model/authStore";
 
-const { Header, Sider, Content } = Layout;
+const { Sider, Content } = Layout;
 
 const GUIDE_LEAF_KEYS = GUIDE_LEAF_PATHS;
 
@@ -163,8 +161,6 @@ export function AppLayout() {
   const [openKeys, setOpenKeys] = useState<string[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [siderCollapsed, setSiderCollapsed] = useState(loadAppSiderCollapsed);
-  const screens = Grid.useBreakpoint();
-  const isMobile = screens.md === false;
   const isTarkovGuide = location.pathname.startsWith("/guides/tarkov");
   const isMoyuPlayer = isMoyuPlayPath(location.pathname);
   const isFullBleedGuide = isTarkovGuide || isMoyuPlayer;
@@ -489,11 +485,10 @@ export function AppLayout() {
     featuresQuery.isSuccess &&
     isAutochessPath(location.pathname) &&
     isFeatureOn(features, AUTOCHESS_FEATURE_ID);
-  const overlayMenu = isMobile || isBridge;
   const canvasLayout = isFullBleedGuide || isBridge;
   const contentShell = isArknightsPage ? "flush" : adminContentShell(location.pathname);
   const homeHref = TAVERN_PATH;
-  const pageGutter = contentShell === "flush" ? 0 : isMobile ? 12 : 24;
+  const pageGutter = contentShell === "flush" ? 0 : 24;
 
   const logoutPendingRef = useRef(false);
   const onLogout = async () => {
@@ -542,7 +537,7 @@ export function AppLayout() {
             </Typography.Text>
           </Link>
           {versionEl}
-          {overlayMenu ? null : (
+          {isBridge ? null : (
             <Tooltip title="收起侧栏">
               <Button
                 type="text"
@@ -676,14 +671,14 @@ export function AppLayout() {
           跳到正文
         </a>
       )}
-      {overlayMenu ? (
+      {isBridge ? (
         <Drawer
           placement="left"
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
-          width={isBridge ? 250 : 220}
-          title={isBridge ? "主站导航" : undefined}
-          closable={isBridge}
+          width={250}
+          title="主站导航"
+          closable
           styles={{
             body: { padding: 0, background: BRAND_NAVY, height: "100%" },
           }}
@@ -715,41 +710,6 @@ export function AppLayout() {
           background: isTarkovGuide ? TARKOV_DARK_BG : undefined,
         }}
       >
-        {isMobile && !isBridge ? (
-          <Header
-            style={{
-              background: BRAND_NAVY,
-              padding: "0 12px",
-              height: 48,
-              lineHeight: "48px",
-              flexShrink: 0,
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            <Button
-              type="text"
-              size="small"
-              icon={<MenuOutlined />}
-              aria-label="打开菜单"
-              onClick={() => setDrawerOpen(true)}
-              style={{ color: "#fff" }}
-            />
-            <Link to={homeHref} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <BrandLogo size={22} color="#e8b86d" />
-              <Typography.Text strong style={{ color: "#e8b86d" }}>
-                战鸽数据
-              </Typography.Text>
-            </Link>
-            <AppVersion
-              light
-              inline
-              hasUpdate={hasAppUpdate}
-              latestVersion={appUpdateQuery.data?.latest_version}
-            />
-          </Header>
-        ) : null}
         <AppReloadBanner />
         <Content
           ref={mainRef}
@@ -758,7 +718,7 @@ export function AppLayout() {
           tabIndex={isFullBleedGuide ? undefined : -1}
           className={[
             canvasLayout ? "app-main-canvas" : "app-main-scroll",
-            !overlayMenu && siderCollapsed ? "app-main--sider-collapsed" : "",
+            !isBridge && siderCollapsed ? "app-main--sider-collapsed" : "",
           ]
             .filter(Boolean)
             .join(" ")}
@@ -828,7 +788,7 @@ export function AppLayout() {
           {canvasLayout ? null : <IcpBeianFooter />}
         </Content>
       </Layout>
-      {overlayMenu || !siderCollapsed ? null : (
+      {isBridge || !siderCollapsed ? null : (
         <div className="app-sider-edge-slot">
           <Tooltip title="展开侧栏" placement="right">
             <Button

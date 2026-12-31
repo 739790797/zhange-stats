@@ -335,8 +335,8 @@ def test_aliases():
     assert bosses.resolve_boss_slug("goons") == "knight"
     assert bosses.resolve_boss_slug("cultists") == "cultist-priest"
     assert bosses.resolve_boss_slug("Killa") == "killa"
-    assert bosses.resolve_boss_slug("bear") == "vs-rf"
-    assert bosses.resolve_boss_slug("usec") == "vs-rf-sniper"
+    assert bosses.resolve_boss_slug("bear") == "bear"
+    assert bosses.resolve_boss_slug("usec") == "usec"
 
 
 def test_classify_boss_kind_splits_soldiers_and_elites():
@@ -497,6 +497,153 @@ def test_fold_black_division_and_rogues_and_keep_wedge_as_boss():
     assert ("lighthouse", "Chalet") in rogue_locations
     assert ("icebreaker", "Stern") in rogue_locations
     assert "followerBullyBlackDiv" not in by_id
+    # 无损聚合：保留全部上游原始 mob ID 与各波次来源标识
+    assert [m["id"] for m in black["folded_mobs"]] == [
+        "blackDivision",
+        "bossBullyBlackDiv",
+        "followerBullyBlackDiv",
+        "pmcBotBlackDiv",
+    ]
+    assert {g["source_mob_id"] for g in black["spawn_groups"]} == {
+        "blackDivision",
+        "bossBullyBlackDiv",
+        "followerBullyBlackDiv",
+        "pmcBotBlackDiv",
+    }
+    assert [m["id"] for m in rogue["folded_mobs"]] == ["exUsecFree", "ExUsec"]
+    assert {g["source_mob_id"] for g in rogue["spawn_groups"]} == {"exUsecFree", "ExUsec"}
+
+
+def test_lossless_boss_folding_unions_equipment_and_backfills_missing_health():
+    payload = {
+        "maps": {
+            "terminal": {
+                "id": "terminal",
+                "name": "Terminal",
+                "normalizedName": "terminal",
+                "bosses": [
+                    {
+                        "mob": "blackDivision",
+                        "spawnChance": 1,
+                        "spawnTime": 900,
+                        "spawnLocations": [{"name": "Port", "chance": 1}],
+                        "escorts": [],
+                    }
+                ],
+            },
+            "icebreaker": {
+                "id": "icebreaker",
+                "name": "Icebreaker",
+                "normalizedName": "icebreaker",
+                "bosses": [
+                    {
+                        "mob": "bossBullyBlackDiv",
+                        "spawnChance": 0.7,
+                        "spawnTime": 9999,
+                        "spawnLocations": [{"name": "Engine", "chance": 1}],
+                        "escorts": [],
+                    },
+                    {
+                        "mob": "pmcBotBlackDiv",
+                        "spawnChance": 1,
+                        "spawnTime": 9999,
+                        "spawnLocations": [{"name": "Stern", "chance": 1}],
+                        "escorts": [],
+                    },
+                    {
+                        "mob": "ExUsec",
+                        "spawnChance": 0.5,
+                        "spawnTime": -1,
+                        "spawnLocations": [{"name": "Front", "chance": 1}],
+                        "escorts": [],
+                    },
+                ],
+            },
+            "lighthouse": {
+                "id": "lighthouse",
+                "name": "Lighthouse",
+                "normalizedName": "lighthouse",
+                "bosses": [
+                    {
+                        "mob": "exUsecFree",
+                        "spawnChance": 1,
+                        "spawnTime": -1,
+                        "spawnLocations": [{"name": "Chalet", "chance": 1}],
+                        "escorts": [],
+                    }
+                ],
+            },
+        },
+        "mobs": {
+            "blackDivision": {
+                "id": "blackDivision",
+                "normalizedName": "black-div",
+                "health": [{"id": "Head", "bodyPart": "Head", "max": 40}],
+                "equipment": [{"item": {"id": "eq-bd-1"}, "count": 1}, {"item": {"id": "eq-bd-2"}, "count": 1}],
+                "items": ["item-bd-1"],
+            },
+            "bossBullyBlackDiv": {
+                "id": "bossBullyBlackDiv",
+                "normalizedName": "black-division",
+                "health": [{"id": "Head", "bodyPart": "Head", "max": 40}],
+                "equipment": [{"item": {"id": "eq-bully-only"}, "count": 1}],
+                "items": ["item-bully-only"],
+            },
+            "pmcBotBlackDiv": {
+                "id": "pmcBotBlackDiv",
+                "normalizedName": "black-div",
+                "health": [{"id": "Head", "bodyPart": "Head", "max": 40}],
+                "equipment": [{"item": {"id": "eq-pmc-only"}, "count": 1}],
+                "items": ["item-pmc-only"],
+            },
+            "exUsecFree": {
+                "id": "exUsecFree",
+                "normalizedName": "rogue",
+                "health": [],
+                "equipment": [],
+                "items": [],
+            },
+            "ExUsec": {
+                "id": "ExUsec",
+                "normalizedName": "rogue",
+                "health": [
+                    {"id": "Head", "bodyPart": "Head", "max": 35},
+                    {"id": "Chest", "bodyPart": "Chest", "max": 180},
+                ],
+                "equipment": [{"item": {"id": "eq-rogue-1"}, "count": 1}],
+                "items": ["item-rogue-1"],
+            },
+        },
+        "locale": {
+            "Terminal": "码头",
+            "Icebreaker": "破冰船",
+            "Lighthouse": "灯塔",
+            "blackDivision": "黑色军团",
+            "bossBullyBlackDiv": "黑色军团",
+            "pmcBotBlackDiv": "黑色军团",
+            "ExUsec": "游荡者",
+            "exUsecFree": "游荡者",
+        },
+    }
+    by_id = {row["id"]: row for row in bosses.parse_boss_rows(payload)}
+
+    black = by_id["blackDivision"]
+    eq_ids = {g["item"] for g in black["equipment"]}
+    assert {"eq-bd-1", "eq-bd-2", "eq-bully-only", "eq-pmc-only"}.issubset(eq_ids)
+    assert {"item-bd-1", "item-bully-only", "item-pmc-only"}.issubset(set(black["item_ids"]))
+    # 同图不同原始 mob ID 保持各自 spawn_group，不混成一条
+    ice_sources = [
+        g["source_mob_id"] for g in black["spawn_groups"] if any(m["slug"] == "icebreaker" for m in g["maps"])
+    ]
+    assert sorted(ice_sources) == ["bossBullyBlackDiv", "pmcBotBlackDiv"]
+
+    rogue = by_id["exUsecFree"]
+    assert rogue["health_total"] == 215
+    assert len(rogue["health"]) == 2
+    folded_by_id = {m["id"]: m for m in rogue["folded_mobs"]}
+    assert folded_by_id["exUsecFree"]["health_total"] == 0
+    assert folded_by_id["ExUsec"]["health_total"] == 215
+    assert folded_by_id["ExUsec"]["equipment_count"] == 1
 
 
 def test_exusec_free_is_elite_rogue_not_named_boss():

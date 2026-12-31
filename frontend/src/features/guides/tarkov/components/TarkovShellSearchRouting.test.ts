@@ -41,10 +41,14 @@ if (!HTMLElement.prototype.scrollTo) {
 }
 
 const mockFetchBosses = vi.fn();
+const mockFetchMaps = vi.fn((..._args: unknown[]) => Promise.resolve({ items: [] }));
+const mockFetchTraders = vi.fn((..._args: unknown[]) => Promise.resolve({ items: [] }));
 const mockFetchSiteSearch = vi.fn();
 
 vi.mock("@/features/guides/tarkov/api/guidesApi", () => ({
   fetchTarkovBosses: (...args: unknown[]) => mockFetchBosses(...args),
+  fetchTarkovMaps: (...args: unknown[]) => mockFetchMaps(...args),
+  fetchTarkovTraders: (...args: unknown[]) => mockFetchTraders(...args),
   fetchTarkovSiteSearch: (...args: unknown[]) => mockFetchSiteSearch(...args),
 }));
 

@@ -2,12 +2,10 @@ import { GithubOutlined, QqOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
-  Col,
   ConfigProvider,
   Divider,
   Form,
   Input,
-  Row,
   Space,
   Tag,
   Typography,
@@ -28,6 +26,7 @@ import { PlatformIcon } from "@/features/platforms/shared/components/PlatformIco
 import { SecretFormItem } from "@/shared/ui/SecretFormItem";
 import { hydrateForm, useHydrateUntouchedForm } from "@/features/admin/hooks/useFormHydration";
 import { apiError } from "@/shared/api/apiError";
+import styles from "./IntegrationsSettingsPage.module.css";
 import { secretPayloadValue } from "@/shared/ui/secretInput";
 
 type FormValues = {
@@ -106,30 +105,30 @@ function IntegrationBlock({
 }) {
   return (
     <>
-      <Row gutter={[32, 16]} style={{ padding: "8px 0 12px" }}>
-        <Col xs={24} md={8} xl={7}>
-          <Space align="start" size={12} style={{ width: "100%" }}>
-            {icon}
-            <div style={{ minWidth: 0 }}>
-              <Typography.Text strong style={{ fontSize: 15 }}>
-                {title}
-              </Typography.Text>
-              {status ? (
-                <div style={{ marginTop: 4 }}>{status}</div>
-              ) : configured == null ? null : (
-                <div style={{ marginTop: 4 }}>
-                  <Tag color={configured ? "success" : "default"}>
-                    {configured ? "已配置" : "未配置"}
-                  </Tag>
-                </div>
-              )}
-            </div>
-          </Space>
-        </Col>
-        <Col xs={24} md={16} xl={17}>
-          {children}
-        </Col>
-      </Row>
+      <div className={styles.blockContainer}>
+        <div className={styles.blockGrid}>
+          <div className={styles.blockMeta}>
+            <Space align="start" size={12} style={{ width: "100%" }}>
+              {icon}
+              <div style={{ minWidth: 0 }}>
+                <Typography.Text strong style={{ fontSize: 15 }}>
+                  {title}
+                </Typography.Text>
+                {status ? (
+                  <div style={{ marginTop: 4 }}>{status}</div>
+                ) : configured == null ? null : (
+                  <div style={{ marginTop: 4 }}>
+                    <Tag color={configured ? "success" : "default"}>
+                      {configured ? "已配置" : "未配置"}
+                    </Tag>
+                  </div>
+                )}
+              </div>
+            </Space>
+          </div>
+          <div className={styles.blockBody}>{children}</div>
+        </div>
+      </div>
       {divider ? <Divider style={{ margin: "20px 0 28px" }} /> : null}
     </>
   );
@@ -221,13 +220,13 @@ export default function IntegrationsSettingsPage() {
           title="QQ 互联"
           configured={data?.qq_configured}
         >
-          <Row gutter={16}>
-            <Col xs={24} sm={12}>
+          <div className={styles.qqGrid}>
+            <div className={styles.qqCell}>
               <Form.Item name="qq_app_id" label="App ID" style={{ marginBottom: 0 }}>
                 <Input placeholder="应用 ID" />
               </Form.Item>
-            </Col>
-            <Col xs={24} sm={12}>
+            </div>
+            <div className={styles.qqCell}>
               <SecretFormItem
                 name="qq_app_key"
                 label="App Key"
@@ -237,8 +236,8 @@ export default function IntegrationsSettingsPage() {
                 emptyPlaceholder="请输入 QQ App Key"
                 {...clearProps("qq_app_key")}
               />
-            </Col>
-          </Row>
+            </div>
+          </div>
         </IntegrationBlock>
 
         <IntegrationBlock

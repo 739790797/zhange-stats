@@ -12,8 +12,12 @@ export type MapRuntime = {
   tileLayer?: L.TileLayer;
   floorTiles: Map<string, L.TileLayer>;
   extracts: L.LayerGroup;
+  extractMarkerById: Map<string, L.Marker>;
+  extractOutlines: L.LayerGroup;
+  forcedExtractOutlines: Set<L.Polygon>;
   outlines: L.LayerGroup;
   outlineById: Map<string, L.Polygon>;
+  forcedOutlineIds: Set<string>;
   hoveredOutlineId: string | null;
   iconCanvas?: TarkovMapCanvasMarkerLayer;
   btrStops: L.LayerGroup;
@@ -28,6 +32,8 @@ export type MapRuntime = {
   player: L.LayerGroup;
   pulse: L.LayerGroup;
   localStroke?: L.Polyline;
+  linePreviewStart?: L.CircleMarker;
+  linePreviewDash?: L.Polyline;
   mineKeys: Set<string>;
   strokeLayers: Map<string, L.Layer>;
   draftLayers: Map<number, L.Layer>;

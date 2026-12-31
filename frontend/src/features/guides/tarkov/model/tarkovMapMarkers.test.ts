@@ -21,6 +21,7 @@ import {
   tarkovLockKeyBadge,
   tarkovLockKeyStatusLines,
   tarkovLockLabel,
+  tarkovLockThumbFallbackUrl,
   tarkovLockThumbUrl,
   tarkovLockTooltipHtml,
   tarkovLockTypeChipsHtml,
@@ -28,8 +29,9 @@ import {
   tarkovStationaryLabel,
   tarkovMarkerHeightSpan,
   tarkovMarkerFloorDisplay,
+  tarkovMarkerOnLayer,
+  tarkovMarkerTargetFloor,
   tarkovMarkerVisibleOnFloor,
-  floorBandsNeedStoryRemap,
   mapLayerMarkerFloorBands,
   MARKER_ON_FLOOR_Z_BOOST,
   MARKER_OTHER_FLOOR_OPACITY,
@@ -104,15 +106,30 @@ describe("tarkov map marker helpers", () => {
     expect(tarkovHazardIconUrl("minefield")).toBe("/tarkov/map-icons/hazard.png");
     expect(tarkovBtrIconUrl()).toBe("/tarkov/map-icons/btr_stop.png");
     expect(tarkovContainerIconUrl("jacket")).toBe("/tarkov/map-icons/container_jacket.png");
+    expect(tarkovContainerIconUrl("medbag")).toBe("/tarkov/map-icons/container_medbag-smu06.png");
     expect(tarkovContainerIconUrl("medical-supply-crate")).toBe(
       "/tarkov/map-icons/container_crate.png",
     );
+    expect(
+      lootContainerKindLabel("shturmans-stash", [
+        { normalized_name: "shturmans-stash", name: "Shturman's Stash" },
+      ]),
+    ).toBe("施图尔曼的藏匿处");
+    expect(lootContainerKindLabel("pmc-body", [])).toBe("PMC 尸体");
+    expect(lootContainerKindLabel("medbag", [])).toBe("医疗包");
+    expect(tarkovHazardKindLabel("hazard")).toBe("危险区");
     expect(tarkovContainerIconUrl("unknown-box")).toBe("/tarkov/map-icons/container_crate.png");
     expect(tarkovLockHref("dorm-114")).toBe("/guides/tarkov/items/keys/dorm-114");
     expect(tarkovLockLabel({ key_name: "宿舍 114" })).toBe("宿舍 114");
     expect(tarkovLockLabel({ key_name: "5448ba0b4bdc2d02308b456c Name" })).toBe("门锁");
     expect(
       tarkovLockThumbUrl({
+        key_id: "5448ba0b4bdc2d02308b456c",
+        key_icon: "",
+      }),
+    ).toBe("https://assets.tarkov.dev/5448ba0b4bdc2d02308b456c-base-image.webp");
+    expect(
+      tarkovLockThumbFallbackUrl({
         key_id: "5448ba0b4bdc2d02308b456c",
         key_icon: "",
       }),
@@ -146,8 +163,8 @@ describe("tarkov map marker helpers", () => {
       max: 14,
     });
     expect(tarkovMarkerHeightSpan({ x: 1, y: 0, z: 2, top: 14, bottom: 12 })).toEqual({
-      min: 0,
-      max: 0,
+      min: 12,
+      max: 14,
     });
     expect(tarkovMarkerHeightSpan({ x: 1, y: -3.5, z: 2 })).toEqual({
       min: -3.5,
@@ -159,6 +176,8 @@ describe("tarkov map marker helpers", () => {
     expect(tarkovMarkerVisibleOnFloor({ x: 1, z: 2, top: 14, bottom: 12 }, "2nd", bands)).toBe(
       true,
     );
+    expect(tarkovMarkerTargetFloor({ x: 1, z: 2, top: 14, bottom: 12 }, bands)).toBe("2nd");
+    expect(tarkovMarkerTargetFloor({ x: 1, z: 2, y: 0 }, bands)).toBe("");
   });
 
   it("fades markers that are not on the selected height", () => {
@@ -189,8 +208,12 @@ describe("tarkov map marker helpers", () => {
       opacity: MARKER_OTHER_FLOOR_OPACITY,
       zBoost: 0,
     });
-    expect(MARKER_OTHER_FLOOR_OPACITY).toBeGreaterThan(0);
-    expect(MARKER_OTHER_FLOOR_OPACITY).toBeLessThan(1);
+    expect(tarkovMarkerFloorDisplay(ground, "2nd", bands, { alwaysVisible: true })).toEqual({
+      onFloor: false,
+      opacity: 1,
+      zBoost: MARKER_ON_FLOOR_Z_BOOST,
+    });
+    expect(MARKER_OTHER_FLOOR_OPACITY).toBe(0.2);
   });
 
   it("uses x/z so customs dorm locks sit on 2nd, not the whole map", () => {
@@ -213,59 +236,42 @@ describe("tarkov map marker helpers", () => {
     expect(tarkovMarkerVisibleOnFloor(road, "", bands)).toBe(true);
   });
 
-  it("uses pin y so a tall volume box does not sit on every floor", () => {
+  it("uses top/bottom span like tarkov.dev so multi-floor extracts and hazards appear on overlapped levels", () => {
     const bands = [
       { name: "", min: -6, max: 10 },
       { name: "2nd Floor", min: 10, max: 15 },
     ];
-    const pin = { x: 1, z: 2, y: 3, top: 34, bottom: -1 };
-    expect(tarkovMarkerHeightSpan(pin)).toEqual({ min: 3, max: 3 });
-    expect(tarkovMarkerVisibleOnFloor(pin, "", bands)).toBe(true);
-    expect(tarkovMarkerVisibleOnFloor(pin, "2nd Floor", bands)).toBe(false);
+    const tallSpan = { x: 1, z: 2, y: 3, top: 14, bottom: -1 };
+    expect(tarkovMarkerHeightSpan(tallSpan)).toEqual({ min: -1, max: 14 });
+    expect(tarkovMarkerOnLayer(tallSpan, bands[0]!)).toBe("partial");
+    expect(tarkovMarkerOnLayer(tallSpan, bands[1]!)).toBe("partial");
+    expect(tarkovMarkerVisibleOnFloor(tallSpan, "", bands)).toBe(true);
+    expect(tarkovMarkerVisibleOnFloor(tallSpan, "2nd Floor", bands)).toBe(true);
   });
 
-  it("fades streets upstairs icons on the ground story", () => {
-    const layer = findInteractiveMap("streets-of-tarkov");
-    expect(layer).toBeTruthy();
-    const official = mapLayerFloorBands(layer);
-    const bands = mapLayerMarkerFloorBands(layer!);
-    const upstairs = { x: 140, z: 300, y: 6.7 };
-    const street = { x: 9, z: 104, y: 1.2 };
-    expect(official.some((band) => band.name === "2nd Floor" && band.min >= 10)).toBe(true);
-    expect(tarkovMarkerVisibleOnFloor(upstairs, "", official)).toBe(true);
-    expect(tarkovMarkerFloorDisplay(street, "", bands)).toEqual({
-      onFloor: true,
-      opacity: 1,
-      zBoost: MARKER_ON_FLOOR_Z_BOOST,
-    });
-    expect(tarkovMarkerFloorDisplay(upstairs, "", bands)).toEqual({
-      onFloor: false,
-      opacity: MARKER_OTHER_FLOOR_OPACITY,
-      zBoost: 0,
-    });
-    expect(tarkovMarkerVisibleOnFloor(upstairs, "3rd Floor", bands)).toBe(true);
-    expect(tarkovMarkerVisibleOnFloor(street, "3rd Floor", bands)).toBe(false);
-  });
-
-  it("only remaps streets; other maps already peel upstairs by height or bounds", () => {
+  it("keeps official upstream floor bands for all maps including streets", () => {
     const slugs = rawMaps
       .filter((group) => group.maps.some((layer) => layer.projection === "interactive"))
       .map((group) => group.normalizedName);
-    const needRemap = slugs.filter((slug) =>
-      floorBandsNeedStoryRemap(mapLayerFloorBands(findInteractiveMap(slug))),
-    );
-    expect(needRemap).toEqual(["streets-of-tarkov"]);
     for (const slug of slugs) {
       const layer = findInteractiveMap(slug);
       expect(layer).toBeTruthy();
       const official = mapLayerFloorBands(layer);
       const marker = mapLayerMarkerFloorBands(layer!);
-      if (slug === "streets-of-tarkov") {
-        expect(floorBandsNeedStoryRemap(marker)).toBe(false);
-        continue;
-      }
       expect(marker).toEqual(official);
     }
+    const streets = findInteractiveMap("streets-of-tarkov");
+    expect(streets).toBeTruthy();
+    const streetsBands = mapLayerMarkerFloorBands(streets!);
+    const accountant2fPoint = { x: -175, z: 230, y: 7 };
+    expect(tarkovMarkerVisibleOnFloor(accountant2fPoint, "2nd Floor", streetsBands)).toBe(true);
+    expect(tarkovMarkerVisibleOnFloor(accountant2fPoint, "", streetsBands)).toBe(false);
+    const streetPoint = { x: 9, z: 104, y: 1.2 };
+    expect(tarkovMarkerFloorDisplay(streetPoint, "", streetsBands)).toEqual({
+      onFloor: true,
+      opacity: 1,
+      zBoost: MARKER_ON_FLOOR_Z_BOOST,
+    });
   });
 });
 
@@ -339,7 +345,9 @@ describe("tarkov lock tooltip html", () => {
     expect(html.indexOf("锁的类型：门")).toBeLessThan(html.indexOf("宿舍 114"));
     expect(html).toContain("lockTipChip");
     expect(html).toContain("需供电");
-    expect(html).toContain("https://assets.tarkov.dev/k1-icon.webp");
+    expect(html).toContain("https://assets.tarkov.dev/k1-base-image.webp");
+    expect(html).toContain('data-fallback-src="https://assets.tarkov.dev/k1-icon.webp"');
+    expect(html).toContain('data-tarkov-lock-key="k1"');
     expect(html).not.toContain("/tarkov/map-icons/lock.png");
     expect(html).not.toContain("拥有");
     expect(html).not.toContain("带了");

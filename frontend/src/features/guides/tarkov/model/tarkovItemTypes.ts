@@ -32,9 +32,9 @@ export const ITEMS_BASE_PATH = "/guides/tarkov/items";
 /** 与游戏手册一级一致；中文名对齐仓库/手册常见文案 */
 export const TARKOV_HANDBOOK_ROOTS: TarkovHandbookRoot[] = [
   {
-    id: "6564b96a189fe36f356d177c",
+    id: "6a35427afc3f27b15905a876",
     order: 0,
-    label: "战令文件",
+    label: "赛季文件",
     slug: "battle-pass",
     status: "ready",
     types: ["poster"],
@@ -643,17 +643,66 @@ const TYPE_TO_ITEM_SLUG: [string, string][] = [
   ["preset", "guns"],
 ];
 
-export function itemSlugFromTypes(types: string[] | undefined): string {
+function explicitItemSlugFromTypes(types: readonly string[] | null | undefined): string | null {
   const set = new Set((types || []).map((t) => String(t).trim()));
   for (const [type, slug] of TYPE_TO_ITEM_SLUG) {
     if (set.has(type)) return slug;
   }
-  return "barter";
+  return null;
+}
+
+const HANDBOOK_ID_TO_ITEM_SLUG = new Map<string, string>();
+for (const root of TARKOV_HANDBOOK_ROOTS) {
+  HANDBOOK_ID_TO_ITEM_SLUG.set(root.id, root.slug);
+  walkHandbookChildren(root.children, (node) => {
+    if (!HANDBOOK_ID_TO_ITEM_SLUG.has(node.id)) {
+      HANDBOOK_ID_TO_ITEM_SLUG.set(node.id, root.slug);
+    }
+  });
+}
+for (const leaf of TARKOV_ITEM_LEAVES) {
+  for (const cid of leaf.categoryIds) {
+    HANDBOOK_ID_TO_ITEM_SLUG.set(cid, leaf.slug);
+  }
+}
+
+/** 按 handbook_ids 反推物品详情路由分类 slug；更具体的叶子优先于一级分类。 */
+export function itemSlugFromHandbookIds(
+  handbookIds: readonly string[] | null | undefined,
+): string | null {
+  const ids = (handbookIds || []).map((id) => String(id || "").trim()).filter(Boolean);
+  if (!ids.length) return null;
+  for (const leaf of TARKOV_ITEM_LEAVES) {
+    if (ids.some((id) => leaf.categoryIds.includes(id))) return leaf.slug;
+  }
+  for (const id of ids) {
+    const slug = HANDBOOK_ID_TO_ITEM_SLUG.get(id);
+    if (slug && !TARKOV_HANDBOOK_ROOTS.some((r) => r.id === id)) return slug;
+  }
+  for (const id of ids) {
+    const slug = HANDBOOK_ID_TO_ITEM_SLUG.get(id);
+    if (slug) return slug;
+  }
+  return null;
+}
+
+export function itemSlugFromTypes(types: readonly string[] | undefined): string {
+  return explicitItemSlugFromTypes(types) ?? "barter";
 }
 
 /** 按物品 types 猜手册路径；详情页按 itemId 加载，slug 只影响面包屑。 */
-export function itemHrefFromTypes(itemId: string, types: string[] | undefined): string {
+export function itemHrefFromTypes(itemId: string, types: readonly string[] | undefined): string {
   return itemDetailHref(itemSlugFromTypes(types), itemId);
+}
+
+/** 优先按 types，缺少 types（如精简散落物层）时按 handbook_ids 反推分类路径。 */
+export function itemHrefFromTypesOrHandbook(
+  itemId: string,
+  types?: readonly string[] | null,
+  handbookIds?: readonly string[] | null,
+): string {
+  const slug = explicitItemSlugFromTypes(types) ?? itemSlugFromHandbookIds(handbookIds) ?? "barter";
+  return itemDetailHref(slug, itemId);
 }
 
 export function itemTypeLabelFromTypes(types: string[] | undefined): string {

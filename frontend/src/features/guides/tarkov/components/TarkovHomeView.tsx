@@ -2,16 +2,20 @@ import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { fetchTarkovSiteSearch } from "@/features/guides/tarkov/api/guidesApi";
+import {
+  fetchTarkovMaps,
+  fetchTarkovSiteSearch,
+  fetchTarkovTraders,
+} from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
 import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
 import { transparentThumbUrl } from "@/features/guides/tarkov/model/tarkovItemImages";
 import {
   TARKOV_HOME_ITEM_GROUPS,
-  TARKOV_MAPS,
   buildHomeSearchIndex,
   buildSiteSearchSections,
+  buildTarkovMapCards,
   resolveTarkovSiteSearchTarget,
   type TarkovMapCard,
   type TarkovSiteSearchRow,
@@ -195,7 +199,27 @@ export function TarkovHomeView() {
   const [entryStep, setEntryStep] = useState<RaidPrepEntryStep>("create");
   const committed = (searchParams.get("q") || "").trim();
   const [draft, setDraft] = useState(committed);
-  const index = useMemo(() => buildHomeSearchIndex(), []);
+  const mapsQuery = useQuery({
+    queryKey: ["guides-tarkov-maps", gameMode],
+    queryFn: fetchTarkovMaps,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+  const tradersQuery = useQuery({
+    queryKey: ["guides-tarkov-traders", gameMode],
+    queryFn: fetchTarkovTraders,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+  const mapCards = useMemo(() => buildTarkovMapCards(mapsQuery.data?.items), [mapsQuery.data]);
+  const index = useMemo(
+    () =>
+      buildHomeSearchIndex({
+        maps: mapsQuery.data?.items,
+        traders: tradersQuery.data?.items,
+      }),
+    [mapsQuery.data, tradersQuery.data],
+  );
   const searching = committed.length > 0;
   const searchQuery = useQuery({
     queryKey: ["guides-tarkov-search", gameMode, faction, committed],
@@ -310,72 +334,74 @@ export function TarkovHomeView() {
     <>
       {hero}
 
-      <div className={styles.layout}>
-        <div className={styles.main}>
-          {searching ? (
-            results
-          ) : (
-            <>
-              <TarkovOnlinePlayersCard />
+      <div className={styles.layoutContainer}>
+        <div className={styles.layout}>
+          <div className={styles.main}>
+            {searching ? (
+              results
+            ) : (
+              <>
+                <TarkovOnlinePlayersCard />
 
-              <section>
-                <SectionHead title="联机大厅" en="Lobby" />
-                <div className={styles.raidActions}>
-                  <button
-                    type="button"
-                    className={styles.raidAction}
-                    onClick={() => openEntry("create")}
-                  >
-                    <span className={styles.raidActionTitle}>创建房间</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.raidAction}
-                    onClick={() => openEntry("join")}
-                  >
-                    <span className={styles.raidActionTitle}>加入房间</span>
-                  </button>
-                </div>
-              </section>
+                <section>
+                  <SectionHead title="联机大厅" en="Lobby" />
+                  <div className={styles.raidActions}>
+                    <button
+                      type="button"
+                      className={styles.raidAction}
+                      onClick={() => openEntry("create")}
+                    >
+                      <span className={styles.raidActionTitle}>创建房间</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.raidAction}
+                      onClick={() => openEntry("join")}
+                    >
+                      <span className={styles.raidActionTitle}>加入房间</span>
+                    </button>
+                  </div>
+                </section>
 
-              <section>
-                <SectionHead title="地图" en="Maps" />
-                <div className={styles.mapGrid}>
-                  {TARKOV_MAPS.map((item) => (
-                    <MapCard key={item.id} item={item} />
-                  ))}
-                </div>
-              </section>
+                <section>
+                  <SectionHead title="地图" en="Maps" />
+                  <div className={styles.mapGrid}>
+                    {mapCards.map((item) => (
+                      <MapCard key={item.id} item={item} />
+                    ))}
+                  </div>
+                </section>
 
-              <section>
-                <SectionHead title="物品" en="Items" />
-                <div className={styles.itemGroups}>
-                  {TARKOV_HOME_ITEM_GROUPS.map((group) => (
-                    <div key={group.id}>
-                      <p className={styles.itemGroupHead}>
-                        {group.label}
-                        <span className={styles.sectionEn}>{group.en}</span>
-                      </p>
-                      <div className={styles.mapGrid}>
-                        {group.items.map((item) => (
-                          <HomeTile
-                            key={item.id}
-                            href={item.href}
-                            icon={item.icon}
-                            label={item.label}
-                          />
-                        ))}
+                <section>
+                  <SectionHead title="物品" en="Items" />
+                  <div className={styles.itemGroups}>
+                    {TARKOV_HOME_ITEM_GROUPS.map((group) => (
+                      <div key={group.id}>
+                        <p className={styles.itemGroupHead}>
+                          {group.label}
+                          <span className={styles.sectionEn}>{group.en}</span>
+                        </p>
+                        <div className={styles.mapGrid}>
+                          {group.items.map((item) => (
+                            <HomeTile
+                              key={item.id}
+                              href={item.href}
+                              icon={item.icon}
+                              label={item.label}
+                            />
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
+                    ))}
+                  </div>
+                </section>
 
-              <TarkovRestockSection />
-            </>
-          )}
+                <TarkovRestockSection />
+              </>
+            )}
+          </div>
+          <TarkovHomeToolRail />
         </div>
-        <TarkovHomeToolRail />
       </div>
 
       <TarkovRaidPrepEntryModal

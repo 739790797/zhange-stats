@@ -686,13 +686,14 @@ export function splitKeyDescription(description?: string): {
   return { usage: usage.join(""), spawn: spawn.join("") };
 }
 
+/** 尊重上游完整钥匙描述，不再删剪刷新提示句；仅在描述与钥匙名完全相同时省略。 */
 export function formatKeyUsageText(key: TarkovKeyPackKey): string {
-  const { usage } = splitKeyDescription(key.description);
-  if (!usage) return "";
-  const compact = usage.replace(/[。.\s]/g, "");
+  const text = (key.description || "").trim();
+  if (!text) return "";
+  const compact = text.replace(/[。.\s]/g, "");
   const name = (key.name || "").replace(/[。.\s]/g, "");
   if (name && compact === name) return "";
-  return usage;
+  return text;
 }
 
 export function formatKeyObtainTags(key: TarkovKeyPackKey): TarkovKeySourceTag[] {
@@ -990,8 +991,8 @@ export function collectPackKeys(
       icon_link: sorted.find((row) => row.key.icon_link)?.key.icon_link ?? base.icon_link,
       description: sorted.find((row) => row.key.description)?.key.description ?? base.description,
       lock_count: totalLocks,
-      access: sorted.every(({ key }) => Boolean(key.access)),
-      needs_power: sorted.every(({ key }) => Boolean(key.needs_power)),
+      access: sorted.some(({ key }) => Boolean(key.access)),
+      needs_power: sorted.some(({ key }) => Boolean(key.needs_power)),
       community: sorted.every(({ key }) => Boolean(key.community)),
       lock_types: [...lockTypeSet].sort((a, b) => a.localeCompare(b)),
       used_in_tasks: mergeUsedInTasks(sorted.map(({ key }) => key.used_in_tasks)),

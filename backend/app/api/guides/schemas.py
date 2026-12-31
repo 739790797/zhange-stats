@@ -1038,6 +1038,14 @@ class TarkovBossSpawnGroupOut(BaseModel):
         default="",
         description="known | missing | invalid | partial",
     )
+    source_mob_id: str = Field(
+        default="",
+        description="该波次对应的上游原始 mob ID（聚合条目下用于区分各子单位刷法）",
+    )
+    source_mob_name: str = Field(
+        default="",
+        description="该波次对应的上游原始 mob 展示名",
+    )
     show_location_chance: bool = False
 
 
@@ -1081,6 +1089,20 @@ class TarkovBossGearSlotOut(BaseModel):
     items: list[TarkovBossGearItemOut] = Field(default_factory=list)
 
 
+class TarkovBossFoldedMobOut(BaseModel):
+    """聚合 BOSS 条目中无损保留的上游原始子单位摘要。"""
+
+    id: str
+    slug: str = ""
+    name: str = ""
+    health_total: int = 0
+    maps_label: str = ""
+    spawn_label: str = ""
+    equipment_count: int = 0
+    item_count: int = 0
+    is_escort_only: bool = False
+
+
 class TarkovBossListItemOut(BaseModel):
     id: str
     slug: str
@@ -1100,6 +1122,10 @@ class TarkovBossListItemOut(BaseModel):
     parent_ids: list[str] = Field(
         default_factory=list,
         description="护卫所属父级 mob id（如 bossGluhar）；具名 BOSS 为空",
+    )
+    folded_mobs: list[TarkovBossFoldedMobOut] = Field(
+        default_factory=list,
+        description="聚合条目包含的全部上游原始 mob ID 及各自刷新/生命/装备统计；非聚合条目为空",
     )
     spawn_groups: list[TarkovBossSpawnGroupOut] = Field(
         default_factory=list,
@@ -1185,7 +1211,9 @@ class TarkovMapBossOut(BaseModel):
         default="boss",
         description="boss=具名 BOSS；elite=掠夺者/游荡者/邪教徒等；soldier=BEAR/USEC/守军等小兵",
     )
+    portrait_link: str = ""
     spawn_chance: int = 0
+    spawn_chance_label: str = ""
     locations: list[TarkovMapBossLocationOut] = Field(default_factory=list)
     switches: list[TarkovMapExtractSwitchOut] = Field(default_factory=list)
     spawn_triggers: list[str] = Field(default_factory=list)
@@ -1242,6 +1270,7 @@ class TarkovMapLockOut(BaseModel):
     z: float | None = None
     top: float | None = None
     bottom: float | None = None
+    outline: list[TarkovTaskPointOut] = Field(default_factory=list)
 
 
 class TarkovMapHazardOut(BaseModel):
@@ -1260,6 +1289,7 @@ class TarkovMapSwitchActivateOut(BaseModel):
     operation: str = ""
     name: str = ""
     kind: str = ""
+    target_id: str = ""
 
 
 class TarkovMapSwitchOut(BaseModel):
@@ -1267,12 +1297,14 @@ class TarkovMapSwitchOut(BaseModel):
     name: str = ""
     switch_type: str = ""
     activated_by: str = ""
+    activated_by_id: str = ""
     activates: list[TarkovMapSwitchActivateOut] = Field(default_factory=list)
     x: float | None = None
     y: float | None = None
     z: float | None = None
     top: float | None = None
     bottom: float | None = None
+    outline: list[TarkovTaskPointOut] = Field(default_factory=list)
 
 
 class TarkovMapStationaryWeaponOut(BaseModel):
@@ -1303,6 +1335,16 @@ class TarkovMapLootContainerOut(BaseModel):
     z: float | None = None
     top: float | None = None
     bottom: float | None = None
+
+
+class TarkovMapLootLooseCategoryOut(BaseModel):
+    """散落物实际用到的手册分类元数据（来自 items raw 的 handbookCategories + locale）。"""
+
+    id: str
+    name: str = ""
+    parent_id: str = ""
+    normalized_name: str = ""
+    icon_link: str = ""
 
 
 class TarkovMapLootLooseOut(BaseModel):
@@ -1437,6 +1479,8 @@ class TarkovMapPadlockOut(BaseModel):
 class TarkovMapDetailOut(TarkovMapListItemOut):
     description: str = ""
     wiki_link: str = ""
+    access_keys: list[TarkovMapItemRefOut] = Field(default_factory=list)
+    access_keys_min_player_level: int = 0
     extracts: list[TarkovMapExtractOut] = Field(default_factory=list)
     bosses: list[TarkovMapBossOut] = Field(default_factory=list)
     spawns: list[TarkovMapSpawnOut] = Field(default_factory=list)
@@ -1448,6 +1492,7 @@ class TarkovMapDetailOut(TarkovMapListItemOut):
     btr_stops: list[TarkovMapBtrStopOut] = Field(default_factory=list)
     loot_containers: list[TarkovMapLootContainerOut] = Field(default_factory=list)
     loot_loose: list[TarkovMapLootLooseOut] = Field(default_factory=list)
+    loot_loose_categories: list[TarkovMapLootLooseCategoryOut] = Field(default_factory=list)
     variants: list[TarkovMapVariantOut] = Field(default_factory=list)
     places: list[TarkovMapPlaceOut] = Field(default_factory=list)
     source: str | None = None
@@ -1458,6 +1503,7 @@ class TarkovMapDetailOut(TarkovMapListItemOut):
 class TarkovMapLootOut(BaseModel):
     loot_containers: list[TarkovMapLootContainerOut] = Field(default_factory=list)
     loot_loose: list[TarkovMapLootLooseOut] = Field(default_factory=list)
+    loot_loose_categories: list[TarkovMapLootLooseCategoryOut] = Field(default_factory=list)
     source: str | None = None
     synced_at: str | None = None
     note: str | None = None
@@ -1820,8 +1866,11 @@ class TarkovRaidRoomMemberProgressOut(BaseModel):
 
 
 class TarkovRaidRoomMarkMoveIn(BaseModel):
+    model_config = _INPUT_SCHEMA_CONFIG
+
     x: float
     z: float
+    label: str | None = Field(default=None, max_length=40, description="可选：同步修改文字或钉点备注")
 
 
 class TarkovRaidRoomMarkIn(BaseModel):

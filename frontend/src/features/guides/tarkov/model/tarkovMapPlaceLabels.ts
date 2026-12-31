@@ -63,7 +63,10 @@ export type TarkovMapPlaceEdit = {
 };
 
 /**
- * 一次性快照用的手写表（海岸线社区点）。展示只读库，不再回退本表或上游 labels。
+ * 显式产品约定（非上游数据静默覆写）：
+ * 地图地名叠加层仅展示本站数据库 `tarkov_map_places` 中由管理员维护或显式触发种子导入的地名；
+ * 库为空时不自动回退本手写表或上游 labels（SVG 底图原有烘焙文字在无库地名时保持可见）。
+ * `CUSTOM_MAP_PLACE_LABELS` 仅作为一次性种子导入与测试快照保留。
  */
 const CUSTOM_MAP_PLACE_LABELS: Record<string, TarkovDevLabel[]> = {
   shoreline: [

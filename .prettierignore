@@ -4,7 +4,7 @@
 **/dist/
 **/target/
 backend/.venv/
-backend/.pytest_cache/
+**/.pytest_cache/
 backend/.ruff_cache/
 frontend/.vite/
 frontend/design-system/src/tokens.css

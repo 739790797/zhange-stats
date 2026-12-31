@@ -20,12 +20,14 @@ type Props = Omit<
   | "bosses"
   | "spawns"
   | "locks"
+  | "padlocks"
   | "hazards"
   | "switches"
   | "stationaryWeapons"
   | "btrStops"
   | "lootContainers"
   | "lootLoose"
+  | "lootLooseCategories"
   | "places"
 > & {
   detail?: TarkovMapDetail | null;

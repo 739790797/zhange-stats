@@ -119,7 +119,7 @@ def guides_tarkov_map_detail(
         map_slug,
         int(loot_loose),
         int(loot_containers),
-        maps_svc.maps_cache_token(db),
+        maps_svc.maps_items_cache_token(db),
         places_token,
     )
     if hit is not None:
@@ -168,7 +168,7 @@ def guides_tarkov_map_loot(
         map_slug,
         int(loot_loose),
         int(loot_containers),
-        maps_svc.maps_cache_token(db),
+        maps_svc.maps_items_cache_token(db),
     )
     if hit is not None:
         return hit

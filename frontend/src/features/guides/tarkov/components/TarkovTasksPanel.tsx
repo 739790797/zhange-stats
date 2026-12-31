@@ -1,14 +1,18 @@
 import { Alert, Spin, Table } from "antd";
 import type { ColumnsType, TableProps } from "antd/es/table";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { fetchTarkovTasks, type TarkovTaskListItem } from "@/features/guides/tarkov/api/guidesApi";
+import {
+  fetchTarkovMaps,
+  fetchTarkovTasks,
+  type TarkovTaskListItem,
+} from "@/features/guides/tarkov/api/guidesApi";
 import { apiError } from "@/shared/api/apiError";
 import { useTarkovGameMode } from "@/features/guides/tarkov/providers/tarkovGameModeContext";
 import { useTarkovPmcFaction } from "@/features/guides/tarkov/hooks/useTarkovPmcFaction";
 import {
-  TARKOV_MAPS,
+  buildTarkovMapCards,
   tarkovMapHref,
   tarkovMapIdFromSlug,
   tarkovMapSlug,
@@ -48,6 +52,16 @@ export function TarkovTasksPanel() {
   );
   const [keyword, setKeyword] = useState(q);
   const qRef = useRef(q);
+  const mapsQuery = useQuery({
+    queryKey: ["guides-tarkov-maps", gameMode],
+    queryFn: fetchTarkovMaps,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+  const mapFilterOptions = useMemo(
+    () => buildTarkovMapCards(mapsQuery.data?.items, { includeSoon: false }),
+    [mapsQuery.data?.items],
+  );
 
   useEffect(() => {
     setKeyword(q);
@@ -277,7 +291,7 @@ export function TarkovTasksPanel() {
             onChange={(event) => setMapFilter(event.target.value)}
           >
             <option value="">全部地图</option>
-            {TARKOV_MAPS.filter((item) => !item.comingSoon).map((item) => (
+            {mapFilterOptions.map((item) => (
               <option key={item.id} value={tarkovMapSlug(item.id)}>
                 {item.label} · {item.english}
               </option>

@@ -22,7 +22,7 @@ node scripts/find-unused-css-modules.mjs   # 只读：列出 *.module.css 里没
 - `src/shared`：不带具体业务所有权的 HTTP transport、通用 UI/hooks/工具、设计 token、本地化与公共资源；不得依赖 `app/` 或 `features/`。
 - 业务 API client 由 owner feature 提供；跨 feature 复用其公开导出，不复制请求实现。所有业务 client 使用 `@/shared/api/http`；OpenAPI 生成物在 `src/shared/api/generated/`。
 - feature 专属源码资源（塔科夫地图 JSON、游戏字体等）放在对应 feature 下；运行时/缓存仍在仓库根 `data/`。
-- 权威目录与依赖规则见 [`docs/frontend-architecture.md`](../docs/frontend-architecture.md)；跨栈约束见 [`docs/engineering-guidelines.md`](../docs/engineering-guidelines.md)。
+- 权威目录、桌面端多分辨率布局与组件规范（仅桌面 Web：1080P/2K 一等支持 + `≥ 960px` 竖放副屏/分屏内生兼容，不做移动端/触屏适配）见 [`docs/frontend-architecture.md`](../docs/frontend-architecture.md)；跨栈约束见 [`docs/engineering-guidelines.md`](../docs/engineering-guidelines.md)。
 
 ## 权限
 

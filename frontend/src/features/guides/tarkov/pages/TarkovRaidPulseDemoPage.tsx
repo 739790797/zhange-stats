@@ -63,7 +63,6 @@ export default function TarkovRaidPulseDemoPage() {
   return (
     <TarkovItemsPageShell title="找人线演示" crumbs={[]} hideHead fill fillBleed>
       <TarkovRaidWorkspace
-        dockOpen={false}
         showDock={false}
         map={
           <TarkovRaidSessionMap

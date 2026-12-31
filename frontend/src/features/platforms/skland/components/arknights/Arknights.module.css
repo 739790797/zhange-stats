@@ -185,29 +185,3 @@
 .compare :global(.operator-compare-line) button:focus-visible {
   outline: 2px solid var(--ark-signal);
 }
-
-@container arknights (max-width: 620px) {
-  .topBar {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    row-gap: 3px;
-    padding-block-start: 6px;
-  }
-
-  .topBar h1 {
-    font-size: 20px;
-  }
-
-  .navLink {
-    gap: 5px;
-    padding-inline: 6px;
-    font-size: 13px;
-  }
-}
-
-@media (max-width: 576px) {
-  .compare :global(.operator-compare-member) {
-    width: 126px !important;
-    min-width: 126px !important;
-  }
-}

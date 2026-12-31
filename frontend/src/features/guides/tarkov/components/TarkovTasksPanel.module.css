@@ -325,13 +325,6 @@
   background: rgba(138, 140, 120, 0.1);
 }
 
-@media (max-width: 700px) {
-  .search {
-    flex-basis: 100%;
-    max-width: none;
-  }
-}
-
 .mapSelect {
   min-width: 220px;
   height: 34px;

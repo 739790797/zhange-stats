@@ -56,9 +56,18 @@ export function tooltipSideFromClassName(className: string): TarkovMapTooltipSid
 
 export function estimatedCanvasTooltipHeight(html: string): number {
   const text = html || "";
-  if (text.includes("lootLooseTip")) return 56;
+  if (text.includes("lootLooseTip")) {
+    const chips = (text.match(/data-tarkov-loot-chip=/g) || []).length;
+    if (chips <= 0) return 56;
+    const rows = Math.min(6, Math.max(1, Math.ceil(chips / 8)));
+    const hasFooter =
+      text.includes("data-tarkov-loot-more=") || text.includes("data-loot-scrollable=");
+    return Math.min(280, rows * 36 + (hasFooter ? 56 : 20));
+  }
   if (text.includes("lockTipChip")) return 84;
   if (text.includes("lockTip")) return 52;
+  const lines = (text.match(/<div\b/gi) || []).length;
+  if (lines >= 2) return Math.min(220, 32 + lines * 18);
   return 48;
 }
 

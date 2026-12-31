@@ -42,12 +42,12 @@
 - `PlatformFeatureTabsPage` 保持 `destroyInactiveTabPane`；平台子面板按现有模式 lazy。多角色对比板等例外先参照同域已存在实现，不为了套外壳改变其数据语义。
 - 兑换相关页签与任务配置统一称“兑换”，面板标题用“兑换商城”；货币名只在余额/消耗文案中出现。
 - 签到 status 前端必须显式把 `force: true | false` 放进 query，不可用 `...(force ? { force: true } : {})` 省略；`fetch*Status` 默认 `force=true` 对齐用户展示路径。调度读取 logs 通常走 service 层；如走 HTTP，显式传 `force=false`。盒子、日历等 raw 接口通常默认 `force=false`，调用方显式传值以避免依赖默认。
-- 站点统一 Ant Design 5 与 `antdAppTheme`；塔科夫暗色主题只在 `TarkovGuideShell` 的一层 `TarkovThemed` 中启用，详情页不再套第二层。明日方舟战术主题只在 `ArknightsTabPanel` 内应用。不要引入第二套 UI 库、给主色写死 `#1a2332` 或把塔科夫专属主题扩散到主应用。
+- 站点统一 Ant Design 5 与 `antdAppTheme`；布局、视口矩阵与内生自适应约束以 [`frontend-architecture.md`](frontend-architecture.md)「桌面端多分辨率布局与组件规范」为准（仅支持桌面 Web：1080P/2K 一等支持 + `≥ 960px` 竖放副屏/分屏内生兼容，禁止引入移动端/触屏适配）。塔科夫暗色主题只在 `TarkovGuideShell` 的一层 `TarkovThemed` 中启用，详情页不再套第二层。明日方舟战术主题只在 `ArknightsTabPanel` 内应用。不要引入第二套 UI 库、给主色写死 `#1a2332` 或把塔科夫专属主题扩散到主应用。
 - 动效沿用项目 CSS（`app-motion-page` / `app-motion-in`）、Ant Design 内建动画与 `MotionIn`；尊重系统减少动态效果设置，不另引入 AutoAnimate/Motion 等动画库。
 - 主要 CTA 使用 `type="primary"`，一个操作区保持一致尺寸；次要/取消/刷新用默认按钮，表格行/工具条用小号 link 或默认按钮，图标按钮用小号 text；破坏性操作须 `danger` 并二次确认。不要显式写默认 `size="middle"`、同一操作区混用 large/small，或用业务页原生 `<button>` 冒充主操作。
 - 主内容区维持键盘可达的跳转链接、明确 `main`/导航标签和换页后的焦点行为；标题与页面切换使用项目现有文档标题、回顶和错误边界能力。新增焦点交互不可只支持鼠标。
-- 可折叠侧栏或抽屉在收起时不得只依赖 `aria-hidden` 或位移隐藏保留可聚焦后代：须与展开状态同步设置 `inert`（React 18 下通过 DOM 属性与 `.inert` 同步）并在关闭前把栏内焦点归还触发开关或移出，避免卸载地图或丢失筛选、输入与滚动状态；窄屏抽屉还需支持 `Escape` 收起且尊重减少动态效果设置。
-- Modal 高度与窄屏宽度由全局 CSS 约束；不要在业务代码写死 `height`、`maxHeight: 720` 或 `72vh`。近全屏弹窗使用 `100dvh` 约束并让正文按需滚动，内容未溢出视口时不要制造滚动条。
+- 可折叠侧栏或抽屉在收起时不得只依赖 `aria-hidden` 或位移隐藏保留可聚焦后代：须与展开状态同步设置 `inert`（React 18 下通过 DOM 属性与 `.inert` 同步）并在关闭前把栏内焦点归还触发开关或移出，避免卸载地图或丢失筛选、输入与滚动状态，且尊重减少动态效果设置。
+- Modal 高度与视口最大宽度由全局 CSS 约束；不要在业务代码写死 `height`、`maxHeight: 720` 或 `72vh`。近全屏弹窗使用 `100dvh` 约束并让正文按需滚动，内容未溢出视口时不要制造滚动条。
 - 例外保持局部：QQ 官方登录图与塔科夫模块的专用控件；酒馆编辑器可使用 TipTap 但工具栏仍用 Ant Design，公式渲染使用 KaTeX/LaTeX 与现有识别流程，不另加编辑器/公式编辑器主题。塔科夫滚动条统一走 `tarkovScrollbar.css`，不要在模块 CSS 复制原生滚动条规则。
 
 ## 签到、盒子与平台 raw 缓存
@@ -76,6 +76,16 @@
 - 塔科夫图鉴回源只读 `json.tarkov.dev` 的 `/regular/` 与 `/pve/` dump；每张 `tarkov_*_raws` 表对应一份来源文件，缺少的 dump 字段就视为不存在，不以 GraphQL 补齐。新标点从 `maps` raw 投影。
 - 塔科夫弹药与枪械的派生表数值列保持非空默认值以兼容既有表结构，不将历史库中的 `0` 臆测为缺失；缺失/空串/非有限/非法的数值字段从已缓存 raw 计算 `unknown_fields` 随接口增量返回（缺 raw 时为空列表），前端对 `unknown_fields` 中的字段显示 `—`、排序置后、散点图不绘制未知坐标。
 - 塔科夫图鉴与声望均以 `json.tarkov.dev` 的 `/regular/` 与 `/pve/` dump 为唯一权威源（已移除 `tarkov-data-overlay`）。地图 SVG/瓦片、格仓轮廓属于展示资源，不是图鉴 API。
+- **塔科夫上游数据保真原则（禁止静默覆盖）**：
+  - 数据投影层不得静默删除上游记录、篡改原始坐标（如吸附/改写门锁坐标）、跨地图伪造缺失字段（如拿母图阵营覆盖变体图）或启发式剪除关联关系（如删除撤离点开关）；前端属性表与任务条件等展示列表不得用封闭白名单静默丢弃上游新增键。
+  - 同坐标重叠（如多 Boss 共点）或视觉冲突只在渲染层做无损排布（例如像素扇形错开、完整保留合并项全部字段与轮廓），绝不改写原始坐标或丢弃非首条数据。
+  - 地图底图配置 `frontend/src/features/guides/tarkov/data/tarkov-dev-maps.json` 与瓦片缩略图须跟随上游 `the-hideout/tarkov-dev` 同步更新，作为前后端唯一事实源（两端均从该配置派生缩略图 URL，禁止重复硬编码 URL 表）；离线校验、拉取同步、在线探活与 dump 漂移比对统一使用 `scripts/common/tarkov_assets_sync.py`（见 [`develop.md`](develop.md)）。
+  - **显式产品约定（零未记录隐性取舍）**：
+    - **开放式精选导航清单**（`tarkovHomeNav.ts`）：`TARKOV_MAPS` / `TARKOV_TRADERS` 仅维护精选中文名与默认排序，接入真实接口后通过 `buildTarkovMapCards` / `buildTarkovTraderCards` 自动追加上游新增地图与商人，不静默隐藏。
+    - **地图变体归属与 Hub 跳过**（`maps.py` 的 `VARIANT_PARENT` / `HUB_SKIP`）：`night-factory`、`the-lab-dark`、`ground-zero-21`、`ground-zero-tutorial` 归属母图变体切换器，`openworld` / `transits` 占位节点与 `ground-zero-tutorial` 不在 Hub 单独占卡；直查变体详情时严格保留上游原字段，前端将上游未标注阵营的撤离点（`faction: "—"`）独立归入 `unknown`（「未标注阵营」），不误归为「共享」。
+    - **Boss 百科无损聚合**（`bosses.py` 的 `_FOLD_GROUPS`）：同阵营同名分身（黑色军团 4 个子 mob、游荡者 2 个子 mob）在百科列表收拢为单一入口，但必须保留 `folded_mobs`（全部原始 mob ID、各自地图/概率/生命/装备统计）、逐波次 `source_mob_id` 分组隔离、全员装备池并集与缺失生命值兜底（如 `exUsecFree` 上游 HP=0 时回填 `ExUsec` 生命值）。
+    - **地名标注仅展示入库项**（`tarkovMapPlaceLabels.ts`）：地图叠加地名严格只读 `tarkov_map_places` 表；库为空时不自动回退手写表或上游 labels（SVG 原生烘焙文字自然保留），内置快照仅用于管理员显式触发种子导入。
+    - **本地删档日期参考表**（`tarkovWipeLength.ts` 的 `TARKOV_WIPE_STARTS`）：因 `json.tarkov.dev` dump 不含历史删档日期，按 `the-hideout/tarkov-dev/src/data/wipe-details.json` 维护本地参考表，仅用于日志回填的「本赛季」预设与跨赛季提示，不改写或丢弃用户日志。
 - 塔科夫工作台预览以 dump 枪图为底板，按槽位选择配件；缺少整枪坐标不意味着可把出图服务改成数据权威。image-gen 代理默认关闭，只有显式配置 `TARKOV_WORKBENCH_IMAGE_GEN=true` 才可启用。社区配装只 GET EFTForge 公开列表并投影为 dump 可装部件；不代投票/评论、不热链社区图片、不把其作为图鉴源，除短时 KV 外不持久化。枪匠约束来自 tasks dump 的 `buildWeapon`/`buildAttributes`，不 vendor 社区 JSON；工作台测试不得访问真实上游。
 - 终末地干员信息和“烟火生缘”客栈准备求解使用本地 EndfieldData；客栈不要求森空岛绑定或养成盒凭证，厨师从 `InnCharTable` 过滤，菜单缺口明确展示。没有来源的公式或信息不估算、不编造。
 

@@ -369,13 +369,13 @@ describe("formatKeySourceTags", () => {
 });
 
 describe("split spawn hints from usage", () => {
-  it("treats jacket / found-in text as drop location, not what the key opens", () => {
+  it("keeps full upstream description in formatKeyUsageText while recognizing spawn hints", () => {
     const description =
       "工厂紧急出口钥匙。可以在海关三层宿舍303房间或二层宿舍206房间的夹克中找到。";
     expect(isKeySpawnHint("打开宿舍 114 的门")).toBe(false);
     expect(isKeySpawnHint("可以在海关宿舍303房间的夹克中找到")).toBe(true);
     expect(formatKeyUsageText({ id: "factory-exit", name: "工厂紧急出口钥匙", description })).toBe(
-      "",
+      description,
     );
     expect(
       formatKeyUsageText({
@@ -492,8 +492,8 @@ describe("multi-map key aggregation (RF-158)", () => {
 
     const key = ab[0]!;
     expect(key.lock_count).toBe(3);
-    expect(key.access).toBe(false);
-    expect(key.needs_power).toBe(false);
+    expect(key.access).toBe(true);
+    expect(key.needs_power).toBe(true);
     expect(formatKeyLockTypes(key)).toEqual(["门", "容器"]);
     expect(formatKeyUsageMarks(key)).toEqual(["海关：需供电", "实验室：入场"]);
     expect(keyMatchesQuery(key, "供电")).toBe(true);

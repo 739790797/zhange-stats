@@ -303,31 +303,3 @@
   color: var(--ark-muted);
   font-size: 11px;
 }
-
-@container arknights (max-width: 620px) {
-  .toolbar,
-  .filterRow {
-    padding-inline: 8px;
-  }
-
-  .filterGroup {
-    align-items: start;
-  }
-
-  .filterGroup > b {
-    min-width: 39px;
-    padding-top: 6px;
-  }
-
-  .filterChoices {
-    flex: 1;
-  }
-
-  .results {
-    justify-content: flex-start;
-  }
-
-  .paging .sort {
-    flex-wrap: nowrap;
-  }
-}

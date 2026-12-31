@@ -41,7 +41,10 @@
 .topbar {
   position: relative;
   flex: none;
+  width: 100%;
+  min-width: 0;
   z-index: 50;
+  container: tarkov-topbar / inline-size;
   border-bottom: 1px solid var(--hb-border);
   background: rgba(20, 21, 16, 0.96);
   backdrop-filter: blur(12px);
@@ -418,28 +421,12 @@
   overflow: hidden;
 }
 
-@media (max-width: 1100px) {
-  .topSearch {
-    width: 140px;
-  }
-
-  .modeBtn {
-    padding: 0 8px;
-    letter-spacing: 0.06em;
-  }
-}
-
-@media (max-width: 720px) {
+/* 竖放副屏展开主站侧栏（~860px）或桌面分屏时，居中绝对定位的导航会与左右区碰撞，优雅落至第二行。 */
+@container tarkov-topbar (max-width: 1180px) {
   .topbarInner {
     flex-wrap: wrap;
-    justify-content: flex-start;
     min-height: 0;
-    padding: 8px 12px 0;
-  }
-
-  .gameWordmark {
-    width: 110px;
-    height: 26px;
+    padding-top: 6px;
   }
 
   .nav {
@@ -449,30 +436,11 @@
     justify-content: center;
     flex-wrap: wrap;
     order: 3;
-  }
-
-  .topRight {
-    margin-left: auto;
-  }
-
-  .pollClock {
-    font-size: 10px;
-  }
-
-  .modeBtn {
-    height: 28px;
-    padding: 0 8px;
-    font-size: 11px;
+    margin-top: 6px;
+    border-top: 1px solid var(--hb-border);
   }
 
   .navLink {
     height: 40px;
-    padding: 0 8px;
-  }
-
-  .navItem:hover > .dropdown,
-  .navItem:focus-within > .dropdown {
-    flex-direction: column;
-    gap: 12px;
   }
 }

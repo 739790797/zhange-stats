@@ -34,7 +34,7 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 18px 14px;
   align-items: start;
 }
@@ -171,10 +171,4 @@
   color: var(--hb-orange, #c8932a);
   font-size: 11px;
   font-weight: 650;
-}
-
-@media (max-width: 720px) {
-  .grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }

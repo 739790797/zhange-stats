@@ -81,11 +81,23 @@ describe("tarkov map tooltip side", () => {
     expect(tooltipSideFromClassName("leaflet-tooltip")).toBeNull();
   });
 
-  it("estimates loot icon rows a bit taller than a name chip", () => {
+  it("estimates loot icon rows dynamically and scales multi-row piles above 56px", () => {
     expect(estimatedCanvasTooltipHeight(`<div class="lootLooseTip"></div>`)).toBe(56);
+    const twentyChips = Array.from(
+      { length: 20 },
+      () => `<span data-tarkov-loot-chip="1"></span>`,
+    ).join("");
+    expect(
+      estimatedCanvasTooltipHeight(`<div class="lootLooseTip">${twentyChips}</div>`),
+    ).toBeGreaterThan(110);
     expect(estimatedCanvasTooltipHeight(`<div class="lockTipChip">门</div>`)).toBe(84);
     expect(estimatedCanvasTooltipHeight(`<div class="lockTip"></div>`)).toBe(52);
     expect(estimatedCanvasTooltipHeight("<strong>Boss</strong>")).toBe(48);
+    expect(
+      estimatedCanvasTooltipHeight(
+        "<strong>Boss</strong><div>1</div><div>2</div><div>3</div><div>4</div>",
+      ),
+    ).toBeGreaterThan(70);
   });
 
   it("flips spawn bubbles to the other side of an overlapping quest tip", () => {

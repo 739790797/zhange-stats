@@ -691,7 +691,7 @@ export function packTraderGrid<T extends TraderGridOffer>(
 
 export function computeGridMetrics(containerWidth: number, maxItemWidth = 1): GridMetrics {
   const safeWidth = Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : 1024;
-  const targetCell = safeWidth < 520 ? 64 : safeWidth < 820 ? 70 : 78;
+  const targetCell = safeWidth < 820 ? 70 : 78;
   const gap = 2;
   const pad = 4;
   const baseCols = Math.max(

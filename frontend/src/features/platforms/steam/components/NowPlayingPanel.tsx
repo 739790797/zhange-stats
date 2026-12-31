@@ -47,7 +47,6 @@ export function NowPlayingPanel({ items }: { items: SteamNowItem[] }) {
           overflowX: "auto",
           overflowY: "hidden",
           paddingBottom: 6,
-          WebkitOverflowScrolling: "touch",
         }}
       >
         {groups.map((group) => {

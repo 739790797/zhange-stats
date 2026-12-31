@@ -17628,6 +17628,14 @@
             "title": "Escorts",
             "type": "array"
           },
+          "folded_mobs": {
+            "description": "聚合条目包含的全部上游原始 mob ID 及各自刷新/生命/装备统计；非聚合条目为空",
+            "items": {
+              "$ref": "#/components/schemas/TarkovBossFoldedMobOut"
+            },
+            "title": "Folded Mobs",
+            "type": "array"
+          },
           "health": {
             "items": {
               "$ref": "#/components/schemas/TarkovBossHealthPartOut"
@@ -17854,6 +17862,60 @@
         "title": "TarkovBossEscortOut",
         "type": "object"
       },
+      "TarkovBossFoldedMobOut": {
+        "description": "聚合 BOSS 条目中无损保留的上游原始子单位摘要。",
+        "properties": {
+          "equipment_count": {
+            "default": 0,
+            "title": "Equipment Count",
+            "type": "integer"
+          },
+          "health_total": {
+            "default": 0,
+            "title": "Health Total",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_escort_only": {
+            "default": false,
+            "title": "Is Escort Only",
+            "type": "boolean"
+          },
+          "item_count": {
+            "default": 0,
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "maps_label": {
+            "default": "",
+            "title": "Maps Label",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "default": "",
+            "title": "Slug",
+            "type": "string"
+          },
+          "spawn_label": {
+            "default": "",
+            "title": "Spawn Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "TarkovBossFoldedMobOut",
+        "type": "object"
+      },
       "TarkovBossGearContainedOut": {
         "properties": {
           "armor_class": {
@@ -18063,6 +18125,14 @@
             "default": "",
             "title": "Behavior Zh",
             "type": "string"
+          },
+          "folded_mobs": {
+            "description": "聚合条目包含的全部上游原始 mob ID 及各自刷新/生命/装备统计；非聚合条目为空",
+            "items": {
+              "$ref": "#/components/schemas/TarkovBossFoldedMobOut"
+            },
+            "title": "Folded Mobs",
+            "type": "array"
           },
           "health_total": {
             "default": 0,
@@ -18339,6 +18409,18 @@
             "default": false,
             "title": "Show Location Chance",
             "type": "boolean"
+          },
+          "source_mob_id": {
+            "default": "",
+            "description": "该波次对应的上游原始 mob ID（聚合条目下用于区分各子单位刷法）",
+            "title": "Source Mob Id",
+            "type": "string"
+          },
+          "source_mob_name": {
+            "default": "",
+            "description": "该波次对应的上游原始 mob 展示名",
+            "title": "Source Mob Name",
+            "type": "string"
           },
           "spawn_chance_known": {
             "anyOf": [
@@ -20944,6 +21026,11 @@
             "title": "Name",
             "type": "string"
           },
+          "portrait_link": {
+            "default": "",
+            "title": "Portrait Link",
+            "type": "string"
+          },
           "slug": {
             "default": "",
             "title": "Slug",
@@ -20953,6 +21040,11 @@
             "default": 0,
             "title": "Spawn Chance",
             "type": "integer"
+          },
+          "spawn_chance_label": {
+            "default": "",
+            "title": "Spawn Chance Label",
+            "type": "string"
           },
           "spawn_triggers": {
             "items": {
@@ -21074,6 +21166,18 @@
       },
       "TarkovMapDetailOut": {
         "properties": {
+          "access_keys": {
+            "items": {
+              "$ref": "#/components/schemas/TarkovMapItemRefOut"
+            },
+            "title": "Access Keys",
+            "type": "array"
+          },
+          "access_keys_min_player_level": {
+            "default": 0,
+            "title": "Access Keys Min Player Level",
+            "type": "integer"
+          },
           "bosses": {
             "items": {
               "$ref": "#/components/schemas/TarkovMapBossOut"
@@ -21135,6 +21239,13 @@
               "$ref": "#/components/schemas/TarkovMapLootLooseOut"
             },
             "title": "Loot Loose",
+            "type": "array"
+          },
+          "loot_loose_categories": {
+            "items": {
+              "$ref": "#/components/schemas/TarkovMapLootLooseCategoryOut"
+            },
+            "title": "Loot Loose Categories",
             "type": "array"
           },
           "max_player_level": {
@@ -21682,6 +21793,13 @@
             "title": "Needs Power",
             "type": "boolean"
           },
+          "outline": {
+            "items": {
+              "$ref": "#/components/schemas/TarkovTaskPointOut"
+            },
+            "title": "Outline",
+            "type": "array"
+          },
           "top": {
             "anyOf": [
               {
@@ -21811,6 +21929,40 @@
         "title": "TarkovMapLootContainerOut",
         "type": "object"
       },
+      "TarkovMapLootLooseCategoryOut": {
+        "description": "散落物实际用到的手册分类元数据（来自 items raw 的 handbookCategories + locale）。",
+        "properties": {
+          "icon_link": {
+            "default": "",
+            "title": "Icon Link",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "normalized_name": {
+            "default": "",
+            "title": "Normalized Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "default": "",
+            "title": "Parent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "TarkovMapLootLooseCategoryOut",
+        "type": "object"
+      },
       "TarkovMapLootLooseOut": {
         "properties": {
           "bottom": {
@@ -21898,6 +22050,13 @@
               "$ref": "#/components/schemas/TarkovMapLootLooseOut"
             },
             "title": "Loot Loose",
+            "type": "array"
+          },
+          "loot_loose_categories": {
+            "items": {
+              "$ref": "#/components/schemas/TarkovMapLootLooseCategoryOut"
+            },
+            "title": "Loot Loose Categories",
             "type": "array"
           },
           "note": {
@@ -22647,6 +22806,11 @@
             "default": "",
             "title": "Operation",
             "type": "string"
+          },
+          "target_id": {
+            "default": "",
+            "title": "Target Id",
+            "type": "string"
           }
         },
         "title": "TarkovMapSwitchActivateOut",
@@ -22657,6 +22821,11 @@
           "activated_by": {
             "default": "",
             "title": "Activated By",
+            "type": "string"
+          },
+          "activated_by_id": {
+            "default": "",
+            "title": "Activated By Id",
             "type": "string"
           },
           "activates": {
@@ -22686,6 +22855,13 @@
             "default": "",
             "title": "Name",
             "type": "string"
+          },
+          "outline": {
+            "items": {
+              "$ref": "#/components/schemas/TarkovTaskPointOut"
+            },
+            "title": "Outline",
+            "type": "array"
           },
           "switch_type": {
             "default": "",
@@ -24734,6 +24910,19 @@
       },
       "TarkovRaidRoomMarkMoveIn": {
         "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选：同步修改文字或钉点备注",
+            "title": "Label"
+          },
           "x": {
             "title": "X",
             "type": "number"

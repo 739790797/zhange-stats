@@ -202,7 +202,7 @@ def test_map_filters_defaults_save_normalize_and_user_isolation() -> None:
     assert filters_svc.get_map_filters(db, user_b.id)["saved"] is False
 
     # Oversized payload raises TarkovMapFiltersError.
-    huge_kinds = {f"k{i}": True for i in range(100)}
+    huge_kinds = {f"k{i}": True for i in range(filters_svc.MAX_KINDS + 20)}
     normalized = filters_svc.normalize_map_filters({"hazardKinds": huge_kinds})
     assert len(normalized["hazardKinds"]) == filters_svc.MAX_KINDS
 

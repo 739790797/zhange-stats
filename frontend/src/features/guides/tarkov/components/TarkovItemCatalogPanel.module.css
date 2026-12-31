@@ -2,6 +2,15 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  width: 100%;
+  min-width: 0;
+  container: tarkov-catalog / inline-size;
+}
+
+.layoutContainer {
+  width: 100%;
+  min-width: 0;
+  container: tarkov-catalog / inline-size;
 }
 
 .layout {
@@ -255,7 +264,7 @@
   text-underline-offset: 3px;
 }
 
-@media (max-width: 860px) {
+@container tarkov-catalog (max-width: 800px) {
   .layout {
     grid-template-columns: 1fr;
   }

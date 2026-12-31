@@ -42,10 +42,12 @@ export function TarkovBossSpawnMap({ detail }: Props) {
       slug: detail.slug,
       name: detail.name,
       kind: detail.kind,
+      portraitLink: detail.portrait_link,
       chancePct: active.chancePct,
+      chanceLabel: active.chance,
       points: active.points,
     });
-  }, [active, detail.id, detail.kind, detail.name, detail.slug]);
+  }, [active, detail.id, detail.kind, detail.name, detail.portrait_link, detail.slug]);
   const overlayBosses = useMemo(() => (overlay ? [overlay] : []), [overlay]);
 
   useEffect(() => {

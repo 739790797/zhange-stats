@@ -226,17 +226,3 @@
   font-size: 11px;
   font-weight: 400;
 }
-
-@media (max-width: 700px) {
-  .card {
-    padding: 14px 14px 12px;
-  }
-
-  .currentValue {
-    font-size: 30px;
-  }
-
-  .rangeBtn {
-    padding: 0 10px;
-  }
-}

@@ -41,6 +41,7 @@ type SpawnPick = {
   mapSlug: string;
   mapName: string;
   chancePct: number;
+  chanceLabel: string;
   points: HeatmapSpawnPoint[];
   recipes: HeatmapRecipe[];
 };
@@ -140,6 +141,7 @@ export function TarkovBossHeatmap({ bosses, portraits }: Props) {
                               mapSlug: col.slug,
                               mapName: col.name,
                               chancePct: cell.chancePct,
+                              chanceLabel: cell.label,
                               points: cell.spawnPoints,
                               recipes: cell.recipes,
                             });
@@ -191,7 +193,9 @@ function overlayBoss(spawn: SpawnPick): TarkovMapBoss {
     slug: spawn.boss.slug,
     name: spawn.boss.name,
     kind: spawn.boss.kind,
+    portraitLink: spawn.boss.portrait,
     chancePct: spawn.chancePct,
+    chanceLabel: spawn.chanceLabel,
     points: spawn.points,
   });
 }

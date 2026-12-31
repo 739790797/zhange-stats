@@ -1121,38 +1121,3 @@
     transform: none;
   }
 }
-
-@media (max-width: 720px) {
-  .hero {
-    grid-template-columns: 1fr;
-  }
-
-  .portraitWrap {
-    width: 128px;
-    height: 128px;
-    justify-self: start;
-  }
-
-  .name {
-    font-size: 26px;
-  }
-
-  .legend {
-    padding-left: 0;
-    border-left: 0;
-  }
-}
-
-@media (max-width: 520px) {
-  .search {
-    width: 100%;
-  }
-
-  .filterBar {
-    padding: 8px 10px;
-  }
-
-  .sectionHeader {
-    padding: 7px 10px;
-  }
-}

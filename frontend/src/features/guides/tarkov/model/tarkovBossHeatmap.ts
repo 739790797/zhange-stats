@@ -689,7 +689,9 @@ export type BossSpawnOverlay = {
   slug: string;
   name: string;
   kind: string;
+  portrait_link: string;
   spawn_chance: number;
+  spawn_chance_label: string;
   locations: {
     name: string;
     chance: number;
@@ -741,7 +743,9 @@ export function bossSpawnOverlay(args: {
   slug: string;
   name: string;
   kind?: string | null;
+  portraitLink?: string | null;
   chancePct: number;
+  chanceLabel?: string | null;
   points: readonly HeatmapSpawnPoint[];
 }): BossSpawnOverlay {
   const byName = new Map<string, HeatmapSpawnPoint[]>();
@@ -750,12 +754,15 @@ export function bossSpawnOverlay(args: {
     list.push(row);
     byName.set(row.name, list);
   }
+  const rounded = Math.round(args.chancePct);
   return {
     id: args.id,
     slug: args.slug,
     name: args.name,
     kind: normalizeBossKind(args.kind),
-    spawn_chance: Math.round(args.chancePct),
+    portrait_link: (args.portraitLink || "").trim(),
+    spawn_chance: rounded,
+    spawn_chance_label: (args.chanceLabel || "").trim() || (rounded > 0 ? `${rounded}%` : ""),
     locations: [...byName.entries()].map(([name, pts]) => ({
       name,
       chance: pts[0]?.chance ?? 0,

@@ -42,7 +42,7 @@ import {
   catalogPresetSlug,
   findHandbookChild,
   handbookNodeCategoryIds,
-  itemHrefFromTypes,
+  itemHrefFromTypesOrHandbook,
   type TarkovHandbookChild,
   type TarkovItemPage,
 } from "@/features/guides/tarkov/model/tarkovItemTypes";
@@ -289,7 +289,10 @@ export function TarkovItemCatalogPanel({ page }: Props) {
                 ) : (
                   <span style={{ width: 36, height: 36, flex: "0 0 36px" }} />
                 )}
-                <Link className={styles.nameLink} to={itemHrefFromTypes(row.id, row.types)}>
+                <Link
+                  className={styles.nameLink}
+                  to={itemHrefFromTypesOrHandbook(row.id, row.types, row.handbook_ids)}
+                >
                   {label}
                 </Link>
               </span>
@@ -519,11 +522,13 @@ export function TarkovItemBrowseLayout({
 }) {
   if (!nodes.length) return <>{main}</>;
   return (
-    <div className={styles.layout}>
-      <aside className={styles.sidebar}>
-        <CatalogFilterChips nodes={nodes} activeId={activeId} onSelect={onSelect} />
-      </aside>
-      <div className={styles.main}>{main}</div>
+    <div className={styles.layoutContainer}>
+      <div className={styles.layout}>
+        <aside className={styles.sidebar}>
+          <CatalogFilterChips nodes={nodes} activeId={activeId} onSelect={onSelect} />
+        </aside>
+        <div className={styles.main}>{main}</div>
+      </div>
     </div>
   );
 }
